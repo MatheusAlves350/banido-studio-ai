@@ -1,32 +1,53 @@
 # 🎮 Banido Studio AI
 
-Pipeline automatizado de altíssima fidelidade para processar gravações do **OBS Studio** (multi-track até **4K 60fps AV1**), transcrever diálogos com precisão, identificar vozes por biometria acústica, detectar jogos visualmente, gerar títulos/capítulos/descrições prontos para o **YouTube** e exportar cortes **100% lossless**.
+Do `.mkv` bruto do **OBS Studio** (até **4K 60fps AV1**, multi-track) ao vídeo pronto para publicar no **YouTube**: transcrição fiel em GPU, identificação de vozes por biometria acústica, detecção visual de jogos, direção criativa com múltiplos motores de IA (nuvem ou local), pré-visualização e cortes **100% lossless**.
 
 ---
 
-## ⚡ Principais Recursos
+## ⚡ Principais Recursos (v1.0)
 
-- **Transcrição Ultra-Fiel (`faster-whisper`)**:
-  - Usa **Whisper `large-v3`** (configurável para outros modelos/quantizações via `.env`) com `Beam Size 5`, `word_timestamps=True`, filtro anti-alucinação e suporte automático a **CUDA (float16)** com fallback para **CPU (int8)**.
-  - **Pipeline Paralelo em Blocos**: extração segmentada de 5 minutos com pré-buffer e divisão em fronteira de silêncio + checkpoints incrementais em JSON (retoma vídeos longos de onde parou sem perder progresso).
-- **Diarização Híbrida (Física + Biometria Vocal)**:
-  - **Anfitrião (`BANIDO_HOST_NAME`)**: isolado com precisão matemática pelo diferencial de energia sonora entre a **Faixa 2 (Microfone)** e a **Faixa 3 (Discord)** em gravações multi-track, com fallback automático para gravações de 1 ou 2 faixas.
-  - **Amigos / Participantes**: agrupamento acústico via **SpeechBrain ECAPA-TDNN** com Banco de Vozes evolutivo (`vozes_amigos/<Nome>/`) e player de preview direto no navegador antes de confirmar nomes e salvar amostras `.wav`.
-- **Visão Multimodal de Sessão**:
-  - Gera folha de contato **4x4 (16 frames com timestamp)** acelerada via NVDEC CUDA (fallback CPU) para identificar o jogo principal e trocas de jogo na sessão.
-- **Diretor Criativo Multi-IA**:
-  - **Google Gemini** (`google-genai`) com suporte a streaming, heartbeat em tempo real e fallback automático entre modelos.
-  - **NVIDIA NIM** (endpoint compatível com OpenAI em `integrate.api.nvidia.com`) para modelos abertos hospedados na nuvem.
-  - **Claude Web (1-Clique)**: copia o prompt estruturado para colar no `claude.ai` e importa a resposta JSON de volta no painel.
-- **Operações 100% Lossless (Zero Re-renderização de Vídeo)**:
-  - **Normalização YouTube Gold (`-15.5 LUFS`)**: pode ser executada de forma isolada, em lote **ou em Passada Única (`Single-Pass`) em paralelo com o Whisper** ao processar um vídeo (sem precisar reler nem reprocessar o MKV no final!). Reequilibra a Faixa 1 mantendo o vídeo 4K AV1 e todas as faixas auxiliares (2..N) intactas via stream copy (`-c:v copy`), com validação via `ffprobe` antes da substituição atômica.
-  - **Cortes Instantâneos (e Corte Exato Opcional)**: exportação lossless de highlights em segundos via `ffmpeg -c:v copy` (dica: configure **Intervalo de Quadros-Chave = 1s ou 2s** no OBS para cortes lossless ainda mais precisos), opção **Corte exato no frame** (recodifica apenas o trecho curto para início exato), preservação de todas as faixas de áudio e proteção contra sobrescrita (`(2)`, `(3)`).
-  - **Capítulos no `.mkv`**: gravação instantânea in-place com `mkvpropedit` (MKVToolNix) ou fallback lossless via FFmpeg.
-  - **Renomeação Segura**: renomeia simultaneamente `.mkv` e `.srt` no padrão `DATA - JOGO - TÍTULO`, sem sobrescrever arquivos existentes.
-- **Arquitetura Desacoplada, Segura & Multi-Instância**:
-  - Servidor **FastAPI** leve (`<5ms` de latência) sem PyTorch/SpeechBrain na memória web + subprocessos dedicados (`app/worker.py` e coleta vocal isolada em `app/voice_bank.py`) com histórico de jobs e logs coloridos ao vivo.
-  - Proteção contra CSRF local (`X-Banido-Token` gerado por sessão), validação de `Host` (`TrustedHostMiddleware`), mascaramento de chaves de API no `GET /api/settings`, travas de concorrência (`409 Conflict`) e sincronização com remoção suave/reassociação automática de arquivos renomeados fora do app.
-  - 100% configurável via `.env` para rodar múltiplas instâncias, discos separados (HDD + SSD) e diferentes criadores.
+### 🎙️ Transcrição & Legendas
+- **Whisper `large-v3` (`faster-whisper`)**: `Beam Size 5`, `word_timestamps=True`, filtro anti-alucinação e suporte automático a **CUDA (`float16` / `int8_float16`)** com fallback para **CPU (`int8`)**.
+- **Pipeline Paralelo em Blocos**: extração segmentada de 5 minutos com pré-buffer, corte em fronteiras de silêncio e **checkpoints incrementais em JSON** (retoma gravações longas exatamente de onde pararam).
+- **Falas Simultâneas (`BANIDO_SEPARATE_TRACKS`)**: opção na tela para transcrever microfone e Discord em passadas separadas (com fallback automático se as faixas forem idênticas).
+- **Glossário do Grupo**: lista editável pela interface (`database/glossario.txt`, até 200 termos) injetada no `initial_prompt` do Whisper para acertar apelidos, gírias e nomes de jogos.
+- **Editor de Legenda na Interface**: corrija falas direto no painel, regrave o `.srt`, recalcule a descrição/prompt da IA, desfaça a qualquer momento e receba sugestões automáticas de termos corrigidos 2+ vezes para o glossário.
+
+### 🗣️ Diarização Híbrida & Banco de Vozes
+- **Anfitrião (`BANIDO_HOST_NAME`)**: isolado matematicamente pelo diferencial de energia entre a **Faixa 2 (Microfone)** e a **Faixa 3 (Discord)**, com fallback automático para gravações de 1 ou 2 faixas.
+- **Biometria Vocal (`SpeechBrain ECAPA-TDNN`)**: agrupa vozes do Discord, oferece player de prévia por pessoa no painel e evolui o Banco de Vozes (`vozes_amigos/<Nome>/`) ao confirmar os nomes.
+- **Backup e Restauração**: gera `.zip` com vozes, banco SQLite (via `sqlite3.backup`) e configurações — **sem chaves de API** —, faz backup automático semanal, valida integridade ao importar e cria backup de segurança antes de restaurar.
+
+### 🧠 Visão Multimodal, IA Criativa & Metadados do YouTube
+- **Mosaico 4x4 + Mosaicos Adicionais**: gera a folha de contato `2240x1260` em **uma chamada do FFmpeg** (NVDEC CUDA com fallback automático) e, em sessões longas (>1h) ou com mudanças de cena, cria mosaicos extras por hora e por transição para não perder trocas de jogo.
+- **4 Opções de Motor de IA**:
+  - **Google Gemini** (`google-genai`) com visão multimodal (mosaicos), streaming, heartbeat ao vivo e fallback automático entre modelos.
+  - **NVIDIA NIM** (`integrate.api.nvidia.com`) para modelos abertos na nuvem.
+  - **Ollama (IA Local)**: roda 100% offline no seu PC, calcula `num_ctx` dinamicamente e descarrega a VRAM (`keep_alive: 0`) ao terminar.
+  - **Claude Web (1-Clique)**: copia o prompt pronto e importa o JSON de volta no painel.
+- **Qualidade e Controle de Saída**:
+  - Temperatura baixa (`0.2`) para estrutura + **validação rígida de esquema JSON** com nova tentativa automática se a IA errar o formato.
+  - **Estimativa de Tokens antes do Envio**: calcula transcrição + mosaicos (no Gemini) + prompt + reserva de resposta, com semáforo verde/amarelo/vermelho.
+  - **5 Estilos de Título** (*Engraçado*, *Curioso*, *Direto* e 2 *Livres*) + botões **Mais curto** e **Outro tom** para refazer um único título.
+  - **Destaques Conferidos & Ranking Híbrido**: alinha início/fim às bordas reais das falas (sem cortar no meio da frase) e combina nota da IA (60%) + telemetria de risada/caos/Soundpad (40%).
+  - **Sugestão de Miniatura**: separa 3 a 5 quadros nítidos (`1280x720`) nos picos de hype (descartando telas escuras, borradas ou menus) com 2 sugestões curtas de texto de chamada.
+  - **Validador de Metadados + Pacote de Publicação**: confere limites do YouTube, só inclui `4K 60fps` quando confirmado via `ffprobe` e oferece a aba **Pacote de publicação** com contadores e botões de copiar na ordem exata do YouTube Studio.
+
+### ✂️ Cortes 100% Lossless & Áudio YouTube Gold
+- **Pré-visualização do Corte**: player leve (`360p`, temporário) para testar os 5 s iniciais/finais, ajustar de 1 s ou 1 quadro com linha do tempo das falas antes de exportar.
+- **Exportação Lossless (e Corte Exato Opcional)**: corte instantâneo via `ffmpeg -c:v copy` (sem recodificar vídeo) ou corte exato no quadro quando necessário, com opção de manter todas as faixas de áudio.
+- **Verificação Automática Pós-Corte**: checa duração, quantidade de faixas, sincronia aproximada e integridade do arquivo via `ffprobe` após cada exportação (sem nunca apagar o corte).
+- **Cortes em Lote**: selecione vários destaques e exporte em fila cronológica com cancelamento seguro.
+- **Normalização YouTube Gold (`-15.5 LUFS`)**: em **Passada Única** em paralelo com o Whisper, avulsa ou em lote; preserva o mix original como faixa extra de backup (removível depois pela interface para liberar espaço).
+- **Capítulos no `.mkv` e em `.txt`**: gravação in-place no MKV com `mkvpropedit` + botões **Copiar capítulos** e **Salvar capítulos em `.txt`**.
+
+### 🖥️ Experiência para Iniciantes, Automação & Robustez
+- **Instalador Windows (`BanidoStudio-Setup.exe`) & Atualização em 1 Clique**: instala Python, PyTorch CUDA, FFmpeg e MKVToolNix sem precisar programar, permite escolher pasta de programa e pasta de dados (ou rodar pelo ZIP com `Instalar_Banido_Studio.bat`).
+- **Tour Inicial & Dicas Contextuais**: guia interativo em 4 passos na primeira abertura e quadro **"Seu computador está pronto?"** verificando todo o ambiente.
+- **Configuração Visual do OBS e do `.env`**: edite todas as opções do `.env` pela interface e confira/ajuste o roteamento de áudio do OBS com prévia das diferenças, backup e desfazer.
+- **Fila Noturna & Energia**: enfileire vários vídeos no SQLite (1 por vez), agende horário de início, impeça o Windows de suspender durante o trabalho, receba avisos no Windows/Discord e opcionalmente suspenda/desligue o PC ao concluir (com contagem regressiva cancelável de 60 s).
+- **Pausa Automática Inteligente**: reduz prioridade de CPU e pausa entre blocos automaticamente quando o OBS está gravando ou um jogo D3D em tela cheia está aberto.
+- **Proteção & Diagnóstico**: erros traduzidos para linguagem simples ("o que aconteceu" + "o que fazer agora"), alerta de espaço livre em disco antes de iniciar, caixa-preta para quedas nativas (`0xC0000409` + Registro de Eventos do Windows) e gerador de **relatório de problema `.zip` sanitizado** (sem chaves, falas, IPs ou caminhos pessoais).
 
 ---
 
@@ -42,200 +63,107 @@ Pipeline automatizado de altíssima fidelidade para processar gravações do **O
 
 ---
 
-## 📋 Pré-requisitos
+## 🚀 Instalação no Windows (Recomendada para quem não programa)
 
-1. **Python 3.10+** (testado em Python 3.10 / 3.11)
-2. **FFmpeg** e **FFprobe** disponíveis no `PATH` do sistema:
+Veja o guia completo em [docs/INSTALACAO_AMIGOS.md](docs/INSTALACAO_AMIGOS.md). Resumindo:
+
+1. Baixe **`BanidoStudio-Setup.exe`** na página de [**Releases**](https://github.com/MatheusAlves350/banido-studio-ai/releases) (ou baixe o ZIP e rode `Instalar_Banido_Studio.bat`).
+2. Siga o assistente escolhendo onde instalar o programa e onde salvar dados/gravações (recomendado: disco com 15+ GB livres).
+3. Abra pelo atalho **Banido Studio AI** na Área de Trabalho e configure suas chaves de IA em **Configurações**.
+
+> **Nota do Windows SmartScreen:** como o instalador não possui certificado digital pago, o Windows pode exibir "O Windows protegeu o computador". Clique em **Mais informações → Executar assim mesmo**.
+
+---
+
+## 🛠️ Instalação Manual (Desenvolvedores / `git clone`)
+
+### Pré-requisitos
+1. **Python 3.10+** (testado em 3.10, 3.11 e 3.12)
+2. **FFmpeg** e **FFprobe** no `PATH`:
    - **Windows**: `winget install Gyan.FFmpeg`
    - **Ubuntu / Debian**: `sudo apt install ffmpeg`
    - **macOS**: `brew install ffmpeg`
 3. **Opcional (Recomendado)**:
-   - **GPU NVIDIA com CUDA** (para transcrição rápida com `faster-whisper` + `SpeechBrain` e frames via NVDEC)
-   - **MKVToolNix (`mkvpropedit`)** para gravar capítulos diretamente no `.mkv` em `<0.5s`:
-     - **Windows**: `winget install MoritzBunkus.MKVToolNix`
-     - **Linux**: `sudo apt install mkvtoolnix`
-     - **macOS**: `brew install mkvtoolnix`
+   - **GPU NVIDIA com CUDA** (Whisper + SpeechBrain + NVDEC)
+   - **MKVToolNix (`mkvpropedit`)** para gravar capítulos no `.mkv` em `<0.5s` (`winget install MoritzBunkus.MKVToolNix` / `sudo apt install mkvtoolnix`)
+   - **Ollama** (opcional, apenas se quiser usar IA local offline)
 
----
-
-## 🚀 Instalação e Execução Rápida
-
-### 1. Clonar o repositório
+### Passo a passo
 ```bash
 git clone https://github.com/MatheusAlves350/banido-studio-ai.git
 cd banido-studio-ai
-```
-
-### 2. Criar ambiente virtual e instalar dependências
-
-#### Windows (PowerShell ou CMD)
-```cmd
 python -m venv .venv
-.venv\Scripts\activate
-python -m pip install --upgrade pip
-
-:: Se tiver GPU NVIDIA (CUDA 12.1), instale PyTorch com CUDA antes:
-pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu121
-
-pip install -r requirements.txt
 ```
-
-#### Linux / macOS
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-
-# Opcional (Linux com GPU NVIDIA CUDA 12.1):
-# pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu121
-
-pip install -r requirements.txt
-```
-
-### 3. Configurar instância (`.env`)
-Copie o modelo [.env.example](.env.example) para `.env`:
-```bash
-cp .env.example .env
-```
-Se você **não** criar `.env`, tudo funcionará imediatamente usando a pasta `./data/` dentro do repositório:
-- `./data/obs_recordings/` — coloque aqui seus `.mkv` (ou aponte `BANIDO_OBS_DIR` para a pasta de gravações do OBS)
-- `./data/Cortes/` — cortes 4K lossless exportados
-- `./data/vozes_amigos/` — banco de amostras vocais (`.wav` + `embedding.npy`)
-- `./data/models/` — cache local dos modelos Whisper e SpeechBrain
-- `./data/database/` — banco SQLite (`WAL`), logs e `settings.json`
-
-### 4. Iniciar o servidor
-- **Windows**: dê 2 cliques em `Iniciar_Banido_Studio.bat` (o script detecta `.venv`/`venv`, libera a porta configurada e abre o navegador automaticamente).
-- **Linux / macOS**:
-  ```bash
-  chmod +x start.sh
-  ./start.sh
+- **Windows:**
+  ```cmd
+  .venv\Scripts\activate
+  python -m pip install --upgrade pip
+  :: Se tiver GPU NVIDIA (CUDA 12.1):
+  pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu121
+  pip install -r requirements.txt
   ```
-- **Ou diretamente via Python**:
+- **Linux / macOS:**
   ```bash
-  python -m app.main
+  source .venv/bin/activate
+  python -m pip install --upgrade pip
+  pip install -r requirements.txt
   ```
 
-Acesse o painel em: **`http://localhost:8765`** (ou na porta definida em `BANIDO_PORT`).
+### Configurar e iniciar
+Copie [`.env.example`](.env.example) para `.env` (ou configure tudo direto pela interface após abrir):
+- **Windows:** dois cliques em `Iniciar_Banido_Studio.bat`
+- **Linux / macOS:** `chmod +x start.sh && ./start.sh`
+- **Via Python:** `python -m app.main`
+
+Acesse em **`http://127.0.0.1:8765`** (ou na porta definida em `BANIDO_PORT`).
 
 ---
 
 ## ⚙️ Variáveis de Ambiente (`.env`) & Múltiplas Instâncias
 
-Todas as configurações da instância ficam centralizadas em [`app/config.py`](app/config.py) e podem ser ajustadas via `.env` ou variáveis de ambiente do sistema:
+Todas as variáveis ficam centralizadas em [`app/config.py`](app/config.py) e a maioria também pode ser editada direto no painel (**Configurações → Configurações avançadas**):
 
 | Variável | Padrão | Descrição |
 | :--- | :--- | :--- |
 | `BANIDO_HOST_NAME` | `Host` | Nome do anfitrião atribuído automaticamente à Faixa 2 (microfone isolado) |
 | `BANIDO_GROUP_NAME` | `Banido Studio` | Nome do canal/grupo usado no prompt criativo da IA |
-| `BANIDO_BASE_DIR` | `./data` | Pasta raiz dos dados da instância (`database/`, `Cortes/`, `vozes_amigos/`, `models/`) |
-| `BANIDO_OBS_DIR` | `<BASE_DIR>/obs_recordings` | Pasta monitorada para arquivos `.mkv` do OBS |
-| `BANIDO_CLIPS_DIR` | `<BASE_DIR>/Cortes` | Pasta de saída dos cortes lossless |
+| `BANIDO_BASE_DIR` | `./data` | Pasta raiz dos dados (`database/`, `Cortes/`, `vozes_amigos/`, `models/`, `backups/`) |
+| `BANIDO_OBS_DIR` | `<BASE_DIR>/obs_recordings` | Pasta monitorada para gravações `.mkv` do OBS |
+| `BANIDO_CLIPS_DIR` | `<BASE_DIR>/Cortes` | Pasta de saída dos cortes |
 | `BANIDO_VOICE_BANK_DIR` | `<BASE_DIR>/vozes_amigos` | Diretório de perfis vocais conhecidos |
 | `BANIDO_MODELS_DIR` | `<BASE_DIR>/models` | Diretório de cache dos modelos Whisper / SpeechBrain |
-| `BANIDO_TEMP_DIR` | Temp do SO (`/BanidoStudioTemp`) | Pasta para extração temporária de áudio (ideal apontar para um **SSD NVMe**) |
-| `BANIDO_PYTHON` | Python atual (`sys.executable`) | Caminho explícito do interpretador Python para os workers |
+| `BANIDO_TEMP_DIR` | Temp do SO (`/BanidoStudioTemp`) | Pasta temporária para extração de áudio e prévias (ideal em **SSD NVMe**) |
 | `BANIDO_HOST` | `127.0.0.1` | Endereço de bind do servidor FastAPI |
-| `BANIDO_ACCESS_PASSWORD` | _(vazio)_ | Senha de acesso. **Obrigatória** se `BANIDO_HOST` não for local (ex.: `0.0.0.0`): sem ela, o servidor recusa todas as requisições. Com ela, quem acessar pela rede vê uma tela de login (cookie de sessão por 7 dias; reiniciar o servidor encerra as sessões). Use só em redes de confiança: a conexão é HTTP, sem criptografia. |
+| `BANIDO_ACCESS_PASSWORD` | _(vazio)_ | Senha obrigatória quando `BANIDO_HOST != 127.0.0.1` (sessão via cookie por 7 dias) |
 | `BANIDO_PORT` | `8765` | Porta HTTP da instância |
-| `BANIDO_WHISPER_MODEL` | `large-v3` | Modelo do `faster-whisper` (`large-v3`, `large-v3-turbo`, `medium`, `small`, etc.) |
+| `BANIDO_WHISPER_MODEL` | `large-v3` | Modelo do `faster-whisper` (`large-v3`, `large-v2`, `medium`, `small`, etc.) |
 | `BANIDO_WHISPER_DEVICE` | `auto` | Dispositivo (`auto`, `cuda` ou `cpu`) |
-| `BANIDO_WHISPER_COMPUTE_TYPE` | `auto` | Precisão (`auto`, `float16`, `int8_float16`, `int8`) |
+| `BANIDO_WHISPER_COMPUTE_TYPE` | `auto` | Precisão (`auto`, `float16`, `int8_float16`, `int8`, `float32`) |
 | `BANIDO_WHISPER_LANGUAGE` | `pt` | Idioma da transcrição (`pt`, `en`, `auto`, etc.) |
-| `BANIDO_SEPARATE_TRACKS` | `1` | Com microfone isolado (6 ou 2 faixas), transcreve microfone e Discord separadamente e mantém falas sobrepostas. Usa o Whisper duas vezes por bloco (mais lento, mais fiel). `0` volta ao mix único. |
-| `GOOGLE_API_KEY` | *(vazio)* | Chave da API Google Gemini (opcional; também pode ser salva pela interface) |
-| `NVIDIA_API_KEY` | *(vazio)* | Chave da API NVIDIA NIM (opcional; também pode ser salva pela interface) |
-
-### Exemplo para rodar 2ª instância ou discos separados (HDD + SSD)
-```env
-BANIDO_HOST_NAME=SeuNome
-BANIDO_GROUP_NAME=SeuCanal
-BANIDO_BASE_DIR=D:/BanidoStudio
-BANIDO_OBS_DIR=D:/Videos/OBS
-BANIDO_TEMP_DIR=C:/BanidoStudioTemp
-BANIDO_PORT=8766
-```
-Cada instância mantém seu próprio SQLite, logs, banco de vozes e porta HTTP de forma totalmente isolada.
+| `BANIDO_SEPARATE_TRACKS` | `1` | Transcreve mic e Discord separados quando há faixa isolada (`0` = mix único) |
+| `BANIDO_KEEP_ORIG_AUDIO_BACKUP` | `1` | Mantém o mix original como faixa extra de backup ao normalizar (`0` = não manter) |
+| `BANIDO_AUTO_PAUSE_ON_RECORDING` | `1` | Pausa automaticamente entre blocos se o OBS estiver gravando ou jogo aberto |
+| `BANIDO_PAUSE_PROCESSES` | _(vazio)_ | Executáveis extras que pausam o processamento (ex.: `cs2.exe,valorant.exe`) |
+| `GOOGLE_API_KEY` / `NVIDIA_API_KEY` | _(vazio)_ | Chaves opcionais (recomendado salvar pela tela de Configurações) |
+| `BANIDO_OLLAMA_URL` | `http://127.0.0.1:11434` | Endereço do servidor Ollama local (opcional) |
+| `BANIDO_FIXED_TAGS` | _(padrão do canal)_ | Lista de tags fixas separadas por vírgula (opcional) |
 
 ---
 
-## 🔐 Segurança e Chaves de API
+## 🔐 Segurança & Privacidade
 
-- **Nenhuma chave de API fica armazenada no código-fonte.**
-- As chaves podem ser informadas na interface Web (`⚙️ Configurações das IAs` → salvas localmente em `<BASE_DIR>/database/banido_studio.db` e `settings.json`) **ou** via `.env` (`GOOGLE_API_KEY` / `NVIDIA_API_KEY`).
-- O endpoint `GET /api/settings` devolve **apenas a versão mascarada** das chaves (ex.: `AIza...1234`), exigindo o token de sessão (`X-Banido-Token`) gerado no boot do servidor, e o `TrustedHostMiddleware` restringe o cabeçalho `Host` a `localhost`/`127.0.0.1` por padrão (configurável via `BANIDO_ALLOWED_HOSTS`).
-- O `.gitignore` bloqueia explicitamente `.env`, `.env.local`, `data/`, `database/`, `settings.json`, `obs_backups/`, `*.db*`, `logs/`, `temp/`, `models/`, `Cortes/`, `vozes_amigos/`, `obs_recordings/` e arquivos de mídia (`.mkv`, `.mp4`, `.wav`, `.srt`, `.npy`).
-
----
-
-## 🎙️ Layout de Áudio do OBS Studio (Recomendado)
-
-Para extrair 100% do potencial da diarização física e da normalização YouTube Gold, configure o OBS para gravar em **`.mkv`** com **6 faixas de áudio**:
-
-1. **Faixa 1**: Mix Geral (todas as fontes)
-2. **Faixa 2**: Microfone isolado do anfitrião
-3. **Faixa 3**: Áudio isolado do Discord / call
-4. **Faixa 4**: Áudio do jogo
-5. **Faixa 5**: Áudio do desktop / navegador
-6. **Faixa 6**: Soundpad / efeitos (usado na telemetria de hype)
-
-> **Nota**: Gravações com **2 faixas** (Mix/Discord + Mic) ou **1 faixa** (Mix único) também funcionam — o pipeline detecta a contagem de streams automaticamente e ajusta o fluxo.
-
-O utilitário opcional `python -m app.obs_fixer` faz backup da cena ativa do OBS e aplica o roteamento multi-track padrão automaticamente.
-
----
-
-## 🧭 Fluxo de Uso na Interface
-
-Ao abrir o painel sem nenhuma gravação selecionada, a tela inicial explica o fluxo e mostra o quadro **"Seu computador está pronto?"**, que verifica FFmpeg, pasta do OBS, chave de IA, placa de vídeo, modelo do Whisper, espaço em disco, MKVToolNix e banco de vozes, dizendo em linguagem simples como resolver cada item.
-
-Com uma gravação selecionada, a faixa de etapas no topo mostra onde você está:
-
-1. **Escolher o jogo**: clique num jogo recente ou digite o nome. O **contexto da sessão** (opcional) ajuda a IA a acertar nomes e apelidos.
-2. **Processar**: marque **Deixar o volume no padrão do YouTube** se quiser, e clique em **Processar vídeo**. A escolha da IA (Gemini, NVIDIA ou Claude Web) e o ajuste só de volume ficam em **Opções avançadas**.
-3. **Conferir vozes**: na aba **Vozes**, ouça o trecho de cada pessoa e confirme o nome. O número na aba mostra quantas vozes ainda faltam.
-4. **Publicar**: nas abas de resultado:
-   - **Título e resumo**: escolha o título e renomeie o `.mkv` e o `.srt`;
-   - **Melhores momentos**: ouça a prévia, ajuste início e fim e exporte os cortes sem perda de qualidade;
-   - **Descrição do YouTube**: copie a descrição com capítulos e as tags;
-   - **Legenda**: busque qualquer frase dita na sessão;
-   - **Avançado**: grave capítulos dentro do `.mkv` e use o Claude pelo navegador (copiar e colar).
-
-Os botões **?** ao lado dos termos técnicos explicam o que cada opção faz.
+- **Nenhuma chave de API fica no código-fonte.** Chaves e link de webhook do Discord são armazenados localmente e retornados **sempre mascarados** pela API.
+- Proteção contra CSRF local (`X-Banido-Token` por sessão) em todas as rotas de escrita e GETs sensíveis, além de `TrustedHostMiddleware`.
+- O relatório de problema (`.zip`) sanitiza em duas camadas — e **bloqueia o download** se detectar qualquer chave, caminho de usuário, IP ou fala transcrita.
 
 ---
 
 ## 🔄 Atualizações pelo GitHub
 
-O painel avisa quando existe uma versão nova no GitHub e atualiza com 1 clique:
-
-1. Uma faixa **"Nova versão disponível"** aparece no topo (ou clique em **Versão** no rodapé do menu lateral).
-2. **Ver novidades e atualizar** mostra a lista do que mudou.
-3. **Atualizar agora** baixa o código (`git fetch` + `git merge --ff-only`) e, se o `requirements.txt` mudou, roda `pip install -r requirements.txt` sozinho.
-4. **Reiniciar para concluir** reinicia o servidor e recarrega a página.
-
-Regras de segurança:
-- Só funciona em instalações feitas com **`git clone`** (cópias baixadas como ZIP recebem apenas o aviso com o link).
-- A atualização é **bloqueada** se houver vídeo em processamento, arquivos do projeto alterados localmente ou commits locais não publicados — nada é sobrescrito.
-- Seus dados (`data/`, `.env`, gravações, banco de vozes) ficam fora do Git e não são tocados.
-- O reinício automático depende de abrir o sistema pelo `Iniciar_Banido_Studio.bat` ou `./start.sh` (eles reiniciam o servidor quando ele sai com o código 3).
-
----
-
-## 🛠️ Solução de Problemas
-
-- **GPU com 4 GB ou 6 GB de VRAM (Out of Memory no Whisper)**:
-  Defina no `.env`:
-  ```env
-  BANIDO_WHISPER_MODEL=medium
-  BANIDO_WHISPER_COMPUTE_TYPE=int8_float16
-  ```
-- **Sem GPU NVIDIA**:
-  Não é necessário configurar nada — o sistema detecta a ausência de CUDA e roda Whisper em `cpu` (`int8`) e SpeechBrain em `cpu`. Para evitar avisos, você pode fixar `BANIDO_WHISPER_DEVICE=cpu`.
-- **`ffmpeg` ou `ffprobe` não encontrado**:
-  Verifique no terminal com `ffmpeg -version` e `ffprobe -version` e garanta que estão no `PATH`.
-- **Mosaico / Preview não atualiza após trocar `.env`**:
-  Reinicie o servidor (`Iniciar_Banido_Studio.bat` ou `./start.sh`) para recarregar as variáveis de ambiente e os pontos de montagem estáticos.
+O botão **Versão** no painel avisa quando há novidade no GitHub:
+- **Instalador (`BanidoStudio-Setup.exe`)**: consulta a última release e baixa/executa a atualização silenciosamente preservando `.env` e dados.
+- **Instalação via `git clone`**: baixa commits via `git merge --ff-only`, atualiza dependências se `requirements.txt` mudou e reinicia o servidor (com `Iniciar_Banido_Studio.bat` ou `./start.sh`).
+- **ZIP manual**: mostra aviso e link direto para download.
 
 ---
 
@@ -243,30 +171,43 @@ Regras de segurança:
 
 ```text
 ├── app/
-│   ├── main.py               # Servidor FastAPI e API REST
-│   ├── worker.py             # Subprocesso isolado para GPU/FFmpeg/IA
-│   ├── config.py             # Configuração portável via .env / ambiente
-│   ├── database.py           # SQLite (WAL) + sincronização e histórico de jobs
-│   ├── audio_pipeline.py     # Extração paralela, energia multifaixa e telemetria de hype
-│   ├── transcriber_v3.py     # Pipeline Whisper + checkpoints + exportação .SRT
-│   ├── voice_bank.py         # Diarização e biometria vocal (SpeechBrain ECAPA-TDNN)
-│   ├── mosaic_generator.py   # Folha de contato 4x4 para visão multimodal
-│   ├── ai_director.py        # Prompts, Gemini, NVIDIA NIM, Claude Web e metadados YT
-│   ├── lossless_media.py     # Normalização YouTube Gold, cortes e capítulos MKV
-│   ├── updater.py            # Verificação e aplicação de atualizações via GitHub (git)
-│   ├── obs_fixer.py          # Utilitário opcional de roteamento multi-track no OBS
-│   └── static/               # Interface Web (index.html, js/*.js, style.css)
-├── docs/
-│   └── ARCHITECTURE.md       # Detalhes técnicos da arquitetura
-├── tests/
-│   └── test_core.py          # Testes unitários e de API (pytest)
-├── .github/workflows/
-│   └── ci.yml                # Pipeline CI (AST, Ruff, pytest, JS check)
-├── .env.example              # Modelo completo de configuração por instância
-├── .gitattributes            # Normalização LF/CRLF entre Linux/macOS e Windows
-├── .gitignore                # Proteção contra commit de chaves, dados e mídia
-├── Iniciar_Banido_Studio.bat # Inicializador portável para Windows
-├── start.sh                  # Inicializador portável para Linux/macOS
+│   ├── main.py                  # Servidor FastAPI, middlewares de segurança e lifecycle
+│   ├── worker.py                # Subprocesso isolado para GPU/FFmpeg/Whisper/SpeechBrain/IA
+│   ├── worker_control.py        # Gerenciamento de jobs, travas, boot logs e captura de quedas
+│   ├── config.py                # Configuração portável via .env / variáveis de ambiente
+│   ├── database.py              # SQLite (WAL), histórico de jobs, vídeos e configurações
+│   ├── audio_pipeline.py        # Extração paralela, energia multifaixa e telemetria de hype
+│   ├── transcriber_v3.py        # Fachada do pipeline de transcrição
+│   ├── transcription/           # chunking, audio_tracks, hallucination, glossary, edits, prompt, srt
+│   ├── voice_bank.py            # Diarização e biometria vocal (SpeechBrain ECAPA-TDNN)
+│   ├── mosaic_generator.py      # Folha de contato 4x4 (chamada única FFmpeg + fallback)
+│   ├── extra_mosaics.py         # Mosaicos adicionais por hora e por mudança de cena
+│   ├── thumbnails.py            # Extração e seleção de quadros nítidos para miniatura
+│   ├── ai_director.py           # Fachada de IA e geração de metadados
+│   ├── ai/                      # gemini, nvidia, ollama, schema, tokens, titles, validator, highlight_check, ranking, youtube
+│   ├── lossless_media.py        # Normalização YouTube Gold, cortes, capítulos MKV e renomeação
+│   ├── clip_preview.py          # Proxy leve (360p) para pré-visualização antes do corte
+│   ├── clip_verify.py           # Verificação automática pós-corte via ffprobe
+│   ├── cut_batch.py             # Fila sequencial de cortes em lote
+│   ├── queue_manager.py         # Fila noturna persistida em SQLite + ações pós-fila
+│   ├── friendly_errors.py       # Tradução de erros técnicos para linguagem simples
+│   ├── disk_space.py            # Estimativa e alerta/bloqueio por falta de espaço em disco
+│   ├── crash_capture.py         # Caixa-preta de quedas (faulthandler, VRAM/RAM, Registro do Windows)
+│   ├── problem_report.py        # Gerador de relatório .zip sanitizado com varredura anti-vazamento
+│   ├── backup.py                # Backup/restauração de vozes + SQLite + limpeza semanal
+│   ├── obs_fixer.py / obs_panel.py # Roteamento do OBS por CLI ou interface com prévia e desfazer
+│   ├── env_settings.py          # Catálogo e validação de edição do .env pela interface
+│   ├── game_guard.py            # Pausa automática quando OBS/jogo está ativo
+│   ├── keep_awake.py / notifications.py # Impedir suspensão + notificações Windows/Discord
+│   ├── setup_check.py / first_run.py    # Diagnóstico inicial e criação de ambiente
+│   ├── updater.py / release_updater.py  # Atualização via git ou GitHub Releases
+│   ├── routers/                 # Rotas REST moduladas por domínio
+│   └── static/                  # Interface Web (index.html, style.css, módulos JS em js/ e raiz)
+├── installer/                   # Scripts PowerShell e Inno Setup para BanidoStudio-Setup.exe
+├── docs/                        # Arquitetura, guia de instalação, desinstalação e capturas
+├── tests/                       # Suíte automatizada com 287 testes (pytest, sem GPU)
+├── .github/workflows/           # ci.yml (AST, JS check, Ruff, pytest) e release.yml (build .exe)
+├── CHANGELOG.md                 # Histórico detalhado de versões
 └── requirements.txt
 ```
 
@@ -274,10 +215,10 @@ Regras de segurança:
 
 ## 🧪 Testes Automatizados
 
-Os testes não precisam de GPU, PyTorch nem Whisper — só das dependências leves de `requirements-dev.txt` (as mesmas usadas no GitHub Actions):
+Os testes rodam sem GPU, PyTorch ou Whisper — apenas com `requirements-dev.txt`:
 
 ```bash
 pip install -r requirements-dev.txt
-pytest -q
 ruff check app tests --select E9,F63,F7,F82,F401,F541,F841
+pytest -q
 ```
