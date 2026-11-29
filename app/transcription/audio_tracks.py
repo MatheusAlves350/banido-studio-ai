@@ -31,9 +31,9 @@ def create_balanced_mix_audio(mic_wav: Path, discord_wav: Path, output_mix_wav: 
         "-ac", "1", "-ar", "16000",
         str(output_mix_wav)
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True)
+    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if res.returncode != 0:
-        raise RuntimeError(f"Erro ao criar mix para Whisper: {res.stderr[-300:]}")
+        raise RuntimeError(f"Erro ao criar mix para Whisper: {(res.stderr or '')[-300:]}")
 
 
 def _rms_slice(rms: np.ndarray, start_sec: float, end_sec: float) -> np.ndarray:

@@ -1,0 +1,233 @@
+import json
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import soundfile as sf
+
+
+def _make_unit(dim: int, seed_vals: dict) -> np.ndarray:
+    v = np.zeros(dim, dtype=np.float32)
+    for k, val in seed_vals.items():
+        v[k] = val
+    return (v / np.linalg.norm(v)).astype(np.float32)
+
+
+def test_ffprobe_helpers_force_utf8_encoding(tmp_path, monkeypatch):
+    import app.audio_pipeline as ap
+    import app.lossless_media as lm
+
+    seen_kwargs = []
+
+    def fake_run(cmd, **kw):
+        seen_kwargs.append(kw)
+        return SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps({
+                "format": {"duration": "42.5", "tags": {"title": "Título com çãõ e byte 0x81"}},
+                "streams": [{"codec_type": "video"}, {"codec_type": "audio"}, {"codec_type": "audio"}, {"codec_type": "audio"}],
+            }),
+            stderr="",
+        )
+
+    monkeypatch.setattr(ap.subprocess, "run", fake_run)
+    monkeypatch.setattr(lm.subprocess, "run", fake_run)
+
+    cnt, dur = ap.get_audio_stream_count_and_duration(tmp_path / "video.mkv")
+    assert cnt == 3 and dur == 42.5
+
+    info = lm.inspect_mkv_audio_norm(tmp_path / "video.mkv")
+    assert info["audio_streams"] == 3 and info["duration"] == 42.5
+
+    assert len(seen_kwargs) == 2
+    for kw in seen_kwargs:
+        assert kw.get("text") is True
+        assert kw.get("encoding") == "utf-8"
+        assert kw.get("errors") == "replace"
+
+
+def test_voice_recognition_session_calibration_overlap_guard_and_separation(tmp_path, monkeypatch):
+    import app.voice_bank as vb
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
+    vb.VOICE_BANK_DIR.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(vb, "get_classifier", lambda: object())
+
+    dim = 16
+    luq_bank = _make_unit(dim, {0: 1.0})
+    luq_sess = _make_unit(dim, {0: 0.72, 1: 0.69})   # ~0.72 sim com bank (antes abaixo ou no limite 0.65)
+    luq_var = _make_unit(dim, {0: 0.50, 1: 0.866})   # ~0.50 sim com bank, ~0.95 com luq_sess!
+    kaio_vec = _make_unit(dim, {2: 1.0})             # outra pessoa desconhecida
+    renan_vec = _make_unit(dim, {2: 0.35, 3: 0.937}) # sim 0.35 com Kaio (antes distance=0.65 < 0.68 fundia na Voz_7!)
+
+    # Montar áudio WAV sintético de 30s a 16kHz onde cada intervalo tem um valor identificador
+    sr = 16000
+    audio = np.zeros(sr * 30, dtype=np.float32)
+
+    def _fill(start_s, end_s, code):
+        audio[int(start_s * sr):int(end_s * sr)] = float(code)
+
+    # 1. Falas de Luquinhas (âncoras >= 1.5s e falas moderadas + curta 0.6s + micro-fala 0.3s)
+    _fill(0.0, 1.8, 0.1)    # luq_sess
+    _fill(2.0, 3.8, 0.1)    # luq_sess
+    _fill(4.0, 5.6, 0.2)    # luq_var (similaridade 0.50 ao bank, 0.95 à sessão!)
+    _fill(5.8, 6.4, 0.2)    # 0.6s curta de Luquinhas (antes < 1.0s virava 'Discord'!)
+    _fill(6.6, 6.9, 0.2)    # 0.3s interjeição colada entre falas de Luquinhas
+    _fill(7.1, 8.8, 0.2)    # luq_var
+
+    # 2. Trecho em que TODO MUNDO fala junto (0..1.5s = Luquinhas, 1.5..3.0s = Kaio)
+    _fill(10.0, 11.5, 0.1)
+    _fill(11.5, 13.0, 0.3)
+
+    # 3. Duas pessoas desconhecidas diferentes (Kaio e Renan, sim=0.35)
+    _fill(14.0, 16.0, 0.3)  # Kaio
+    _fill(16.5, 18.5, 0.3)  # Kaio
+    _fill(19.0, 21.0, 0.4)  # Renan
+    _fill(21.5, 23.5, 0.4)  # Renan
+
+    wav_path = tmp_path / "discord.wav"
+    sf.write(str(wav_path), audio, sr, subtype="FLOAT")
+
+    code_map = {
+        1: luq_sess,
+        2: luq_var,
+        3: kaio_vec,
+        4: renan_vec,
+    }
+
+    def fake_extract(classifier, items, sample_rate=16000, batch_size=12, min_sec=1.0):
+        out = {}
+        min_samples = int(sample_rate * min_sec)
+        for idx, arr in items:
+            if len(arr) < min_samples:
+                continue
+            vals = np.round(arr * 10.0).astype(int)
+            # Se tiver mistura forte de códigos diferentes dentro da janela, simula embedding misto
+            uniq = set(vals.tolist()) - {0}
+            if len(uniq) >= 2:
+                vecs = [code_map[u] for u in uniq if u in code_map]
+                mix = np.mean(vecs, axis=0)
+                out[idx] = (mix / np.linalg.norm(mix)).astype(np.float32)
+            elif len(uniq) == 1:
+                u = next(iter(uniq))
+                if u in code_map:
+                    out[idx] = code_map[u]
+        return out
+
+    monkeypatch.setattr(vb, "extract_embeddings_batch", fake_extract)
+
+    segments = [
+        {"start": 0.0, "end": 1.8, "text": "Fala ancora 1", "speaker": "Discord"},
+        {"start": 2.0, "end": 3.8, "text": "Fala ancora 2", "speaker": "Discord"},
+        {"start": 4.0, "end": 5.6, "text": "Fala variaçao luquinhas", "speaker": "Discord"},
+        {"start": 5.8, "end": 6.4, "text": "Boa!", "speaker": "Discord"},
+        {"start": 6.6, "end": 6.9, "text": "Sim", "speaker": "Discord"},
+        {"start": 7.1, "end": 8.8, "text": "Continua luquinhas", "speaker": "Discord"},
+        {"start": 10.0, "end": 13.0, "text": "Todo mundo gritando junto", "speaker": "Discord"},
+        {"start": 14.0, "end": 16.0, "text": "Kaio fala 1", "speaker": "Discord"},
+        {"start": 16.5, "end": 18.5, "text": "Kaio fala 2", "speaker": "Discord"},
+        {"start": 19.0, "end": 21.0, "text": "Renan fala 1", "speaker": "Discord"},
+        {"start": 21.5, "end": 23.5, "text": "Renan fala 2", "speaker": "Discord"},
+    ]
+
+    enriched, samples = vb.cluster_and_identify_speakers(
+        wav_path,
+        segments,
+        known_profiles={"Luquinhas": luq_bank},
+    )
+
+    # Todas as 6 falas de Luquinhas (inclusive 0.50 sim, 0.6s curta e 0.3s interjeição) devem dar Luquinhas!
+    for i in range(6):
+        assert enriched[i]["speaker"] == "Luquinhas", f"seg {i}: {enriched[i]}"
+
+    # O trecho em que todo mundo falou junto NÃO pode ser atribuído a um único amigo!
+    assert enriched[6]["speaker"] == vb.MULTI_SPEAKER_LABEL
+    assert enriched[6]["multi_speaker"] is True
+
+    # Kaio e Renan (sim 0.35) NÃO podem ser fundidos na mesma Voz_X!
+    kaio_spk = enriched[7]["speaker"]
+    assert enriched[8]["speaker"] == kaio_spk
+    renan_spk = enriched[9]["speaker"]
+    assert enriched[10]["speaker"] == renan_spk
+    assert kaio_spk != renan_spk
+    assert kaio_spk.startswith("Voz_") and renan_spk.startswith("Voz_")
+
+    # Vários (Discord) não pode virar card de treinamento em speaker_samples
+    assert vb.MULTI_SPEAKER_LABEL not in samples
+    assert "Luquinhas" in samples and samples["Luquinhas"]["segment_count"] == 6
+
+
+def test_select_candidate_segments_skips_overlaps_and_saves_prototypes(tmp_path, monkeypatch):
+    import app.voice_bank as vb
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
+    vb.VOICE_BANK_DIR.mkdir(parents=True, exist_ok=True)
+
+    segs = [
+        {"start": 0.0, "end": 9.0, "speaker": "Voz_1", "cluster_tag": "Voz_1", "multi_speaker": True, "overlap": True, "text": "caos"},
+        {"start": 10.0, "end": 14.5, "speaker": "Voz_1", "cluster_tag": "Voz_1", "speaker_confidence": 0.85, "text": "limpo 1"},
+        {"start": 20.0, "end": 23.0, "speaker": "Voz_1", "cluster_tag": "Voz_1", "speaker_confidence": 0.78, "text": "limpo 2"},
+    ]
+    picked = vb._select_candidate_segments(segs, "Voz_1", "Luquinhas", max_samples=2)
+    assert len(picked) == 2
+    assert all(not s.get("multi_speaker") for s in picked)
+
+    friend_dir = vb.VOICE_BANK_DIR / "Luquinhas"
+    friend_dir.mkdir(parents=True, exist_ok=True)
+    e1 = _make_unit(16, {0: 1.0})
+    e2 = _make_unit(16, {0: 0.9, 1: 0.436})
+    vb._save_embeddings_to_bank(friend_dir, "Luquinhas", [e1, e2], ["a1.wav", "a2.wav"])
+
+    assert (friend_dir / "embedding.npy").exists()
+    assert (friend_dir / "embeddings_bank.npy").exists()
+    bank = np.load(str(friend_dir / "embeddings_bank.npy"))
+    assert bank.shape == (2, 16)
+
+
+def test_extract_video_participants_ignores_varios_discord():
+    from app.ai.youtube import extract_video_participants
+    from app.config import HOST_SPEAKER_NAME
+
+    parts = extract_video_participants({
+        "segments": [
+            {"speaker": HOST_SPEAKER_NAME},
+            {"speaker": "Luquinhas"},
+            {"speaker": "Vários (Discord)"},
+            {"speaker": "Discord"},
+        ]
+    })
+    assert parts == [HOST_SPEAKER_NAME, "Luquinhas"]
+
+
+def test_ui_filename_before_rename_sidebar_toggle_and_history_scroll():
+    static_dir = Path(__file__).resolve().parent.parent / "app" / "static"
+    html = (static_dir / "index.html").read_text(encoding="utf-8")
+    css = (static_dir / "style.css").read_text(encoding="utf-8")
+    utils_js = (static_dir / "js" / "utils.js").read_text(encoding="utf-8")
+    events_js = (static_dir / "js" / "events.js").read_text(encoding="utf-8")
+
+    # 1. Toggle do menu lateral presente no HTML, CSS e JS
+    assert 'id="app-layout"' in html
+    assert 'id="app-sidebar"' in html
+    assert 'id="btn-toggle-sidebar"' in html
+    assert ".app-layout.sidebar-collapsed .sidebar" in css
+    assert "banido_sidebar_collapsed" in events_js
+
+    # 2. Histórico com min-height: 0 e overflow para não cortar o log embaixo
+    assert "grid-template-rows: minmax(0, 1fr)" in css
+    assert ".history-log-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;" in css
+    assert ".history-console { flex: 1; min-height: 0; max-height: none; overflow: auto;" in css
+
+    # 3. describeRecording devolve o nome real do arquivo antes de renomear (via node)
+    node_code = (
+        utils_js
+        + "\nconsole.log(JSON.stringify({"
+        + "raw: describeRecording('2026-09-13 18-13-46.mkv'),"
+        + "renamed: describeRecording('2026-09-13 18-13-46 - CS2 - Jogada.mkv')"
+        + "}));"
+    )
+    res = subprocess.run(["node", "-e", node_code], capture_output=True, text=True, check=True)
+    parsed = json.loads(res.stdout)
+    assert parsed["raw"]["title"] == "2026-09-13 18-13-46.mkv"
+    assert parsed["renamed"]["title"] == "CS2 - Jogada"

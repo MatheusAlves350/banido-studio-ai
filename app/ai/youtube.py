@@ -18,7 +18,8 @@ def get_fixed_tags() -> List[str]:
     return [t.strip() for t in raw.split(",") if t.strip()]
 
 GENERIC_SPEAKER_LABELS = {
-    "discord", "amigo", "amiga", "desconhecido", "desconhecida",
+    "discord", "vários (discord)", "varios (discord)", "vários", "varios",
+    "amigo", "amiga", "desconhecido", "desconhecida",
     "indefinido", "indefinida", "outro", "outra", "participante",
     "voz", "ninguém", "ninguem", ""
 }
