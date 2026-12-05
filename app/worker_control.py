@@ -147,7 +147,9 @@ def kill_process_tree(pid: int):
             subprocess.run(
                 ["taskkill", "/F", "/T", "/PID", str(pid)],
                 capture_output=True,
-                text=True
+                text=True,
+                encoding="utf-8",
+                errors="replace"
             )
         else:
             try:

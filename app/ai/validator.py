@@ -26,9 +26,9 @@ def probe_video_format(video_path: Path) -> Dict[str, Any]:
         res = subprocess.run(
             ["ffprobe", "-v", "error", "-select_streams", "v:0", "-print_format", "json",
              "-show_entries", "stream=width,height,avg_frame_rate", str(video_path)],
-            capture_output=True, text=True, check=True, timeout=30,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", check=True, timeout=30,
         )
-        st = (json.loads(res.stdout).get("streams") or [{}])[0]
+        st = (json.loads(res.stdout or "{}").get("streams") or [{}])[0]
         num, _, den = str(st.get("avg_frame_rate") or "0/1").partition("/")
         fps = float(num) / float(den or 1) if float(den or 1) else 0.0
         return {"width": int(st.get("width") or 0), "height": int(st.get("height") or 0), "fps": round(fps, 2)}

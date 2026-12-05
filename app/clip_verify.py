@@ -28,7 +28,7 @@ def probe_media(path: Path) -> Dict[str, Any]:
     """Roda o ffprobe e devolve um resumo simples (levanta exceção se o arquivo for ilegível)."""
     res = subprocess.run(
         ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
-        capture_output=True, text=True, check=True, timeout=60,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True, timeout=60,
     )
     data = json.loads(res.stdout or "{}")
     streams = data.get("streams") or []
@@ -60,7 +60,7 @@ def read_whole_file(path: Path) -> Dict[str, Any]:
         res = subprocess.run(
             ["ffmpeg", "-v", "error", "-xerror", "-nostats", "-progress", "pipe:1",
              "-i", str(path), "-map", "0", "-c", "copy", "-f", "null", "-"],
-            capture_output=True, text=True, timeout=600,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,
         )
     except (OSError, subprocess.SubprocessError):
         return {"readable": False, "measured_duration": None}

@@ -58,8 +58,8 @@ def get_audio_stream_count_and_duration(video_path: Path) -> Tuple[int, float]:
         "-show_format", "-show_streams",
         str(video_path)
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=True)
-    data = json.loads(res.stdout)
+    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
+    data = json.loads(res.stdout or "{}")
     audio_count = len([s for s in data.get("streams", []) if s.get("codec_type") == "audio"])
     dur = float(data.get("format", {}).get("duration", 0.0))
     return audio_count, dur
@@ -118,7 +118,7 @@ def extract_audio_tracks(
     cmd.extend(["-progress", "pipe:1", "-nostats"])
 
     with open(stderr_log, "w", encoding="utf-8", errors="replace") as err_file:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err_file, text=True, bufsize=1)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err_file, text=True, encoding="utf-8", errors="replace", bufsize=1)
 
         last_update = -5.0
         last_log = -15.0
@@ -580,7 +580,7 @@ class SegmentedAudioExtractor:
         cmd.extend(["-progress", "pipe:1", "-nostats"])
         self.t_start = time.time()
         err_fh = open(self.stderr_log, "w", encoding="utf-8", errors="replace")
-        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err_fh, text=True, bufsize=1)
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err_fh, text=True, encoding="utf-8", errors="replace", bufsize=1)
 
         def _monitor():
             last_log_t = 0.0
