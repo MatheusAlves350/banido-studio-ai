@@ -333,6 +333,44 @@ def _score_against_prototypes(
     return c_sim
 
 
+def _trim_silence_for_embedding(
+    audio_data: np.ndarray,
+    sample_rate: int = 16000,
+    min_keep_sec: float = 0.45,
+) -> np.ndarray:
+    """
+    Remove trechos de silêncio e ruído baixo (pausas e padding do Whisper) em janelas
+    de 25ms antes de gerar o embedding ECAPA-TDNN, mantendo 1 frame de margem nos cortes.
+    Se a fala ativa restante ficar abaixo de `min_keep_sec`, mantém o áudio original.
+    """
+    frame_len = max(1, int(sample_rate * 0.025))
+    n_frames = len(audio_data) // frame_len
+    if n_frames < 4:
+        return audio_data
+
+    trimmed_len = n_frames * frame_len
+    mat = audio_data[:trimmed_len].reshape(n_frames, frame_len)
+    rms = np.sqrt(np.mean(mat * mat, axis=1, dtype=np.float32))
+    peak_rms = float(np.percentile(rms, 95))
+    if peak_rms < 1e-4:
+        return audio_data
+
+    thr = max(0.002, peak_rms * 0.10)
+    active = rms >= thr
+    if np.all(active) or not np.any(active):
+        return audio_data
+
+    # Dilatação de 1 frame (25ms) para não cortar consoantes nas bordas da fala
+    padded_active = active.copy()
+    padded_active[1:] |= active[:-1]
+    padded_active[:-1] |= active[1:]
+
+    voiced = mat[padded_active].reshape(-1)
+    if len(voiced) < int(sample_rate * min_keep_sec):
+        return audio_data
+    return voiced
+
+
 def _select_best_voice_window(audio_data: np.ndarray, sample_rate: int = 16000, max_sec: float = 8.0) -> np.ndarray:
     """
     Para falas muito longas (> 8s), seleciona a janela contígua de 8 segundos com maior
@@ -376,7 +414,8 @@ def extract_embedding_for_segment(
 ) -> Optional[np.ndarray]:
     if len(audio_data) < int(sample_rate * min_sec):
         return None
-    trimmed = _select_best_voice_window(audio_data, sample_rate, max_sec=8.0)
+    voiced = _trim_silence_for_embedding(audio_data, sample_rate, min_keep_sec=max(0.45, min_sec))
+    trimmed = _select_best_voice_window(voiced, sample_rate, max_sec=8.0)
     try:
         import torch
         device = next(classifier.parameters()).device
@@ -411,7 +450,8 @@ def extract_embeddings_batch(
     prepared: List[Tuple[int, np.ndarray]] = []
     for idx, arr in items:
         if len(arr) >= min_samples:
-            prepared.append((idx, _select_best_voice_window(arr, sample_rate, max_sec=8.0)))
+            voiced = _trim_silence_for_embedding(arr, sample_rate, min_keep_sec=max(0.45, min_sec))
+            prepared.append((idx, _select_best_voice_window(voiced, sample_rate, max_sec=8.0)))
     prepared.sort(key=lambda x: len(x[1]))
 
     for b_start in range(0, len(prepared), batch_size):
@@ -706,11 +746,8 @@ def cluster_and_identify_speakers(
                             flush=True,
                         )
 
-    def _score_known_profiles(emb: np.ndarray) -> Tuple[Optional[str], float, Optional[str], float]:
-        best_name: Optional[str] = None
-        best_sim = -1.0
-        second_name: Optional[str] = None
-        second_sim = -1.0
+    def _rank_known_profiles(emb: np.ndarray) -> List[Tuple[str, float]]:
+        ranked: List[Tuple[str, float]] = []
         for name, info in known_bank.items():
             b_sim = _score_against_prototypes(emb, info["centroid"], info.get("prototypes"))
             if name in session_profiles:
@@ -718,15 +755,41 @@ def cluster_and_identify_speakers(
                 sim = max(b_sim, (0.35 * b_sim) + (0.65 * s_sim))
             else:
                 sim = b_sim
-            if sim > best_sim:
-                second_sim = best_sim
-                second_name = best_name
-                best_sim = sim
-                best_name = name
-            elif sim > second_sim:
-                second_sim = sim
-                second_name = name
+            ranked.append((name, sim))
+        ranked.sort(key=lambda item: item[1], reverse=True)
+        return ranked
+
+    def _score_known_profiles(emb: np.ndarray) -> Tuple[Optional[str], float, Optional[str], float]:
+        ranked = _rank_known_profiles(emb)
+        if not ranked:
+            return None, -1.0, None, -1.0
+        best_name, best_sim = ranked[0]
+        second_name, second_sim = ranked[1] if len(ranked) > 1 else (None, -1.0)
         return best_name, best_sim, second_name, second_sim
+
+    def _log_unknown_cluster_diag(tag: str, vec: np.ndarray, approx_segs: int = 0) -> None:
+        if not known_bank:
+            return
+        ranked = _rank_known_profiles(vec)
+        if not ranked:
+            return
+        top1_name, top1_sim = ranked[0]
+        parts = [f"mais próximo de '{top1_name}' (sim={top1_sim:.2f})"]
+        reason = ""
+        if len(ranked) >= 2:
+            top2_name, top2_sim = ranked[1]
+            parts.append(f"2º: '{top2_name}' (sim={top2_sim:.2f})")
+            margin = top1_sim - top2_sim
+            if top1_sim < 0.44:
+                reason = "abaixo do limiar 0.44"
+            elif margin < 0.06:
+                reason = f"margem {margin:.2f} < 0.06"
+        elif top1_sim < 0.44:
+            reason = "abaixo do limiar 0.44"
+        if reason:
+            parts.append(reason)
+        seg_txt = f" (~{approx_segs} falas)" if approx_segs > 0 else ""
+        print(f"[VOZES] Diagnóstico {tag}{seg_txt}: " + " | ".join(parts), flush=True)
 
     # Detectar troca entre >= 2 amigos conhecidos dentro de um mesmo segmento longo
     if len(known_bank) >= 2:
@@ -742,6 +805,7 @@ def cluster_and_identify_speakers(
     # 1B. Passada 2: classificar todas as falas limpas contra o Banco de Vozes calibrado
     unmatched_indices: List[int] = []
     matched_by_name: Dict[str, List[int]] = {}
+    max_sim_by_friend: Dict[str, float] = {name: -1.0 for name in known_bank}
 
     for idx in discord_indices:
         if idx in multi_speaker_indices:
@@ -756,7 +820,13 @@ def cluster_and_identify_speakers(
         seg = segments[idx]
         dur = float(seg["end"]) - float(seg["start"])
         emb = extracted_embs[idx]
-        best_match, best_sim, _, second_sim = _score_known_profiles(emb)
+        ranked_scores = _rank_known_profiles(emb)
+        for k_name, k_val in ranked_scores:
+            if k_val > max_sim_by_friend.get(k_name, -1.0):
+                max_sim_by_friend[k_name] = k_val
+        best_match = ranked_scores[0][0] if ranked_scores else None
+        best_sim = ranked_scores[0][1] if ranked_scores else -1.0
+        second_sim = ranked_scores[1][1] if len(ranked_scores) > 1 else -1.0
 
         in_session = bool(best_match and best_match in session_profiles)
         if in_session:
@@ -873,7 +943,7 @@ def cluster_and_identify_speakers(
 
             # Verificar se algum cluster descoberto corresponde a um amigo conhecido no banco
             next_voz_idx = 1
-            for g_vec, _ in sorted(merged_groups, key=lambda x: x[1], reverse=True):
+            for g_vec, g_cnt in sorted(merged_groups, key=lambda x: x[1], reverse=True):
                 assigned_known = None
                 if known_bank:
                     k_best, k_sim, _, k_sec = _score_known_profiles(g_vec)
@@ -891,6 +961,7 @@ def cluster_and_identify_speakers(
                     tag = f"Voz_{next_voz_idx}"
                     next_voz_idx += 1
                     centroid_tags[tag] = g_vec
+                    _log_unknown_cluster_diag(tag, g_vec, g_cnt)
 
             # Classificar todas as falas restantes pelo centróide mais próximo (com verificação de margem)
             only_one_speaker = (len(centroid_tags) <= 1 and len(matched_by_name) == 0)
@@ -943,6 +1014,7 @@ def cluster_and_identify_speakers(
             fb_centroid = _normalize_vec(np.mean(fallback_vecs, axis=0))
             if fb_centroid is not None:
                 centroid_tags["Voz_1"] = fb_centroid
+                _log_unknown_cluster_diag("Voz_1", fb_centroid, len(fallback_vecs))
         for idx in unmatched_indices:
             if idx not in multi_speaker_indices:
                 segments[idx]["speaker"] = "Voz_1"
@@ -1091,6 +1163,17 @@ def cluster_and_identify_speakers(
     print(f"[VOZES] Agrupamento finalizado: {len(detected_tags)} vozes detectadas no Discord ({', '.join(detected_tags) or 'Nenhuma'}).", flush=True)
     if summary_str:
         print(f"[VOZES] Resumo por locutor: {summary_str}", flush=True)
+    if known_bank:
+        unmatched_friends = [
+            f"{name} (maior sim={max_sim_by_friend[name]:.2f})"
+            for name in known_bank
+            if spk_counts.get(name, 0) == 0 and max_sim_by_friend.get(name, -1.0) > -0.5
+        ]
+        if unmatched_friends:
+            print(
+                f"[VOZES] Perfis do banco sem correspondência neste vídeo: {', '.join(unmatched_friends)}",
+                flush=True
+            )
 
     return segments, speaker_samples
 

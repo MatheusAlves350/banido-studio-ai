@@ -291,3 +291,83 @@ def test_ui_filename_before_rename_sidebar_toggle_and_history_scroll():
     parsed = json.loads(res.stdout)
     assert parsed["raw"]["title"] == "2026-09-13 18-13-46.mkv"
     assert parsed["renamed"]["title"] == "CS2 - Jogada"
+
+
+def test_trim_silence_for_embedding_removes_padding_and_keeps_fallback():
+    import app.voice_bank as vb
+
+    sr = 16000
+    t_voice = np.linspace(0.0, 1.0, sr, endpoint=False, dtype=np.float32)
+    voice = (0.15 * np.sin(2 * np.pi * 220.0 * t_voice)).astype(np.float32)
+    low_noise = np.full(sr * 2, 0.0005, dtype=np.float32)
+    padded = np.concatenate([low_noise, voice, low_noise])
+
+    trimmed = vb._trim_silence_for_embedding(padded, sample_rate=sr, min_keep_sec=0.45)
+    # Remove maior parte dos 4s de silêncio/ruído baixo, preservando o trecho de fala com margem
+    assert len(trimmed) < int(sr * 1.25)
+    assert len(trimmed) >= int(sr * 0.95)
+
+    # Fallback seguro: se sobrar menos que min_keep_sec, mantém áudio original
+    short_burst = np.concatenate([
+        np.zeros(sr, dtype=np.float32),
+        (0.15 * np.sin(2 * np.pi * 220.0 * t_voice[: int(sr * 0.2)])).astype(np.float32),
+        np.zeros(sr, dtype=np.float32),
+    ])
+    assert len(vb._trim_silence_for_embedding(short_burst, sample_rate=sr, min_keep_sec=0.45)) == len(short_burst)
+
+    # Silêncio puro ou sinal constante retorna sem alterações
+    zeros = np.zeros(sr, dtype=np.float32)
+    const = np.full(sr, 0.1, dtype=np.float32)
+    assert len(vb._trim_silence_for_embedding(zeros, sample_rate=sr)) == len(zeros)
+    assert len(vb._trim_silence_for_embedding(const, sample_rate=sr)) == len(const)
+
+
+def test_cluster_logs_similarity_diagnostics_for_unmatched_voices(tmp_path, monkeypatch, capsys):
+    import app.voice_bank as vb
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
+    vb.VOICE_BANK_DIR.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(vb, "get_classifier", lambda: object())
+
+    dim = 16
+    prof_luq = _make_unit(dim, {0: 1.0})
+    prof_kaio = _make_unit(dim, {1: 1.0})
+    # Cosseno com prof_luq = 0.30, com prof_kaio = 0.10 (abaixo do limiar 0.44)
+    unknown_vec = _make_unit(dim, {0: 0.30, 1: 0.10, 2: np.sqrt(1.0 - 0.30**2 - 0.10**2)})
+
+    sr = 16000
+    audio = np.zeros(sr * 16, dtype=np.float32)
+    segs = []
+    for i in range(5):
+        s_sec = 1.0 + i * 2.5
+        e_sec = s_sec + 2.0
+        audio[int(s_sec * sr):int(e_sec * sr)] = 0.1
+        segs.append({"start": s_sec, "end": e_sec, "text": f"Fala {i + 1}", "speaker": "Discord"})
+
+    wav_path = tmp_path / "diag.wav"
+    sf.write(str(wav_path), audio, sr, subtype="FLOAT")
+
+    monkeypatch.setattr(
+        vb,
+        "extract_embeddings_batch",
+        lambda classifier, items, sample_rate=16000, batch_size=12, min_sec=1.0: {
+            idx: unknown_vec for idx, arr in items if len(arr) >= int(sample_rate * min_sec)
+        },
+    )
+
+    enriched, _ = vb.cluster_and_identify_speakers(
+        wav_path,
+        segs,
+        known_profiles={"Luquinhas": prof_luq, "Kaio": prof_kaio},
+    )
+
+    assert all(s["speaker"] == "Voz_1" for s in enriched)
+    out = capsys.readouterr().out
+    assert "[VOZES] Diagnóstico Voz_1" in out
+    assert "mais próximo de 'Luquinhas' (sim=0.30)" in out
+    assert "2º: 'Kaio' (sim=0.10)" in out
+    assert "abaixo do limiar 0.44" in out
+    assert "[VOZES] Perfis do banco sem correspondência neste vídeo:" in out
+    assert "Luquinhas (maior sim=0.30)" in out
+    assert "Kaio (maior sim=0.10)" in out
+
