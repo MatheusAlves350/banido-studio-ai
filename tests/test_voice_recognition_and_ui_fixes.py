@@ -153,9 +153,68 @@ def test_voice_recognition_session_calibration_overlap_guard_and_separation(tmp_
     assert kaio_spk != renan_spk
     assert kaio_spk.startswith("Voz_") and renan_spk.startswith("Voz_")
 
-    # Vários (Discord) não pode virar card de treinamento em speaker_samples
+    # Vários não pode virar card de treinamento em speaker_samples
+    assert vb.MULTI_SPEAKER_LABEL == "Vários"
     assert vb.MULTI_SPEAKER_LABEL not in samples
     assert "Luquinhas" in samples and samples["Luquinhas"]["segment_count"] == 6
+
+
+def test_single_expressive_speaker_never_marked_varios(tmp_path, monkeypatch):
+    """Regressão: vídeo com 1 única pessoa falando expressivamente (variação de tom) não deve virar 'Vários'."""
+    import app.voice_bank as vb
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
+    vb.VOICE_BANK_DIR.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(vb, "get_classifier", lambda: object())
+
+    dim = 16
+    unrelated_known = _make_unit(dim, {0: 1.0})  # amigo no banco que NÃO fala neste vídeo
+    solo_base = _make_unit(dim, {5: 1.0})
+    solo_half_calm = _make_unit(dim, {5: 0.78, 6: 0.62})
+    solo_half_hype = _make_unit(dim, {5: 0.40, 6: -0.50, 7: 0.76})  # sim entre metades ~ 0.00!
+
+    sr = 16000
+    audio = np.zeros(sr * 25, dtype=np.float32)
+    # 4 falas de 3s-6s da mesma pessoa, com metades expressivas diferentes (0.1 vs 0.2)
+    for s_sec, m_sec, e_sec in [(4.0, 7.0, 10.0), (10.0, 12.0, 14.0), (14.0, 17.0, 20.0), (20.0, 21.5, 23.0)]:
+        audio[int(s_sec * sr):int(m_sec * sr)] = 0.1
+        audio[int(m_sec * sr):int(e_sec * sr)] = 0.2
+
+    wav_path = tmp_path / "solo.wav"
+    sf.write(str(wav_path), audio, sr, subtype="FLOAT")
+
+    def fake_extract(classifier, items, sample_rate=16000, batch_size=12, min_sec=1.0):
+        out = {}
+        min_samples = int(sample_rate * min_sec)
+        for idx, arr in items:
+            if len(arr) < min_samples:
+                continue
+            vals = set(np.round(arr * 10.0).astype(int).tolist()) - {0}
+            if vals == {1, 2}:
+                out[idx] = solo_base
+            elif vals == {1}:
+                out[idx] = solo_half_calm
+            elif vals == {2}:
+                out[idx] = solo_half_hype
+        return out
+
+    monkeypatch.setattr(vb, "extract_embeddings_batch", fake_extract)
+
+    segments = [
+        {"start": 4.0, "end": 10.0, "text": "Fala 1", "speaker": "Discord"},
+        {"start": 10.0, "end": 14.0, "text": "Fala 2", "speaker": "Discord"},
+        {"start": 14.0, "end": 20.0, "text": "Fala 3", "speaker": "Discord"},
+        {"start": 20.0, "end": 23.0, "text": "Fala 4", "speaker": "Discord"},
+    ]
+
+    enriched, samples = vb.cluster_and_identify_speakers(
+        wav_path,
+        segments,
+        known_profiles={"Luquinhas": unrelated_known},
+    )
+
+    assert all(s["speaker"] == "Voz_1" for s in enriched), enriched
+    assert list(samples.keys()) == ["Voz_1"]
 
 
 def test_select_candidate_segments_skips_overlaps_and_saves_prototypes(tmp_path, monkeypatch):
@@ -193,6 +252,7 @@ def test_extract_video_participants_ignores_varios_discord():
         "segments": [
             {"speaker": HOST_SPEAKER_NAME},
             {"speaker": "Luquinhas"},
+            {"speaker": "Vários"},
             {"speaker": "Vários (Discord)"},
             {"speaker": "Discord"},
         ]
