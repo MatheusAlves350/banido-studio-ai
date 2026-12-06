@@ -473,3 +473,119 @@ def test_margin_check_uses_2_decimal_places(tmp_path, monkeypatch):
     assert all(s["speaker"] == "João" for s in enriched), enriched
 
 
+def test_rebuild_voice_bank_from_folders_processes_all_valid_wavs_and_skips_mixed_or_outliers(tmp_path, monkeypatch):
+    import app.voice_bank as vb
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
+    monkeypatch.setattr(vb, "get_classifier", lambda: object())
+
+    dim = 16
+    luq_vec = _make_unit(dim, {0: 1.0})
+    kaio_vec = _make_unit(dim, {5: 1.0})
+    outlier_vec = _make_unit(dim, {9: 1.0})
+
+    luq_dir = vb.VOICE_BANK_DIR / "Luquinhas"
+    luq_dir.mkdir(parents=True, exist_ok=True)
+    empty_dir = vb.VOICE_BANK_DIR / "Vazio"
+    empty_dir.mkdir(parents=True, exist_ok=True)
+
+    sr = 16000
+    # 3 limpos (incluindo 1 em 44.1kHz para testar reamostragem)
+    sf.write(str(luq_dir / "c1.wav"), np.full(sr * 2, 0.1, dtype=np.float32), sr, subtype="FLOAT")
+    sf.write(str(luq_dir / "c2.wav"), np.full(sr * 2, 0.1, dtype=np.float32), sr, subtype="FLOAT")
+    sf.write(str(luq_dir / "c3_44k.wav"), np.full(44100 * 2, 0.1, dtype=np.float32), 44100, subtype="FLOAT")
+    # 1 curto (< 1.0s)
+    sf.write(str(luq_dir / "short.wav"), np.full(int(sr * 0.4), 0.1, dtype=np.float32), sr, subtype="FLOAT")
+    # 1 misturado (>= 2.4s com primeira metade Luquinhas e segunda metade Kaio)
+    mixed = np.concatenate([np.full(int(sr * 1.5), 0.1, dtype=np.float32), np.full(int(sr * 1.5), 0.2, dtype=np.float32)])
+    sf.write(str(luq_dir / "mixed.wav"), mixed, sr, subtype="FLOAT")
+    # 1 outlier extremo
+    sf.write(str(luq_dir / "outlier.wav"), np.full(sr * 2, 0.3, dtype=np.float32), sr, subtype="FLOAT")
+
+    # Pasta sem amostra >= 1.0s
+    sf.write(str(empty_dir / "tiny.wav"), np.full(int(sr * 0.4), 0.1, dtype=np.float32), sr, subtype="FLOAT")
+
+    def fake_extract(classifier, items, sample_rate=16000, batch_size=12, min_sec=1.0):
+        out = {}
+        min_samples = int(sample_rate * min_sec)
+        for idx, arr in items:
+            if len(arr) < min_samples:
+                continue
+            codes = sorted(set(np.round(arr * 10.0).astype(int).tolist()) - {0})
+            if codes == [1]:
+                out[idx] = luq_vec
+            elif codes == [2]:
+                out[idx] = kaio_vec
+            elif codes == [3]:
+                out[idx] = outlier_vec
+            elif codes == [1, 2]:
+                mix = (luq_vec + kaio_vec) / np.linalg.norm(luq_vec + kaio_vec)
+                out[idx] = mix.astype(np.float32)
+        return out
+
+    monkeypatch.setattr(vb, "extract_embeddings_batch", fake_extract)
+
+    res = vb.rebuild_voice_bank_from_folders()
+
+    assert res["rebuilt_friends"] == ["Luquinhas"]
+    assert res["skipped_friends"] == ["Vazio"]
+    assert len(res["details"]) == 1
+    det = res["details"][0]
+    assert det["wav_total"] == 6
+    assert det["wav_used"] == 3
+    assert det["wav_discarded"] == 3
+    assert det["prototypes_saved"] == 3
+
+    assert (luq_dir / "embedding.npy").exists()
+    assert (luq_dir / "embeddings_bank.npy").exists()
+    meta = json.loads((luq_dir / "profile_meta.json").read_text(encoding="utf-8"))
+    assert meta["sample_count"] == 3
+    assert meta["rebuilt_from_wavs"] is True
+    assert "Luquinhas" in vb.load_known_voice_profiles()
+
+
+def test_api_rebuild_voice_bank_and_ui_buttons(monkeypatch):
+    from fastapi.testclient import TestClient
+    import app.main as app_main
+    import app.routers.voices as voices_router
+
+    static_dir = Path(__file__).resolve().parent.parent / "app" / "static"
+    html = (static_dir / "index.html").read_text(encoding="utf-8")
+    speakers_js = (static_dir / "js" / "speakers.js").read_text(encoding="utf-8")
+    events_js = (static_dir / "js" / "events.js").read_text(encoding="utf-8")
+
+    assert 'id="btn-rebuild-voice-bank"' in html
+    assert 'id="btn-rebuild-voice-bank-sidebar"' in html
+    assert "async function rebuildVoiceBank()" in speakers_js
+    assert '"/api/speakers/rebuild-bank"' in speakers_js
+    assert "btn-rebuild-voice-bank" in events_js
+    assert "btn-rebuild-voice-bank-sidebar" in events_js
+
+    monkeypatch.setattr(voices_router, "reconcile_worker_processes", lambda: None)
+    monkeypatch.setattr(voices_router, "ACTIVE_PROCESSES", {})
+    monkeypatch.setattr(
+        voices_router,
+        "_run_voice_rebuild_subprocess",
+        lambda friend_name=None: {
+            "rebuilt_friends": ["Luquinhas"],
+            "skipped_friends": [],
+            "details": [{"friend": "Luquinhas", "wav_total": 5, "wav_used": 4, "wav_discarded": 1, "prototypes_saved": 4}],
+        },
+    )
+    monkeypatch.setattr(voices_router, "list_known_voice_names", lambda exclude_host=False: ["Luquinhas"])
+
+    client = TestClient(app_main.app, headers={"X-Banido-Token": app_main.API_AUTH_TOKEN})
+    resp = client.post("/api/speakers/rebuild-bank", json={})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["success"] is True
+    assert body["rebuild"]["rebuilt_friends"] == ["Luquinhas"]
+    assert body["known_friends"] == ["Luquinhas"]
+
+    # Bloqueia com 409 se houver processamento ativo
+    monkeypatch.setattr(voices_router, "ACTIVE_PROCESSES", {1: object()})
+    busy_resp = client.post("/api/speakers/rebuild-bank", json={})
+    assert busy_resp.status_code == 409
+
+
+

@@ -210,7 +210,7 @@ def get_classifier():
 MULTI_SPEAKER_LABEL = "Vários"
 MIN_RECOGNITION_SEC = 0.45
 MIN_TRAINING_SEC = 1.0
-MAX_PROTOTYPES_PER_FRIEND = 24
+MAX_PROTOTYPES_PER_FRIEND = 48
 
 
 def _normalize_vec(vec: np.ndarray) -> Optional[np.ndarray]:
@@ -1542,18 +1542,185 @@ def harvest_host_voice_samples_from_mkv(
     }
 
 
+def rebuild_voice_bank_from_folders(friend_name: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Recalcula embedding.npy, embeddings_bank.npy e profile_meta.json a partir de TODOS
+    os arquivos .wav válidos encontrados nas pastas de vozes_amigos/.
+    Remove silêncio antes do ECAPA-TDNN e descarta trechos < 1.0s, misturados ou outliers.
+    """
+    import json
+
+    if not VOICE_BANK_DIR.exists():
+        return {"rebuilt_friends": [], "skipped_friends": [], "details": []}
+
+    target_key = _normalize_name_key(friend_name) if friend_name else ""
+    friend_dirs = [
+        d for d in sorted(VOICE_BANK_DIR.iterdir(), key=lambda p: p.name.lower())
+        if d.is_dir() and (not target_key or _normalize_name_key(d.name) == target_key)
+    ]
+
+    rebuilt_friends: List[str] = []
+    skipped_friends: List[str] = []
+    details: List[Dict[str, Any]] = []
+
+    if not friend_dirs:
+        return {"rebuilt_friends": rebuilt_friends, "skipped_friends": skipped_friends, "details": details}
+
+    classifier = get_classifier()
+    sr_target = 16000
+    min_samples = int(sr_target * MIN_TRAINING_SEC)
+    split_check_samples = int(sr_target * 2.4)
+    split_win_samples = int(sr_target * 1.4)
+
+    for friend_dir in friend_dirs:
+        wav_files = sorted(
+            friend_dir.glob("*.wav"),
+            key=lambda p: p.stat().st_mtime if p.exists() else 0.0,
+            reverse=True,
+        )
+        if not wav_files:
+            skipped_friends.append(friend_dir.name)
+            continue
+
+        candidate_items: List[Tuple[int, np.ndarray]] = []
+        half_items: List[Tuple[int, np.ndarray]] = []
+
+        for idx, wav_p in enumerate(wav_files):
+            try:
+                audio, sr = sf.read(str(wav_p), dtype="float32")
+                if audio.ndim > 1:
+                    audio = audio.mean(axis=1)
+                if sr and sr != sr_target and len(audio) > 1:
+                    new_len = max(1, int(round(len(audio) * float(sr_target) / float(sr))))
+                    audio = np.interp(
+                        np.linspace(0.0, len(audio) - 1, num=new_len, dtype=np.float32),
+                        np.arange(len(audio), dtype=np.float32),
+                        audio,
+                    ).astype(np.float32)
+                else:
+                    audio = np.asarray(audio, dtype=np.float32)
+
+                if len(audio) < min_samples:
+                    continue
+
+                candidate_items.append((idx, audio))
+                if len(audio) >= split_check_samples:
+                    half_items.append((idx * 2, audio[:split_win_samples]))
+                    half_items.append((idx * 2 + 1, audio[-split_win_samples:]))
+            except Exception:
+                continue
+
+        if not candidate_items:
+            skipped_friends.append(friend_dir.name)
+            continue
+
+        main_embs = extract_embeddings_batch(
+            classifier, candidate_items, sample_rate=sr_target, batch_size=12, min_sec=MIN_TRAINING_SEC
+        )
+        half_embs = (
+            extract_embeddings_batch(classifier, half_items, sample_rate=sr_target, batch_size=12, min_sec=1.0)
+            if half_items else {}
+        )
+
+        extracted: List[np.ndarray] = []
+        discarded = len(wav_files) - len(candidate_items)
+
+        for idx, _ in candidate_items:
+            emb = _normalize_vec(main_embs[idx]) if idx in main_embs else None
+            if emb is None:
+                discarded += 1
+                continue
+            e1 = half_embs.get(idx * 2)
+            e2 = half_embs.get(idx * 2 + 1)
+            if e1 is not None and e2 is not None and float(np.dot(e1, e2)) < 0.25:
+                discarded += 1
+                continue
+            extracted.append(emb)
+
+        if len(extracted) >= 3:
+            med = _normalize_vec(np.median(np.stack(extracted, axis=0), axis=0))
+            if med is not None:
+                inliers = [e for e in extracted if float(np.dot(e, med)) >= 0.35]
+                if len(inliers) >= 2:
+                    discarded += len(extracted) - len(inliers)
+                    extracted = inliers
+
+        if not extracted:
+            skipped_friends.append(friend_dir.name)
+            continue
+
+        all_mat = np.stack(extracted, axis=0).astype(np.float32)
+        centroid = _normalize_vec(np.mean(all_mat, axis=0))
+        if centroid is None:
+            skipped_friends.append(friend_dir.name)
+            continue
+
+        proto_mat = all_mat[:MAX_PROTOTYPES_PER_FRIEND]
+        np.save(str(friend_dir / "embedding.npy"), centroid)
+        np.save(str(friend_dir / "embeddings_bank.npy"), proto_mat)
+        try:
+            (friend_dir / "profile_meta.json").write_text(
+                json.dumps(
+                    {
+                        "friend": friend_dir.name,
+                        "sample_count": len(extracted),
+                        "wav_total": len(wav_files),
+                        "prototypes_count": int(len(proto_mat)),
+                        "rebuilt_from_wavs": True,
+                        "updated_at": int(time.time()),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+
+        rebuilt_friends.append(friend_dir.name)
+        details.append(
+            {
+                "friend": friend_dir.name,
+                "wav_total": len(wav_files),
+                "wav_used": len(extracted),
+                "wav_discarded": discarded,
+                "prototypes_saved": int(len(proto_mat)),
+            }
+        )
+        print(
+            f"[VOZES] Recálculo concluído para '{friend_dir.name}': "
+            f"{len(extracted)}/{len(wav_files)} .wav válido(s) "
+            f"(protótipos={len(proto_mat)}, descartados={discarded}).",
+            flush=True,
+        )
+
+    return {
+        "rebuilt_friends": rebuilt_friends,
+        "skipped_friends": skipped_friends,
+        "details": details,
+    }
+
+
 def _cli_main():
     import argparse
     import json
 
-    parser = argparse.ArgumentParser(description="Subprocesso isolado de coleta de amostras vocais (SpeechBrain)")
-    parser.add_argument("--mode", choices=["friend", "host"], required=True)
-    parser.add_argument("--mkv", required=True)
-    parser.add_argument("--segments-json", required=True)
+    parser = argparse.ArgumentParser(description="Subprocesso isolado de coleta e recálculo de amostras vocais (SpeechBrain)")
+    parser.add_argument("--mode", choices=["friend", "host", "rebuild"], required=True)
+    parser.add_argument("--mkv", default="")
+    parser.add_argument("--segments-json", default="")
     parser.add_argument("--speaker-tag", default="")
     parser.add_argument("--friend-name", default="")
     parser.add_argument("--max-samples", type=int, default=3)
     args = parser.parse_args()
+
+    if args.mode == "rebuild":
+        res = rebuild_voice_bank_from_folders(friend_name=args.friend_name or None)
+        print("BANIDO_HARVEST_JSON:" + json.dumps(res, ensure_ascii=False), flush=True)
+        return
+
+    if not args.mkv or not args.segments_json:
+        parser.error("--mkv e --segments-json são obrigatórios para os modos friend e host.")
 
     segments = json.loads(Path(args.segments_json).read_text(encoding="utf-8"))
     if args.mode == "host":

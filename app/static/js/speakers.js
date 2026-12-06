@@ -259,3 +259,61 @@ async function confirmSpeakerName(videoId, tag, inputEl, btnEl) {
     }
 }
 
+
+async function rebuildVoiceBank() {
+    if (!confirm(
+        "Recalcular todos os embeddings (embedding.npy e embeddings_bank.npy) a partir dos arquivos .wav nas pastas de vozes_amigos/?\n\n" +
+        "Amostras com menos de 1s, fala misturada ou muito fora do timbre serão ignoradas automaticamente."
+    )) {
+        return;
+    }
+
+    const buttons = [
+        document.getElementById("btn-rebuild-voice-bank"),
+        document.getElementById("btn-rebuild-voice-bank-sidebar")
+    ].filter(Boolean);
+    const origLabels = buttons.map(b => b.textContent);
+
+    try {
+        buttons.forEach(b => {
+            b.disabled = true;
+            b.textContent = "Recalculando banco...";
+        });
+        const res = await fetch("/api/speakers/rebuild-bank", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({})
+        });
+        const d = await res.json();
+        if (!res.ok || !d.success) {
+            throw new Error(d.detail || `HTTP ${res.status}`);
+        }
+        const info = d.rebuild || {};
+        const details = Array.isArray(info.details) ? info.details : [];
+        const totalUsed = details.reduce((acc, item) => acc + (Number(item.wav_used) || 0), 0);
+        const totalWav = details.reduce((acc, item) => acc + (Number(item.wav_total) || 0), 0);
+        const lines = details.slice(0, 15).map(item =>
+            `- ${item.friend}: ${item.wav_used}/${item.wav_total} .wav válidos (${item.prototypes_saved} protótipos)`
+        );
+        const extra = details.length > 15 ? `\n... e mais ${details.length - 15} perfil(is).` : "";
+        const skipped = (info.skipped_friends || []).length;
+        const skippedMsg = skipped > 0 ? `\nIgnorados (sem .wav válido): ${skipped}` : "";
+        alert(
+            `Banco recalculado! ${details.length} perfil(is) atualizados (${totalUsed}/${totalWav} .wav válidos).` +
+            (lines.length ? `\n\n${lines.join("\n")}${extra}` : "") +
+            skippedMsg
+        );
+        if (typeof activeVideoId !== "undefined" && activeVideoId) {
+            fetchVideoDetails(activeVideoId, true);
+        }
+    } catch (e) {
+        alert("Erro ao recalcular banco de vozes: " + (e.message || e));
+    } finally {
+        buttons.forEach((b, i) => {
+            b.disabled = false;
+            b.textContent = origLabels[i];
+        });
+    }
+}
+
+

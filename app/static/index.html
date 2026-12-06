@@ -47,6 +47,9 @@
                     <button id="btn-normalize-batch" class="btn-settings" title="Ajusta o volume (Faixa 1) de todos os vídeos pendentes no padrão do YouTube, sem mexer na imagem">
                         Ajustar volume de todas
                     </button>
+                    <button id="btn-rebuild-voice-bank-sidebar" class="btn-settings" title="Recalcula embedding.npy e embeddings_bank.npy de todas as pastas em vozes_amigos/ usando todos os .wav válidos">
+                        Recalcular banco de vozes
+                    </button>
                     <div id="batch-audio-status" class="batch-status" style="display: none;"></div>
                 </details>
             </div>
@@ -300,7 +303,10 @@
                         <!-- ABA: VOZES -->
                         <div class="tab-panel" role="tabpanel" id="tab-vozes" aria-labelledby="tab-btn-vozes" hidden>
                             <section class="card">
-                                <h3>Quem é quem</h3>
+                                <div class="card-title-group">
+                                    <h3>Quem é quem</h3>
+                                    <button type="button" id="btn-rebuild-voice-bank" class="btn-secondary btn-sm" title="Recalcula embedding.npy e embeddings_bank.npy de todas as pastas em vozes_amigos/ usando todos os .wav válidos">Recalcular banco de vozes</button>
+                                </div>
                                 <p class="section-desc">Ouça o trecho de cada voz e confirme o nome. As amostras só são salvas quando você confirma, e o sistema passa a reconhecer essa pessoa nas próximas gravações.</p>
                                 <datalist id="known-friends-datalist"></datalist>
                                 <div class="speaker-cards-grid" id="speakers-grid"></div>

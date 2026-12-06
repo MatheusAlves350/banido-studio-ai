@@ -1,9 +1,8 @@
 """Rotas de vozes: prévia de falantes, confirmação e coleta de amostras."""
-from fastapi import APIRouter
+from fastapi import APIRouter, Body, HTTPException
 import re
 from pathlib import Path
-from typing import Dict, Any
-from fastapi import HTTPException
+from typing import Dict, Any, Optional
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from app import security
@@ -23,9 +22,12 @@ from app.voice_bank import (
     extract_speaker_preview_wav
 )
 from app.worker_control import (
+    ACTIVE_PROCESSES,
     SPEAKER_CONFIRM_LOCK,
     _ensure_not_busy,
     _run_voice_harvest_subprocess,
+    _run_voice_rebuild_subprocess,
+    reconcile_worker_processes,
 )
 
 router = APIRouter()
@@ -196,3 +198,39 @@ def harvest_host_samples(video_id: int):
             raise HTTPException(status_code=500, detail=f"Erro ao salvar amostras de {HOST_SPEAKER_NAME}: {e}")
 
     return {"success": True, "harvest": harvest_res}
+
+
+class VoiceBankRebuildRequest(BaseModel):
+    friend_name: Optional[str] = None
+
+
+@router.post("/api/speakers/rebuild-bank")
+def rebuild_voice_bank(req: Optional[VoiceBankRebuildRequest] = Body(default=None)):
+    """
+    Recalcula embedding.npy e embeddings_bank.npy das pastas em vozes_amigos/
+    considerando todos os arquivos .wav válidos salvos em disco.
+    """
+    reconcile_worker_processes()
+    if ACTIVE_PROCESSES:
+        raise HTTPException(
+            status_code=409,
+            detail="Não é possível recalcular o banco de vozes enquanto há um processamento ativo."
+        )
+
+    friend_target = None
+    if req and req.friend_name and req.friend_name.strip():
+        friend_target = resolve_canonical_friend_name(req.friend_name)
+        if not friend_target:
+            raise HTTPException(status_code=400, detail="Nome de amigo inválido.")
+
+    with SPEAKER_CONFIRM_LOCK:
+        try:
+            rebuild_res = _run_voice_rebuild_subprocess(friend_name=friend_target)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Erro ao recalcular banco de vozes: {e}")
+
+    return {
+        "success": True,
+        "rebuild": rebuild_res,
+        "known_friends": list_known_voice_names(exclude_host=False),
+    }

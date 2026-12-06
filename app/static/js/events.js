@@ -97,6 +97,9 @@ function setupEventListeners() {
         updateActiveModelDropdown();
     });
 
+    document.getElementById("btn-rebuild-voice-bank")?.addEventListener("click", rebuildVoiceBank);
+    document.getElementById("btn-rebuild-voice-bank-sidebar")?.addEventListener("click", rebuildVoiceBank);
+
     // Process, Normalize Audio & Cancel/Reset buttons
     const chkNormProcess = document.getElementById("chk-normalize-on-process");
     if (chkNormProcess) {
