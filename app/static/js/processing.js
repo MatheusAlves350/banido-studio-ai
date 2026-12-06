@@ -25,20 +25,20 @@ async function startProcessing() {
         });
         const data = await res.json();
         if (!res.ok) {
-            alert("Não foi possível iniciar: " + (data.detail || `HTTP ${res.status}`));
+            showToast("Não foi possível iniciar: " + (data.detail || `HTTP ${res.status}`), { kind: "error" });
             return;
         }
         if (data.already_running) {
-            alert(data.message);
+            showToast(data.message, { kind: "info" });
         } else if (data.space_warning) {
-            alert(data.space_warning);
+            showToast(data.space_warning, { kind: "warn", persistent: true });
         }
         loadGameHistory();
         await fetchVideoDetails(activeVideoId, false);
         await fetchVideoLogs(activeVideoId);
         pollServerStatus();
     } catch (e) {
-        alert("Erro ao iniciar processamento: " + e);
+        showToast("Erro ao iniciar processamento: " + e, { kind: "error" });
     }
 }
 
@@ -46,7 +46,7 @@ async function normalizeVideoAudio() {
     if (!activeVideoId) return;
     const current = allVideos.find(v => v.id === activeVideoId);
     if (current && current.audio_normalized) {
-        alert("Este vídeo já foi normalizado no padrão YouTube Gold!");
+        showToast("Este vídeo já foi normalizado no padrão YouTube Gold!", { kind: "info" });
         return;
     }
     const fname = current ? current.filename : `Vídeo #${activeVideoId}`;
@@ -70,17 +70,17 @@ async function normalizeVideoAudio() {
         const res = await fetch(`/api/normalize-audio/${activeVideoId}`, { method: "POST" });
         const data = await res.json();
         if (!res.ok) {
-            alert("Não foi possível iniciar: " + (data.detail || `HTTP ${res.status}`));
+            showToast("Não foi possível iniciar: " + (data.detail || `HTTP ${res.status}`), { kind: "error" });
             return;
         }
         if (data.already_running) {
-            alert(data.message);
+            showToast(data.message, { kind: "info" });
         }
         await fetchVideoDetails(activeVideoId);
         await fetchVideoLogs(activeVideoId);
         pollServerStatus();
     } catch (e) {
-        alert("Erro ao iniciar normalização de áudio: " + e);
+        showToast("Erro ao iniciar normalização de áudio: " + e, { kind: "error" });
     }
 }
 
@@ -98,11 +98,11 @@ async function toggleBatchAudioNormalize() {
         try {
             const res = await fetch("/api/normalize-audio-batch/cancel", { method: "POST" });
             const d = await res.json();
-            alert(d.message || "Lote cancelado.");
+            showToast(d.message || "Lote cancelado.", { kind: "info" });
             pollServerStatus();
             loadVideos();
         } catch (e) {
-            alert("Erro ao cancelar lote: " + e);
+            showToast("Erro ao cancelar lote: " + e, { kind: "error" });
         }
         return;
     }
@@ -127,7 +127,7 @@ async function toggleBatchAudioNormalize() {
         const res = await fetch("/api/normalize-audio-batch", { method: "POST" });
         const data = await res.json();
         if (!res.ok) {
-            alert("Não foi possível iniciar o lote: " + (data.detail || `HTTP ${res.status}`));
+            showToast("Não foi possível iniciar o lote: " + (data.detail || `HTTP ${res.status}`), { kind: "error" });
             return;
         }
         pollServerStatus();
@@ -135,7 +135,7 @@ async function toggleBatchAudioNormalize() {
             openHistoryModal();
         }
     } catch (e) {
-        alert("Erro ao iniciar normalização em lote: " + e);
+        showToast("Erro ao iniciar normalização em lote: " + e, { kind: "error" });
     }
 }
 
@@ -161,14 +161,14 @@ async function reanalyzeAiOnly() {
         });
         const data = await res.json();
         if (data.already_running) {
-            alert(data.message);
+            showToast(data.message, { kind: "info" });
         }
         loadGameHistory();
         await fetchVideoDetails(activeVideoId, false);
         await fetchVideoLogs(activeVideoId);
         pollServerStatus();
     } catch (e) {
-        alert("Erro ao iniciar reanálise de IA: " + e);
+        showToast("Erro ao iniciar reanálise de IA: " + e, { kind: "error" });
     }
 }
 
@@ -198,15 +198,18 @@ async function resetProcessing(skipConfirm = false) {
         await loadVideos(true);
         pollServerStatus();
     } catch (e) {
-        alert("Erro ao resetar/cancelar: " + e);
+        showToast("Erro ao resetar/cancelar: " + e, { kind: "error" });
     }
 }
 
 async function applyRename() {
     if (!activeVideoId) return;
-    const title = document.getElementById("custom-title-input").value.trim();
+    showInlineFeedback("rename-feedback", "");
+    const titleEl = document.getElementById("custom-title-input");
+    const title = titleEl.value.trim();
     if (!title) {
-        alert("Selecione ou digite um título!");
+        showInlineFeedback("rename-feedback", "Selecione ou digite um título antes de renomear!", "error");
+        titleEl.focus();
         return;
     }
 
@@ -222,36 +225,44 @@ async function applyRename() {
         const d = await res.json();
         if (d.success) {
             const obsDir = studioConfig.obs_dir || "pasta OBS configurada";
-            alert(`Arquivo renomeado com sucesso em ${obsDir} para:\n${d.new_name}`);
+            const msg = `Arquivo renomeado em ${obsDir} para: ${d.new_name}`;
+            showInlineFeedback("rename-feedback", msg, "ok");
+            showToast(msg, { kind: "ok", persistent: true });
             await loadGameHistory();
             await loadVideos(true);
             await selectVideo(activeVideoId);
         } else {
-            alert("Erro ao renomear: " + (d.detail || d.error || "Desconhecido"));
+            const err = "Erro ao renomear: " + (d.detail || d.error || "Desconhecido");
+            showInlineFeedback("rename-feedback", err, "error");
+            showToast(err, { kind: "error" });
         }
     } catch (e) {
-        alert("Erro ao renomear: " + e);
+        const err = "Erro ao renomear: " + e;
+        showInlineFeedback("rename-feedback", err, "error");
+        showToast(err, { kind: "error" });
     }
 }
 
 async function copyClaudePrompt() {
     if (!activeVideoId) return;
+    const btn = document.getElementById("btn-copy-claude-prompt");
     try {
         const res = await fetch(`/api/claude-prompt/${activeVideoId}`);
         const d = await res.json();
-        navigator.clipboard.writeText(d.prompt).then(() => {
-            alert("Prompt completo copiado com sucesso! Cole no claude.ai (Ctrl+V).");
-        });
+        await copyWithFeedback(btn, d.prompt, { okLabel: "Prompt copiado! Cole no claude.ai (Ctrl+V)." });
     } catch (e) {
-        alert("Erro ao copiar prompt: " + e);
+        showToast("Erro ao copiar prompt: " + e, { kind: "error" });
     }
 }
 
 async function importClaudeResponse() {
     if (!activeVideoId) return;
-    const respText = document.getElementById("claude-response-input").value.trim();
+    showInlineFeedback("claude-import-feedback", "");
+    const inputEl = document.getElementById("claude-response-input");
+    const respText = inputEl.value.trim();
     if (!respText) {
-        alert("Cole a resposta do Claude antes de clicar!");
+        showInlineFeedback("claude-import-feedback", "Cole a resposta do Claude antes de clicar!", "error");
+        inputEl.focus();
         return;
     }
 
@@ -263,13 +274,15 @@ async function importClaudeResponse() {
         });
         const d = await res.json();
         if (d.success) {
-            alert("Resposta do Claude aplicada com sucesso no vídeo!");
+            showInlineFeedback("claude-import-feedback", "Resposta do Claude aplicada com sucesso!", "ok");
+            showToast("Resposta do Claude aplicada com sucesso no vídeo!", { kind: "ok" });
             fetchVideoDetails(activeVideoId);
         } else {
-            alert("Erro ao interpretar JSON do Claude: " + (d.detail || "Formato inválido"));
+            const err = "Erro ao interpretar JSON do Claude: " + (d.detail || "Formato inválido");
+            showInlineFeedback("claude-import-feedback", err, "error");
         }
     } catch (e) {
-        alert("Erro ao aplicar resposta do Claude: " + e);
+        showInlineFeedback("claude-import-feedback", "Erro ao aplicar resposta do Claude: " + e, "error");
     }
 }
 

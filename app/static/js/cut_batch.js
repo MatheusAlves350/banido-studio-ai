@@ -63,7 +63,7 @@ async function startBatchCut() {
         batchPoll = setInterval(pollBatchCut, 2000);
         updateBatchButton();
     } catch (e) {
-        alert("Não foi possível iniciar a fila de cortes: " + e.message);
+        showToast("Não foi possível iniciar a fila de cortes: " + e.message, { kind: "error" });
     }
 }
 

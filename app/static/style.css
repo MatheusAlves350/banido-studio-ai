@@ -1130,7 +1130,6 @@ button[hidden] { display: none !important; }
 .fila-empty { margin: 0; padding: 10px; color: var(--muted); font-size: 0.8125rem; }
 .fila-start-info { margin: 0 0 8px; font-size: 0.8125rem; color: var(--text); }
 .fila-power { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--err); border-radius: var(--r-ctrl); margin-bottom: 8px; }
-.fila-power-global { bottom: 72px; }
 .fila-power[hidden] { display: none; }
 .fila-card input[type="time"] { color-scheme: dark; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-ctrl); padding: 3px 6px; }
 
@@ -1193,3 +1192,117 @@ button[hidden] { display: none !important; }
         contain: layout style paint;
     }
 }
+
+/* ---------- Toasts empilháveis (popover="manual"), feedback inline e cópia (M6) ---------- */
+.toast-region { position: fixed; inset: auto 0 0 auto; pointer-events: none; z-index: 70; }
+.toast-item {
+    position: fixed;
+    inset: auto 1rem calc(1rem + var(--toast-offset, 0px)) auto;
+    margin: 0;
+    pointer-events: auto;
+    max-width: min(440px, calc(100vw - 2rem));
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--accent);
+    border-radius: var(--r-ctrl);
+    font-size: 0.84375rem;
+    line-height: 1.45;
+    color: var(--text);
+    box-shadow: 0 8px 24px color-mix(in oklab, black 45%, transparent);
+    overflow-wrap: anywhere;
+}
+.toast-item[popover]:not(:popover-open):not(.\:popover-open) { display: none; }
+.toast-item[popover]:is(:popover-open, .\:popover-open) { display: flex; }
+@supports not selector(:popover-open) {
+    .toast-item[popover]:not(.\:popover-open) { display: none; }
+}
+.toast-item.is-ok { border-left-color: var(--ok); }
+.toast-item.is-warn { border-left-color: var(--warn); }
+.toast-item.is-error { border-left-color: var(--err); }
+.toast-msg { flex: 1 1 auto; min-width: 0; }
+.toast-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.toast-close {
+    min-inline-size: 26px;
+    min-block-size: 26px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--r-ctrl);
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 0.8125rem;
+}
+.toast-close:hover { color: var(--text); border-color: var(--line); }
+
+@media (prefers-reduced-motion: no-preference) {
+    .toast-item[popover] {
+        opacity: 0;
+        transform: translateY(8px);
+        transition-property: opacity, transform, display, overlay;
+        transition-duration: 0.2s;
+        transition-timing-function: ease-out;
+        transition-behavior: allow-discrete;
+    }
+    .toast-item[popover]:is(:popover-open, .\:popover-open) {
+        opacity: 1;
+        transform: translateY(0);
+    }
+    @starting-style {
+        .toast-item[popover]:is(:popover-open, .\:popover-open) {
+            opacity: 0;
+            transform: translateY(8px);
+        }
+    }
+}
+
+.copy-tip {
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.78125rem;
+    font-weight: 500;
+    line-height: 1.2;
+    opacity: 0;
+    pointer-events: none;
+    margin-inline-start: 6px;
+    white-space: nowrap;
+}
+.copy-tip:empty { margin-inline-start: 0; }
+[data-copied] + .copy-tip { opacity: 1; color: var(--ok); }
+[data-failed] + .copy-tip { opacity: 1; color: var(--err); }
+@media (prefers-reduced-motion: no-preference) {
+    .copy-tip { transition: opacity 0.15s ease; }
+}
+
+.inline-feedback {
+    margin: 6px 0 0;
+    padding: 6px 10px;
+    border-radius: var(--r-ctrl);
+    border: 1px solid var(--line);
+    background: var(--panel-2);
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: var(--text);
+}
+.inline-feedback[hidden] { display: none; }
+.inline-feedback.is-ok { border-color: color-mix(in oklab, var(--ok) 60%, transparent); color: var(--ok); }
+.inline-feedback.is-warn { border-color: color-mix(in oklab, var(--warn) 60%, transparent); color: var(--warn); }
+.inline-feedback.is-error { border-color: color-mix(in oklab, var(--err) 60%, transparent); color: var(--err); }
+
+.summary-dialog-lead { margin: 0 0 10px; font-size: 0.875rem; line-height: 1.5; }
+.summary-dialog-list {
+    margin: 0;
+    padding-left: 18px;
+    max-height: 45dvh;
+    overflow-y: auto;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: var(--muted);
+}
+.summary-dialog-note { margin: 10px 0 0; font-size: 0.8125rem; color: var(--warn); }
+

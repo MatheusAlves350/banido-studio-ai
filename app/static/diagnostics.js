@@ -77,6 +77,7 @@
                         </label>
                     </div>
                     <textarea id="diag-report-text" rows="15" style="width: 100%; font-family: var(--font-data, monospace); font-size: 0.75rem; line-height: 1.45; background: rgba(15, 23, 42, 0.75); color: #e2e8f0; border: 1px solid var(--border-color); border-radius: 8px; padding: 10px; resize: vertical;"></textarea>
+                    <p id="diag-feedback" class="inline-feedback" role="status" hidden></p>
                 </div>
                 <div class="modal-footer" style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; align-items: center;">
                     <small id="diag-zip-info" style="flex: 1 1 260px; opacity: 0.85;">O .zip inclui logs das últimas 24 horas, resultado da verificação, versões, histórico das últimas execuções e relatório de queda (se houver). Nenhum vídeo ou chave de API é incluído.</small>
@@ -100,6 +101,7 @@
     function openModal(opts = {}) {
         state.jobId = opts.jobId || null;
         state.videoId = opts.videoId || null;
+        if (typeof showInlineFeedback === "function") showInlineFeedback("diag-feedback", "");
         const modal = $("diag-modal");
         if (modal) openDialogModal(modal);
         fetchReport();
@@ -132,12 +134,19 @@
         }
     }
 
-    function copyReport() {
+    async function copyReport() {
         const txt = $("diag-report-text").value || "";
-        navigator.clipboard.writeText(txt).then(
-            () => alert("Relatório sanitizado copiado! Você pode colar no GitHub ou no Discord."),
-            () => alert("Não foi possível copiar automaticamente. Selecione o texto e pressione Ctrl+C.")
-        );
+        const btn = $("diag-copy-btn");
+        const ok = typeof copyWithFeedback === "function"
+            ? await copyWithFeedback(btn, txt, { okLabel: "Copiado!", failLabel: "Falha ao copiar" })
+            : false;
+        if (typeof showInlineFeedback === "function") {
+            if (ok) {
+                showInlineFeedback("diag-feedback", "Relatório sanitizado copiado! Você pode colar no GitHub ou no Discord.", "ok");
+            } else {
+                showInlineFeedback("diag-feedback", "Não foi possível copiar automaticamente. Selecione o texto e pressione Ctrl+C.", "error");
+            }
+        }
     }
 
     function downloadReport() {
@@ -159,6 +168,7 @@
         const original = btn.textContent;
         btn.disabled = true;
         btn.textContent = "Gerando...";
+        if (typeof showInlineFeedback === "function") showInlineFeedback("diag-feedback", "");
         try {
             const res = await fetch("/api/diagnostics/package", { cache: "no-store" });
             if (!res.ok) {
@@ -177,7 +187,9 @@
             a.remove();
             setTimeout(() => URL.revokeObjectURL(url), 1000);
         } catch (e) {
-            alert("Não foi possível gerar o relatório: " + e.message);
+            if (typeof showInlineFeedback === "function") {
+                showInlineFeedback("diag-feedback", "Não foi possível gerar o relatório: " + e.message, "error");
+            }
         } finally {
             btn.disabled = false;
             btn.textContent = original;

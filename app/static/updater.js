@@ -98,6 +98,7 @@
                         <h4>Andamento</h4>
                         <pre id="upd-progress-log" class="upd-log"></pre>
                     </div>
+                    <p id="upd-feedback" class="upd-feedback inline-feedback" role="status" hidden></p>
                 </div>
                 <div class="upd-modal-foot">
                     <button type="button" class="upd-btn" id="upd-check">Verificar agora</button>
@@ -229,7 +230,17 @@
         render();
     }
 
+    function setUpdFeedback(msg, kind = "error") {
+        if (typeof showInlineFeedback === "function") {
+            showInlineFeedback("upd-feedback", msg, kind);
+        }
+        if (msg && !document.getElementById("upd-modal")?.open && typeof showToast === "function") {
+            showToast(msg, { kind: kind === "warn" ? "warn" : "error", persistent: true });
+        }
+    }
+
     async function applyUpdate() {
+        setUpdFeedback("");
         const installed = state.info && state.info.local && state.info.local.mode === "installed";
         const msg = installed
             ? "Baixar e instalar a nova versão agora?\n\nO painel vai fechar e reabrir sozinho quando o instalador terminar (alguns minutos). Seus dados e configurações são mantidos.\n\nO servidor precisa estar sem nenhum vídeo em processamento."
@@ -245,7 +256,7 @@
             render();
             pollProgress();
         } catch (e) {
-            alert(e.message);
+            setUpdFeedback(e.message, "error");
         }
     }
 
@@ -265,7 +276,7 @@
                         return;
                     }
                     await refresh(false);
-                    if (apply.state === "error") alert(`A atualização falhou: ${apply.error || "veja o andamento"}`);
+                    if (apply.state === "error") setUpdFeedback(`A atualização falhou: ${apply.error || "veja o andamento"}`, "error");
                 }
                 render();
             } catch (_) {}
@@ -273,10 +284,11 @@
     }
 
     async function restartServer() {
+        setUpdFeedback("");
         try {
             const res = await api("/api/update/restart", "POST");
             if (!res.restart_supported) {
-                alert(res.message);
+                setUpdFeedback(res.message, "warn");
                 return;
             }
             const btn = document.getElementById("upd-restart");
@@ -284,7 +296,7 @@
             btn.textContent = "Reiniciando...";
             waitForServerAndReload(120000);
         } catch (e) {
-            alert(e.message);
+            setUpdFeedback(e.message, "error");
         }
     }
 
@@ -303,7 +315,7 @@
             }
             if (Date.now() - started > timeoutMs) {
                 clearInterval(timer);
-                alert("O servidor não voltou a tempo. Abra o Banido Studio de novo pelo atalho da Área de Trabalho.");
+                setUpdFeedback("O servidor não voltou a tempo. Abra o Banido Studio de novo pelo atalho da Área de Trabalho.", "error");
             }
         }, 1000);
     }

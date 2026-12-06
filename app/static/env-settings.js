@@ -113,7 +113,7 @@
         try {
             info = await api("/api/env-settings");
         } catch (e) {
-            alert("Não consegui carregar as configurações: " + e.message);
+            showToast("Não consegui carregar as configurações: " + e.message, { kind: "error" });
             return;
         }
         buildModal();

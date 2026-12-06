@@ -150,6 +150,12 @@ function setupDialogLightDismiss(dialog) {
 function openDialogModal(dialog) {
     if (!dialog) return;
     setupDialogLightDismiss(dialog);
+    if (!dialog.dataset.toastFlushBound) {
+        dialog.dataset.toastFlushBound = "1";
+        dialog.addEventListener("close", () => {
+            setTimeout(() => flushToastQueue(), 0);
+        });
+    }
     dialog.removeAttribute("data-closing");
     if (!dialog.open) dialog.showModal();
 }
@@ -207,5 +213,406 @@ function confirmDialog({
         dialog.addEventListener("close", onClose);
         openDialogModal(dialog);
     });
+}
+
+function showSummaryDialog({
+    title = "Resumo",
+    summary = "",
+    items = [],
+    footerNote = "",
+    closeLabel = "Fechar",
+} = {}) {
+    return new Promise((resolve) => {
+        let dialog = document.getElementById("app-summary-dialog");
+        if (!dialog) {
+            dialog = document.createElement("dialog");
+            dialog.id = "app-summary-dialog";
+            dialog.className = "app-dialog modal-card summary-dialog";
+            dialog.setAttribute("closedby", "any");
+            dialog.setAttribute("aria-labelledby", "app-summary-title");
+            dialog.innerHTML = `
+                <div class="modal-header">
+                    <h3 id="app-summary-title"></h3>
+                    <button type="button" id="app-summary-close-x" class="btn-close" aria-label="Fechar">✕</button>
+                </div>
+                <div class="modal-body">
+                    <p id="app-summary-lead" class="summary-dialog-lead"></p>
+                    <ul id="app-summary-list" class="summary-dialog-list"></ul>
+                    <p id="app-summary-note" class="summary-dialog-note" hidden></p>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" id="app-summary-ok" class="btn-primary" autofocus></button>
+                </div>
+            `;
+            document.body.appendChild(dialog);
+            setupDialogLightDismiss(dialog);
+            document.getElementById("app-summary-close-x").addEventListener("click", () => closeDialog(dialog));
+            document.getElementById("app-summary-ok").addEventListener("click", () => closeDialog(dialog));
+        }
+
+        document.getElementById("app-summary-title").textContent = title;
+        document.getElementById("app-summary-lead").textContent = summary;
+
+        const listEl = document.getElementById("app-summary-list");
+        const cleanItems = Array.isArray(items) ? items : [];
+        listEl.hidden = cleanItems.length === 0;
+        listEl.replaceChildren(...cleanItems.map((line) => {
+            const li = document.createElement("li");
+            li.textContent = line;
+            return li;
+        }));
+
+        const noteEl = document.getElementById("app-summary-note");
+        noteEl.hidden = !footerNote;
+        noteEl.textContent = footerNote || "";
+
+        document.getElementById("app-summary-ok").textContent = closeLabel;
+
+        const onClose = () => {
+            dialog.removeEventListener("close", onClose);
+            resolve();
+        };
+        dialog.addEventListener("close", onClose);
+        openDialogModal(dialog);
+    });
+}
+
+function showInlineFeedback(target, message = "", kind = "info") {
+    const el = typeof target === "string" ? document.getElementById(target) : target;
+    if (!el) return;
+    el.hidden = !message;
+    el.textContent = message || "";
+    const base = el.classList.contains("setup-feedback") ? "setup-feedback" : "inline-feedback";
+    el.className = `${base}${kind ? " is-" + kind : ""}`;
+}
+
+function supportsPopover() {
+    return typeof HTMLElement !== "undefined" && Object.hasOwn(HTMLElement.prototype, "popover");
+}
+
+function _ensureToastRegion() {
+    if (typeof document === "undefined") return null;
+    let region = document.getElementById("toast-region");
+    if (!region) {
+        region = document.createElement("div");
+        region.id = "toast-region";
+        region.className = "toast-region";
+        region.setAttribute("role", "region");
+        region.setAttribute("aria-label", "Notificações");
+        document.body.appendChild(region);
+    }
+    return region;
+}
+
+function announceStatus(message, { hasActions = false } = {}) {
+    if (!message || typeof document === "undefined") return;
+    const text = hasActions ? `${message} Ações disponíveis.` : message;
+    if (typeof document.ariaNotify === "function") {
+        try {
+            document.ariaNotify(text);
+            return;
+        } catch (_) {}
+    }
+    let live = document.getElementById("toast-live");
+    if (!live) {
+        live = document.createElement("div");
+        live.id = "toast-live";
+        live.className = "sr-only";
+        live.setAttribute("aria-live", "polite");
+        live.setAttribute("aria-atomic", "true");
+        document.body.appendChild(live);
+    }
+    const alt = live.dataset.alt === "1" ? "" : "\u00A0";
+    live.dataset.alt = live.dataset.alt === "1" ? "0" : "1";
+    live.textContent = `${text}${alt}`;
+}
+
+let _toastSeq = 0;
+const _toastQueue = [];
+const _toastState = new WeakMap();
+
+function layoutToastStack() {
+    if (typeof document === "undefined") return;
+    const region = document.getElementById("toast-region");
+    if (!region) return;
+    let offset = 0;
+    const tourCard = document.getElementById("tour-card");
+    if (tourCard && !tourCard.hidden) {
+        const rect = tourCard.getBoundingClientRect();
+        if (rect.height > 0 && rect.bottom >= window.innerHeight - 120) {
+            offset += rect.height + 12;
+        }
+    }
+    const toasts = Array.from(region.querySelectorAll(".toast-item"));
+    for (let i = toasts.length - 1; i >= 0; i--) {
+        const el = toasts[i];
+        if (el.hidden || el.dataset.closing === "1") continue;
+        el.style.setProperty("--toast-offset", `${offset}px`);
+        offset += (el.offsetHeight || 52) + 10;
+    }
+}
+
+function flushToastQueue() {
+    if (typeof document === "undefined") return;
+    if (document.querySelector("dialog:modal")) return;
+    while (_toastQueue.length > 0) {
+        const next = _toastQueue.shift();
+        showToast(next.message, next.options);
+    }
+}
+
+function dismissToast(idOrEl, { restoreFocus = false } = {}) {
+    if (typeof document === "undefined") return;
+    const el = typeof idOrEl === "string" ? document.getElementById(idOrEl) : idOrEl;
+    if (!el) {
+        if (typeof idOrEl === "string") {
+            const idx = _toastQueue.findIndex(item => item.options && item.options.id === idOrEl);
+            if (idx >= 0) _toastQueue.splice(idx, 1);
+        }
+        return;
+    }
+    const st = _toastState.get(el) || {};
+    clearTimeout(st.timer);
+    if (st.closing) return;
+    st.closing = true;
+    el.dataset.closing = "1";
+    _toastState.set(el, st);
+
+    const focusWasInside = el.contains(document.activeElement);
+    const region = el.parentElement;
+
+    const finalize = () => {
+        if (el.isConnected) el.remove();
+        layoutToastStack();
+        if (restoreFocus && focusWasInside && region) {
+            const remaining = region.querySelector(".toast-item:not([data-closing='1']) .toast-close");
+            if (remaining) {
+                remaining.focus();
+            } else if (st.previousFocus && st.previousFocus.isConnected && typeof st.previousFocus.focus === "function" && !document.querySelector("dialog:modal")) {
+                st.previousFocus.focus();
+            }
+        }
+    };
+
+    if (supportsPopover() && el.matches(":popover-open")) {
+        try {
+            el.hidePopover();
+        } catch (_) {
+            finalize();
+            return;
+        }
+        if (canTransitionDisplay()) {
+            let done = false;
+            const onEnd = () => {
+                if (done) return;
+                done = true;
+                el.removeEventListener("transitionend", onEnd);
+                finalize();
+            };
+            el.addEventListener("transitionend", onEnd);
+            setTimeout(onEnd, 280);
+        } else {
+            finalize();
+        }
+    } else {
+        finalize();
+    }
+}
+
+function showToast(message, options = {}) {
+    if (!message || typeof document === "undefined") return null;
+    const opts = { ...options };
+    const kind = opts.kind || "info";
+    const persistent = opts.persistent !== undefined ? Boolean(opts.persistent) : kind === "error";
+    const durationMs = Number(opts.durationMs) > 0 ? Number(opts.durationMs) : 5000;
+
+    if (document.querySelector("dialog:modal")) {
+        if (opts.id) {
+            const idx = _toastQueue.findIndex(item => item.options && item.options.id === opts.id);
+            if (idx >= 0) _toastQueue.splice(idx, 1);
+        }
+        _toastQueue.push({ message, options: opts });
+        return null;
+    }
+
+    const region = _ensureToastRegion();
+    if (!region) return null;
+
+    if (opts.id) {
+        const existing = document.getElementById(opts.id);
+        if (existing && existing.classList.contains("toast-item") && existing.dataset.closing !== "1") {
+            const msgEl = existing.querySelector(".toast-msg");
+            if (msgEl) msgEl.textContent = message;
+            existing.className = `toast-item is-${kind}`;
+            if (!opts.silentUpdate) {
+                announceStatus(message, { hasActions: Boolean(opts.actionLabel) });
+            }
+            layoutToastStack();
+            return existing;
+        }
+    }
+
+    const el = document.createElement("div");
+    el.id = opts.id || `toast-${++_toastSeq}`;
+    el.className = `toast-item is-${kind}`;
+    el.setAttribute("role", "status");
+    if (supportsPopover()) {
+        el.setAttribute("popover", "manual");
+    }
+
+    const msgSpan = document.createElement("span");
+    msgSpan.className = "toast-msg";
+    msgSpan.textContent = message;
+    el.appendChild(msgSpan);
+
+    const actionsWrap = document.createElement("div");
+    actionsWrap.className = "toast-actions";
+
+    if (opts.actionLabel && typeof opts.onAction === "function") {
+        const actBtn = document.createElement("button");
+        actBtn.type = "button";
+        actBtn.className = "btn-secondary btn-sm toast-action";
+        actBtn.textContent = opts.actionLabel;
+        actBtn.addEventListener("click", () => opts.onAction(el));
+        actionsWrap.appendChild(actBtn);
+    }
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "toast-close";
+    closeBtn.setAttribute("aria-label", "Fechar notificação");
+    closeBtn.textContent = "✕";
+    if (supportsPopover()) {
+        closeBtn.setAttribute("popovertarget", el.id);
+        closeBtn.setAttribute("popovertargetaction", "hide");
+    } else {
+        closeBtn.addEventListener("click", () => dismissToast(el, { restoreFocus: true }));
+    }
+    actionsWrap.appendChild(closeBtn);
+    el.appendChild(actionsWrap);
+    region.appendChild(el);
+
+    const previousFocus = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+    const state = { timer: null, paused: false, closing: false, previousFocus };
+    _toastState.set(el, state);
+
+    const scheduleDismiss = () => {
+        if (persistent || state.paused || state.closing) return;
+        clearTimeout(state.timer);
+        state.timer = setTimeout(() => dismissToast(el, { restoreFocus: true }), durationMs);
+    };
+
+    const pauseDismiss = () => {
+        state.paused = true;
+        clearTimeout(state.timer);
+    };
+
+    const resumeDismiss = () => {
+        if (el.matches(":hover") || el.contains(document.activeElement)) return;
+        state.paused = false;
+        scheduleDismiss();
+    };
+
+    el.addEventListener("mouseenter", pauseDismiss);
+    el.addEventListener("mouseleave", resumeDismiss);
+    el.addEventListener("focusin", pauseDismiss);
+    el.addEventListener("focusout", () => setTimeout(resumeDismiss, 0));
+
+    if (supportsPopover()) {
+        el.addEventListener("toggle", (ev) => {
+            if (ev.newState === "closed" && !state.closing) {
+                dismissToast(el, { restoreFocus: true });
+            }
+        });
+        try {
+            el.showPopover();
+        } catch (_) {}
+    }
+
+    layoutToastStack();
+    announceStatus(message, { hasActions: Boolean(opts.actionLabel) });
+    scheduleDismiss();
+    return el;
+}
+
+const _copyTimers = new WeakMap();
+
+async function copyWithFeedback(button, text, {
+    okLabel = "Copiado!",
+    failLabel = "Falha ao copiar",
+    emptyLabel = "Nada para copiar",
+    extraNote = "",
+    durationMs = 2200,
+} = {}) {
+    if (!button || typeof document === "undefined") return false;
+    let tip = button.nextElementSibling;
+    if (!tip || !tip.classList.contains("copy-tip")) {
+        tip = document.createElement("span");
+        tip.className = "copy-tip";
+        tip.setAttribute("role", "status");
+        button.insertAdjacentElement("afterend", tip);
+    }
+
+    clearTimeout(_copyTimers.get(button));
+    button.removeAttribute("data-copied");
+    button.removeAttribute("data-failed");
+    tip.textContent = "";
+
+    const str = text == null ? "" : String(text);
+    let ok = false;
+    let msg = emptyLabel;
+
+    if (str) {
+        try {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+                await navigator.clipboard.writeText(str);
+                ok = true;
+            } else {
+                throw new Error("Clipboard API unavailable");
+            }
+        } catch (_) {
+            const previousFocus = document.activeElement;
+            const area = document.createElement("textarea");
+            area.value = str;
+            area.setAttribute("readonly", "");
+            area.style.position = "fixed";
+            area.style.insetBlockStart = "0";
+            area.style.opacity = "0";
+            document.body.appendChild(area);
+            area.select();
+            try {
+                ok = document.execCommand("copy");
+            } catch (__) {
+                ok = false;
+            } finally {
+                area.remove();
+                if (previousFocus && previousFocus.isConnected && typeof previousFocus.focus === "function") {
+                    previousFocus.focus({ preventScroll: true });
+                }
+            }
+        }
+        msg = ok ? okLabel : failLabel;
+    }
+
+    void button.offsetWidth;
+    button.setAttribute(ok ? "data-copied" : "data-failed", "");
+    const suffix = tip.dataset.alt === "1" ? "" : "\u00A0";
+    tip.dataset.alt = tip.dataset.alt === "1" ? "0" : "1";
+
+    requestAnimationFrame(() => {
+        tip.textContent = `${msg}${suffix}`;
+    });
+
+    if (ok && extraNote) {
+        showToast(extraNote, { kind: "warn", persistent: true });
+    }
+
+    _copyTimers.set(button, setTimeout(() => {
+        button.removeAttribute("data-copied");
+        button.removeAttribute("data-failed");
+        tip.textContent = "";
+    }, durationMs));
+
+    return ok;
 }
 

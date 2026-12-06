@@ -174,42 +174,38 @@ function setupEventListeners() {
         out.style.display = opening ? "block" : "none";
         e.currentTarget.setAttribute("aria-expanded", opening ? "true" : "false");
     });
-    document.getElementById("btn-copy-log").addEventListener("click", () => {
-        navigator.clipboard.writeText(lastRawLogText || "").then(() => {
-            alert("Log copiado para a área de transferência!");
-        });
+    document.getElementById("btn-copy-log").addEventListener("click", (e) => {
+        copyWithFeedback(e.currentTarget, lastRawLogText || "", { okLabel: "Log copiado!" });
     });
 
     // Rename, Embed Chapters & YouTube
     document.getElementById("btn-apply-rename").addEventListener("click", applyRename);
     document.getElementById("btn-embed-chapters").addEventListener("click", embedChaptersIntoMkv);
-    document.getElementById("btn-copy-yt-tags").addEventListener("click", () => {
-        if (!lastYoutubeTagsCsv) {
-            alert("Nenhuma tag gerada para este vídeo ainda.");
-            return;
-        }
-        navigator.clipboard.writeText(lastYoutubeTagsCsv).then(() => {
-            alert("Tags (separadas por vírgula) copiadas! Cole direto no campo Tags do YouTube Studio.");
+    document.getElementById("btn-copy-yt-tags").addEventListener("click", (e) => {
+        copyWithFeedback(e.currentTarget, lastYoutubeTagsCsv || "", {
+            okLabel: "Tags copiadas!",
+            emptyLabel: "Nenhuma tag gerada",
         });
     });
-    document.getElementById("btn-copy-yt-desc").addEventListener("click", () => {
+    document.getElementById("btn-copy-yt-desc").addEventListener("click", (e) => {
         const text = document.getElementById("yt-description-box").value;
-        navigator.clipboard.writeText(text).then(() => {
-            alert("Descrição do YouTube copiada com sucesso!");
-        });
+        copyWithFeedback(e.currentTarget, text, { okLabel: "Descrição copiada!" });
     });
 
     // C5: capítulos prontos para colar na descrição do YouTube
-    document.getElementById("btn-copy-chapters")?.addEventListener("click", async () => {
+    document.getElementById("btn-copy-chapters")?.addEventListener("click", async (e) => {
         if (!activeVideoId) return;
+        const btn = e.currentTarget;
         try {
             const res = await fetch(`/api/chapters/text/${activeVideoId}`);
             const data = await res.json();
             if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
-            await navigator.clipboard.writeText(data.text);
-            alert("Capítulos copiados." + (data.warning ? `\n\nAtenção: ${data.warning}` : ""));
-        } catch (e) {
-            alert("Não foi possível copiar os capítulos: " + e.message);
+            await copyWithFeedback(btn, data.text, {
+                okLabel: "Capítulos copiados!",
+                extraNote: data.warning ? `Atenção: ${data.warning}` : "",
+            });
+        } catch (err) {
+            showToast("Não foi possível copiar os capítulos: " + err.message, { kind: "error" });
         }
     });
     document.getElementById("btn-save-chapters-txt")?.addEventListener("click", async () => {
@@ -218,9 +214,12 @@ function setupEventListeners() {
             const res = await fetch(`/api/chapters/export/${activeVideoId}`, { method: "POST" });
             const data = await res.json();
             if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
-            alert(`Arquivo salvo em:\n${data.path}` + (data.warning ? `\n\nAtenção: ${data.warning}` : ""));
-        } catch (e) {
-            alert("Não foi possível salvar os capítulos: " + e.message);
+            showToast(
+                `Arquivo salvo em: ${data.path}` + (data.warning ? ` — Atenção: ${data.warning}` : ""),
+                { kind: data.warning ? "warn" : "ok", persistent: true }
+            );
+        } catch (err) {
+            showToast("Não foi possível salvar os capítulos: " + err.message, { kind: "error" });
         }
     });
 
@@ -236,9 +235,9 @@ function setupEventListeners() {
     document.getElementById("btn-close-history").addEventListener("click", () => {
         closeDialog(historyModal);
     });
-    document.getElementById("btn-copy-history-log").addEventListener("click", () => {
+    document.getElementById("btn-copy-history-log").addEventListener("click", (e) => {
         const txt = document.getElementById("history-log-viewer").innerText;
-        navigator.clipboard.writeText(txt).then(() => alert("Log do histórico copiado!"));
+        copyWithFeedback(e.currentTarget, txt, { okLabel: "Copiado!" });
     });
 
     // Settings Modal

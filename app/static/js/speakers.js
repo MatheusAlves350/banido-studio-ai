@@ -45,7 +45,7 @@ function createVoicePreviewControl(videoId, tag, startSec) {
             btnPlay.textContent = `Ouvir de novo${tsLabel}`;
             await audioEl.play().catch(() => {});
         } catch (e) {
-            alert("Não foi possível carregar o áudio deste trecho: " + e.message);
+            showToast("Não foi possível carregar o áudio deste trecho: " + e.message, { kind: "error" });
             btnPlay.textContent = origTxt;
         } finally {
             btnPlay.disabled = false;
@@ -168,12 +168,12 @@ async function harvestHostSamples(videoId, btnEl) {
         const d = await res.json();
         if (d.success) {
             const countSaved = (d.harvest && d.harvest.samples_saved) ? d.harvest.samples_saved.length : 0;
-            alert(`${countSaved} amostra(s) da voz de ${hostName} salvas.`);
+            showToast(`${countSaved} amostra(s) da voz de ${hostName} salvas.`, { kind: "ok" });
         } else {
-            alert(`Erro ao salvar amostras de ${hostName}: ` + (d.detail || "Falha desconhecida"));
+            showToast(`Erro ao salvar amostras de ${hostName}: ` + (d.detail || "Falha desconhecida"), { kind: "error" });
         }
     } catch (e) {
-        alert(`Erro ao salvar amostras de ${hostName}: ` + e);
+        showToast(`Erro ao salvar amostras de ${hostName}: ` + e, { kind: "error" });
     } finally {
         if (btnEl) {
             btnEl.disabled = false;
@@ -210,12 +210,12 @@ async function embedChaptersIntoMkv() {
         });
         const d = await res.json();
         if (res.ok && d.success) {
-            alert(`${d.chapters_count} capítulo(s) gravados no arquivo.\n\nArquivo: ${d.filename}\nMétodo: ${d.method}`);
+            showToast(`${d.chapters_count} capítulo(s) gravados em ${d.filename} (${d.method}).`, { kind: "ok", persistent: true });
         } else {
-            alert("Erro ao embutir capítulos: " + (d.detail || d.error || "Falha desconhecida"));
+            showToast("Erro ao embutir capítulos: " + (d.detail || d.error || "Falha desconhecida"), { kind: "error" });
         }
     } catch (e) {
-        alert("Erro ao embutir capítulos: " + e);
+        showToast("Erro ao embutir capítulos: " + e, { kind: "error" });
     } finally {
         if (btn) {
             btn.disabled = false;
@@ -226,8 +226,19 @@ async function embedChaptersIntoMkv() {
 
 async function confirmSpeakerName(videoId, tag, inputEl, btnEl) {
     const name = inputEl ? inputEl.value.trim() : "";
+    const card = (inputEl || btnEl)?.closest(".speaker-card");
+    let fb = card ? card.querySelector(".speaker-feedback") : null;
+    if (!fb && card) {
+        fb = document.createElement("p");
+        fb.className = "inline-feedback speaker-feedback";
+        fb.setAttribute("role", "status");
+        fb.hidden = true;
+        card.appendChild(fb);
+    }
+    if (fb) showInlineFeedback(fb, "");
     if (!name) {
-        alert("Digite o nome do amigo antes de confirmar!");
+        if (fb) showInlineFeedback(fb, "Digite o nome do amigo antes de confirmar!", "error");
+        inputEl?.focus();
         return;
     }
 
@@ -248,13 +259,13 @@ async function confirmSpeakerName(videoId, tag, inputEl, btnEl) {
         const d = await res.json();
         if (d.success) {
             const countSaved = (d.harvest && d.harvest.samples_saved) ? d.harvest.samples_saved.length : 0;
-            alert(`Pronto: ${d.updated_segments || 0} falas agora aparecem como ${d.friend_name || name} na legenda, e ${countSaved} amostra(s) da voz foram salvas para reconhecer nas próximas gravações.`);
+            showToast(`Pronto: ${d.updated_segments || 0} falas agora aparecem como ${d.friend_name || name} na legenda, e ${countSaved} amostra(s) salvas.`, { kind: "ok" });
             fetchVideoDetails(videoId, true);
         } else {
-            alert("Erro ao confirmar voz: " + (d.detail || "Falha desconhecida"));
+            showToast("Erro ao confirmar voz: " + (d.detail || "Falha desconhecida"), { kind: "error" });
         }
     } catch (e) {
-        alert("Erro ao confirmar voz: " + e);
+        showToast("Erro ao confirmar voz: " + e, { kind: "error" });
     } finally {
         if (btnEl) {
             btnEl.disabled = false;
@@ -297,22 +308,22 @@ async function rebuildVoiceBank() {
         const details = Array.isArray(info.details) ? info.details : [];
         const totalUsed = details.reduce((acc, item) => acc + (Number(item.wav_used) || 0), 0);
         const totalWav = details.reduce((acc, item) => acc + (Number(item.wav_total) || 0), 0);
-        const lines = details.slice(0, 15).map(item =>
-            `- ${item.friend}: ${item.wav_used}/${item.wav_total} .wav válidos (${item.prototypes_saved} protótipos)`
+        const lines = details.map(item =>
+            `${item.friend}: ${item.wav_used}/${item.wav_total} .wav válidos (${item.prototypes_saved} protótipos)`
         );
-        const extra = details.length > 15 ? `\n... e mais ${details.length - 15} perfil(is).` : "";
         const skipped = (info.skipped_friends || []).length;
-        const skippedMsg = skipped > 0 ? `\nIgnorados (sem .wav válido): ${skipped}` : "";
-        alert(
-            `Banco recalculado! ${details.length} perfil(is) atualizados (${totalUsed}/${totalWav} .wav válidos).` +
-            (lines.length ? `\n\n${lines.join("\n")}${extra}` : "") +
-            skippedMsg
-        );
+        const skippedMsg = skipped > 0 ? `Ignorados (sem .wav válido): ${skipped}` : "";
+        await showSummaryDialog({
+            title: "Banco de vozes recalculado",
+            summary: `${details.length} perfil(is) atualizado(s) (${totalUsed}/${totalWav} .wav válidos).`,
+            items: lines,
+            footerNote: skippedMsg,
+        });
         if (typeof activeVideoId !== "undefined" && activeVideoId) {
             fetchVideoDetails(activeVideoId, true);
         }
     } catch (e) {
-        alert("Erro ao recalcular banco de vozes: " + (e.message || e));
+        showToast("Erro ao recalcular banco de vozes: " + (e.message || e), { kind: "error" });
     } finally {
         buttons.forEach((b, i) => {
             b.disabled = false;
@@ -335,6 +346,7 @@ function _formatCleanupSize(bytes) {
 async function openVoiceCleanupModal() {
     const modal = document.getElementById("voice-cleanup-modal");
     if (!modal) return;
+    if (typeof showInlineFeedback === "function") showInlineFeedback("voice-cleanup-feedback", "");
     openDialogModal(modal);
     await refreshVoiceCleanupPreview();
 }
@@ -533,7 +545,11 @@ async function executeFriendVoiceCleanup() {
             throw new Error(data.detail || `HTTP ${res.status}`);
         }
         const cl = data.cleanup || {};
-        alert(`Limpeza concluída em "${cl.friend || friend}": ${cl.deleted_count || 0} arquivo(s) removido(s) (${_formatCleanupSize(cl.deleted_bytes || 0)} liberados).`);
+        showInlineFeedback(
+            "voice-cleanup-feedback",
+            `Limpeza concluída em "${cl.friend || friend}": ${cl.deleted_count || 0} arquivo(s) removido(s) (${_formatCleanupSize(cl.deleted_bytes || 0)} liberados).`,
+            "ok"
+        );
         if (data.plan) {
             voiceCleanupPlan = data.plan;
             renderVoiceCleanupModal();
@@ -541,7 +557,7 @@ async function executeFriendVoiceCleanup() {
             await refreshVoiceCleanupPreview(friend);
         }
     } catch (e) {
-        alert("Erro ao limpar pasta de voz: " + (e.message || e));
+        showInlineFeedback("voice-cleanup-feedback", "Erro ao limpar pasta de voz: " + (e.message || e), "error");
         renderVoiceCleanupModal();
     }
 }
