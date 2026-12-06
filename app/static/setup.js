@@ -22,51 +22,50 @@
 
     function buildModal() {
         if ($("setup-modal")) return;
-        const modal = document.createElement("div");
-        modal.className = "modal-overlay";
+        const modal = document.createElement("dialog");
+        modal.className = "app-dialog modal-card setup-card";
         modal.id = "setup-modal";
-        modal.style.display = "none";
+        modal.setAttribute("closedby", "closerequest");
+        modal.setAttribute("aria-labelledby", "setup-title");
         modal.innerHTML = `
-            <div class="modal-card setup-card" role="dialog" aria-modal="true" aria-labelledby="setup-title">
-                <div class="modal-header">
-                    <h3 id="setup-title">Configuração inicial</h3>
-                    <button id="setup-close" class="btn-close" type="button" aria-label="Fechar">✕</button>
+            <div class="modal-header">
+                <h3 id="setup-title">Configuração inicial</h3>
+                <button id="setup-close" class="btn-close" type="button" aria-label="Fechar">✕</button>
+            </div>
+            <div class="modal-body">
+                <p class="setup-intro">Responda o essencial para o Banido Studio funcionar do seu jeito. Tudo pode ser mudado depois.</p>
+
+                <div class="form-group">
+                    <label for="setup-obs"><strong>Pasta das gravações do OBS</strong></label>
+                    <div class="setup-row">
+                        <input type="text" id="setup-obs" placeholder="Ex.: E:\\Videos\\OBS" autocomplete="off">
+                        <button type="button" id="setup-pick" class="btn-secondary" style="white-space: nowrap;">Escolher pasta...</button>
+                    </div>
+                    <small>É a pasta onde o OBS salva os vídeos (.mkv). O programa lista e processa o que estiver nela.</small>
                 </div>
-                <div class="modal-body">
-                    <p class="setup-intro">Responda o essencial para o Banido Studio funcionar do seu jeito. Tudo pode ser mudado depois.</p>
 
-                    <div class="form-group">
-                        <label for="setup-obs"><strong>Pasta das gravações do OBS</strong></label>
-                        <div class="setup-row">
-                            <input type="text" id="setup-obs" placeholder="Ex.: E:\\Videos\\OBS" autocomplete="off">
-                            <button type="button" id="setup-pick" class="btn-secondary" style="white-space: nowrap;">Escolher pasta...</button>
-                        </div>
-                        <small>É a pasta onde o OBS salva os vídeos (.mkv). O programa lista e processa o que estiver nela.</small>
-                    </div>
-
-                    <div class="form-group setup-sep">
-                        <label for="setup-host"><strong>Seu nome nas falas</strong></label>
-                        <input type="text" id="setup-host" maxlength="60" placeholder="Ex.: Matheus">
-                        <small>Nome do dono do microfone (Faixa 2). Aparece nas transcrições e nos títulos.</small>
-                    </div>
-
-                    <div class="form-group setup-sep">
-                        <label for="setup-group"><strong>Nome do canal ou do grupo</strong></label>
-                        <input type="text" id="setup-group" maxlength="60" placeholder="Ex.: Banido Studio">
-                    </div>
-
-                    <div class="form-group setup-sep">
-                        <label for="setup-key"><strong>Chave do Google Gemini</strong> <span class="setup-optional">(opcional)</span></label>
-                        <input type="password" id="setup-key" placeholder="AIzaSy..." autocomplete="off">
-                        <small>Gera títulos, capítulos e descrição. É grátis em <a href="https://aistudio.google.com" target="_blank" rel="noopener">aistudio.google.com</a>. Sem a chave, você ainda pode usar o Claude Web.</small>
-                    </div>
-
-                    <p id="setup-feedback" class="setup-feedback" hidden></p>
+                <div class="form-group setup-sep">
+                    <label for="setup-host"><strong>Seu nome nas falas</strong></label>
+                    <input type="text" id="setup-host" maxlength="60" placeholder="Ex.: Matheus">
+                    <small>Nome do dono do microfone (Faixa 2). Aparece nas transcrições e nos títulos.</small>
                 </div>
-                <div class="modal-footer setup-footer">
-                    <button type="button" id="setup-skip" class="btn-secondary">Pular por enquanto</button>
-                    <button type="button" id="setup-save" class="btn-primary">Salvar e continuar</button>
+
+                <div class="form-group setup-sep">
+                    <label for="setup-group"><strong>Nome do canal ou do grupo</strong></label>
+                    <input type="text" id="setup-group" maxlength="60" placeholder="Ex.: Banido Studio">
                 </div>
+
+                <div class="form-group setup-sep">
+                    <label for="setup-key"><strong>Chave do Google Gemini</strong> <span class="setup-optional">(opcional)</span></label>
+                    <input type="password" id="setup-key" placeholder="AIzaSy..." autocomplete="off">
+                    <small>Gera títulos, capítulos e descrição. É grátis em <a href="https://aistudio.google.com" target="_blank" rel="noopener">aistudio.google.com</a>. Sem a chave, você ainda pode usar o Claude Web.</small>
+                </div>
+
+                <p id="setup-feedback" class="setup-feedback" hidden></p>
+            </div>
+            <div class="modal-footer setup-footer">
+                <button type="button" id="setup-skip" class="btn-secondary">Pular por enquanto</button>
+                <button type="button" id="setup-save" class="btn-primary">Salvar e continuar</button>
             </div>`;
         document.body.appendChild(modal);
         $("setup-close").addEventListener("click", close);
@@ -91,12 +90,12 @@
         $("setup-key").placeholder = info.has_google_api_key ? "Já existe uma chave salva (deixe vazio para manter)" : "AIzaSy...";
         $("setup-pick").hidden = !info.can_pick_folder;
         feedback("");
-        $("setup-modal").style.display = "flex";
+        openDialogModal($("setup-modal"));
     }
 
     function close() {
         const modal = $("setup-modal");
-        if (modal) modal.style.display = "none";
+        if (modal) closeDialog(modal);
     }
 
     async function pickFolder() {
@@ -192,7 +191,7 @@
         btn.textContent = "Abrir assistente de configuração";
         btn.addEventListener("click", async () => {
             const settings = document.getElementById("settings-modal");
-            if (settings) settings.style.display = "none";
+            if (settings?.open) settings.close();
             await load();
             if (info) open();
         });

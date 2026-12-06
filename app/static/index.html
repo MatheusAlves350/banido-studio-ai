@@ -504,148 +504,142 @@
     </div>
 
     <!-- HISTÓRICO -->
-    <div class="modal-overlay" id="history-modal" style="display: none;">
-        <div class="modal-card modal-wide" role="dialog" aria-modal="true" aria-labelledby="history-title">
-            <div class="modal-header">
-                <h3 id="history-title">Histórico de processamentos</h3>
-                <div class="modal-header-actions">
-                    <button id="btn-refresh-history" class="btn-secondary btn-sm">Atualizar</button>
-                    <button id="btn-close-history" class="btn-close" aria-label="Fechar">Fechar</button>
-                </div>
-            </div>
-            <div class="history-modal-body">
-                <div class="history-list-pane" id="history-list-pane"></div>
-                <div class="history-log-pane">
-                    <div class="history-log-header">
-                        <span id="history-selected-title">Escolha um processamento à esquerda para ver os detalhes</span>
-                        <button id="btn-copy-history-log" class="btn-secondary btn-sm">Copiar</button>
-                    </div>
-                    <pre class="console-output history-console" id="history-log-viewer">Nenhum processamento selecionado.</pre>
-                </div>
+    <dialog class="app-dialog modal-card modal-wide" id="history-modal" closedby="any" aria-labelledby="history-title">
+        <div class="modal-header">
+            <h3 id="history-title">Histórico de processamentos</h3>
+            <div class="modal-header-actions">
+                <button id="btn-refresh-history" class="btn-secondary btn-sm">Atualizar</button>
+                <button id="btn-close-history" class="btn-close" aria-label="Fechar">Fechar</button>
             </div>
         </div>
-    </div>
+        <div class="history-modal-body">
+            <div class="history-list-pane" id="history-list-pane"></div>
+            <div class="history-log-pane">
+                <div class="history-log-header">
+                    <span id="history-selected-title">Escolha um processamento à esquerda para ver os detalhes</span>
+                    <button id="btn-copy-history-log" class="btn-secondary btn-sm">Copiar</button>
+                </div>
+                <pre class="console-output history-console" id="history-log-viewer">Nenhum processamento selecionado.</pre>
+            </div>
+        </div>
+    </dialog>
 
     <!-- LIMPEZA DO BANCO DE VOZES (POR AMIGO) -->
-    <div class="modal-overlay" id="voice-cleanup-modal" style="display: none;">
-        <div class="modal-card modal-wide" role="dialog" aria-modal="true" aria-labelledby="voice-cleanup-title">
-            <div class="modal-header">
-                <h3 id="voice-cleanup-title">Limpeza de amostras do banco de vozes (por amigo)</h3>
-                <div class="modal-header-actions">
-                    <button type="button" id="btn-refresh-voice-cleanup" class="btn-secondary btn-sm">Atualizar</button>
-                    <button type="button" id="btn-close-voice-cleanup" class="btn-close" aria-label="Fechar">Fechar</button>
-                </div>
+    <dialog class="app-dialog modal-card modal-wide" id="voice-cleanup-modal" closedby="closerequest" aria-labelledby="voice-cleanup-title">
+        <div class="modal-header">
+            <h3 id="voice-cleanup-title">Limpeza de amostras do banco de vozes (por amigo)</h3>
+            <div class="modal-header-actions">
+                <button type="button" id="btn-refresh-voice-cleanup" class="btn-secondary btn-sm">Atualizar</button>
+                <button type="button" id="btn-close-voice-cleanup" class="btn-close" aria-label="Fechar">Fechar</button>
             </div>
-            <div class="history-modal-body">
-                <div class="history-list-pane" id="voice-cleanup-friends-pane"></div>
-                <div class="history-log-pane">
-                    <div class="history-log-header">
-                        <span id="voice-cleanup-selected-title">Escolha uma pasta de amigo à esquerda</span>
-                        <button type="button" id="btn-execute-voice-cleanup" class="btn-danger btn-sm" disabled>Excluir selecionados</button>
-                    </div>
-                    <div class="cleanup-summary-bar">
-                        <div class="cleanup-summary-meta" id="voice-cleanup-summary-meta"></div>
-                    </div>
-                    <div class="cleanup-lists-grid">
-                        <div class="cleanup-col cleanup-col-delete">
-                            <div class="cleanup-col-head">
-                                <span id="voice-cleanup-delete-head">Serão apagados (0)</span>
-                                <button type="button" id="btn-cleanup-toggle-all" class="btn-secondary btn-sm">Marcar/desmarcar</button>
-                            </div>
-                            <div class="cleanup-file-list" id="voice-cleanup-delete-list"></div>
+        </div>
+        <div class="history-modal-body">
+            <div class="history-list-pane" id="voice-cleanup-friends-pane"></div>
+            <div class="history-log-pane">
+                <div class="history-log-header">
+                    <span id="voice-cleanup-selected-title">Escolha uma pasta de amigo à esquerda</span>
+                    <button type="button" id="btn-execute-voice-cleanup" class="btn-danger btn-sm" disabled>Excluir selecionados</button>
+                </div>
+                <div class="cleanup-summary-bar">
+                    <div class="cleanup-summary-meta" id="voice-cleanup-summary-meta"></div>
+                </div>
+                <div class="cleanup-lists-grid">
+                    <div class="cleanup-col cleanup-col-delete">
+                        <div class="cleanup-col-head">
+                            <span id="voice-cleanup-delete-head">Serão apagados (0)</span>
+                            <button type="button" id="btn-cleanup-toggle-all" class="btn-secondary btn-sm">Marcar/desmarcar</button>
                         </div>
-                        <div class="cleanup-col">
-                            <div class="cleanup-col-head">
-                                <span id="voice-cleanup-keep-head">Permanecem na pasta (0)</span>
-                            </div>
-                            <div class="cleanup-file-list" id="voice-cleanup-keep-list"></div>
+                        <div class="cleanup-file-list" id="voice-cleanup-delete-list"></div>
+                    </div>
+                    <div class="cleanup-col">
+                        <div class="cleanup-col-head">
+                            <span id="voice-cleanup-keep-head">Permanecem na pasta (0)</span>
                         </div>
+                        <div class="cleanup-file-list" id="voice-cleanup-keep-list"></div>
                     </div>
                 </div>
             </div>
         </div>
-    </div>
+    </dialog>
 
     <!-- CONFIGURAÇÕES -->
-    <div class="modal-overlay" id="settings-modal" style="display: none;">
-        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-            <div class="modal-header">
-                <h3 id="settings-title">Configurações</h3>
-                <button id="btn-close-settings" class="btn-close" aria-label="Fechar">Fechar</button>
-            </div>
-            <div class="modal-body">
-                <div class="form-group">
-                    <div class="form-label-row">
-                        <label for="input-google-key">Chave do Google Gemini</label>
-                        <button type="button" id="btn-toggle-google-key" class="btn-link">Mostrar</button>
-                    </div>
-                    <div class="key-row">
-                        <input type="password" id="input-google-key" placeholder="Começa com AIza..." autocomplete="off">
-                        <button type="button" id="btn-test-google-key" class="btn-secondary">Testar</button>
-                        <button type="button" id="btn-clear-google-key" class="btn-secondary" style="display: none;" title="Remover a chave salva">Remover</button>
-                    </div>
-                    <small id="google-key-feedback">Gratuita: entre em <a href="https://aistudio.google.com" target="_blank" rel="noopener">aistudio.google.com</a>, clique em “Get API key” e cole aqui.</small>
-                    <div class="form-sub">
-                        <label for="select-google-default-model">Modelo padrão</label>
-                        <select id="select-google-default-model"></select>
-                    </div>
+    <dialog class="app-dialog modal-card" id="settings-modal" closedby="closerequest" aria-labelledby="settings-title">
+        <div class="modal-header">
+            <h3 id="settings-title">Configurações</h3>
+            <button id="btn-close-settings" class="btn-close" aria-label="Fechar">Fechar</button>
+        </div>
+        <div class="modal-body">
+            <div class="form-group">
+                <div class="form-label-row">
+                    <label for="input-google-key">Chave do Google Gemini</label>
+                    <button type="button" id="btn-toggle-google-key" class="btn-link">Mostrar</button>
                 </div>
-
-                <div class="form-group form-group-sep">
-                    <div class="form-label-row">
-                        <label for="input-nvidia-key">Chave da NVIDIA NIM <span class="optional">(opcional)</span></label>
-                        <button type="button" id="btn-toggle-nvidia-key" class="btn-link">Mostrar</button>
-                    </div>
-                    <div class="key-row">
-                        <input type="password" id="input-nvidia-key" placeholder="Começa com nvapi-..." autocomplete="off">
-                        <button type="button" id="btn-test-nvidia-key" class="btn-secondary">Testar</button>
-                        <button type="button" id="btn-clear-nvidia-key" class="btn-secondary" style="display: none;" title="Remover a chave salva">Remover</button>
-                    </div>
-                    <small id="nvidia-key-feedback">Alternativa ao Gemini, com modelos abertos na nuvem da NVIDIA.</small>
-                    <div class="form-sub">
-                        <label for="select-nvidia-default-model">Modelo padrão</label>
-                        <select id="select-nvidia-default-model"></select>
-                    </div>
+                <div class="key-row">
+                    <input type="password" id="input-google-key" placeholder="Começa com AIza..." autocomplete="off">
+                    <button type="button" id="btn-test-google-key" class="btn-secondary">Testar</button>
+                    <button type="button" id="btn-clear-google-key" class="btn-secondary" style="display: none;" title="Remover a chave salva">Remover</button>
                 </div>
-
-                <div class="form-group form-group-sep" id="notify-settings">
-                    <span class="form-label">Avisos ao terminar</span>
-                    <small>O Windows mostra um aviso quando o processamento termina ou falha, e o PC não entra em suspensão enquanto processa. Se quiser, o aviso também chega em um canal do Discord.</small>
-                    <div class="form-sub">
-                        <label for="input-discord-webhook">Link do webhook do Discord <span class="optional">(opcional)</span></label>
-                        <div class="key-row">
-                            <input type="password" id="input-discord-webhook" placeholder="https://discord.com/api/webhooks/..." autocomplete="off">
-                            <button type="button" id="btn-save-discord-webhook" class="btn-secondary">Guardar</button>
-                            <button type="button" id="btn-clear-discord-webhook" class="btn-secondary" style="display: none;" title="Remover o link salvo">Remover</button>
-                        </div>
-                        <small id="discord-webhook-feedback">No Discord: Editar canal, Integrações, Webhooks, Novo webhook, Copiar URL.</small>
-                    </div>
-                    <div class="form-sub">
-                        <button type="button" id="btn-test-notify" class="btn-secondary">Enviar aviso de teste</button>
-                        <small id="notify-test-feedback"></small>
-                    </div>
-                </div>
-
-                <div class="form-group form-group-sep">
-                    <label for="input-glossary">Glossário do grupo <span class="optional">(opcional)</span></label>
-                    <textarea id="input-glossary" rows="5" placeholder="Um termo por linha, com a grafia certa. Ex.: nome de personagem, apelido, gíria do grupo"></textarea>
-                    <div class="key-row">
-                        <small id="glossary-feedback">Ajuda o Whisper a escrever esses nomes certo na próxima transcrição.</small>
-                        <button type="button" id="btn-save-glossary" class="btn-secondary">Salvar glossário</button>
-                    </div>
-                </div>
-
-                <div class="form-group form-group-sep">
-                    <span class="form-label">Pastas usadas</span>
-                    <div id="instance-paths-info" class="paths-info">Carregando...</div>
-                    <small>Para trocar pastas, seu nome, o modelo de transcrição e outras opções, use o botão “Configurações avançadas” logo abaixo. Não precisa editar nenhum arquivo.</small>
+                <small id="google-key-feedback">Gratuita: entre em <a href="https://aistudio.google.com" target="_blank" rel="noopener">aistudio.google.com</a>, clique em “Get API key” e cole aqui.</small>
+                <div class="form-sub">
+                    <label for="select-google-default-model">Modelo padrão</label>
+                    <select id="select-google-default-model"></select>
                 </div>
             </div>
-            <div class="modal-footer">
-                <button id="btn-save-settings" class="btn-primary">Salvar configurações</button>
+
+            <div class="form-group form-group-sep">
+                <div class="form-label-row">
+                    <label for="input-nvidia-key">Chave da NVIDIA NIM <span class="optional">(opcional)</span></label>
+                    <button type="button" id="btn-toggle-nvidia-key" class="btn-link">Mostrar</button>
+                </div>
+                <div class="key-row">
+                    <input type="password" id="input-nvidia-key" placeholder="Começa com nvapi-..." autocomplete="off">
+                    <button type="button" id="btn-test-nvidia-key" class="btn-secondary">Testar</button>
+                    <button type="button" id="btn-clear-nvidia-key" class="btn-secondary" style="display: none;" title="Remover a chave salva">Remover</button>
+                </div>
+                <small id="nvidia-key-feedback">Alternativa ao Gemini, com modelos abertos na nuvem da NVIDIA.</small>
+                <div class="form-sub">
+                    <label for="select-nvidia-default-model">Modelo padrão</label>
+                    <select id="select-nvidia-default-model"></select>
+                </div>
+            </div>
+
+            <div class="form-group form-group-sep" id="notify-settings">
+                <span class="form-label">Avisos ao terminar</span>
+                <small>O Windows mostra um aviso quando o processamento termina ou falha, e o PC não entra em suspensão enquanto processa. Se quiser, o aviso também chega em um canal do Discord.</small>
+                <div class="form-sub">
+                    <label for="input-discord-webhook">Link do webhook do Discord <span class="optional">(opcional)</span></label>
+                    <div class="key-row">
+                        <input type="password" id="input-discord-webhook" placeholder="https://discord.com/api/webhooks/..." autocomplete="off">
+                        <button type="button" id="btn-save-discord-webhook" class="btn-secondary">Guardar</button>
+                        <button type="button" id="btn-clear-discord-webhook" class="btn-secondary" style="display: none;" title="Remover o link salvo">Remover</button>
+                    </div>
+                    <small id="discord-webhook-feedback">No Discord: Editar canal, Integrações, Webhooks, Novo webhook, Copiar URL.</small>
+                </div>
+                <div class="form-sub">
+                    <button type="button" id="btn-test-notify" class="btn-secondary">Enviar aviso de teste</button>
+                    <small id="notify-test-feedback"></small>
+                </div>
+            </div>
+
+            <div class="form-group form-group-sep">
+                <label for="input-glossary">Glossário do grupo <span class="optional">(opcional)</span></label>
+                <textarea id="input-glossary" rows="5" placeholder="Um termo por linha, com a grafia certa. Ex.: nome de personagem, apelido, gíria do grupo"></textarea>
+                <div class="key-row">
+                    <small id="glossary-feedback">Ajuda o Whisper a escrever esses nomes certo na próxima transcrição.</small>
+                    <button type="button" id="btn-save-glossary" class="btn-secondary">Salvar glossário</button>
+                </div>
+            </div>
+
+            <div class="form-group form-group-sep">
+                <span class="form-label">Pastas usadas</span>
+                <div id="instance-paths-info" class="paths-info">Carregando...</div>
+                <small>Para trocar pastas, seu nome, o modelo de transcrição e outras opções, use o botão “Configurações avançadas” logo abaixo. Não precisa editar nenhum arquivo.</small>
             </div>
         </div>
-    </div>
+        <div class="modal-footer">
+            <button id="btn-save-settings" class="btn-primary">Salvar configurações</button>
+        </div>
+    </dialog>
 
     <div id="help-popover" class="help-popover" role="tooltip" hidden></div>
 

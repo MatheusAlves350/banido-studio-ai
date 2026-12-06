@@ -43,65 +43,71 @@
 
     function buildModal() {
         if ($("fila-modal")) return;
-        const modal = document.createElement("div");
-        modal.className = "modal-overlay";
+        const modal = document.createElement("dialog");
+        modal.className = "app-dialog modal-card setup-card fila-card";
         modal.id = "fila-modal";
-        modal.style.display = "none";
+        modal.setAttribute("closedby", "closerequest");
+        modal.setAttribute("aria-labelledby", "fila-title");
         modal.innerHTML = `
-            <div class="modal-card setup-card fila-card" role="dialog" aria-modal="true" aria-labelledby="fila-title">
-                <div class="modal-header">
-                    <h3 id="fila-title">Fila de vários vídeos</h3>
-                    <button id="fila-close" class="btn-close" type="button" aria-label="Fechar">Fechar</button>
+            <div class="modal-header">
+                <h3 id="fila-title">Fila de vários vídeos</h3>
+                <button id="fila-close" class="btn-close" type="button" aria-label="Fechar">Fechar</button>
+            </div>
+            <div class="modal-body">
+                <p class="setup-intro">Marque as gravações, escolha quando começar e deixe o programa trabalhar. Ele processa um vídeo por vez. Se um falhar, ele segue para o próximo e anota o motivo.</p>
+
+                <div id="fila-power-banner" class="fila-power" hidden></div>
+
+                <h4>1. Escolha as gravações</h4>
+                <div class="fila-tools">
+                    <button type="button" id="fila-pick-pending" class="btn-secondary btn-sm">Marcar as não processadas</button>
+                    <button type="button" id="fila-pick-none" class="btn-secondary btn-sm">Desmarcar tudo</button>
                 </div>
-                <div class="modal-body">
-                    <p class="setup-intro">Marque as gravações, escolha quando começar e deixe o programa trabalhar. Ele processa um vídeo por vez. Se um falhar, ele segue para o próximo e anota o motivo.</p>
+                <div id="fila-videos" class="fila-videos"></div>
 
-                    <div id="fila-power-banner" class="fila-power" hidden></div>
+                <h4>2. Quando começar</h4>
+                <label class="check-row"><input type="radio" name="fila-start" value="now" checked> <span>Agora</span></label>
+                <label class="check-row"><input type="radio" name="fila-start" value="at"> <span>À noite, às <input type="time" id="fila-time" value="23:00"></span></label>
+                <small id="fila-start-hint">O relógio do PC é a referência. Se o horário já passou hoje, começa amanhã.</small>
 
-                    <h4>1. Escolha as gravações</h4>
-                    <div class="fila-tools">
-                        <button type="button" id="fila-pick-pending" class="btn-secondary btn-sm">Marcar as não processadas</button>
-                        <button type="button" id="fila-pick-none" class="btn-secondary btn-sm">Desmarcar tudo</button>
-                    </div>
-                    <div id="fila-videos" class="fila-videos"></div>
+                <h4>3. Quando terminar</h4>
+                <select id="fila-after">
+                    <option value="none">Não fazer nada (o PC continua ligado)</option>
+                    <option value="sleep">Suspender o PC</option>
+                    <option value="shutdown">Desligar o PC</option>
+                </select>
+                <small>Antes de suspender ou desligar, o programa avisa e espera 1 minuto. Dá para cancelar nesse prazo.</small>
 
-                    <h4>2. Quando começar</h4>
-                    <label class="check-row"><input type="radio" name="fila-start" value="now" checked> <span>Agora</span></label>
-                    <label class="check-row"><input type="radio" name="fila-start" value="at"> <span>À noite, às <input type="time" id="fila-time" value="23:00"></span></label>
-                    <small id="fila-start-hint">O relógio do PC é a referência. Se o horário já passou hoje, começa amanhã.</small>
+                <p class="setup-intro" style="margin-top:12px;">A fila usa a mesma IA, o mesmo modelo e as mesmas opções de volume e falas que estão na tela principal.</p>
+                <p id="fila-feedback" class="setup-feedback" hidden></p>
 
-                    <h4>3. Quando terminar</h4>
-                    <select id="fila-after">
-                        <option value="none">Não fazer nada (o PC continua ligado)</option>
-                        <option value="sleep">Suspender o PC</option>
-                        <option value="shutdown">Desligar o PC</option>
-                    </select>
-                    <small>Antes de suspender ou desligar, o programa avisa e espera 1 minuto. Dá para cancelar nesse prazo.</small>
-
-                    <p class="setup-intro" style="margin-top:12px;">A fila usa a mesma IA, o mesmo modelo e as mesmas opções de volume e falas que estão na tela principal.</p>
-                    <p id="fila-feedback" class="setup-feedback" hidden></p>
-
-                    <h4>Fila atual</h4>
-                    <div id="fila-start-info" class="fila-start-info" hidden></div>
-                    <div id="fila-items" class="fila-items"></div>
-                    <div class="fila-tools">
-                        <button type="button" id="fila-start-now" class="btn-secondary btn-sm" hidden>Começar agora</button>
-                        <button type="button" id="fila-clear" class="btn-secondary btn-sm">Limpar concluídos e falhas</button>
-                        <button type="button" id="fila-cancel" class="btn-secondary btn-sm">Tirar da fila o que não começou</button>
-                    </div>
+                <h4>Fila atual</h4>
+                <div id="fila-start-info" class="fila-start-info" hidden></div>
+                <div id="fila-items" class="fila-items"></div>
+                <div class="fila-tools">
+                    <button type="button" id="fila-start-now" class="btn-secondary btn-sm" hidden>Começar agora</button>
+                    <button type="button" id="fila-clear" class="btn-secondary btn-sm">Limpar concluídos e falhas</button>
+                    <button type="button" id="fila-cancel" class="btn-secondary btn-sm">Tirar da fila o que não começou</button>
                 </div>
-                <div class="modal-footer setup-footer">
-                    <button type="button" id="fila-close2" class="btn-secondary">Fechar</button>
-                    <button type="button" id="fila-add" class="btn-primary">Adicionar à fila</button>
-                </div>
+            </div>
+            <div class="modal-footer setup-footer">
+                <button type="button" id="fila-close2" class="btn-secondary">Fechar</button>
+                <button type="button" id="fila-add" class="btn-primary">Adicionar à fila</button>
             </div>`;
         document.body.appendChild(modal);
         $("fila-close").addEventListener("click", close);
         $("fila-close2").addEventListener("click", close);
         $("fila-add").addEventListener("click", addToQueue);
         $("fila-clear").addEventListener("click", () => act("/api/queue/clear"));
-        $("fila-cancel").addEventListener("click", () => {
-            if (confirm("Tirar da fila tudo o que ainda não começou? O vídeo em andamento continua até o fim.")) act("/api/queue/cancel");
+        $("fila-cancel").addEventListener("click", async () => {
+            if (await confirmDialog({
+                title: "Cancelar itens da fila",
+                message: "Tirar da fila tudo o que ainda não começou? O vídeo em andamento continua até o fim.",
+                confirmLabel: "Tirar da fila",
+                danger: true,
+            })) {
+                act("/api/queue/cancel");
+            }
         });
         $("fila-start-now").addEventListener("click", () => act("/api/queue/start-now"));
         $("fila-pick-pending").addEventListener("click", () => pick(v => v.status === "unprocessed" || v.status === "error"));
@@ -113,6 +119,9 @@
         });
         $("fila-power-banner").addEventListener("click", ev => {
             if (ev.target.closest("button")) act("/api/queue/cancel-power");
+        });
+        modal.addEventListener("close", () => {
+            if (timer) { clearInterval(timer); timer = null; }
         });
     }
 
@@ -202,7 +211,7 @@
     function render() {
         updateButton();
         renderPower();
-        if ($("fila-modal")?.style.display === "flex") {
+        if ($("fila-modal")?.open) {
             renderVideos();
             renderQueue();
         }
@@ -233,7 +242,12 @@
         let confirmPower = Boolean(snap?.settings?.power_confirmed);
         if (after !== "none" && !confirmPower) {
             const nome = after === "shutdown" ? "DESLIGAR" : "SUSPENDER";
-            confirmPower = confirm(`Quando a fila terminar, o programa vai ${nome} o PC, com aviso de 1 minuto para cancelar.\n\nSalve o que estiver aberto em outros programas. Confirmar?`);
+            confirmPower = await confirmDialog({
+                title: "Confirmar ação ao terminar a fila",
+                message: `Quando a fila terminar, o programa vai ${nome} o PC, com aviso de 1 minuto para cancelar.\n\nSalve o que estiver aberto em outros programas. Confirmar?`,
+                confirmLabel: "Confirmar",
+                danger: true,
+            });
             if (!confirmPower) return;
         }
         const sepEl = $("chk-separate-tracks");
@@ -265,14 +279,14 @@
     async function open() {
         buildModal();
         await refresh();
-        $("fila-modal").style.display = "flex";
+        openDialogModal($("fila-modal"));
         render();
         if (timer) clearInterval(timer);
-        timer = setInterval(() => { if ($("fila-modal").style.display === "flex") refresh(); }, 3000);
+        timer = setInterval(() => { if ($("fila-modal")?.open) refresh(); }, 3000);
     }
 
     function close() {
-        $("fila-modal").style.display = "none";
+        closeDialog($("fila-modal"));
         if (timer) { clearInterval(timer); timer = null; }
     }
 

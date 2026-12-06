@@ -79,3 +79,133 @@ function colorizeLogHtml(rawText) {
     }).join("\n");
 }
 
+let _supportsDisplayTransition;
+function canTransitionDisplay() {
+    if (_supportsDisplayTransition !== undefined) return _supportsDisplayTransition;
+    if (typeof window === "undefined" || !window.CSS?.supports?.("transition-behavior", "allow-discrete") || !document.body) {
+        return false;
+    }
+    const probe = document.createElement("div");
+    probe.style.cssText = "transition: display 1s allow-discrete !important; display: block;";
+    document.body.appendChild(probe);
+    getComputedStyle(probe).display;
+    probe.style.display = "none";
+    _supportsDisplayTransition = getComputedStyle(probe).display === "block";
+    probe.remove();
+    return _supportsDisplayTransition;
+}
+
+function supportsTopLayerExit() {
+    return typeof window !== "undefined" && Boolean(window.CSS?.supports?.("overlay", "auto")) && canTransitionDisplay();
+}
+
+async function closeDialog(dialog) {
+    if (!dialog || !dialog.open) return;
+    if (!supportsTopLayerExit()) {
+        dialog.setAttribute("data-closing", "");
+        const animations = dialog.getAnimations({ subtree: true });
+        if (animations.length > 0) {
+            await Promise.race([
+                Promise.allSettled(animations.map((a) => a.finished)),
+                new Promise((r) => setTimeout(r, 400)),
+            ]);
+        }
+        if (!dialog.hasAttribute("data-closing")) return;
+        dialog.removeAttribute("data-closing");
+    }
+    if (dialog.open) dialog.close();
+}
+
+function setupDialogLightDismiss(dialog) {
+    if (!dialog || dialog.dataset.dialogInit === "1") return;
+    dialog.dataset.dialogInit = "1";
+
+    if (!("closedBy" in HTMLDialogElement.prototype) && dialog.getAttribute("closedby") === "any") {
+        const outside = (e) => {
+            const r = dialog.getBoundingClientRect();
+            return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+        };
+        let pressedOutside = false;
+        dialog.addEventListener("pointerdown", (e) => {
+            pressedOutside = outside(e);
+        });
+        dialog.addEventListener("pointerup", (e) => {
+            if (pressedOutside && outside(e)) closeDialog(dialog);
+            pressedOutside = false;
+        });
+    }
+
+    dialog.addEventListener("cancel", (e) => {
+        if (dialog.getAttribute("closedby") === "none") {
+            e.preventDefault();
+            return;
+        }
+        if (!supportsTopLayerExit()) {
+            e.preventDefault();
+            closeDialog(dialog);
+        }
+    });
+}
+
+function openDialogModal(dialog) {
+    if (!dialog) return;
+    setupDialogLightDismiss(dialog);
+    dialog.removeAttribute("data-closing");
+    if (!dialog.open) dialog.showModal();
+}
+
+function confirmDialog({
+    title = "Confirmar ação",
+    message = "",
+    confirmLabel = "Confirmar",
+    cancelLabel = "Cancelar",
+    danger = false,
+} = {}) {
+    return new Promise((resolve) => {
+        let dialog = document.getElementById("app-confirm-dialog");
+        if (!dialog) {
+            dialog = document.createElement("dialog");
+            dialog.id = "app-confirm-dialog";
+            dialog.className = "app-dialog modal-card confirm-dialog";
+            dialog.setAttribute("closedby", "any");
+            dialog.setAttribute("aria-labelledby", "app-confirm-title");
+            dialog.innerHTML = `
+                <form method="dialog">
+                    <div class="modal-header">
+                        <h3 id="app-confirm-title"></h3>
+                    </div>
+                    <div class="modal-body">
+                        <p id="app-confirm-msg" class="confirm-dialog-msg"></p>
+                    </div>
+                    <div class="modal-footer confirm-dialog-footer">
+                        <button type="submit" value="cancel" id="app-confirm-cancel" class="btn-secondary" autofocus></button>
+                        <button type="submit" value="confirm" id="app-confirm-ok" class="btn-primary"></button>
+                    </div>
+                </form>
+            `;
+            document.body.appendChild(dialog);
+            setupDialogLightDismiss(dialog);
+        }
+
+        const titleEl = document.getElementById("app-confirm-title");
+        const msgEl = document.getElementById("app-confirm-msg");
+        const cancelBtn = document.getElementById("app-confirm-cancel");
+        const okBtn = document.getElementById("app-confirm-ok");
+
+        titleEl.textContent = title;
+        msgEl.textContent = message;
+        cancelBtn.textContent = cancelLabel;
+        okBtn.textContent = confirmLabel;
+        okBtn.className = danger ? "btn-danger" : "btn-primary";
+
+        const onClose = () => {
+            dialog.removeEventListener("close", onClose);
+            const confirmed = dialog.returnValue === "confirm";
+            dialog.returnValue = "";
+            resolve(confirmed);
+        };
+        dialog.addEventListener("close", onClose);
+        openDialogModal(dialog);
+    });
+}
+

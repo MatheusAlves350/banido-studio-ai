@@ -60,7 +60,7 @@
     }
 
     function haModalAberto() {
-        return Array.from(document.querySelectorAll(".modal-overlay")).some(m => getComputedStyle(m).display !== "none");
+        return Boolean(document.querySelector("dialog:modal"));
     }
 
     function destacar(id) {

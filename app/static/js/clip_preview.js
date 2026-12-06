@@ -11,15 +11,10 @@ function openClipPreview(opts) {
     let windowStart = 0;
     let objUrl = null;
 
-    const overlay = document.createElement("div");
-    overlay.className = "modal-overlay";
-    overlay.setAttribute("role", "dialog");
-    overlay.setAttribute("aria-modal", "true");
-    overlay.setAttribute("aria-label", "Pré-visualizar o corte");
-
-    const card = document.createElement("div");
-    card.className = "modal-card clip-preview-card";
-    overlay.appendChild(card);
+    const dialog = document.createElement("dialog");
+    dialog.className = "app-dialog modal-card clip-preview-card";
+    dialog.setAttribute("closedby", "any");
+    dialog.setAttribute("aria-label", "Pré-visualizar o corte");
 
     const header = document.createElement("div");
     header.className = "modal-header";
@@ -28,6 +23,7 @@ function openClipPreview(opts) {
     const btnClose = document.createElement("button");
     btnClose.type = "button";
     btnClose.className = "btn-close";
+    btnClose.setAttribute("aria-label", "Fechar");
     btnClose.textContent = "Fechar";
     header.append(h, btnClose);
 
@@ -106,11 +102,13 @@ function openClipPreview(opts) {
     footer.className = "modal-footer clip-preview-footer";
 
     function close() {
-        if (objUrl) { try { URL.revokeObjectURL(objUrl); } catch (_) {} }
-        document.removeEventListener("keydown", onKey);
-        overlay.remove();
+        closeDialog(dialog);
     }
-    function onKey(ev) { if (ev.key === "Escape") close(); }
+
+    dialog.addEventListener("close", () => {
+        if (objUrl) { try { URL.revokeObjectURL(objUrl); } catch (_) {} }
+        dialog.remove();
+    });
 
     function drawTimeline(w0, w1) {
         timeline.replaceChildren();
@@ -186,12 +184,11 @@ function openClipPreview(opts) {
     }
 
     btnClose.addEventListener("click", close);
-    overlay.addEventListener("click", (ev) => { if (ev.target === overlay) close(); });
-    document.addEventListener("keydown", onKey);
 
     body.append(video, status, rangeLabel, timeline, startRow, endRow, loadRow, notice);
-    card.append(header, body, footer);
-    document.body.appendChild(overlay);
+    dialog.append(header, body, footer);
+    document.body.appendChild(dialog);
+    openDialogModal(dialog);
     refresh();
     loadPreview([startSec - CLIP_PREVIEW_EDGE_SEC, endSec + CLIP_PREVIEW_EDGE_SEC]);
 }

@@ -50,44 +50,43 @@
         }
 
         if (!$("diag-modal")) {
-            const modal = document.createElement("div");
+            const modal = document.createElement("dialog");
             modal.id = "diag-modal";
-            modal.className = "modal-overlay";
-            modal.style.display = "none";
+            modal.className = "app-dialog modal-card modal-wide";
+            modal.style.maxWidth = "780px";
+            modal.setAttribute("closedby", "any");
+            modal.setAttribute("aria-labelledby", "diag-title");
             modal.innerHTML = `
-                <div class="modal-card modal-wide" role="dialog" aria-modal="true" aria-labelledby="diag-title" style="max-width: 780px;">
-                    <div class="modal-header">
-                        <h3 id="diag-title">Relatório de diagnóstico</h3>
-                        <button type="button" id="diag-close" class="btn-close">✕</button>
+                <div class="modal-header">
+                    <h3 id="diag-title">Relatório de diagnóstico</h3>
+                    <button type="button" id="diag-close" class="btn-close" aria-label="Fechar">✕</button>
+                </div>
+                <div class="modal-body">
+                    <div id="diag-privacy-box" style="background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); color: #fcd34d; padding: 10px 12px; border-radius: 8px; font-size: 0.78125rem; line-height: 1.45; margin-bottom: 12px;">
+                        <strong>⚠️ Aviso de Privacidade:</strong>
+                        <span id="diag-privacy-text">Chaves de API, tokens, senhas e caminhos de usuário são removidos automaticamente. Revise o conteúdo abaixo antes de enviar e apague qualquer informação pessoal que não queira compartilhar.</span>
                     </div>
-                    <div class="modal-body">
-                        <div id="diag-privacy-box" style="background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); color: #fcd34d; padding: 10px 12px; border-radius: 8px; font-size: 12.5px; line-height: 1.45; margin-bottom: 12px;">
-                            <strong>⚠️ Aviso de Privacidade:</strong>
-                            <span id="diag-privacy-text">Chaves de API, tokens, senhas e caminhos de usuário são removidos automaticamente. Revise o conteúdo abaixo antes de enviar e apague qualquer informação pessoal que não queira compartilhar.</span>
-                        </div>
-                        <div style="display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 10px; font-size: 12.5px;">
-                            <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
-                                <input type="checkbox" id="diag-strip-transcripts" checked>
-                                <span>Ocultar falas transcritas (<code>[FALA #...]</code>) — recomendado</span>
-                            </label>
-                            <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
-                                <input type="checkbox" id="diag-redact-filenames">
-                                <span>Ocultar nomes de arquivos (<code>.mkv</code> / <code>.srt</code>)</span>
-                            </label>
-                        </div>
-                        <textarea id="diag-report-text" rows="15" style="width: 100%; font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 1.45; background: rgba(15, 23, 42, 0.75); color: #e2e8f0; border: 1px solid var(--border-color); border-radius: 8px; padding: 10px; resize: vertical;"></textarea>
+                    <div style="display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 10px; font-size: 0.78125rem;">
+                        <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+                            <input type="checkbox" id="diag-strip-transcripts" checked>
+                            <span>Ocultar falas transcritas (<code>[FALA #...]</code>) — recomendado</span>
+                        </label>
+                        <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+                            <input type="checkbox" id="diag-redact-filenames">
+                            <span>Ocultar nomes de arquivos (<code>.mkv</code> / <code>.srt</code>)</span>
+                        </label>
                     </div>
-                    <div class="modal-footer" style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; align-items: center;">
-                        <small id="diag-zip-info" style="flex: 1 1 260px; opacity: 0.85;">O .zip inclui logs das últimas 24 horas, resultado da verificação, versões, histórico das últimas execuções e relatório de queda (se houver). Nenhum vídeo ou chave de API é incluído.</small>
-                        <button type="button" id="diag-zip-btn" class="btn-primary">📦 Gerar relatório de problema (.zip)</button>
-                        <button type="button" id="diag-download-btn" class="btn-secondary">💾 Baixar .txt Sanitizado</button>
-                        <button type="button" id="diag-copy-btn" class="btn-secondary">📋 Copiar Relatório</button>
-                        <button type="button" id="diag-github-btn" class="btn-primary">🐙 Abrir Issue no GitHub</button>
-                    </div>
+                    <textarea id="diag-report-text" rows="15" style="width: 100%; font-family: var(--font-data, monospace); font-size: 0.75rem; line-height: 1.45; background: rgba(15, 23, 42, 0.75); color: #e2e8f0; border: 1px solid var(--border-color); border-radius: 8px; padding: 10px; resize: vertical;"></textarea>
+                </div>
+                <div class="modal-footer" style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; align-items: center;">
+                    <small id="diag-zip-info" style="flex: 1 1 260px; opacity: 0.85;">O .zip inclui logs das últimas 24 horas, resultado da verificação, versões, histórico das últimas execuções e relatório de queda (se houver). Nenhum vídeo ou chave de API é incluído.</small>
+                    <button type="button" id="diag-zip-btn" class="btn-primary">📦 Gerar relatório de problema (.zip)</button>
+                    <button type="button" id="diag-download-btn" class="btn-secondary">💾 Baixar .txt Sanitizado</button>
+                    <button type="button" id="diag-copy-btn" class="btn-secondary">📋 Copiar Relatório</button>
+                    <button type="button" id="diag-github-btn" class="btn-primary">🐙 Abrir Issue no GitHub</button>
                 </div>`;
             document.body.appendChild(modal);
 
-            modal.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
             $("diag-close").addEventListener("click", closeModal);
             $("diag-strip-transcripts").addEventListener("change", fetchReport);
             $("diag-redact-filenames").addEventListener("change", fetchReport);
@@ -95,9 +94,6 @@
             $("diag-download-btn").addEventListener("click", downloadReport);
             $("diag-zip-btn").addEventListener("click", downloadZip);
             $("diag-github-btn").addEventListener("click", openGithubIssue);
-            document.addEventListener("keydown", (e) => {
-                if (e.key === "Escape" && modal.style.display !== "none") closeModal();
-            });
         }
     }
 
@@ -105,13 +101,13 @@
         state.jobId = opts.jobId || null;
         state.videoId = opts.videoId || null;
         const modal = $("diag-modal");
-        if (modal) modal.style.display = "flex";
+        if (modal) openDialogModal(modal);
         fetchReport();
     }
 
     function closeModal() {
         const modal = $("diag-modal");
-        if (modal) modal.style.display = "none";
+        if (modal) closeDialog(modal);
     }
 
     async function fetchReport() {
