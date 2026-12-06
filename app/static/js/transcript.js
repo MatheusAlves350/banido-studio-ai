@@ -49,7 +49,7 @@ function renderTranscriptResults() {
             : `${matched.length} fala(s) encontrada(s)`;
     }
 
-    list.innerHTML = "";
+    list.replaceChildren();
     if (shown.length === 0) {
         list.innerHTML = `<p style="color: var(--text-secondary); font-size: 12.5px; padding: 8px;">Nenhuma fala encontrada com esse filtro.</p>`;
         return;
@@ -127,7 +127,7 @@ function renderTranscriptResults() {
 function renderChapters(chapters) {
     const container = document.getElementById("chapters-list");
     if (!container) return;
-    container.innerHTML = "";
+    container.replaceChildren();
 
     if (!chapters || chapters.length === 0) {
         container.innerHTML = `<p style="color: var(--text-secondary); font-size: 13px;">Nenhum capítulo gerado ainda.</p>`;
@@ -147,7 +147,7 @@ function renderChapters(chapters) {
 function renderTopics(topics) {
     const container = document.getElementById("topics-list");
     if (!container) return;
-    container.innerHTML = "";
+    container.replaceChildren();
 
     if (!topics || topics.length === 0) {
         container.innerHTML = `<p style="color: var(--text-secondary); font-size: 13px;">Nenhum assunto classificado ainda.</p>`;

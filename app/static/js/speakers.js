@@ -59,11 +59,11 @@ function createVoicePreviewControl(videoId, tag, startSec) {
 
 function renderSpeakers(videoId, data, knownFriends = []) {
     const grid = document.getElementById("speakers-grid");
-    grid.innerHTML = "";
+    grid.replaceChildren();
 
     const datalist = document.getElementById("known-friends-datalist");
     if (datalist) {
-        datalist.innerHTML = "";
+        datalist.replaceChildren();
         (knownFriends || []).forEach(name => {
             const opt = document.createElement("option");
             opt.value = name;
@@ -376,14 +376,14 @@ function renderVoiceCleanupModal() {
     if (!listPane || !voiceCleanupPlan) return;
 
     const friends = Array.isArray(voiceCleanupPlan.friends) ? voiceCleanupPlan.friends : [];
-    listPane.innerHTML = "";
+    listPane.replaceChildren();
 
     if (!friends.length) {
         listPane.innerHTML = '<div class="cleanup-empty-msg">Nenhuma pasta encontrada em vozes_amigos/.</div>';
         if (titleEl) titleEl.textContent = "Nenhuma pasta disponível";
-        if (summaryEl) summaryEl.innerHTML = "";
-        if (deleteListEl) deleteListEl.innerHTML = "";
-        if (keepListEl) keepListEl.innerHTML = "";
+        if (summaryEl) summaryEl.replaceChildren();
+        if (deleteListEl) deleteListEl.replaceChildren();
+        if (keepListEl) keepListEl.replaceChildren();
         if (btnExec) btnExec.disabled = true;
         return;
     }
@@ -434,7 +434,7 @@ function renderVoiceCleanupModal() {
     if (keepHeadEl) keepHeadEl.textContent = `Permanecem na pasta (${current.keep_count})`;
 
     if (deleteListEl) {
-        deleteListEl.innerHTML = "";
+        deleteListEl.replaceChildren();
         if (!current.delete.length) {
             deleteListEl.innerHTML = `<div class="cleanup-empty-msg">Nenhum .wav excedente ou inválido nesta pasta (limite: ${voiceCleanupPlan.keep_max}).</div>`;
         } else {
@@ -471,7 +471,7 @@ function renderVoiceCleanupModal() {
     }
 
     if (keepListEl) {
-        keepListEl.innerHTML = "";
+        keepListEl.replaceChildren();
         if (!current.keep.length) {
             keepListEl.innerHTML = '<div class="cleanup-empty-msg">Nenhum .wav válido mantido nesta pasta.</div>';
         } else {

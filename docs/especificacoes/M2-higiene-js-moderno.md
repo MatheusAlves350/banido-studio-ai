@@ -1,6 +1,6 @@
 # M2. Higiene de JavaScript moderno (`legacy-scan`)
 
-> Documento de especificação derivado do plano completo (#102, categoria **C3**, **Fase 1**), **atualizado após o merge do PR #101**. **Nenhum código foi alterado.**
+> Implementação da categoria **C3** (**Fase 1**) derivada do plano completo (#102), empilhada sobre **M1** (#103).
 
 ## 1. Problema
 
@@ -14,17 +14,17 @@ A varredura estática `modern-web-guidance legacy-scan app/static --json` (reexe
 
 Substituir esses padrões legados por equivalentes nativos modernos, mais seguros e idiomáticos, sem alterar comportamento funcional nem quebrar a arquitetura de scripts clássicos (`tests/test_static_scripts.py`) ou os contratos de `tests/test_voice_recognition_and_ui_fixes.py`.
 
-## 3. Escopo e Arquivos Afetados
+## 3. Implementação e Arquivos Alterados
 
-- `app/static/js/events.js`: adicionar guarda `if (e.isComposing || e.keyCode === 229) return;` nos listeners de `keydown` de `#custom-game-input` (linha 34) e `#session-context-input` (linha 49).
-- `app/static/guide.js`: trocar `[...items].sort(...)` por `items.toSorted(...)` em `renderSetup()` (linha 42).
-- `app/static/js/` (`clip_preview.js`, `cut_batch.js`, `highlights.js`, `history.js`, `mosaics.js`, `speakers.js` incluindo `renderVoiceCleanupModal()`, `state.js`, `status.js`, `thumbnails.js`, `transcript_edit.js`, `transcript.js`, `validation.js`, `videos.js`): substituir os **28 usos** de `*.innerHTML = ""` por `*.replaceChildren()`.
+- `app/static/js/events.js`: adicionada guarda `if (e.isComposing || e.keyCode === 229) return;` nos listeners de `keydown` de `#custom-game-input` e `#session-context-input`.
+- `app/static/guide.js`: trocado `[...items].sort(...)` por `items.toSorted(...)` em `renderSetup()`.
+- `app/static/js/` (`clip_preview.js`, `cut_batch.js`, `highlights.js`, `history.js`, `mosaics.js`, `speakers.js` incluindo `renderVoiceCleanupModal()`, `state.js`, `status.js`, `thumbnails.js`, `transcript_edit.js`, `transcript.js`, `validation.js`, `videos.js`): substituídos os **28 usos** de `*.innerHTML = ""` por `*.replaceChildren()`.
 
 ## 4. Riscos e Mitigações
 
 - **Risco:** **Baixo**.
 - **Compatibilidade:** `Element.replaceChildren()` e `KeyboardEvent.isComposing` são *Baseline Widely Available*; `Array.prototype.toSorted()` é suportado em Chrome 110+, Edge 110+, Firefox 115+ e Safari 16+ (Baseline).
-- **Mitigação:** validar que nenhum trecho depende de side-effects de `innerHTML` e rodar `pytest` + `legacy-scan`.
+- **Mitigação:** validado com `pytest` e `legacy-scan`.
 
 ## 5. Critérios de Aceite
 
@@ -32,6 +32,6 @@ Substituir esses padrões legados por equivalentes nativos modernos, mais seguro
 - `pytest` (incluindo `tests/test_static_scripts.py` e `tests/test_voice_recognition_and_ui_fixes.py`) passa integralmente.
 - Fluxos de renderização de listas (incluindo o modal de limpeza de vozes), filtros e envio com `Enter` continuam idênticos.
 
-## 6. Perguntas em Aberto
+## 6. Decisões Adotadas
 
-1. Há interesse em complementar M2 com uma checagem automática opcional no CI rodando `legacy-scan` para evitar regressões futuras?
+1. Mantido o workflow de CI atual sem adição de dependência Node obrigatória no pipeline Python; a verificação com `legacy-scan` foi executada na entrega desta etapa.

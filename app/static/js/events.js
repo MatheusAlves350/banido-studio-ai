@@ -31,6 +31,7 @@ function setupEventListeners() {
         highlightMatchingGameChip(gameInput.value);
     });
     gameInput.addEventListener("keydown", (e) => {
+        if (e.isComposing || e.keyCode === 229) return;
         if (e.key === "Enter") {
             e.preventDefault();
             saveVideoGameAndContext(true);
@@ -46,6 +47,7 @@ function setupEventListeners() {
     });
 
     ctxInput.addEventListener("keydown", (e) => {
+        if (e.isComposing || e.keyCode === 229) return;
         if (e.key === "Enter") {
             e.preventDefault();
             saveVideoGameAndContext(true);

@@ -7,7 +7,7 @@ async function refreshMosaicFiles(videoId) {
         const res = await fetch(`/api/mosaics/${videoId}`);
         if (videoId !== activeVideoId || !res.ok) return;
         const d = await res.json();
-        list.innerHTML = "";
+        list.replaceChildren();
         (d.files || []).forEach(f => {
             const li = document.createElement("li");
             const a = document.createElement("a");
