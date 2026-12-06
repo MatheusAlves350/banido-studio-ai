@@ -371,3 +371,105 @@ def test_cluster_logs_similarity_diagnostics_for_unmatched_voices(tmp_path, monk
     assert "Luquinhas (maior sim=0.30)" in out
     assert "Kaio (maior sim=0.10)" in out
 
+
+def test_min_cluster_size_2_prevents_singleton_voz_explosion(tmp_path, monkeypatch):
+    """Falas isoladas/ruidosas em vídeo curto não devem gerar vários clusters unitários Voz_2..Voz_N."""
+    import app.voice_bank as vb
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
+    vb.VOICE_BANK_DIR.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(vb, "get_classifier", lambda: object())
+
+    dim = 16
+    main_a = _make_unit(dim, {0: 1.0})
+    main_b = _make_unit(dim, {2: 1.0})
+    outlier_1 = _make_unit(dim, {4: 1.0})
+    outlier_2 = _make_unit(dim, {6: 1.0})
+
+    sr = 16000
+    audio = np.zeros(sr * 20, dtype=np.float32)
+    spans = [
+        (0.5, 2.5, 0.1, main_a),
+        (3.0, 5.0, 0.2, main_a),
+        (5.5, 7.5, 0.3, main_b),
+        (8.0, 10.0, 0.4, main_b),
+        (10.5, 12.5, 0.5, outlier_1),
+        (13.0, 15.0, 0.6, outlier_2),
+    ]
+    segs = []
+    vec_by_code = {}
+    for idx, (s_sec, e_sec, code, vec) in enumerate(spans):
+        audio[int(s_sec * sr):int(e_sec * sr)] = code
+        vec_by_code[int(round(code * 10))] = vec
+        segs.append({"start": s_sec, "end": e_sec, "text": f"Fala {idx + 1}", "speaker": "Discord"})
+
+    wav_path = tmp_path / "singletons.wav"
+    sf.write(str(wav_path), audio, sr, subtype="FLOAT")
+
+    def fake_extract(classifier, items, sample_rate=16000, batch_size=12, min_sec=1.0):
+        out = {}
+        min_samples = int(sample_rate * min_sec)
+        for idx, arr in items:
+            if len(arr) < min_samples:
+                continue
+            codes = sorted(set(np.round(arr * 10.0).astype(int).tolist()) - {0})
+            if len(codes) == 1 and codes[0] in vec_by_code:
+                out[idx] = vec_by_code[codes[0]]
+        return out
+
+    monkeypatch.setattr(vb, "extract_embeddings_batch", fake_extract)
+
+    enriched, samples = vb.cluster_and_identify_speakers(wav_path, segs, known_profiles={})
+
+    voz_tags = sorted({s["speaker"] for s in enriched if str(s["speaker"]).startswith("Voz_")})
+    assert voz_tags == ["Voz_1", "Voz_2"], enriched
+    assert set(samples.keys()) == {"Voz_1", "Voz_2"}
+
+
+def test_margin_check_uses_2_decimal_places(tmp_path, monkeypatch):
+    """Com 2 casas decimais (0.451->0.45 vs 0.394->0.39), margem 0.06 deve aprovar o cluster."""
+    import app.voice_bank as vb
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
+    vb.VOICE_BANK_DIR.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(vb, "get_classifier", lambda: object())
+
+    dim = 16
+    prof_joao = _make_unit(dim, {0: 1.0})
+    prof_gustavo = _make_unit(dim, {1: 1.0})
+    # Raw diff = 0.451 - 0.394 = 0.057 (< 0.06 em float bruto, mas 0.45 - 0.39 = 0.06 em 2 casas!)
+    cluster_vec = _make_unit(dim, {
+        0: 0.451,
+        1: 0.394,
+        2: float(np.sqrt(1.0 - 0.451**2 - 0.394**2)),
+    })
+
+    sr = 16000
+    audio = np.zeros(sr * 10, dtype=np.float32)
+    segs = []
+    for i in range(3):
+        s_sec = 0.5 + i * 2.5
+        e_sec = s_sec + 2.0
+        audio[int(s_sec * sr):int(e_sec * sr)] = 0.1
+        segs.append({"start": s_sec, "end": e_sec, "text": f"Fala {i + 1}", "speaker": "Discord"})
+
+    wav_path = tmp_path / "rounding.wav"
+    sf.write(str(wav_path), audio, sr, subtype="FLOAT")
+
+    monkeypatch.setattr(
+        vb,
+        "extract_embeddings_batch",
+        lambda classifier, items, sample_rate=16000, batch_size=12, min_sec=1.0: {
+            idx: cluster_vec for idx, arr in items if len(arr) >= int(sample_rate * min_sec)
+        },
+    )
+
+    enriched, _ = vb.cluster_and_identify_speakers(
+        wav_path,
+        segs,
+        known_profiles={"João": prof_joao, "Gustavo": prof_gustavo},
+    )
+
+    assert all(s["speaker"] == "João" for s in enriched), enriched
+
+

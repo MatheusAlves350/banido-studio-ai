@@ -731,7 +731,7 @@ def cluster_and_identify_speakers(
             ranked = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
             best_name, best_sim = ranked[0]
             second_sim = ranked[1][1] if len(ranked) > 1 else -1.0
-            if best_sim >= 0.50 and (len(known_bank) == 1 or (best_sim - second_sim) >= 0.08):
+            if round(float(best_sim), 2) >= 0.50 and (len(known_bank) == 1 or round(round(float(best_sim), 2) - round(float(second_sim), 2), 2) >= 0.08):
                 seed_embs_by_friend.setdefault(best_name, []).append(emb)
 
         for name, seed_list in seed_embs_by_friend.items():
@@ -745,6 +745,12 @@ def cluster_and_identify_speakers(
                             f"[VOZES] Calibração de sessão para '{name}': {len(seed_list)} falas-âncora limpas.",
                             flush=True,
                         )
+
+    def _sim_2dp(val: float) -> float:
+        return round(float(val), 2)
+
+    def _margin_ok_2dp(best_val: float, second_val: float, req_margin: float) -> bool:
+        return round(_sim_2dp(best_val) - _sim_2dp(second_val), 2) >= req_margin
 
     def _rank_known_profiles(emb: np.ndarray) -> List[Tuple[str, float]]:
         ranked: List[Tuple[str, float]] = []
@@ -774,17 +780,19 @@ def cluster_and_identify_speakers(
         if not ranked:
             return
         top1_name, top1_sim = ranked[0]
-        parts = [f"mais próximo de '{top1_name}' (sim={top1_sim:.2f})"]
+        s1 = _sim_2dp(top1_sim)
+        parts = [f"mais próximo de '{top1_name}' (sim={s1:.2f})"]
         reason = ""
         if len(ranked) >= 2:
             top2_name, top2_sim = ranked[1]
-            parts.append(f"2º: '{top2_name}' (sim={top2_sim:.2f})")
-            margin = top1_sim - top2_sim
-            if top1_sim < 0.44:
+            s2 = _sim_2dp(top2_sim)
+            parts.append(f"2º: '{top2_name}' (sim={s2:.2f})")
+            margin = round(s1 - s2, 2)
+            if s1 < 0.44:
                 reason = "abaixo do limiar 0.44"
             elif margin < 0.06:
                 reason = f"margem {margin:.2f} < 0.06"
-        elif top1_sim < 0.44:
+        elif s1 < 0.44:
             reason = "abaixo do limiar 0.44"
         if reason:
             parts.append(reason)
@@ -797,7 +805,7 @@ def cluster_and_identify_speakers(
             winners = set()
             for w_vec in sub_vecs:
                 w_best, w_sim, _, w_sec = _score_known_profiles(w_vec)
-                if w_best and w_sim >= 0.48 and (w_sim - w_sec) >= 0.08:
+                if w_best and _sim_2dp(w_sim) >= 0.48 and _margin_ok_2dp(w_sim, w_sec, 0.08):
                     winners.add(w_best)
             if len(winners) >= 2:
                 multi_speaker_indices.add(idx)
@@ -839,13 +847,12 @@ def cluster_and_identify_speakers(
         if _overlaps_noisy_window(seg):
             thr = max(thr, 0.52)
 
-        margin = best_sim - second_sim
-        req_margin = 0.03 if best_sim >= 0.58 else 0.05
+        req_margin = 0.03 if _sim_2dp(best_sim) >= 0.58 else 0.05
         if _overlaps_noisy_window(seg):
             req_margin = max(req_margin, 0.06)
-        margin_ok = (len(known_bank) == 1) or (margin >= req_margin)
+        margin_ok = (len(known_bank) == 1) or _margin_ok_2dp(best_sim, second_sim, req_margin)
 
-        if best_match and best_sim >= thr and margin_ok:
+        if best_match and _sim_2dp(best_sim) >= thr and margin_ok:
             segments[idx]["speaker"] = best_match
             segments[idx]["cluster_tag"] = best_match
             segments[idx]["speaker_confidence"] = round(best_sim, 2)
@@ -902,7 +909,7 @@ def cluster_and_identify_speakers(
             raw_labels = clustering.fit_predict(stable_vecs)
             counts = Counter(raw_labels)
 
-            min_cluster_segs = 3 if len(stable_pairs) >= 30 else 1
+            min_cluster_segs = 3 if len(stable_pairs) >= 30 else 2
             top_clusters = [c for c, cnt in counts.most_common(12) if cnt >= min_cluster_segs]
             if not top_clusters:
                 top_clusters = [counts.most_common(1)[0][0]]
@@ -947,7 +954,7 @@ def cluster_and_identify_speakers(
                 assigned_known = None
                 if known_bank:
                     k_best, k_sim, _, k_sec = _score_known_profiles(g_vec)
-                    if k_best and k_sim >= 0.44 and (len(known_bank) == 1 or (k_sim - k_sec) >= 0.06):
+                    if k_best and _sim_2dp(k_sim) >= 0.44 and (len(known_bank) == 1 or _margin_ok_2dp(k_sim, k_sec, 0.06)):
                         assigned_known = k_best
                 if assigned_known:
                     if assigned_known in centroid_tags:
@@ -976,7 +983,7 @@ def cluster_and_identify_speakers(
                 # Conferir também contra known_bank caso um amigo já conhecido vença os clusters desconhecidos
                 if known_bank:
                     k_best, k_sim, _, k_sec = _score_known_profiles(vec)
-                    if k_best and k_sim >= 0.44 and (len(known_bank) == 1 or (k_sim - k_sec) >= 0.05):
+                    if k_best and _sim_2dp(k_sim) >= 0.44 and (len(known_bank) == 1 or _margin_ok_2dp(k_sim, k_sec, 0.05)):
                         if k_best == best_tag:
                             best_sim = max(best_sim, k_sim)
                             second_sim = max(second_sim, k_sec)
@@ -990,9 +997,9 @@ def cluster_and_identify_speakers(
                     margin_ok = True
                 else:
                     thr = 0.46 if dur >= 1.0 else 0.48
-                    margin_ok = (len(centroid_tags) <= 1) or ((best_sim - second_sim) >= 0.04) or (best_sim >= 0.56)
+                    margin_ok = (len(centroid_tags) <= 1) or _margin_ok_2dp(best_sim, second_sim, 0.04) or (_sim_2dp(best_sim) >= 0.56)
 
-                if best_tag and best_sim >= thr and margin_ok:
+                if best_tag and _sim_2dp(best_sim) >= thr and margin_ok:
                     resolved_name = cluster_to_known.get(best_tag, best_tag)
                     segments[idx]["speaker"] = resolved_name
                     segments[idx]["cluster_tag"] = resolved_name
