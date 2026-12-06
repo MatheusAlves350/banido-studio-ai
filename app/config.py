@@ -126,7 +126,7 @@ def _detect_gpu_name() -> str:
         try:
             res = subprocess.run(
                 ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
-                capture_output=True, text=True, timeout=2
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2
             )
             line = (res.stdout or "").strip().splitlines()[0] if res.returncode == 0 and (res.stdout or "").strip() else ""
             if line:

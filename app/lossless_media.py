@@ -30,8 +30,8 @@ def inspect_mkv_audio_norm(mkv_path: Path) -> Dict[str, Any]:
         "-show_format", "-show_streams",
         str(mkv_path)
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=True)
-    data = json.loads(res.stdout)
+    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
+    data = json.loads(res.stdout or "{}")
     streams = data.get("streams", [])
     fmt = data.get("format", {})
     audio_streams = [s for s in streams if s.get("codec_type") == "audio"]
@@ -849,7 +849,7 @@ def normalize_mkv_audio_lossless(
     replaced = False
     try:
         with open(stderr_log, "w", encoding="utf-8", errors="replace") as err_fh:
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err_fh, text=True, bufsize=1)
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err_fh, text=True, encoding="utf-8", errors="replace", bufsize=1)
             last_cb = 0.0
             last_log = 0.0
             current_speed = ""

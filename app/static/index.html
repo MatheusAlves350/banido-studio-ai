@@ -8,14 +8,14 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=6">
+    <link rel="stylesheet" href="/static/style.css?v=7">
     <link rel="stylesheet" href="/static/updater.css?v=2">
     <link rel="stylesheet" href="/static/setup.css?v=2">
 </head>
 <body>
-    <div class="app-layout">
+    <div class="app-layout" id="app-layout">
         <!-- MENU LATERAL: GRAVAÇÕES -->
-        <aside class="sidebar">
+        <aside class="sidebar" id="app-sidebar">
             <div class="brand">
                 <span class="brand-tally" aria-hidden="true"></span>
                 <div>
@@ -47,6 +47,12 @@
                     <button id="btn-normalize-batch" class="btn-settings" title="Ajusta o volume (Faixa 1) de todos os vídeos pendentes no padrão do YouTube, sem mexer na imagem">
                         Ajustar volume de todas
                     </button>
+                    <button id="btn-rebuild-voice-bank-sidebar" class="btn-settings" title="Recalcula embedding.npy e embeddings_bank.npy de todas as pastas em vozes_amigos/ usando todos os .wav válidos">
+                        Recalcular banco de vozes
+                    </button>
+                    <button id="btn-open-voice-cleanup-sidebar" class="btn-settings" title="Inspeciona e limpa amostras .wav antigas ou curtas por pasta de amigo">
+                        Limpar amostras antigas
+                    </button>
                     <div id="batch-audio-status" class="batch-status" style="display: none;"></div>
                 </details>
             </div>
@@ -55,8 +61,17 @@
         <!-- ÁREA PRINCIPAL -->
         <main class="main-content">
             <header class="topbar">
-                <div class="active-video-info" id="active-video-header">
-                    <h2>Escolha uma gravação na lista</h2>
+                <div class="topbar-left">
+                    <button type="button" id="btn-toggle-sidebar" class="btn-secondary btn-sm btn-sidebar-toggle" aria-expanded="true" aria-controls="app-sidebar" title="Esconder menu lateral">
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                            <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor" stroke-width="1.4"/>
+                            <line x1="6" y1="2.5" x2="6" y2="13.5" stroke="currentColor" stroke-width="1.4"/>
+                        </svg>
+                        <span>Menu</span>
+                    </button>
+                    <div class="active-video-info" id="active-video-header">
+                        <h2>Escolha uma gravação na lista</h2>
+                    </div>
                 </div>
                 <div class="topbar-right">
                     <button id="btn-topbar-history" class="btn-secondary btn-sm">Histórico (<span id="history-count-badge">0</span>)</button>
@@ -291,7 +306,13 @@
                         <!-- ABA: VOZES -->
                         <div class="tab-panel" role="tabpanel" id="tab-vozes" aria-labelledby="tab-btn-vozes" hidden>
                             <section class="card">
-                                <h3>Quem é quem</h3>
+                                <div class="card-title-group">
+                                    <h3>Quem é quem</h3>
+                                    <div class="yt-actions" style="margin: 0;">
+                                        <button type="button" id="btn-rebuild-voice-bank" class="btn-secondary btn-sm" title="Recalcula embedding.npy e embeddings_bank.npy de todas as pastas em vozes_amigos/ usando todos os .wav válidos">Recalcular banco de vozes</button>
+                                        <button type="button" id="btn-open-voice-cleanup" class="btn-secondary btn-sm" title="Inspeciona e limpa amostras .wav antigas ou curtas por pasta de amigo">Limpar amostras antigas</button>
+                                    </div>
+                                </div>
                                 <p class="section-desc">Ouça o trecho de cada voz e confirme o nome. As amostras só são salvas quando você confirma, e o sistema passa a reconhecer essa pessoa nas próximas gravações.</p>
                                 <datalist id="known-friends-datalist"></datalist>
                                 <div class="speaker-cards-grid" id="speakers-grid"></div>
@@ -506,6 +527,46 @@
         </div>
     </div>
 
+    <!-- LIMPEZA DO BANCO DE VOZES (POR AMIGO) -->
+    <div class="modal-overlay" id="voice-cleanup-modal" style="display: none;">
+        <div class="modal-card modal-wide" role="dialog" aria-modal="true" aria-labelledby="voice-cleanup-title">
+            <div class="modal-header">
+                <h3 id="voice-cleanup-title">Limpeza de amostras do banco de vozes (por amigo)</h3>
+                <div class="modal-header-actions">
+                    <button type="button" id="btn-refresh-voice-cleanup" class="btn-secondary btn-sm">Atualizar</button>
+                    <button type="button" id="btn-close-voice-cleanup" class="btn-close" aria-label="Fechar">Fechar</button>
+                </div>
+            </div>
+            <div class="history-modal-body">
+                <div class="history-list-pane" id="voice-cleanup-friends-pane"></div>
+                <div class="history-log-pane">
+                    <div class="history-log-header">
+                        <span id="voice-cleanup-selected-title">Escolha uma pasta de amigo à esquerda</span>
+                        <button type="button" id="btn-execute-voice-cleanup" class="btn-danger btn-sm" disabled>Excluir selecionados</button>
+                    </div>
+                    <div class="cleanup-summary-bar">
+                        <div class="cleanup-summary-meta" id="voice-cleanup-summary-meta"></div>
+                    </div>
+                    <div class="cleanup-lists-grid">
+                        <div class="cleanup-col cleanup-col-delete">
+                            <div class="cleanup-col-head">
+                                <span id="voice-cleanup-delete-head">Serão apagados (0)</span>
+                                <button type="button" id="btn-cleanup-toggle-all" class="btn-secondary btn-sm">Marcar/desmarcar</button>
+                            </div>
+                            <div class="cleanup-file-list" id="voice-cleanup-delete-list"></div>
+                        </div>
+                        <div class="cleanup-col">
+                            <div class="cleanup-col-head">
+                                <span id="voice-cleanup-keep-head">Permanecem na pasta (0)</span>
+                            </div>
+                            <div class="cleanup-file-list" id="voice-cleanup-keep-list"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- CONFIGURAÇÕES -->
     <div class="modal-overlay" id="settings-modal" style="display: none;">
         <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
@@ -591,10 +652,10 @@
 
     <script src="/static/js/api.js?v=1"></script>
     <script src="/static/js/state.js?v=1"></script>
-    <script src="/static/js/utils.js?v=1"></script>
-    <script src="/static/js/events.js?v=1"></script>
+    <script src="/static/js/utils.js?v=2"></script>
+    <script src="/static/js/events.js?v=2"></script>
     <script src="/static/js/status.js?v=1"></script>
-    <script src="/static/js/videos.js?v=1"></script>
+    <script src="/static/js/videos.js?v=2"></script>
     <script src="/static/js/transcript.js?v=1"></script>
     <script src="/static/js/transcript_edit.js?v=1"></script>
     <script src="/static/js/speakers.js?v=1"></script>

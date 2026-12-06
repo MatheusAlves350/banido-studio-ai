@@ -13,8 +13,8 @@ def get_video_duration(video_path: Path) -> float:
         "-show_format",
         str(video_path)
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=True)
-    data = json.loads(res.stdout)
+    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
+    data = json.loads(res.stdout or "{}")
     return float(data["format"]["duration"])
 
 

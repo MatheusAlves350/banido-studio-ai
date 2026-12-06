@@ -59,7 +59,7 @@ def _check_gpu() -> Dict[str, str]:
     has_nvidia = False
     if shutil.which("nvidia-smi"):
         try:
-            res = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, timeout=3)
+            res = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3)
             has_nvidia = res.returncode == 0 and "GPU" in (res.stdout or "")
         except Exception:
             has_nvidia = False

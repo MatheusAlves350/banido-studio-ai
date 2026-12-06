@@ -33,13 +33,14 @@ function escapeHtml(str) {
 
 // Nome amigável: "2026-11-20 21-14-03 - Overwatch 2 - Título.mkv" -> título + "qui., 20/11/2026 às 21:14"
 function describeRecording(filename) {
-    const name = String(filename || "").replace(/\.mkv$/i, "");
+    const raw = String(filename || "");
+    const name = raw.replace(/\.mkv$/i, "");
     const m = name.match(/^(\d{4})-(\d{2})-(\d{2})[ _](\d{2})-(\d{2})(?:-(\d{2}))?(?:\s*-\s*(.+))?$/);
-    if (!m) return { title: name, when: "" };
+    if (!m) return { title: raw || name, when: "" };
     const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
     const weekday = d.toLocaleDateString("pt-BR", { weekday: "short" });
     const when = `${weekday} ${m[3]}/${m[2]}/${m[1]} às ${m[4]}:${m[5]}`;
-    return { title: m[7] ? m[7] : `Gravação de ${m[3]}/${m[2]}`, when };
+    return { title: m[7] ? m[7] : (raw || name), when };
 }
 
 const STATUS_LABELS = {

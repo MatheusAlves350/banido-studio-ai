@@ -125,6 +125,42 @@ def _run_voice_harvest_subprocess(
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def _run_voice_rebuild_subprocess(
+    friend_name: Optional[str] = None,
+    timeout: int = 360,
+) -> Dict[str, Any]:
+    """
+    Executa o recálculo completo dos embeddings a partir dos arquivos .wav em vozes_amigos/
+    em um subprocesso isolado, liberando memória PyTorch/CUDA ao finalizar.
+    """
+    python_exe = str(VENV_PYTHON) if VENV_PYTHON.exists() else sys.executable
+    cmd = [python_exe, "-u", "-m", "app.voice_bank", "--mode", "rebuild"]
+    if friend_name:
+        cmd.extend(["--friend-name", friend_name])
+
+    run_kwargs: Dict[str, Any] = {
+        "cwd": str(PROJECT_ROOT),
+        "env": _build_worker_env(),
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "timeout": timeout,
+    }
+    if os.name == "nt":
+        run_kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+
+    res = subprocess.run(cmd, **run_kwargs)
+    if res.returncode != 0:
+        err_msg = (res.stderr or res.stdout or "").strip()[-400:]
+        raise RuntimeError(f"Subprocesso de recálculo falhou (código {res.returncode}): {err_msg}")
+
+    for line in reversed((res.stdout or "").splitlines()):
+        if line.startswith("BANIDO_HARVEST_JSON:"):
+            return json.loads(line.split("BANIDO_HARVEST_JSON:", 1)[1])
+    return {"rebuilt_friends": [], "skipped_friends": [], "details": []}
+
+
 def _ensure_not_busy(video_id: Optional[int], action_desc: str):
     reconcile_worker_processes()
     if 0 in ACTIVE_PROCESSES:
@@ -147,7 +183,9 @@ def kill_process_tree(pid: int):
             subprocess.run(
                 ["taskkill", "/F", "/T", "/PID", str(pid)],
                 capture_output=True,
-                text=True
+                text=True,
+                encoding="utf-8",
+                errors="replace"
             )
         else:
             try:

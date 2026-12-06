@@ -71,7 +71,7 @@ def _version(pkg: str) -> str:
 
 def _run_quiet(cmd: List[str], timeout: int = 5) -> str:
     try:
-        kwargs: Dict[str, Any] = {"capture_output": True, "text": True, "timeout": timeout, "errors": "replace"}
+        kwargs: Dict[str, Any] = {"capture_output": True, "text": True, "encoding": "utf-8", "timeout": timeout, "errors": "replace"}
         if os.name == "nt":
             kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         res = subprocess.run(cmd, **kwargs)

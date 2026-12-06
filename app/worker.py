@@ -45,6 +45,7 @@ INVALID_AUTO_SPEAKER_NAMES = {
     "voz", "não", "nao", "indefinido", "indefinida", "provavelmente",
     "possivelmente", "talvez", "sem", "ninguém", "ninguem", "outro",
     "outra", "participante", "usuário", "usuario", "host", "discord",
+    "vários", "varios", "vários (discord)", "varios (discord)",
     "anônimo", "anonimo", "incerto", "incerta", "n/a", "none", "null",
     HOST_SPEAKER_NAME.strip().lower(),
 }

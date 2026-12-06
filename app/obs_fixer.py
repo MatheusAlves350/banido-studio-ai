@@ -39,16 +39,16 @@ def _is_obs_running() -> bool:
         if os.name == "nt":
             res = subprocess.run(
                 ["tasklist", "/FI", "IMAGENAME eq obs64.exe", "/NH"],
-                capture_output=True, text=True, timeout=3
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3
             )
             if "obs64.exe" in (res.stdout or "").lower():
                 return True
             res32 = subprocess.run(
                 ["tasklist", "/FI", "IMAGENAME eq obs32.exe", "/NH"],
-                capture_output=True, text=True, timeout=3
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3
             )
             return "obs32.exe" in (res32.stdout or "").lower()
-        res = subprocess.run(["pgrep", "-x", "obs"], capture_output=True, text=True, timeout=3)
+        res = subprocess.run(["pgrep", "-x", "obs"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3)
         return res.returncode == 0
     except Exception:
         return False

@@ -321,6 +321,7 @@ async function fetchVideoDetails(videoId, includeData = true) {
         const facts = [`${v.size_gb} GB`];
         if (v.srt_path) facts.push("legenda pronta");
         facts.push(v.audio_normalized ? "volume ajustado para o YouTube" : "volume original do OBS");
+        if (rec.title !== v.filename) facts.push(`arquivo: ${v.filename}`);
         document.getElementById("active-video-header").innerHTML = `
             <h2 title="${escapeHtml(v.filename)}">${escapeHtml(rec.title)}</h2>
             <div class="active-video-meta">

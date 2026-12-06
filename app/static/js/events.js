@@ -1,4 +1,26 @@
 function setupEventListeners() {
+    const appLayout = document.getElementById("app-layout");
+    const btnToggleSidebar = document.getElementById("btn-toggle-sidebar");
+    if (appLayout && btnToggleSidebar) {
+        const applySidebarState = (collapsed) => {
+            appLayout.classList.toggle("sidebar-collapsed", collapsed);
+            btnToggleSidebar.setAttribute("aria-expanded", collapsed ? "false" : "true");
+            btnToggleSidebar.title = collapsed ? "Mostrar menu lateral" : "Esconder menu lateral";
+        };
+        try {
+            if (localStorage.getItem("banido_sidebar_collapsed") === "1") {
+                applySidebarState(true);
+            }
+        } catch (_) {}
+        btnToggleSidebar.addEventListener("click", () => {
+            const nextCollapsed = !appLayout.classList.contains("sidebar-collapsed");
+            applySidebarState(nextCollapsed);
+            try {
+                localStorage.setItem("banido_sidebar_collapsed", nextCollapsed ? "1" : "0");
+            } catch (_) {}
+        });
+    }
+
     document.getElementById("btn-refresh").addEventListener("click", () => loadVideos(true));
     document.getElementById("video-search").addEventListener("input", filterVideos);
 
@@ -73,6 +95,17 @@ function setupEventListeners() {
 
     document.getElementById("select-engine").addEventListener("change", () => {
         updateActiveModelDropdown();
+    });
+
+    document.getElementById("btn-rebuild-voice-bank")?.addEventListener("click", rebuildVoiceBank);
+    document.getElementById("btn-rebuild-voice-bank-sidebar")?.addEventListener("click", rebuildVoiceBank);
+    document.getElementById("btn-open-voice-cleanup")?.addEventListener("click", openVoiceCleanupModal);
+    document.getElementById("btn-open-voice-cleanup-sidebar")?.addEventListener("click", openVoiceCleanupModal);
+    document.getElementById("btn-close-voice-cleanup")?.addEventListener("click", closeVoiceCleanupModal);
+    document.getElementById("btn-refresh-voice-cleanup")?.addEventListener("click", () => refreshVoiceCleanupPreview());
+    document.getElementById("btn-execute-voice-cleanup")?.addEventListener("click", executeFriendVoiceCleanup);
+    document.getElementById("voice-cleanup-modal")?.addEventListener("click", (e) => {
+        if (e.target && e.target.id === "voice-cleanup-modal") closeVoiceCleanupModal();
     });
 
     // Process, Normalize Audio & Cancel/Reset buttons
