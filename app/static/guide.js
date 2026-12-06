@@ -39,7 +39,7 @@
         const summary = $("setup-summary");
         const items = data.items || [];
         const order = { error: 0, warn: 1, ok: 2 };
-        const sorted = [...items].sort((a, b) => order[a.status] - order[b.status]);
+        const sorted = items.toSorted((a, b) => order[a.status] - order[b.status]);
         const pending = items.filter(i => i.status !== "ok");
 
         if (data.errors > 0) {

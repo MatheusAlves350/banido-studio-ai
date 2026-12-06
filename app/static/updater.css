@@ -8,23 +8,23 @@
     margin-top: 8px;
     padding: 6px 10px;
     background: transparent;
-    border: 1px solid var(--border-color, #2a2f36);
+    border: 1px solid var(--border-color, #3a4048);
     border-radius: 6px;
-    color: var(--text-secondary, #9aa4b2);
+    color: var(--text-secondary, #a0a6ae);
     font: 500 12px/1.2 inherit;
     font-family: inherit;
     cursor: pointer;
     text-align: left;
 }
-.upd-version-btn:hover { color: var(--text-primary, #e8ecf1); border-color: var(--text-secondary, #9aa4b2); }
-.upd-version-btn #upd-version-sha { font-family: "JetBrains Mono", ui-monospace, monospace; }
+.upd-version-btn:hover { color: var(--text-primary, #ece7de); border-color: var(--text-secondary, #a0a6ae); }
+.upd-version-btn #upd-version-sha { font-family: var(--font-data, ui-monospace, monospace); }
 .upd-version-label { flex: 0 0 auto; }
 .upd-dot {
     width: 8px;
     height: 8px;
     margin-left: auto;
     border-radius: 50%;
-    background: var(--accent-gold, #d9a441);
+    background: var(--accent-gold, #e8913a);
 }
 
 .upd-banner {
@@ -33,33 +33,33 @@
     justify-content: space-between;
     gap: 16px;
     padding: 10px 20px;
-    background: var(--bg-card, #1b1f24);
-    border-bottom: 1px solid var(--border-color, #2a2f36);
-    border-left: 3px solid var(--accent-gold, #d9a441);
+    background: var(--bg-card, #24282e);
+    border-bottom: 1px solid var(--border-color, #3a4048);
+    border-left: 3px solid var(--accent-gold, #e8913a);
     font-size: 13px;
-    color: var(--text-primary, #e8ecf1);
+    color: var(--text-primary, #ece7de);
 }
 .upd-banner[hidden] { display: none; }
 .upd-banner-text strong { margin-right: 6px; }
-.upd-banner-text span { color: var(--text-secondary, #9aa4b2); }
+.upd-banner-text span { color: var(--text-secondary, #a0a6ae); }
 .upd-banner-actions { display: flex; gap: 8px; flex-shrink: 0; }
 
 .upd-btn {
     padding: 7px 14px;
     border-radius: 6px;
-    border: 1px solid var(--border-color, #2a2f36);
-    background: var(--bg-card-hover, #232830);
-    color: var(--text-primary, #e8ecf1);
+    border: 1px solid var(--border-color, #3a4048);
+    background: var(--bg-card-hover, #2c3138);
+    color: var(--text-primary, #ece7de);
     font: 600 13px/1.2 inherit;
     font-family: inherit;
     cursor: pointer;
 }
-.upd-btn:hover:not(:disabled) { border-color: var(--text-secondary, #9aa4b2); }
+.upd-btn:hover:not(:disabled) { border-color: var(--text-secondary, #a0a6ae); }
 .upd-btn:disabled { opacity: 0.55; cursor: default; }
 .upd-btn-primary {
-    background: var(--accent, #3b82c4);
-    border-color: var(--accent, #3b82c4);
-    color: var(--accent-contrast, #0b0d10);
+    background: var(--accent, #f0be4a);
+    border-color: var(--accent, #f0be4a);
+    color: var(--accent-contrast, #1c1f24);
 }
 .upd-btn-ghost { background: transparent; }
 
@@ -79,10 +79,10 @@
     flex-direction: column;
     width: min(640px, 100%);
     max-height: 85vh;
-    background: var(--bg-sidebar, #15181c);
-    border: 1px solid var(--border-color, #2a2f36);
+    background: var(--bg-sidebar, #191c20);
+    border: 1px solid var(--border-color, #3a4048);
     border-radius: 10px;
-    color: var(--text-primary, #e8ecf1);
+    color: var(--text-primary, #ece7de);
 }
 .upd-modal-head,
 .upd-modal-foot {
@@ -91,9 +91,9 @@
     gap: 8px;
     padding: 14px 18px;
 }
-.upd-modal-head { justify-content: space-between; border-bottom: 1px solid var(--border-color, #2a2f36); }
+.upd-modal-head { justify-content: space-between; border-bottom: 1px solid var(--border-color, #3a4048); }
 .upd-modal-head h3 { font-size: 17px; }
-.upd-modal-foot { border-top: 1px solid var(--border-color, #2a2f36); }
+.upd-modal-foot { border-top: 1px solid var(--border-color, #3a4048); }
 .upd-spacer { flex: 1; }
 .upd-modal-body { padding: 16px 18px; overflow-y: auto; font-size: 13.5px; line-height: 1.5; }
 .upd-modal-body h4 {
@@ -102,25 +102,25 @@
     font-weight: 600;
     letter-spacing: 0.04em;
     text-transform: uppercase;
-    color: var(--text-secondary, #9aa4b2);
+    color: var(--text-secondary, #a0a6ae);
 }
 
 .upd-facts { display: grid; gap: 6px; }
 .upd-facts > div { display: grid; grid-template-columns: 150px 1fr; gap: 12px; }
-.upd-facts dt { color: var(--text-secondary, #9aa4b2); }
+.upd-facts dt { color: var(--text-secondary, #a0a6ae); }
 .upd-facts dd { word-break: break-word; }
-.upd-facts a { color: var(--accent, #3b82c4); }
+.upd-facts a { color: var(--accent, #f0be4a); }
 
 .upd-summary {
     margin-top: 14px;
     padding: 10px 12px;
     border-radius: 6px;
-    background: var(--bg-card, #1b1f24);
-    border-left: 3px solid var(--text-secondary, #9aa4b2);
+    background: var(--bg-card, #24282e);
+    border-left: 3px solid var(--text-secondary, #a0a6ae);
 }
-.upd-summary.is-ok { border-left-color: var(--success, #3fa37a); }
-.upd-summary.is-warn { border-left-color: var(--accent-gold, #d9a441); }
-.upd-summary.is-error { border-left-color: var(--danger, #d4574e); }
+.upd-summary.is-ok { border-left-color: var(--success, #5db98a); }
+.upd-summary.is-warn { border-left-color: var(--accent-gold, #e8913a); }
+.upd-summary.is-error { border-left-color: var(--danger, #ea766c); }
 
 .upd-commits { list-style: none; display: grid; gap: 6px; }
 .upd-commits li {
@@ -128,21 +128,21 @@
     flex-direction: column;
     padding: 8px 10px;
     border-radius: 6px;
-    background: var(--bg-card, #1b1f24);
+    background: var(--bg-card, #24282e);
 }
 .upd-commit-meta {
-    font-family: "JetBrains Mono", ui-monospace, monospace;
+    font-family: var(--font-data, ui-monospace, monospace);
     font-size: 11.5px;
-    color: var(--text-secondary, #9aa4b2);
+    color: var(--text-secondary, #a0a6ae);
 }
-.upd-note { margin-top: 8px; color: var(--accent-gold, #d9a441); font-size: 12.5px; }
+.upd-note { margin-top: 8px; color: var(--accent-gold, #e8913a); font-size: 12.5px; }
 .upd-log {
     max-height: 200px;
     overflow: auto;
     padding: 10px;
     border-radius: 6px;
-    background: var(--bg-dark, #0f1114);
-    font-family: "JetBrains Mono", ui-monospace, monospace;
+    background: var(--bg-dark, #1c1f24);
+    font-family: var(--font-data, ui-monospace, monospace);
     font-size: 12px;
     white-space: pre-wrap;
 }

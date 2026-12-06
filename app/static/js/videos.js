@@ -35,7 +35,7 @@ function renderGameHistoryChips() {
     const curVal = (document.getElementById("custom-game-input")?.value || "").trim();
 
     if (datalist) {
-        datalist.innerHTML = "";
+        datalist.replaceChildren();
         gameHistory.forEach(g => {
             const opt = document.createElement("option");
             opt.value = g.name;
@@ -44,7 +44,7 @@ function renderGameHistoryChips() {
     }
 
     if (!container) return;
-    container.innerHTML = "";
+    container.replaceChildren();
 
     // Mostrar os 8 jogos mais recentes/frequentes como chips de 1 clique (todos ficam no autocomplete)
     gameHistory.slice(0, 8).forEach(g => {
@@ -169,7 +169,7 @@ function filterVideos() {
 function renderVideoList(videos) {
     const list = document.getElementById("video-list");
     const prevScroll = list.scrollTop;
-    list.innerHTML = "";
+    list.replaceChildren();
 
     if (!videos || videos.length === 0) {
         const obsDir = escapeHtml(studioConfig.obs_dir || "./data/obs_recordings");
@@ -481,7 +481,7 @@ function renderCompletedVideo(v) {
                         .join("");
                 } else {
                     otherWrap.style.display = "none";
-                    otherList.innerHTML = "";
+                    otherList.replaceChildren();
                 }
             }
         } else {
@@ -500,7 +500,7 @@ function renderCompletedVideo(v) {
 
     // Títulos
     const titlesList = document.getElementById("title-options-list");
-    titlesList.innerHTML = "";
+    titlesList.replaceChildren();
     (data.title_options || []).forEach((t, i) => {
         const opt = document.createElement("label");
         opt.className = "title-option-item";

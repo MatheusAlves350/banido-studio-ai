@@ -20,7 +20,7 @@ async function loadHistoryList(autoSelectFirst = false) {
             return;
         }
 
-        pane.innerHTML = "";
+        pane.replaceChildren();
         const badgeStyle = {
             running: `<span class="status-badge status-processing">Em andamento</span>`,
             completed: `<span class="status-badge status-completed">Concluído</span>`,
