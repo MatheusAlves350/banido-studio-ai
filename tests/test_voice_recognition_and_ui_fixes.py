@@ -588,4 +588,121 @@ def test_api_rebuild_voice_bank_and_ui_buttons(monkeypatch):
     assert busy_resp.status_code == 409
 
 
+def test_plan_and_execute_voice_bank_cleanup_per_friend(tmp_path, monkeypatch):
+    import os
+    import app.voice_bank as vb
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
+    luq_dir = vb.VOICE_BANK_DIR / "Luquinhas"
+    gus_dir = vb.VOICE_BANK_DIR / "Gustavo"
+    luq_dir.mkdir(parents=True, exist_ok=True)
+    gus_dir.mkdir(parents=True, exist_ok=True)
+
+    sr = 16000
+    sf.write(str(luq_dir / "oldest.wav"), np.full(sr * 2, 0.1, dtype=np.float32), sr, subtype="FLOAT")
+    sf.write(str(luq_dir / "middle.wav"), np.full(sr * 2, 0.1, dtype=np.float32), sr, subtype="FLOAT")
+    sf.write(str(luq_dir / "newest.wav"), np.full(sr * 2, 0.1, dtype=np.float32), sr, subtype="FLOAT")
+    sf.write(str(luq_dir / "short.wav"), np.full(int(sr * 0.4), 0.1, dtype=np.float32), sr, subtype="FLOAT")
+    (luq_dir / "corrupt.wav").write_bytes(b"not-a-wav")
+
+    # Definir timestamps explícitos para ordenação determinística
+    for idx, fname in enumerate(["oldest.wav", "middle.wav", "newest.wav", "short.wav", "corrupt.wav"], start=1):
+        ts = 1700000000 + idx * 100
+        os.utime(luq_dir / fname, (ts, ts))
+
+    np.save(str(luq_dir / "embedding.npy"), np.ones(16, dtype=np.float32))
+    np.save(str(luq_dir / "embeddings_bank.npy"), np.ones((2, 16), dtype=np.float32))
+    (luq_dir / "profile_meta.json").write_text('{"sample_count": 3}', encoding="utf-8")
+
+    # Outra pasta que não pode ser tocada na limpeza de Luquinhas
+    sf.write(str(gus_dir / "g1.wav"), np.full(sr * 2, 0.1, dtype=np.float32), sr, subtype="FLOAT")
+    sf.write(str(gus_dir / "g2.wav"), np.full(sr * 2, 0.1, dtype=np.float32), sr, subtype="FLOAT")
+
+    plan = vb.plan_voice_bank_cleanup(keep_max=2)
+    assert plan["keep_max"] == 2
+    luq_plan = next(f for f in plan["friends"] if f["friend"] == "Luquinhas")
+    assert [x["filename"] for x in luq_plan["keep"]] == ["newest.wav", "middle.wav"]
+    del_reasons = {x["filename"]: x["reason"] for x in luq_plan["delete"]}
+    assert set(del_reasons.keys()) == {"oldest.wav", "short.wav", "corrupt.wav"}
+    assert "Excedente" in del_reasons["oldest.wav"]
+    assert "Curto" in del_reasons["short.wav"]
+    assert "inválido" in del_reasons["corrupt.wav"]
+
+    # Tentar passar traversal, .npy e arquivo mantido: só deve excluir os elegíveis solicitados de Luquinhas
+    res = vb.execute_voice_bank_cleanup(
+        friend_name="Luquinhas",
+        filenames=["../Gustavo/g1.wav", "embedding.npy", "newest.wav", "short.wav", "oldest.wav"],
+        keep_max=2,
+    )
+    assert res["friend"] == "Luquinhas"
+    assert set(res["deleted_files"]) == {"short.wav", "oldest.wav"}
+    assert (luq_dir / "newest.wav").exists()
+    assert (luq_dir / "middle.wav").exists()
+    assert (luq_dir / "corrupt.wav").exists()  # não foi marcado na lista
+    assert (luq_dir / "embedding.npy").exists()
+    assert (luq_dir / "embeddings_bank.npy").exists()
+    assert (luq_dir / "profile_meta.json").exists()
+    assert (gus_dir / "g1.wav").exists() and (gus_dir / "g2.wav").exists()
+
+
+def test_api_voice_bank_cleanup_preview_and_per_friend_execution(tmp_path, monkeypatch):
+    import os
+    from fastapi.testclient import TestClient
+    import app.main as app_main
+    import app.routers.voices as voices_router
+    import app.voice_bank as vb
+
+    static_dir = Path(__file__).resolve().parent.parent / "app" / "static"
+    html = (static_dir / "index.html").read_text(encoding="utf-8")
+    css = (static_dir / "style.css").read_text(encoding="utf-8")
+    speakers_js = (static_dir / "js" / "speakers.js").read_text(encoding="utf-8")
+    events_js = (static_dir / "js" / "events.js").read_text(encoding="utf-8")
+
+    assert 'id="voice-cleanup-modal"' in html
+    assert 'id="btn-open-voice-cleanup"' in html
+    assert 'id="btn-open-voice-cleanup-sidebar"' in html
+    assert 'id="btn-execute-voice-cleanup"' in html
+    assert ".cleanup-lists-grid" in css
+    assert "/api/speakers/cleanup-preview" in speakers_js
+    assert '"/api/speakers/cleanup"' in speakers_js
+    assert "openVoiceCleanupModal" in events_js
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
+    monkeypatch.setattr(vb, "MAX_PROTOTYPES_PER_FRIEND", 2)
+    luq_dir = vb.VOICE_BANK_DIR / "Luquinhas"
+    luq_dir.mkdir(parents=True, exist_ok=True)
+    sr = 16000
+    for i, name in enumerate(["a1.wav", "a2.wav", "a3.wav"], start=1):
+        p = luq_dir / name
+        sf.write(str(p), np.full(sr * 2, 0.1, dtype=np.float32), sr, subtype="FLOAT")
+        os.utime(p, (1700000000 + i * 10, 1700000000 + i * 10))
+    np.save(str(luq_dir / "embedding.npy"), np.ones(16, dtype=np.float32))
+
+    # Sem token -> 403 no GET cleanup-preview
+    anon_client = TestClient(app_main.app)
+    assert anon_client.get("/api/speakers/cleanup-preview").status_code == 403
+
+    monkeypatch.setattr(voices_router, "reconcile_worker_processes", lambda: None)
+    monkeypatch.setattr(voices_router, "ACTIVE_PROCESSES", {})
+    monkeypatch.setattr(voices_router, "plan_voice_bank_cleanup", lambda friend_name=None: vb.plan_voice_bank_cleanup(friend_name=friend_name, keep_max=2))
+    monkeypatch.setattr(voices_router, "execute_voice_bank_cleanup", lambda friend_name, filenames=None: vb.execute_voice_bank_cleanup(friend_name=friend_name, filenames=filenames, keep_max=2))
+
+    client = TestClient(app_main.app, headers={"X-Banido-Token": app_main.API_AUTH_TOKEN})
+    prev_res = client.get("/api/speakers/cleanup-preview")
+    assert prev_res.status_code == 200
+    prev_json = prev_res.json()
+    assert prev_json["total_delete_count"] == 1
+    assert prev_json["friends"][0]["delete"][0]["filename"] == "a1.wav"
+
+    clean_res = client.post("/api/speakers/cleanup", json={"friend_name": "Luquinhas", "filenames": ["a1.wav"]})
+    assert clean_res.status_code == 200
+    assert clean_res.json()["cleanup"]["deleted_files"] == ["a1.wav"]
+    assert not (luq_dir / "a1.wav").exists()
+    assert (luq_dir / "a2.wav").exists() and (luq_dir / "a3.wav").exists()
+
+    monkeypatch.setattr(voices_router, "ACTIVE_PROCESSES", {1: object()})
+    assert client.post("/api/speakers/cleanup", json={"friend_name": "Luquinhas"}).status_code == 409
+
+
+
 

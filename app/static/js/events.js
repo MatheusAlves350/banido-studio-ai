@@ -99,6 +99,14 @@ function setupEventListeners() {
 
     document.getElementById("btn-rebuild-voice-bank")?.addEventListener("click", rebuildVoiceBank);
     document.getElementById("btn-rebuild-voice-bank-sidebar")?.addEventListener("click", rebuildVoiceBank);
+    document.getElementById("btn-open-voice-cleanup")?.addEventListener("click", openVoiceCleanupModal);
+    document.getElementById("btn-open-voice-cleanup-sidebar")?.addEventListener("click", openVoiceCleanupModal);
+    document.getElementById("btn-close-voice-cleanup")?.addEventListener("click", closeVoiceCleanupModal);
+    document.getElementById("btn-refresh-voice-cleanup")?.addEventListener("click", () => refreshVoiceCleanupPreview());
+    document.getElementById("btn-execute-voice-cleanup")?.addEventListener("click", executeFriendVoiceCleanup);
+    document.getElementById("voice-cleanup-modal")?.addEventListener("click", (e) => {
+        if (e.target && e.target.id === "voice-cleanup-modal") closeVoiceCleanupModal();
+    });
 
     // Process, Normalize Audio & Cancel/Reset buttons
     const chkNormProcess = document.getElementById("chk-normalize-on-process");

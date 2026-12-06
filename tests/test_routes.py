@@ -46,6 +46,8 @@ ROTAS_ESPERADAS = [
     ("POST", "/api/speakers/confirm", "confirm_speaker"),
     ("POST", "/api/speakers/harvest-host/{video_id}", "harvest_host_samples"),
     ("POST", "/api/speakers/rebuild-bank", "rebuild_voice_bank"),
+    ("GET", "/api/speakers/cleanup-preview", "preview_voice_bank_cleanup"),
+    ("POST", "/api/speakers/cleanup", "cleanup_voice_bank_friend"),
     ("GET", "/api/ai/estimate/{video_id}", "estimate_ai_tokens"),
     ("GET", "/api/validate-metadata/{video_id}", "validate_metadata"),
     ("POST", "/api/titles/regenerate/{video_id}", "regenerate_video_title"),

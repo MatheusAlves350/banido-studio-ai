@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Body, HTTPException
 import re
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from app import security
@@ -19,7 +19,8 @@ from app.ai_director import (
 )
 from app.voice_bank import (
     list_known_voice_names, resolve_canonical_friend_name,
-    extract_speaker_preview_wav
+    extract_speaker_preview_wav,
+    plan_voice_bank_cleanup, execute_voice_bank_cleanup,
 )
 from app.worker_control import (
     ACTIVE_PROCESSES,
@@ -233,4 +234,53 @@ def rebuild_voice_bank(req: Optional[VoiceBankRebuildRequest] = Body(default=Non
         "success": True,
         "rebuild": rebuild_res,
         "known_friends": list_known_voice_names(exclude_host=False),
+    }
+
+
+class VoiceBankCleanupRequest(BaseModel):
+    friend_name: str
+    filenames: Optional[List[str]] = None
+
+
+@router.get("/api/speakers/cleanup-preview")
+def preview_voice_bank_cleanup(friend_name: Optional[str] = None):
+    """
+    Lista por pasta de amigo quais .wav permanecem e quais estão elegíveis para limpeza
+    (curtos < 1s, inválidos ou excedentes além do limite de protótipos).
+    """
+    return plan_voice_bank_cleanup(friend_name=friend_name or None)
+
+
+@router.post("/api/speakers/cleanup")
+def cleanup_voice_bank_friend(req: VoiceBankCleanupRequest):
+    """
+    Exclui apenas os .wav selecionados dentro da pasta de UM amigo específico,
+    mantendo embedding.npy e embeddings_bank.npy intactos.
+    """
+    reconcile_worker_processes()
+    if ACTIVE_PROCESSES:
+        raise HTTPException(
+            status_code=409,
+            detail="Não é possível limpar amostras de voz enquanto há um processamento ativo."
+        )
+
+    clean_friend = resolve_canonical_friend_name(req.friend_name)
+    if not clean_friend:
+        raise HTTPException(status_code=400, detail="Informe uma pasta de amigo válida.")
+
+    with SPEAKER_CONFIRM_LOCK:
+        try:
+            cleanup_res = execute_voice_bank_cleanup(
+                friend_name=clean_friend,
+                filenames=req.filenames,
+            )
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    return {
+        "success": True,
+        "cleanup": cleanup_res,
+        "plan": plan_voice_bank_cleanup(),
     }

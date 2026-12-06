@@ -50,6 +50,9 @@
                     <button id="btn-rebuild-voice-bank-sidebar" class="btn-settings" title="Recalcula embedding.npy e embeddings_bank.npy de todas as pastas em vozes_amigos/ usando todos os .wav válidos">
                         Recalcular banco de vozes
                     </button>
+                    <button id="btn-open-voice-cleanup-sidebar" class="btn-settings" title="Inspeciona e limpa amostras .wav antigas ou curtas por pasta de amigo">
+                        Limpar amostras antigas
+                    </button>
                     <div id="batch-audio-status" class="batch-status" style="display: none;"></div>
                 </details>
             </div>
@@ -305,7 +308,10 @@
                             <section class="card">
                                 <div class="card-title-group">
                                     <h3>Quem é quem</h3>
-                                    <button type="button" id="btn-rebuild-voice-bank" class="btn-secondary btn-sm" title="Recalcula embedding.npy e embeddings_bank.npy de todas as pastas em vozes_amigos/ usando todos os .wav válidos">Recalcular banco de vozes</button>
+                                    <div class="yt-actions" style="margin: 0;">
+                                        <button type="button" id="btn-rebuild-voice-bank" class="btn-secondary btn-sm" title="Recalcula embedding.npy e embeddings_bank.npy de todas as pastas em vozes_amigos/ usando todos os .wav válidos">Recalcular banco de vozes</button>
+                                        <button type="button" id="btn-open-voice-cleanup" class="btn-secondary btn-sm" title="Inspeciona e limpa amostras .wav antigas ou curtas por pasta de amigo">Limpar amostras antigas</button>
+                                    </div>
                                 </div>
                                 <p class="section-desc">Ouça o trecho de cada voz e confirme o nome. As amostras só são salvas quando você confirma, e o sistema passa a reconhecer essa pessoa nas próximas gravações.</p>
                                 <datalist id="known-friends-datalist"></datalist>
@@ -516,6 +522,46 @@
                         <button id="btn-copy-history-log" class="btn-secondary btn-sm">Copiar</button>
                     </div>
                     <pre class="console-output history-console" id="history-log-viewer">Nenhum processamento selecionado.</pre>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- LIMPEZA DO BANCO DE VOZES (POR AMIGO) -->
+    <div class="modal-overlay" id="voice-cleanup-modal" style="display: none;">
+        <div class="modal-card modal-wide" role="dialog" aria-modal="true" aria-labelledby="voice-cleanup-title">
+            <div class="modal-header">
+                <h3 id="voice-cleanup-title">Limpeza de amostras do banco de vozes (por amigo)</h3>
+                <div class="modal-header-actions">
+                    <button type="button" id="btn-refresh-voice-cleanup" class="btn-secondary btn-sm">Atualizar</button>
+                    <button type="button" id="btn-close-voice-cleanup" class="btn-close" aria-label="Fechar">Fechar</button>
+                </div>
+            </div>
+            <div class="history-modal-body">
+                <div class="history-list-pane" id="voice-cleanup-friends-pane"></div>
+                <div class="history-log-pane">
+                    <div class="history-log-header">
+                        <span id="voice-cleanup-selected-title">Escolha uma pasta de amigo à esquerda</span>
+                        <button type="button" id="btn-execute-voice-cleanup" class="btn-danger btn-sm" disabled>Excluir selecionados</button>
+                    </div>
+                    <div class="cleanup-summary-bar">
+                        <div class="cleanup-summary-meta" id="voice-cleanup-summary-meta"></div>
+                    </div>
+                    <div class="cleanup-lists-grid">
+                        <div class="cleanup-col cleanup-col-delete">
+                            <div class="cleanup-col-head">
+                                <span id="voice-cleanup-delete-head">Serão apagados (0)</span>
+                                <button type="button" id="btn-cleanup-toggle-all" class="btn-secondary btn-sm">Marcar/desmarcar</button>
+                            </div>
+                            <div class="cleanup-file-list" id="voice-cleanup-delete-list"></div>
+                        </div>
+                        <div class="cleanup-col">
+                            <div class="cleanup-col-head">
+                                <span id="voice-cleanup-keep-head">Permanecem na pasta (0)</span>
+                            </div>
+                            <div class="cleanup-file-list" id="voice-cleanup-keep-list"></div>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>

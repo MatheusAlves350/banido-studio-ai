@@ -317,3 +317,224 @@ async function rebuildVoiceBank() {
 }
 
 
+let voiceCleanupPlan = null;
+let voiceCleanupSelectedFriend = null;
+
+function _formatCleanupSize(bytes) {
+    const n = Number(bytes) || 0;
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+    return `${n} B`;
+}
+
+async function openVoiceCleanupModal() {
+    const modal = document.getElementById("voice-cleanup-modal");
+    if (!modal) return;
+    modal.style.display = "flex";
+    await refreshVoiceCleanupPreview();
+}
+
+function closeVoiceCleanupModal() {
+    const modal = document.getElementById("voice-cleanup-modal");
+    if (modal) modal.style.display = "none";
+}
+
+async function refreshVoiceCleanupPreview(preferredFriend = null) {
+    const listPane = document.getElementById("voice-cleanup-friends-pane");
+    const detailTitle = document.getElementById("voice-cleanup-selected-title");
+    if (listPane) listPane.innerHTML = '<div class="cleanup-empty-msg">Analisando pastas em vozes_amigos/...</div>';
+    if (detailTitle) detailTitle.textContent = "Carregando...";
+
+    try {
+        const res = await fetch(`/api/speakers/cleanup-preview?t=${Date.now()}`, { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        voiceCleanupPlan = data;
+        const friends = Array.isArray(data.friends) ? data.friends : [];
+        const target = preferredFriend || voiceCleanupSelectedFriend;
+        if (target && friends.some(f => f.friend === target)) {
+            voiceCleanupSelectedFriend = target;
+        } else {
+            voiceCleanupSelectedFriend = friends.length ? friends[0].friend : null;
+        }
+        renderVoiceCleanupModal();
+    } catch (e) {
+        if (listPane) listPane.innerHTML = `<div class="cleanup-empty-msg">Erro ao listar pastas: ${escapeHtml(e.message || String(e))}</div>`;
+    }
+}
+
+function renderVoiceCleanupModal() {
+    const listPane = document.getElementById("voice-cleanup-friends-pane");
+    const summaryEl = document.getElementById("voice-cleanup-summary-meta");
+    const titleEl = document.getElementById("voice-cleanup-selected-title");
+    const deleteListEl = document.getElementById("voice-cleanup-delete-list");
+    const keepListEl = document.getElementById("voice-cleanup-keep-list");
+    const deleteHeadEl = document.getElementById("voice-cleanup-delete-head");
+    const keepHeadEl = document.getElementById("voice-cleanup-keep-head");
+    const btnExec = document.getElementById("btn-execute-voice-cleanup");
+    const btnToggleAll = document.getElementById("btn-cleanup-toggle-all");
+    if (!listPane || !voiceCleanupPlan) return;
+
+    const friends = Array.isArray(voiceCleanupPlan.friends) ? voiceCleanupPlan.friends : [];
+    listPane.innerHTML = "";
+
+    if (!friends.length) {
+        listPane.innerHTML = '<div class="cleanup-empty-msg">Nenhuma pasta encontrada em vozes_amigos/.</div>';
+        if (titleEl) titleEl.textContent = "Nenhuma pasta disponível";
+        if (summaryEl) summaryEl.innerHTML = "";
+        if (deleteListEl) deleteListEl.innerHTML = "";
+        if (keepListEl) keepListEl.innerHTML = "";
+        if (btnExec) btnExec.disabled = true;
+        return;
+    }
+
+    friends.forEach(item => {
+        const div = document.createElement("div");
+        div.className = "history-item" + (item.friend === voiceCleanupSelectedFriend ? " active" : "");
+        const badgeCls = item.delete_count > 0 ? "status-pending" : "status-completed";
+        const badgeTxt = item.delete_count > 0
+            ? `${item.delete_count} p/ limpar (${_formatCleanupSize(item.delete_bytes)})`
+            : "Limpo";
+        div.innerHTML = `
+            <div class="history-item-top">
+                <span class="history-item-file">${escapeHtml(item.friend)}</span>
+                <span class="status-badge ${badgeCls}">${escapeHtml(badgeTxt)}</span>
+            </div>
+            <div class="history-item-sub">${item.total_wavs} .wav (${_formatCleanupSize(item.total_bytes)}) · mantém ${item.keep_count}</div>
+        `;
+        div.addEventListener("click", () => {
+            voiceCleanupSelectedFriend = item.friend;
+            renderVoiceCleanupModal();
+        });
+        listPane.appendChild(div);
+    });
+
+    const current = friends.find(f => f.friend === voiceCleanupSelectedFriend) || friends[0];
+    if (titleEl) titleEl.textContent = `vozes_amigos/${current.friend}/`;
+    if (summaryEl) {
+        const embState = current.has_embedding ? "embedding.npy OK" : "sem embedding.npy";
+        const bankState = current.has_prototypes_bank ? "embeddings_bank.npy OK" : "sem embeddings_bank.npy";
+        summaryEl.innerHTML =
+            `<strong>Total:</strong> ${current.total_wavs} .wav (${_formatCleanupSize(current.total_bytes)}) · ` +
+            `<strong>Permanecem:</strong> ${current.keep_count} (${_formatCleanupSize(current.keep_bytes)}) · ` +
+            `<strong>Elegíveis p/ exclusão:</strong> ${current.delete_count} (${_formatCleanupSize(current.delete_bytes)})` +
+            `<br>Preservados intactos: ${escapeHtml(embState)} · ${escapeHtml(bankState)}`;
+    }
+
+    const updateExecuteLabel = () => {
+        if (!btnExec || !deleteListEl) return;
+        const checked = deleteListEl.querySelectorAll('input[type="checkbox"]:checked').length;
+        btnExec.disabled = checked === 0;
+        btnExec.textContent = checked > 0
+            ? `Excluir ${checked} arquivo(s) de ${current.friend}`
+            : `Nada selecionado em ${current.friend}`;
+    };
+
+    if (deleteHeadEl) deleteHeadEl.textContent = `Serão apagados (${current.delete_count})`;
+    if (keepHeadEl) keepHeadEl.textContent = `Permanecem na pasta (${current.keep_count})`;
+
+    if (deleteListEl) {
+        deleteListEl.innerHTML = "";
+        if (!current.delete.length) {
+            deleteListEl.innerHTML = `<div class="cleanup-empty-msg">Nenhum .wav excedente ou inválido nesta pasta (limite: ${voiceCleanupPlan.keep_max}).</div>`;
+        } else {
+            current.delete.forEach(file => {
+                const label = document.createElement("label");
+                label.className = "cleanup-file-item";
+                const cb = document.createElement("input");
+                cb.type = "checkbox";
+                cb.checked = true;
+                cb.value = file.filename;
+                cb.addEventListener("change", updateExecuteLabel);
+                const info = document.createElement("div");
+                info.className = "cleanup-file-info";
+                info.innerHTML = `
+                    <div class="cleanup-file-name">${escapeHtml(file.filename)}</div>
+                    <div class="cleanup-file-sub">${file.duration_sec}s · ${_formatCleanupSize(file.size_bytes)} · ${escapeHtml(file.reason)}</div>
+                `;
+                label.appendChild(cb);
+                label.appendChild(info);
+                deleteListEl.appendChild(label);
+            });
+        }
+    }
+
+    if (btnToggleAll) {
+        btnToggleAll.disabled = !current.delete.length;
+        btnToggleAll.onclick = () => {
+            if (!deleteListEl) return;
+            const cbs = Array.from(deleteListEl.querySelectorAll('input[type="checkbox"]'));
+            const anyUnchecked = cbs.some(c => !c.checked);
+            cbs.forEach(c => { c.checked = anyUnchecked; });
+            updateExecuteLabel();
+        };
+    }
+
+    if (keepListEl) {
+        keepListEl.innerHTML = "";
+        if (!current.keep.length) {
+            keepListEl.innerHTML = '<div class="cleanup-empty-msg">Nenhum .wav válido mantido nesta pasta.</div>';
+        } else {
+            current.keep.forEach(file => {
+                const row = document.createElement("div");
+                row.className = "cleanup-file-item";
+                row.innerHTML = `
+                    <div class="cleanup-file-info">
+                        <div class="cleanup-file-name">${escapeHtml(file.filename)}</div>
+                        <div class="cleanup-file-sub">${file.duration_sec}s · ${_formatCleanupSize(file.size_bytes)} · ${escapeHtml(file.reason)}</div>
+                    </div>
+                `;
+                keepListEl.appendChild(row);
+            });
+        }
+    }
+
+    updateExecuteLabel();
+}
+
+async function executeFriendVoiceCleanup() {
+    const deleteListEl = document.getElementById("voice-cleanup-delete-list");
+    const btnExec = document.getElementById("btn-execute-voice-cleanup");
+    if (!voiceCleanupSelectedFriend || !deleteListEl) return;
+
+    const selectedFiles = Array.from(deleteListEl.querySelectorAll('input[type="checkbox"]:checked')).map(cb => cb.value);
+    if (!selectedFiles.length) return;
+
+    const friend = voiceCleanupSelectedFriend;
+    if (!confirm(
+        `Excluir definitivamente ${selectedFiles.length} arquivo(s) .wav da pasta "${friend}"?\n\n` +
+        `Os arquivos embedding.npy, embeddings_bank.npy e as amostras mantidas NÃO serão apagados.`
+    )) {
+        return;
+    }
+
+    try {
+        if (btnExec) {
+            btnExec.disabled = true;
+            btnExec.textContent = "Excluindo...";
+        }
+        const res = await fetch("/api/speakers/cleanup", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ friend_name: friend, filenames: selectedFiles })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            throw new Error(data.detail || `HTTP ${res.status}`);
+        }
+        const cl = data.cleanup || {};
+        alert(`Limpeza concluída em "${cl.friend || friend}": ${cl.deleted_count || 0} arquivo(s) removido(s) (${_formatCleanupSize(cl.deleted_bytes || 0)} liberados).`);
+        if (data.plan) {
+            voiceCleanupPlan = data.plan;
+            renderVoiceCleanupModal();
+        } else {
+            await refreshVoiceCleanupPreview(friend);
+        }
+    } catch (e) {
+        alert("Erro ao limpar pasta de voz: " + (e.message || e));
+        renderVoiceCleanupModal();
+    }
+}
+
+
+
