@@ -188,7 +188,11 @@ async function embedChaptersIntoMkv() {
     const mode = modeSelect ? modeSelect.value : "both";
     const modeLabel = modeSelect ? modeSelect.options[modeSelect.selectedIndex].text : mode;
 
-    if (!confirm(`Deseja embutir "${modeLabel}" como capítulos diretamente dentro do arquivo MKV original (100% lossless, sem re-renderizar vídeo/áudio)?\n\nObs: Capítulos embutidos funcionam em players locais (VLC, MPV, PotPlayer). No YouTube, os capítulos são lidos da Descrição copiada abaixo.`)) {
+    if (!(await confirmDialog({
+        title: "Gravar capítulos no arquivo MKV",
+        message: `Deseja embutir "${modeLabel}" como capítulos diretamente dentro do arquivo MKV original (100% lossless, sem re-renderizar vídeo/áudio)?\n\nObs: Capítulos embutidos funcionam em players locais (VLC, MPV, PotPlayer). No YouTube, os capítulos são lidos da Descrição copiada abaixo.`,
+        confirmLabel: "Gravar capítulos",
+    }))) {
         return;
     }
 
@@ -261,10 +265,11 @@ async function confirmSpeakerName(videoId, tag, inputEl, btnEl) {
 
 
 async function rebuildVoiceBank() {
-    if (!confirm(
-        "Recalcular todos os embeddings (embedding.npy e embeddings_bank.npy) a partir dos arquivos .wav nas pastas de vozes_amigos/?\n\n" +
-        "Amostras com menos de 1s, fala misturada ou muito fora do timbre serão ignoradas automaticamente."
-    )) {
+    if (!(await confirmDialog({
+        title: "Recalcular banco de vozes",
+        message: "Recalcular todos os embeddings (embedding.npy e embeddings_bank.npy) a partir dos arquivos .wav nas pastas de vozes_amigos/?\n\nAmostras com menos de 1s, fala misturada ou muito fora do timbre serão ignoradas automaticamente.",
+        confirmLabel: "Recalcular",
+    }))) {
         return;
     }
 
@@ -330,13 +335,13 @@ function _formatCleanupSize(bytes) {
 async function openVoiceCleanupModal() {
     const modal = document.getElementById("voice-cleanup-modal");
     if (!modal) return;
-    modal.style.display = "flex";
+    openDialogModal(modal);
     await refreshVoiceCleanupPreview();
 }
 
 function closeVoiceCleanupModal() {
     const modal = document.getElementById("voice-cleanup-modal");
-    if (modal) modal.style.display = "none";
+    if (modal) closeDialog(modal);
 }
 
 async function refreshVoiceCleanupPreview(preferredFriend = null) {
@@ -504,10 +509,12 @@ async function executeFriendVoiceCleanup() {
     if (!selectedFiles.length) return;
 
     const friend = voiceCleanupSelectedFriend;
-    if (!confirm(
-        `Excluir definitivamente ${selectedFiles.length} arquivo(s) .wav da pasta "${friend}"?\n\n` +
-        `Os arquivos embedding.npy, embeddings_bank.npy e as amostras mantidas NÃO serão apagados.`
-    )) {
+    if (!(await confirmDialog({
+        title: "Excluir amostras de voz",
+        message: `Excluir definitivamente ${selectedFiles.length} arquivo(s) .wav da pasta "${friend}"?\n\nOs arquivos embedding.npy, embeddings_bank.npy e as amostras mantidas NÃO serão apagados.`,
+        confirmLabel: "Excluir arquivos",
+        danger: true,
+    }))) {
         return;
     }
 

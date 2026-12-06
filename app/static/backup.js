@@ -38,50 +38,46 @@
             else footer.appendChild(b);
         }
         if ($("backup-modal")) return;
-        const modal = document.createElement("div");
+        const modal = document.createElement("dialog");
         modal.id = "backup-modal";
-        modal.className = "modal-overlay";
-        modal.style.display = "none";
+        modal.className = "app-dialog modal-card modal-wide";
+        modal.style.maxWidth = "760px";
+        modal.setAttribute("closedby", "closerequest");
+        modal.setAttribute("aria-labelledby", "backup-title");
         modal.innerHTML = `
-            <div class="modal-card modal-wide" role="dialog" aria-modal="true" aria-labelledby="backup-title" style="max-width: 760px;">
-                <div class="modal-header">
-                    <h3 id="backup-title">Backup e restauração</h3>
-                    <button type="button" id="backup-close" class="btn-close" aria-label="Fechar">Fechar</button>
-                </div>
-                <div class="modal-body">
-                    <p style="font-size: 13px; line-height: 1.5;">
-                        O backup guarda o <strong>banco de vozes</strong> dos seus amigos e o <strong>banco de dados</strong> do programa
-                        (histórico, transcrições e configurações). Gravações, cortes e modelos não entram, e as chaves de API também não.
-                        <span id="backup-privacy"></span>
-                    </p>
-                    <p style="font-size: 12.5px; opacity: 0.85;">Uma cópia automática é feita a cada 7 dias ao abrir o programa (as 4 últimas são mantidas).</p>
-                    <div class="form-group">
-                        <label for="backup-folder-input">Pasta dos backups (de preferência em outro disco)</label>
-                        <div class="key-row">
-                            <input type="text" id="backup-folder-input" placeholder="Ex.: E:\\Backups\\BanidoStudio" autocomplete="off">
-                            <button type="button" id="backup-folder-save" class="btn-secondary">Salvar pasta</button>
-                        </div>
+            <div class="modal-header">
+                <h3 id="backup-title">Backup e restauração</h3>
+                <button type="button" id="backup-close" class="btn-close" aria-label="Fechar">Fechar</button>
+            </div>
+            <div class="modal-body">
+                <p style="font-size: 0.8125rem; line-height: 1.5;">
+                    O backup guarda o <strong>banco de vozes</strong> dos seus amigos e o <strong>banco de dados</strong> do programa
+                    (histórico, transcrições e configurações). Gravações, cortes e modelos não entram, e as chaves de API também não.
+                    <span id="backup-privacy"></span>
+                </p>
+                <p style="font-size: 0.78125rem; opacity: 0.85;">Uma cópia automática é feita a cada 7 dias ao abrir o programa (as 4 últimas são mantidas).</p>
+                <div class="form-group">
+                    <label for="backup-folder-input">Pasta dos backups (de preferência em outro disco)</label>
+                    <div class="key-row">
+                        <input type="text" id="backup-folder-input" placeholder="Ex.: E:\\Backups\\BanidoStudio" autocomplete="off">
+                        <button type="button" id="backup-folder-save" class="btn-secondary">Salvar pasta</button>
                     </div>
-                    <div style="display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0;">
-                        <button type="button" id="backup-create" class="btn-primary">Fazer backup agora</button>
-                        <button type="button" id="backup-import-btn" class="btn-secondary">Importar backup de um arquivo .zip...</button>
-                        <input type="file" id="backup-import-file" accept=".zip" style="display: none;">
-                    </div>
-                    <div id="backup-msg" style="font-size: 13px; min-height: 18px; margin-bottom: 8px;"></div>
-                    <div id="backup-list">Carregando...</div>
-                    <div id="backup-preview" style="display: none; margin-top: 14px; padding: 12px; border: 1px solid var(--border-color); border-radius: 8px; font-size: 13px; line-height: 1.5;"></div>
                 </div>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0;">
+                    <button type="button" id="backup-create" class="btn-primary">Fazer backup agora</button>
+                    <button type="button" id="backup-import-btn" class="btn-secondary">Importar backup de um arquivo .zip...</button>
+                    <input type="file" id="backup-import-file" accept=".zip" style="display: none;">
+                </div>
+                <div id="backup-msg" style="font-size: 0.8125rem; min-height: 18px; margin-bottom: 8px;"></div>
+                <div id="backup-list">Carregando...</div>
+                <div id="backup-preview" style="display: none; margin-top: 14px; padding: 12px; border: 1px solid var(--border-color); border-radius: 8px; font-size: 0.8125rem; line-height: 1.5;"></div>
             </div>`;
         document.body.appendChild(modal);
-        modal.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
         $("backup-close").addEventListener("click", closeModal);
         $("backup-create").addEventListener("click", createBackup);
         $("backup-folder-save").addEventListener("click", saveFolder);
         $("backup-import-btn").addEventListener("click", () => $("backup-import-file").click());
         $("backup-import-file").addEventListener("change", importFile);
-        document.addEventListener("keydown", (e) => {
-            if (e.key === "Escape" && modal.style.display !== "none") closeModal();
-        });
     }
 
     function setMsg(text, isError) {
@@ -91,13 +87,13 @@
     }
 
     function openModal() {
-        $("backup-modal").style.display = "flex";
+        openDialogModal($("backup-modal"));
         $("backup-preview").style.display = "none";
         setMsg("");
         refresh();
     }
 
-    function closeModal() { $("backup-modal").style.display = "none"; }
+    function closeModal() { closeDialog($("backup-modal")); }
 
     async function refresh() {
         try {

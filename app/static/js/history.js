@@ -3,7 +3,7 @@
 // =========================================================================
 
 async function openHistoryModal() {
-    document.getElementById("history-modal").style.display = "flex";
+    openDialogModal(document.getElementById("history-modal"));
     await loadHistoryList(true);
 }
 

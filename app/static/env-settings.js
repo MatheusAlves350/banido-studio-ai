@@ -68,25 +68,24 @@
 
     function buildModal() {
         if ($("env-modal")) return;
-        const modal = document.createElement("div");
-        modal.className = "modal-overlay";
+        const modal = document.createElement("dialog");
+        modal.className = "app-dialog modal-card setup-card env-card";
         modal.id = "env-modal";
-        modal.style.display = "none";
+        modal.setAttribute("closedby", "closerequest");
+        modal.setAttribute("aria-labelledby", "env-title");
         modal.innerHTML = `
-            <div class="modal-card setup-card env-card" role="dialog" aria-modal="true" aria-labelledby="env-title">
-                <div class="modal-header">
-                    <h3 id="env-title">Configurações avançadas</h3>
-                    <button id="env-close" class="btn-close" type="button" aria-label="Fechar">✕</button>
-                </div>
-                <div class="modal-body">
-                    <p class="setup-intro">Aqui você muda o jeito que o programa trabalha. Se não tiver certeza, deixe como está: os valores atuais já funcionam. As chaves de API ficam na tela de Configurações.</p>
-                    <div id="env-body"></div>
-                    <p id="env-feedback" class="setup-feedback" hidden></p>
-                </div>
-                <div class="modal-footer setup-footer">
-                    <button type="button" id="env-cancel" class="btn-secondary">Cancelar</button>
-                    <button type="button" id="env-save" class="btn-primary">Salvar e reiniciar</button>
-                </div>
+            <div class="modal-header">
+                <h3 id="env-title">Configurações avançadas</h3>
+                <button id="env-close" class="btn-close" type="button" aria-label="Fechar">✕</button>
+            </div>
+            <div class="modal-body">
+                <p class="setup-intro">Aqui você muda o jeito que o programa trabalha. Se não tiver certeza, deixe como está: os valores atuais já funcionam. As chaves de API ficam na tela de Configurações.</p>
+                <div id="env-body"></div>
+                <p id="env-feedback" class="setup-feedback" hidden></p>
+            </div>
+            <div class="modal-footer setup-footer">
+                <button type="button" id="env-cancel" class="btn-secondary">Cancelar</button>
+                <button type="button" id="env-save" class="btn-primary">Salvar e reiniciar</button>
             </div>`;
         document.body.appendChild(modal);
         $("env-close").addEventListener("click", close);
@@ -107,7 +106,7 @@
 
     function close() {
         const modal = $("env-modal");
-        if (modal) modal.style.display = "none";
+        if (modal) closeDialog(modal);
     }
 
     async function open() {
@@ -122,7 +121,7 @@
         $("env-save").hidden = false;
         $("env-save").disabled = false;
         feedback("");
-        $("env-modal").style.display = "flex";
+        openDialogModal($("env-modal"));
     }
 
     async function pickFolder(btn) {
@@ -207,7 +206,7 @@
         btn.textContent = "Configurações avançadas";
         btn.addEventListener("click", () => {
             const settings = $("settings-modal");
-            if (settings) settings.style.display = "none";
+            if (settings?.open) settings.close();
             open();
         });
         host.parentNode.insertBefore(btn, host.nextSibling);

@@ -107,9 +107,6 @@ function setupEventListeners() {
     document.getElementById("btn-close-voice-cleanup")?.addEventListener("click", closeVoiceCleanupModal);
     document.getElementById("btn-refresh-voice-cleanup")?.addEventListener("click", () => refreshVoiceCleanupPreview());
     document.getElementById("btn-execute-voice-cleanup")?.addEventListener("click", executeFriendVoiceCleanup);
-    document.getElementById("voice-cleanup-modal")?.addEventListener("click", (e) => {
-        if (e.target && e.target.id === "voice-cleanup-modal") closeVoiceCleanupModal();
-    });
 
     // Process, Normalize Audio & Cancel/Reset buttons
     const chkNormProcess = document.getElementById("chk-normalize-on-process");
@@ -237,7 +234,7 @@ function setupEventListeners() {
     document.getElementById("btn-topbar-history").addEventListener("click", openHistoryModal);
     document.getElementById("btn-refresh-history").addEventListener("click", () => loadHistoryList(true));
     document.getElementById("btn-close-history").addEventListener("click", () => {
-        historyModal.style.display = "none";
+        closeDialog(historyModal);
     });
     document.getElementById("btn-copy-history-log").addEventListener("click", () => {
         const txt = document.getElementById("history-log-viewer").innerText;
@@ -248,10 +245,10 @@ function setupEventListeners() {
     const settingsModal = document.getElementById("settings-modal");
     document.getElementById("btn-open-settings").addEventListener("click", () => {
         loadSettings(false);
-        settingsModal.style.display = "flex";
+        openDialogModal(settingsModal);
     });
     document.getElementById("btn-close-settings").addEventListener("click", () => {
-        settingsModal.style.display = "none";
+        closeDialog(settingsModal);
     });
     document.getElementById("btn-save-settings").addEventListener("click", saveSettings);
 

@@ -79,7 +79,13 @@ function renderGameHistoryChips() {
         delBtn.title = `Remover "${g.name}" do histórico de recomendações`;
         delBtn.addEventListener("click", async (e) => {
             e.stopPropagation();
-            if (!confirm(`Remover "${g.name}" do histórico de jogos recomendados?`)) return;
+            const ok = await confirmDialog({
+                title: "Remover do histórico",
+                message: `Remover "${g.name}" do histórico de jogos recomendados?`,
+                confirmLabel: "Remover",
+                danger: true,
+            });
+            if (!ok) return;
             await removeGameFromHistory(g.name);
         });
 

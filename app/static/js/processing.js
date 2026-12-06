@@ -51,13 +51,17 @@ async function normalizeVideoAudio() {
     }
     const fname = current ? current.filename : `Vídeo #${activeVideoId}`;
     const sizeGb = current ? current.size_gb : "?";
-    if (!confirm(
-        `Normalizar o áudio de "${fname}" (${sizeGb} GB) no padrão YouTube Gold?\n\n` +
-        `• Vídeo 4K 60fps AV1: 100% lossless (sem re-renderizar)\n` +
-        `• Faixa 1 (Mix Geral / YouTube): Mic + Discord equilibrados em ~-15,5 LUFS\n` +
-        `• Faixas 2–6 originais, capítulos e transcrições: 100% preservados\n` +
-        `• Validação automática com ffprobe antes de substituir o arquivo`
-    )) {
+    const ok = await confirmDialog({
+        title: "Normalizar áudio (YouTube Gold)",
+        message:
+            `Normalizar o áudio de "${fname}" (${sizeGb} GB) no padrão YouTube Gold?\n\n` +
+            `• Vídeo 4K 60fps AV1: 100% lossless (sem re-renderizar)\n` +
+            `• Faixa 1 (Mix Geral / YouTube): Mic + Discord equilibrados em ~-15,5 LUFS\n` +
+            `• Faixas 2–6 originais, capítulos e transcrições: 100% preservados\n` +
+            `• Validação automática com ffprobe antes de substituir o arquivo`,
+        confirmLabel: "Normalizar áudio",
+    });
+    if (!ok) {
         return;
     }
 
@@ -82,7 +86,13 @@ async function normalizeVideoAudio() {
 
 async function toggleBatchAudioNormalize() {
     if (isBatchAudioRunning) {
-        if (!confirm("Deseja cancelar o lote de normalização de áudio? O vídeo atual será interrompido com segurança e o arquivo original será preservado.")) {
+        const ok = await confirmDialog({
+            title: "Cancelar normalização em lote",
+            message: "Deseja cancelar o lote de normalização de áudio? O vídeo atual será interrompido com segurança e o arquivo original será preservado.",
+            confirmLabel: "Cancelar lote",
+            danger: true,
+        });
+        if (!ok) {
             return;
         }
         try {
@@ -99,13 +109,17 @@ async function toggleBatchAudioNormalize() {
 
     const pendingCount = allVideos.filter(v => !v.audio_normalized).length;
     const obsDir = studioConfig.obs_dir || "pasta OBS configurada";
-    if (!confirm(
-        `Iniciar normalização de áudio YouTube Gold em LOTE para todos os vídeos pendentes em ${obsDir} (${pendingCount} vídeo(s))?\n\n` +
-        `• Processa 1 vídeo por vez (seguro para o espaço livre em disco)\n` +
-        `• Vídeo 4K 60fps AV1: 100% lossless (-c:v copy)\n` +
-        `• Pula automaticamente vídeos que já foram normalizados\n` +
-        `• Você pode acompanhar o log ao vivo no botão "Histórico & Logs" ou cancelar a qualquer momento`
-    )) {
+    const ok = await confirmDialog({
+        title: "Normalizar lote (YouTube Gold)",
+        message:
+            `Iniciar normalização de áudio YouTube Gold em LOTE para todos os vídeos pendentes em ${obsDir} (${pendingCount} vídeo(s))?\n\n` +
+            `• Processa 1 vídeo por vez (seguro para o espaço livre em disco)\n` +
+            `• Vídeo 4K 60fps AV1: 100% lossless (-c:v copy)\n` +
+            `• Pula automaticamente vídeos que já foram normalizados\n` +
+            `• Você pode acompanhar o log ao vivo no botão "Histórico & Logs" ou cancelar a qualquer momento`,
+        confirmLabel: "Iniciar lote",
+    });
+    if (!ok) {
         return;
     }
 
@@ -162,7 +176,13 @@ async function resetProcessing(skipConfirm = false) {
     if (!activeVideoId) return;
     const current = allVideos.find(v => v.id === activeVideoId);
     if (!skipConfirm && current && current.status === "processing") {
-        if (!confirm("Deseja cancelar imediatamente o processamento em andamento e liberar a placa de vídeo?")) {
+        const ok = await confirmDialog({
+            title: "Cancelar processamento",
+            message: "Deseja cancelar imediatamente o processamento em andamento e liberar a placa de vídeo?",
+            confirmLabel: "Cancelar processamento",
+            danger: true,
+        });
+        if (!ok) {
             return;
         }
     }

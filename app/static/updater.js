@@ -72,58 +72,55 @@
         }
 
         if (!document.getElementById("upd-modal")) {
-            const modal = document.createElement("div");
+            const modal = document.createElement("dialog");
             modal.id = "upd-modal";
-            modal.className = "upd-modal-overlay";
-            modal.hidden = true;
+            modal.className = "upd-dialog upd-modal";
+            modal.setAttribute("closedby", "any");
+            modal.setAttribute("aria-labelledby", "upd-modal-title");
             modal.innerHTML = `
-                <div class="upd-modal" role="dialog" aria-modal="true" aria-labelledby="upd-modal-title">
-                    <div class="upd-modal-head">
-                        <h3 id="upd-modal-title">Atualizações</h3>
-                        <button type="button" class="upd-btn upd-btn-ghost" id="upd-close" aria-label="Fechar">Fechar</button>
+                <div class="upd-modal-head">
+                    <h3 id="upd-modal-title">Atualizações</h3>
+                    <button type="button" class="upd-btn upd-btn-ghost" id="upd-close" aria-label="Fechar">Fechar</button>
+                </div>
+                <div class="upd-modal-body">
+                    <dl class="upd-facts">
+                        <div><dt>Versão instalada</dt><dd id="upd-local"></dd></div>
+                        <div><dt>Repositório</dt><dd><a id="upd-repo-link" target="_blank" rel="noopener"></a></dd></div>
+                        <div><dt>Última verificação</dt><dd id="upd-checked"></dd></div>
+                    </dl>
+                    <p id="upd-summary" class="upd-summary"></p>
+                    <div id="upd-commits-wrap" hidden>
+                        <h4>O que mudou</h4>
+                        <ul id="upd-commits" class="upd-commits"></ul>
+                        <p id="upd-deps-note" class="upd-note" hidden>Esta atualização instala dependências novas do Python (pode levar alguns minutos).</p>
                     </div>
-                    <div class="upd-modal-body">
-                        <dl class="upd-facts">
-                            <div><dt>Versão instalada</dt><dd id="upd-local"></dd></div>
-                            <div><dt>Repositório</dt><dd><a id="upd-repo-link" target="_blank" rel="noopener"></a></dd></div>
-                            <div><dt>Última verificação</dt><dd id="upd-checked"></dd></div>
-                        </dl>
-                        <p id="upd-summary" class="upd-summary"></p>
-                        <div id="upd-commits-wrap" hidden>
-                            <h4>O que mudou</h4>
-                            <ul id="upd-commits" class="upd-commits"></ul>
-                            <p id="upd-deps-note" class="upd-note" hidden>Esta atualização instala dependências novas do Python (pode levar alguns minutos).</p>
-                        </div>
-                        <div id="upd-progress-wrap" hidden>
-                            <h4>Andamento</h4>
-                            <pre id="upd-progress-log" class="upd-log"></pre>
-                        </div>
+                    <div id="upd-progress-wrap" hidden>
+                        <h4>Andamento</h4>
+                        <pre id="upd-progress-log" class="upd-log"></pre>
                     </div>
-                    <div class="upd-modal-foot">
-                        <button type="button" class="upd-btn" id="upd-check">Verificar agora</button>
-                        <span class="upd-spacer"></span>
-                        <button type="button" class="upd-btn upd-btn-primary" id="upd-apply" hidden>Atualizar agora</button>
-                        <button type="button" class="upd-btn upd-btn-primary" id="upd-restart" hidden>Reiniciar para concluir</button>
-                    </div>
+                </div>
+                <div class="upd-modal-foot">
+                    <button type="button" class="upd-btn" id="upd-check">Verificar agora</button>
+                    <span class="upd-spacer"></span>
+                    <button type="button" class="upd-btn upd-btn-primary" id="upd-apply" hidden>Atualizar agora</button>
+                    <button type="button" class="upd-btn upd-btn-primary" id="upd-restart" hidden>Reiniciar para concluir</button>
                 </div>`;
             document.body.appendChild(modal);
-            modal.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
             modal.querySelector("#upd-close").addEventListener("click", closeModal);
             modal.querySelector("#upd-check").addEventListener("click", () => refresh(true));
             modal.querySelector("#upd-apply").addEventListener("click", applyUpdate);
             modal.querySelector("#upd-restart").addEventListener("click", restartServer);
-            document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !modal.hidden) closeModal(); });
         }
     }
 
     function openModal() {
-        document.getElementById("upd-modal").hidden = false;
+        openDialogModal(document.getElementById("upd-modal"));
         render();
         refresh(false);
     }
 
     function closeModal() {
-        document.getElementById("upd-modal").hidden = true;
+        closeDialog(document.getElementById("upd-modal"));
     }
 
     // ---------- Render ----------
@@ -165,7 +162,7 @@
 
         // Modal
         const modal = document.getElementById("upd-modal");
-        if (!modal || modal.hidden) return;
+        if (!modal || !modal.open) return;
         document.getElementById("upd-local").textContent = installed
             ? `Versão ${local.version} (instalada pelo instalador)`
             : (local.mode === "zip"
@@ -237,7 +234,11 @@
         const msg = installed
             ? "Baixar e instalar a nova versão agora?\n\nO painel vai fechar e reabrir sozinho quando o instalador terminar (alguns minutos). Seus dados e configurações são mantidos.\n\nO servidor precisa estar sem nenhum vídeo em processamento."
             : "Baixar e instalar a nova versão agora?\n\nO servidor precisa estar sem nenhum vídeo em processamento.";
-        if (!confirm(msg)) return;
+        if (!(await confirmDialog({
+            title: "Instalar atualização",
+            message: msg,
+            confirmLabel: "Atualizar agora",
+        }))) return;
         try {
             const res = await api("/api/update/apply", "POST");
             state.info.apply = res.apply;

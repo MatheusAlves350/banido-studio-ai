@@ -38,28 +38,27 @@
 
     function buildModal() {
         if ($("obs-modal")) return;
-        const modal = document.createElement("div");
-        modal.className = "modal-overlay";
+        const modal = document.createElement("dialog");
+        modal.className = "app-dialog modal-card setup-card obs-card";
         modal.id = "obs-modal";
-        modal.style.display = "none";
+        modal.setAttribute("closedby", "closerequest");
+        modal.setAttribute("aria-labelledby", "obs-title");
         modal.innerHTML = `
-            <div class="modal-card setup-card obs-card" role="dialog" aria-modal="true" aria-labelledby="obs-title">
-                <div class="modal-header">
-                    <h3 id="obs-title">Conferir o OBS</h3>
-                    <button id="obs-close" class="btn-close" type="button" aria-label="Fechar">Fechar</button>
-                </div>
-                <div class="modal-body">
-                    <p class="setup-intro">Aqui você vê como o áudio do OBS está configurado e escolhe o que mudar. <strong>Nada muda no OBS até você clicar em Aplicar</strong>, e antes disso o programa guarda uma cópia de segurança. Dá para desfazer depois.</p>
-                    <div id="obs-body"></div>
-                    <p id="obs-feedback" class="setup-feedback" hidden></p>
-                </div>
-                <div class="modal-footer setup-footer">
-                    <button type="button" id="obs-undo" class="btn-secondary" hidden>Desfazer a última alteração</button>
-                    <span class="obs-footer-right">
-                        <button type="button" id="obs-cancel" class="btn-secondary">Fechar sem aplicar</button>
-                        <button type="button" id="obs-apply" class="btn-primary">Aplicar no OBS</button>
-                    </span>
-                </div>
+            <div class="modal-header">
+                <h3 id="obs-title">Conferir o OBS</h3>
+                <button id="obs-close" class="btn-close" type="button" aria-label="Fechar">Fechar</button>
+            </div>
+            <div class="modal-body">
+                <p class="setup-intro">Aqui você vê como o áudio do OBS está configurado e escolhe o que mudar. <strong>Nada muda no OBS até você clicar em Aplicar</strong>, e antes disso o programa guarda uma cópia de segurança. Dá para desfazer depois.</p>
+                <div id="obs-body"></div>
+                <p id="obs-feedback" class="setup-feedback" hidden></p>
+            </div>
+            <div class="modal-footer setup-footer">
+                <button type="button" id="obs-undo" class="btn-secondary" hidden>Desfazer a última alteração</button>
+                <span class="obs-footer-right">
+                    <button type="button" id="obs-cancel" class="btn-secondary">Fechar sem aplicar</button>
+                    <button type="button" id="obs-apply" class="btn-primary">Aplicar no OBS</button>
+                </span>
             </div>`;
         document.body.appendChild(modal);
         $("obs-close").addEventListener("click", close);
@@ -147,7 +146,11 @@
     }
 
     async function apply() {
-        if (!confirm("Aplicar estas mudanças no OBS? O programa guarda uma cópia de segurança antes.")) return;
+        if (!(await confirmDialog({
+            title: "Aplicar mudanças no OBS",
+            message: "Aplicar estas mudanças no OBS? O programa guarda uma cópia de segurança antes.",
+            confirmLabel: "Aplicar",
+        }))) return;
         $("obs-apply").disabled = true;
         feedback("Aplicando...", "info");
         try {
@@ -161,7 +164,12 @@
     }
 
     async function undo() {
-        if (!confirm("Voltar o OBS para a última cópia de segurança?")) return;
+        if (!(await confirmDialog({
+            title: "Desfazer alteração no OBS",
+            message: "Voltar o OBS para a última cópia de segurança?",
+            confirmLabel: "Voltar cópia",
+            danger: true,
+        }))) return;
         try {
             const res = await api("/api/obs/undo", "POST", { confirm: true });
             await load();
@@ -185,13 +193,13 @@
     async function open() {
         buildModal();
         feedback("");
-        $("obs-modal").style.display = "flex";
+        openDialogModal($("obs-modal"));
         $("obs-body").textContent = "Lendo a configuração do OBS...";
         await load();
     }
 
     function close() {
-        $("obs-modal").style.display = "none";
+        closeDialog($("obs-modal"));
     }
 
     function addOpenButton() {

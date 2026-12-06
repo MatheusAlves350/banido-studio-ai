@@ -52,7 +52,13 @@
     }
 
     async function clearWebhook() {
-        if (!confirm("Remover o link do Discord? Os avisos do Windows continuam.")) return;
+        const ok = await confirmDialog({
+            title: "Remover webhook do Discord",
+            message: "Remover o link do Discord? Os avisos do Windows continuam.",
+            confirmLabel: "Remover",
+            danger: true,
+        });
+        if (!ok) return;
         try {
             showState(await api("/api/notify/webhook", "POST", { clear: true }));
         } catch (e) {

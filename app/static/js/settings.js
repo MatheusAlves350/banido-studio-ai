@@ -120,7 +120,12 @@ async function testNvidiaKey(showAlert = true) {
 
 async function clearSavedApiKey(provider) {
     const label = provider === "google" ? "Google Gemini" : "NVIDIA NIM";
-    if (!confirm(`Deseja remover a chave de API salva do ${label}?`)) return;
+    if (!(await confirmDialog({
+        title: "Remover chave de API",
+        message: `Deseja remover a chave de API salva do ${label}?`,
+        confirmLabel: "Remover",
+        danger: true,
+    }))) return;
     const googleModel = document.getElementById("select-google-default-model").value;
     const nvidiaModel = document.getElementById("select-nvidia-default-model").value;
     const aiProvider = document.getElementById("select-engine").value || "gemini";
@@ -177,7 +182,7 @@ async function saveSettings() {
         await loadSettings(false);
         const preferred = aiProvider === "nvidia" ? nvidiaModel : googleModel;
         updateActiveModelDropdown(preferred);
-        document.getElementById("settings-modal").style.display = "none";
+        closeDialog(document.getElementById("settings-modal"));
     } catch (e) {
         alert("Erro ao salvar configurações: " + e);
     }
@@ -185,7 +190,12 @@ async function saveSettings() {
 
 async function removeVideoAudioBackup() {
     if (!activeVideoId) return;
-    if (!confirm("Remover a cópia do áudio original deste vídeo?\n\nA imagem e as demais faixas não são refeitas, então a qualidade não muda. Só faça isso depois de conferir que o volume ficou bom.")) {
+    if (!(await confirmDialog({
+        title: "Remover cópia do áudio original",
+        message: "Remover a cópia do áudio original deste vídeo?\n\nA imagem e as demais faixas não são refeitas, então a qualidade não muda. Só faça isso depois de conferir que o volume ficou bom.",
+        confirmLabel: "Remover cópia",
+        danger: true,
+    }))) {
         return;
     }
     const btn = document.getElementById("btn-remove-audio-backup");

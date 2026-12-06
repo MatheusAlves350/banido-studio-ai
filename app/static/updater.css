@@ -63,26 +63,17 @@
 }
 .upd-btn-ghost { background: transparent; }
 
-.upd-modal-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 2000;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 24px;
-    background: rgba(0, 0, 0, 0.55);
-}
-.upd-modal-overlay[hidden] { display: none; }
-.upd-modal {
-    display: flex;
-    flex-direction: column;
-    width: min(640px, 100%);
-    max-height: 85vh;
+dialog.upd-modal {
+    width: min(640px, calc(100vw - 32px));
+    max-height: 85dvh;
     background: var(--bg-sidebar, #191c20);
     border: 1px solid var(--border-color, #3a4048);
     border-radius: 10px;
     color: var(--text-primary, #ece7de);
+}
+dialog.upd-modal[open] {
+    display: flex;
+    flex-direction: column;
 }
 .upd-modal-head,
 .upd-modal-foot {
