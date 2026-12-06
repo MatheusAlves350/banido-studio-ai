@@ -217,9 +217,7 @@
                             </div>
                             <span id="progress-pct">0%</span>
                         </div>
-                        <div class="progress-bar-bg">
-                            <div class="progress-bar-fill" id="progress-bar-fill"></div>
-                        </div>
+                        <progress id="progress-bar" class="progress-bar" max="100" value="0" aria-labelledby="progress-msg"></progress>
                         <p class="progress-note">Pode fechar esta aba ou usar o computador: o processamento continua no servidor.</p>
                     </div>
 
@@ -235,7 +233,7 @@
                                     <input type="checkbox" id="chk-autoscroll" checked> Rolar automaticamente
                                 </label>
                                 <button id="btn-copy-log" class="btn-secondary btn-sm">Copiar log</button>
-                                <button id="btn-toggle-console-body" class="btn-secondary btn-sm">Mostrar ou esconder</button>
+                                <button type="button" id="btn-toggle-console-body" class="btn-secondary btn-sm" aria-expanded="true" aria-controls="console-output">Mostrar ou esconder</button>
                             </div>
                         </div>
                         <pre class="console-output" id="console-output">Aguardando o log...</pre>
@@ -305,7 +303,7 @@
                         </div>
 
                         <!-- ABA: VOZES -->
-                        <div class="tab-panel" role="tabpanel" id="tab-vozes" aria-labelledby="tab-btn-vozes" hidden>
+                        <div class="tab-panel" role="tabpanel" id="tab-vozes" aria-labelledby="tab-btn-vozes" hidden="until-found">
                             <section class="card">
                                 <div class="card-title-group">
                                     <h3>Quem é quem</h3>
@@ -321,7 +319,7 @@
                         </div>
 
                         <!-- ABA: MELHORES MOMENTOS -->
-                        <div class="tab-panel" role="tabpanel" id="tab-momentos" aria-labelledby="tab-btn-momentos" hidden>
+                        <div class="tab-panel" role="tabpanel" id="tab-momentos" aria-labelledby="tab-btn-momentos" hidden="until-found">
                             <section class="card">
                                 <h3>Melhores momentos</h3>
                                 <p class="section-desc">Trechos com mais risada e agito, escolhidos pela IA. Ouça a prévia, ajuste o início e o fim, e exporte o corte sem perder qualidade.</p>
@@ -363,7 +361,7 @@
                         </div>
 
                         <!-- ABA: PACOTE DE PUBLICAÇÃO -->
-                        <div class="tab-panel" role="tabpanel" id="tab-publicar" aria-labelledby="tab-btn-publicar" hidden>
+                        <div class="tab-panel" role="tabpanel" id="tab-publicar" aria-labelledby="tab-btn-publicar" hidden="until-found">
                             <section class="card pack">
                                 <div class="card-title-group">
                                     <h3>Tudo para publicar no YouTube</h3>
@@ -412,7 +410,7 @@
                         </div>
 
                         <!-- ABA: YOUTUBE -->
-                        <div class="tab-panel" role="tabpanel" id="tab-youtube" aria-labelledby="tab-btn-youtube" hidden>
+                        <div class="tab-panel" role="tabpanel" id="tab-youtube" aria-labelledby="tab-btn-youtube" hidden="until-found">
                             <section class="card">
                                 <div class="card-title-group">
                                     <h3>Descrição pronta para colar no YouTube</h3>
@@ -442,7 +440,7 @@
                         </div>
 
                         <!-- ABA: LEGENDA / TRANSCRIÇÃO -->
-                        <div class="tab-panel" role="tabpanel" id="tab-transcricao" aria-labelledby="tab-btn-transcricao" hidden>
+                        <div class="tab-panel" role="tabpanel" id="tab-transcricao" aria-labelledby="tab-btn-transcricao" hidden="until-found">
                             <section class="card">
                                 <div class="card-title-group">
                                     <h3>Procurar na legenda</h3>
@@ -450,7 +448,7 @@
                                 </div>
                                 <p class="section-desc">Ache aquela frase ou piada e veja em que momento do vídeo ela aconteceu. Para corrigir uma palavra, clique em Editar na fala: o arquivo .srt ao lado do vídeo é refeito e dá para desfazer.</p>
                                 <div id="glossary-suggestions" class="field-hint" style="display: none;"></div>
-                                <button type="button" id="btn-toggle-transcript" class="btn-secondary btn-sm">Abrir busca</button>
+                                <button type="button" id="btn-toggle-transcript" class="btn-secondary btn-sm" aria-expanded="false" aria-controls="transcript-explorer-body">Abrir busca</button>
                                 <div id="transcript-explorer-body" style="display: none; margin-top: 14px;">
                                     <div class="transcript-search-bar">
                                         <label class="sr-only" for="transcript-search-input">Buscar na legenda</label>
@@ -467,7 +465,7 @@
                         </div>
 
                         <!-- ABA: AVANÇADO -->
-                        <div class="tab-panel" role="tabpanel" id="tab-avancado" aria-labelledby="tab-btn-avancado" hidden>
+                        <div class="tab-panel" role="tabpanel" id="tab-avancado" aria-labelledby="tab-btn-avancado" hidden="until-found">
                             <section class="card">
                                 <h3>Gravar capítulos dentro do arquivo</h3>
                                 <p class="section-desc">Grava os capítulos e os melhores momentos como marcadores dentro do próprio .mkv, para pular entre eles no VLC ou no editor. O vídeo não é recodificado.</p>

@@ -80,6 +80,7 @@ function setupEventListeners() {
             const opening = body.style.display === "none";
             body.style.display = opening ? "block" : "none";
             btnToggleTranscript.textContent = opening ? "Fechar busca" : "Abrir busca";
+            btnToggleTranscript.setAttribute("aria-expanded", opening ? "true" : "false");
             if (opening) {
                 renderTranscriptResults();
             }
@@ -165,13 +166,16 @@ function setupEventListeners() {
         const co = document.getElementById("console-output");
         cc.style.display = "block";
         co.style.display = "block";
+        document.getElementById("btn-toggle-console-body")?.setAttribute("aria-expanded", "true");
         cc.scrollIntoView({ behavior: "smooth" });
     });
 
     // Console controls
-    document.getElementById("btn-toggle-console-body").addEventListener("click", () => {
+    document.getElementById("btn-toggle-console-body").addEventListener("click", (e) => {
         const out = document.getElementById("console-output");
-        out.style.display = out.style.display === "none" ? "block" : "none";
+        const opening = out.style.display === "none";
+        out.style.display = opening ? "block" : "none";
+        e.currentTarget.setAttribute("aria-expanded", opening ? "true" : "false");
     });
     document.getElementById("btn-copy-log").addEventListener("click", () => {
         navigator.clipboard.writeText(lastRawLogText || "").then(() => {
