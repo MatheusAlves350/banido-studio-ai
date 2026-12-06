@@ -336,11 +336,13 @@ function layoutToastStack() {
     const region = document.getElementById("toast-region");
     if (!region) return;
     let offset = 0;
-    const tourCard = document.getElementById("tour-card");
-    if (tourCard && !tourCard.hidden) {
-        const rect = tourCard.getBoundingClientRect();
-        if (rect.height > 0 && rect.bottom >= window.innerHeight - 120) {
-            offset += rect.height + 12;
+    for (const cardId of ["dica-card", "tour-card"]) {
+        const card = document.getElementById(cardId);
+        if (card && !card.hidden) {
+            const rect = card.getBoundingClientRect();
+            if (rect.height > 0 && rect.right >= window.innerWidth - 460 && rect.bottom >= window.innerHeight - 160) {
+                offset = Math.max(offset, (window.innerHeight - rect.top) + 10);
+            }
         }
     }
     const toasts = Array.from(region.querySelectorAll(".toast-item"));

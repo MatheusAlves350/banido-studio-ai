@@ -548,6 +548,8 @@ button:disabled { cursor: default; opacity: 0.5; }
 .chip-del:hover { color: var(--err); }
 .game-save-status { font-size: 0.78125rem; color: var(--ok); }
 
+.field-label-row { display: inline-flex; align-items: center; gap: 6px; }
+.check-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .check-row { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 0.84375rem; user-select: none; }
 
 .help {
@@ -568,6 +570,7 @@ button:disabled { cursor: default; opacity: 0.5; }
 .help:hover, .help[aria-expanded="true"] { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
 .help-popover {
     position: fixed;
+    width: min(340px, calc(100vw - 24px));
     z-index: 3000;
     padding: 12px 14px;
     background: var(--panel-2);
@@ -576,9 +579,41 @@ button:disabled { cursor: default; opacity: 0.5; }
     color: var(--text);
     font-size: 0.8125rem;
     line-height: 1.5;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    box-shadow: 0 8px 24px color-mix(in oklab, black 40%, transparent);
 }
+.help-popover[popover]:not(:popover-open):not(.\:popover-open),
 .help-popover[hidden] { display: none; }
+@supports not selector(:popover-open) {
+    .help-popover[popover]:not(.\:popover-open) { display: none; }
+}
+@supports (position-area: block-end) {
+    .help-popover[popover] {
+        inset: auto;
+        margin: 6px 0 0;
+        position-area: block-end span-inline-end;
+        position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .help-popover[popover] {
+        opacity: 0;
+        transform: translateY(-4px);
+        transition-property: opacity, transform, display, overlay;
+        transition-duration: 0.16s;
+        transition-timing-function: ease-out;
+        transition-behavior: allow-discrete;
+    }
+    .help-popover[popover]:is(:popover-open, .\:popover-open) {
+        opacity: 1;
+        transform: translateY(0);
+    }
+    @starting-style {
+        .help-popover[popover]:is(:popover-open, .\:popover-open) {
+            opacity: 0;
+            transform: translateY(-4px);
+        }
+    }
+}
 
 .process-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 #btn-start-process { padding: 11px 26px; font-size: 0.90625rem; }
@@ -1158,15 +1193,65 @@ button[hidden] { display: none !important; }
 .obs-footer-right { display: flex; gap: 8px; margin-left: auto; }
 
 /* ---------- Tour inicial e dicas (E8) ---------- */
-.tour-card { position: fixed; right: 16px; bottom: 16px; z-index: 60; width: min(380px, calc(100vw - 32px)); padding: 14px 16px;
-    background: var(--panel-2); border: 1px solid var(--accent); border-radius: var(--r-panel); font-size: 0.84375rem; color: var(--text); }
+.tour-card {
+    position: fixed;
+    inset: auto 16px 16px auto;
+    margin: 0;
+    z-index: 60;
+    width: min(380px, calc(100vw - 32px));
+    padding: 14px 16px;
+    background: var(--panel-2);
+    border: 1px solid var(--accent);
+    border-radius: var(--r-panel);
+    font-size: 0.84375rem;
+    color: var(--text);
+    box-shadow: 0 10px 30px color-mix(in oklab, black 45%, transparent);
+}
+dialog.tour-card[popover]:not(:popover-open):not(.\:popover-open):not([open]) { display: none; }
+dialog.tour-card:is(:popover-open, .\:popover-open, [open]) { display: block; }
+@supports not selector(:popover-open) {
+    dialog.tour-card[popover]:not(.\:popover-open):not([open]) { display: none; }
+}
+@supports (position-area: block-end) {
+    .tour-card.tour-anchored {
+        inset: auto;
+        margin: 10px;
+        position-anchor: --tour-target;
+        position-area: block-end span-inline-end;
+        position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    }
+    .tour-card.tour-anchored[data-tour-pos="right"] {
+        position-area: inline-end span-block-end;
+        position-try-fallbacks: flip-inline, flip-block, block-end span-inline-end;
+    }
+}
+@media (prefers-reduced-motion: no-preference) {
+    dialog.tour-card[popover] {
+        opacity: 0;
+        transform: translateY(6px);
+        transition-property: opacity, transform, display, overlay;
+        transition-duration: 0.18s;
+        transition-timing-function: ease-out;
+        transition-behavior: allow-discrete;
+    }
+    dialog.tour-card[popover]:is(:popover-open, .\:popover-open) {
+        opacity: 1;
+        transform: translateY(0);
+    }
+    @starting-style {
+        dialog.tour-card[popover]:is(:popover-open, .\:popover-open) {
+            opacity: 0;
+            transform: translateY(6px);
+        }
+    }
+}
 .tour-topo { display: flex; justify-content: space-between; gap: 10px; font-size: 0.75rem; color: var(--muted); }
 .tour-topo strong { color: var(--text); }
 .tour-card h4 { margin: 10px 0 4px; font-size: 0.9375rem; }
 .tour-card p { margin: 0 0 12px; line-height: 1.5; }
 .tour-acoes { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .tour-acoes span { display: flex; gap: 8px; }
-.tour-dica { border-color: var(--line); bottom: 72px; }
+.tour-dica { border-color: var(--line); }
 .tour-destaque { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--r-ctrl); }
 
 /* Limpeza do banco de vozes por amigo */
