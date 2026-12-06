@@ -203,44 +203,111 @@
     // Explicações ("?")
     // ------------------------------------------------------------------
     function setupHelp() {
-        const pop = $("help-popover");
-        if (!pop) return;
-        let openFor = null;
+        const supportsPop = Object.hasOwn(HTMLElement.prototype, "popover");
+        const probe = document.createElement("div");
+        probe.setAttribute("popover", "hint");
+        const supportsHint = supportsPop && probe.popover === "hint";
+        const supportsAnchor = typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("position-area: block-end");
 
-        function close() {
-            pop.hidden = true;
-            if (openFor) openFor.setAttribute("aria-expanded", "false");
-            openFor = null;
+        const buttons = Array.from(document.querySelectorAll(".help[popovertarget]"));
+        buttons.forEach((btn) => {
+            if (!btn.hasAttribute("aria-expanded")) btn.setAttribute("aria-expanded", "false");
+            const targetId = btn.getAttribute("popovertarget");
+            const pop = targetId ? $(targetId) : null;
+            if (!pop) return;
+            if (!supportsHint && supportsPop && pop.getAttribute("popover") === "hint") {
+                pop.setAttribute("popover", "auto");
+            }
+        });
+
+        function positionHelpFallback(pop, trigger) {
+            const r = trigger.getBoundingClientRect();
+            const w = Math.min(340, window.innerWidth - 24);
+            pop.style.inset = "auto";
+            pop.style.margin = "0";
+            pop.style.width = `${w}px`;
+            pop.style.left = `${Math.max(12, Math.min(r.left - 12, window.innerWidth - w - 12))}px`;
+            const estHeight = pop.offsetHeight || 120;
+            const spaceBelow = window.innerHeight - r.bottom - 16;
+            const top = spaceBelow >= estHeight || r.top < estHeight + 16
+                ? Math.min(r.bottom + 8, Math.max(12, window.innerHeight - estHeight - 12))
+                : Math.max(12, r.top - estHeight - 8);
+            pop.style.top = `${top}px`;
         }
 
+        if (supportsPop) {
+            buttons.forEach((trigger) => {
+                const clearEsc = () => { delete trigger.dataset.escDismissed; };
+                trigger.addEventListener("pointerdown", clearEsc);
+                trigger.addEventListener("mouseleave", clearEsc);
+                trigger.addEventListener("blur", clearEsc);
+            });
+
+            document.addEventListener("beforetoggle", (e) => {
+                const pop = e.target;
+                if (!pop || !pop.classList || !pop.classList.contains("help-popover")) return;
+                if (!supportsHint && pop.getAttribute("popover") === "hint") {
+                    pop.setAttribute("popover", "auto");
+                }
+                if (e.newState !== "open") return;
+                const trigger = pop.id ? document.querySelector(`[popovertarget="${pop.id}"]`) : null;
+                if (trigger && trigger.dataset.escDismissed === "1") {
+                    e.preventDefault();
+                    return;
+                }
+                if (supportsAnchor || !trigger) return;
+                positionHelpFallback(pop, trigger);
+            }, true);
+
+            document.addEventListener("toggle", (e) => {
+                const pop = e.target;
+                if (!pop || !pop.classList || !pop.classList.contains("help-popover") || !pop.id) return;
+                const open = e.newState === "open";
+                document.querySelectorAll(`[popovertarget="${pop.id}"], [interestfor="${pop.id}"]`).forEach((trigger) => {
+                    trigger.setAttribute("aria-expanded", open ? "true" : "false");
+                });
+            }, true);
+
+            document.addEventListener("keydown", (e) => {
+                if (e.key !== "Escape") return;
+                document.querySelectorAll(".help-popover:popover-open").forEach((pop) => {
+                    if (pop.id) {
+                        document.querySelectorAll(`[popovertarget="${pop.id}"], [interestfor="${pop.id}"]`).forEach((trigger) => {
+                            trigger.dataset.escDismissed = "1";
+                        });
+                    }
+                    try { pop.hidePopover(); } catch (_) {}
+                });
+            }, true);
+            return;
+        }
+
+        // Fallback mínimo caso o navegador não suporte Popover API
+        let openPair = null;
+        function closeFallback() {
+            if (!openPair) return;
+            openPair.pop.hidden = true;
+            openPair.btn.setAttribute("aria-expanded", "false");
+            openPair = null;
+        }
+        document.querySelectorAll(".help-popover").forEach(p => { p.hidden = true; });
         document.addEventListener("click", (e) => {
-            const btn = e.target.closest(".help");
+            const btn = e.target.closest(".help[popovertarget]");
             if (!btn) {
-                if (!pop.contains(e.target)) close();
+                if (openPair && !openPair.pop.contains(e.target)) closeFallback();
                 return;
             }
             e.preventDefault();
-            e.stopPropagation();
-            if (openFor === btn) { close(); return; }
-            close();
-            pop.textContent = btn.dataset.help || "";
+            const pop = $(btn.getAttribute("popovertarget"));
+            if (!pop) return;
+            if (openPair && openPair.btn === btn) { closeFallback(); return; }
+            closeFallback();
             pop.hidden = false;
-            const r = btn.getBoundingClientRect();
-            const w = Math.min(340, window.innerWidth - 24);
-            pop.style.width = `${w}px`;
-            pop.style.left = `${Math.max(12, Math.min(r.left - 12, window.innerWidth - w - 12))}px`;
-            pop.style.top = `${r.bottom + 8}px`;
+            positionHelpFallback(pop, btn);
             btn.setAttribute("aria-expanded", "true");
-            btn.setAttribute("aria-describedby", "help-popover");
-            openFor = btn;
+            openPair = { btn, pop };
         });
-        document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
-        $("content-panel")?.addEventListener("scroll", close, { passive: true });
-
-        document.querySelectorAll(".help").forEach(b => {
-            b.setAttribute("aria-label", "O que é isso?");
-            b.setAttribute("aria-expanded", "false");
-        });
+        document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeFallback(); });
     }
 
     document.addEventListener("DOMContentLoaded", () => {

@@ -54,73 +54,134 @@
     let passo = 0;
     let tourAberto = false;
     let dicaAtual = null;
+    let anchorTargetEl = null;
+    let verificarTimer = null;
+
+    function supportsPop() {
+        return typeof HTMLElement !== "undefined" && Object.hasOwn(HTMLElement.prototype, "popover");
+    }
+
+    function supportsAnchorPos() {
+        return typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("position-area: block-end");
+    }
 
     function visivel(el) {
-        return !!el && el.offsetParent !== null && el.style.display !== "none";
+        return !!el && el.offsetParent !== null && el.style.display !== "none" && !el.hidden;
     }
 
     function haModalAberto() {
         return Boolean(document.querySelector("dialog:modal"));
     }
 
-    function destacar(id) {
+    function limparDestaque() {
         document.querySelectorAll(".tour-destaque").forEach(e => e.classList.remove("tour-destaque"));
-        const el = $(id);
-        if (visivel(el)) {
+        if (anchorTargetEl) {
+            anchorTargetEl.style.removeProperty("anchor-name");
+            anchorTargetEl = null;
+        }
+    }
+
+    function resolverAlvo(id) {
+        if (!id) return null;
+        const primary = $(id);
+        if (visivel(primary)) return primary;
+        if (id === "sidebar-obs-label") {
+            const toggleBtn = $("btn-toggle-sidebar");
+            if (visivel(toggleBtn)) return toggleBtn;
+        }
+        return null;
+    }
+
+    function destacarEPosicionar(id, card) {
+        limparDestaque();
+        const el = resolverAlvo(id);
+        if (el) {
             el.classList.add("tour-destaque");
             el.scrollIntoView({ block: "nearest", behavior: "smooth" });
         }
+        if (card) {
+            if (el && supportsAnchorPos()) {
+                el.style.setProperty("anchor-name", "--tour-target");
+                anchorTargetEl = el;
+                const rect = el.getBoundingClientRect();
+                card.dataset.tourPos = rect.left < window.innerWidth * 0.35 ? "right" : "bottom";
+                card.classList.add("tour-anchored");
+            } else {
+                delete card.dataset.tourPos;
+                card.classList.remove("tour-anchored");
+            }
+        }
+        if (typeof layoutToastStack === "function") layoutToastStack();
     }
 
     function fecharTour(marcarVisto) {
         tourAberto = false;
-        document.querySelectorAll(".tour-destaque").forEach(e => e.classList.remove("tour-destaque"));
-        $("tour-card")?.remove();
+        limparDestaque();
+        const card = $("tour-card");
+        if (card) {
+            if (supportsPop() && card.matches(":popover-open")) {
+                try { card.hidePopover(); } catch (_) {}
+            }
+            card.remove();
+        }
         if (marcarVisto) gravarLS(K_TOUR, "1");
+        if (typeof layoutToastStack === "function") layoutToastStack();
     }
 
-    function mostrarPasso() {
+    function mostrarPasso({ moveFocus = true } = {}) {
         const total = TEXTOS.passos.length;
         const p = TEXTOS.passos[passo];
         let card = $("tour-card");
         if (!card) {
-            card = document.createElement("div");
+            card = document.createElement("dialog");
             card.id = "tour-card";
             card.className = "tour-card";
-            card.setAttribute("role", "dialog");
-            card.setAttribute("aria-live", "polite");
-            card.setAttribute("aria-label", TEXTOS.tourTitulo);
+            card.setAttribute("aria-labelledby", "tour-step-title");
+            if (supportsPop()) {
+                card.setAttribute("popover", "manual");
+                card.addEventListener("toggle", (ev) => {
+                    if (ev.newState === "closed" && tourAberto) fecharTour(true);
+                });
+            } else {
+                card.setAttribute("open", "");
+            }
             document.body.appendChild(card);
         }
         const ultimo = passo === total - 1;
+        const hideAttrs = supportsPop() ? ' popovertarget="tour-card" popovertargetaction="hide"' : "";
         card.innerHTML = `
             <div class="tour-topo"><strong>${esc(TEXTOS.tourTitulo)}</strong><span>${esc(TEXTOS.contador(passo + 1, total))}</span></div>
-            <h4>${esc(p.titulo)}</h4>
+            <h4 id="tour-step-title">${esc(p.titulo)}</h4>
             <p>${esc(p.texto)}</p>
             <div class="tour-acoes">
-                <button type="button" class="btn-link" data-tour="pular">${esc(TEXTOS.botoes.pular)}</button>
+                <button type="button" class="btn-link" data-tour="pular"${hideAttrs}>${esc(TEXTOS.botoes.pular)}</button>
                 <span>
                     ${passo > 0 ? `<button type="button" class="btn-secondary btn-sm" data-tour="voltar">${esc(TEXTOS.botoes.voltar)}</button>` : ""}
-                    <button type="button" class="btn-primary btn-sm" data-tour="${ultimo ? "fim" : "proximo"}">${esc(ultimo ? TEXTOS.botoes.fim : TEXTOS.botoes.proximo)}</button>
+                    <button type="button" class="btn-primary btn-sm" data-tour="${ultimo ? "fim" : "proximo"}"${ultimo ? hideAttrs : ""}>${esc(ultimo ? TEXTOS.botoes.fim : TEXTOS.botoes.proximo)}</button>
                 </span>
             </div>`;
-        card.querySelector(".btn-primary[data-tour]")?.focus();
-        destacar(p.alvo);
+        if (supportsPop() && !card.matches(":popover-open")) {
+            try { card.showPopover(); } catch (_) {}
+        }
+        destacarEPosicionar(p.alvo, card);
+        if (moveFocus) {
+            card.querySelector(".btn-primary[data-tour]")?.focus();
+        }
     }
 
-    function abrirTour() {
+    function abrirTour({ moveFocus = true } = {}) {
         removerDica();
         tourAberto = true;
         passo = 0;
-        mostrarPasso();
+        mostrarPasso({ moveFocus });
     }
 
     function onTourClick(ev) {
         const b = ev.target.closest("[data-tour]");
         if (!b) return;
         const acao = b.dataset.tour;
-        if (acao === "proximo") { passo = Math.min(passo + 1, TEXTOS.passos.length - 1); mostrarPasso(); }
-        else if (acao === "voltar") { passo = Math.max(passo - 1, 0); mostrarPasso(); }
+        if (acao === "proximo") { passo = Math.min(passo + 1, TEXTOS.passos.length - 1); mostrarPasso({ moveFocus: true }); }
+        else if (acao === "voltar") { passo = Math.max(passo - 1, 0); mostrarPasso({ moveFocus: true }); }
         else { fecharTour(true); }
     }
 
@@ -138,6 +199,7 @@
     function removerDica() {
         $("dica-card")?.remove();
         dicaAtual = null;
+        if (typeof layoutToastStack === "function") layoutToastStack();
     }
 
     function mostrarDica(tela) {
@@ -155,12 +217,13 @@
             removerDica();
         });
         document.body.appendChild(card);
+        if (typeof layoutToastStack === "function") layoutToastStack();
     }
 
     function verificar() {
         if (tourAberto || haModalAberto()) return;
         if (lerLS(K_TOUR, "") !== "1") {
-            abrirTour();
+            abrirTour({ moveFocus: false });
             return;
         }
         const tela = telaAtual();
@@ -169,11 +232,16 @@
         mostrarDica(tela);
     }
 
+    function agendarVerificar() {
+        clearTimeout(verificarTimer);
+        verificarTimer = setTimeout(verificar, 150);
+    }
+
     function reiniciar() {
         gravarLS(K_TOUR, "");
         gravarLS(K_DICAS, "[]");
         removerDica();
-        abrirTour();
+        abrirTour({ moveFocus: true });
     }
 
     function botaoReabrir() {
@@ -196,6 +264,26 @@
         // Espera os outros botões da barra lateral existirem antes de acrescentar o seu.
         setTimeout(botaoReabrir, 0);
         setTimeout(verificar, 1500);
-        setInterval(verificar, 1500);
+
+        const obsConfig = { attributes: true, attributeFilter: ["style", "hidden", "class"] };
+        const obs = new MutationObserver(() => {
+            if (tourAberto && passo === 0 && $("tour-card")) {
+                destacarEPosicionar(TEXTOS.passos[0].alvo, $("tour-card"));
+            }
+            agendarVerificar();
+        });
+        [$("empty-state"), $("video-workspace"), $("step-setup"), $("results-container"), $("app-layout")].forEach((el) => {
+            if (el) obs.observe(el, obsConfig);
+        });
+        document.querySelector(".tabs")?.addEventListener("click", agendarVerificar);
+        $("video-list")?.addEventListener("click", agendarVerificar);
+        $("btn-toggle-sidebar")?.addEventListener("click", () => {
+            setTimeout(() => {
+                if (tourAberto && $("tour-card")) {
+                    destacarEPosicionar(TEXTOS.passos[passo].alvo, $("tour-card"));
+                }
+            }, 40);
+        });
+        document.addEventListener("close", agendarVerificar, true);
     });
 })();
