@@ -15,7 +15,7 @@ async function refreshMetadataValidation(videoId) {
         const res = await fetch(`/api/validate-metadata/${id}?title=${encodeURIComponent(title)}`);
         if (id !== activeVideoId || !res.ok) return;
         const d = await res.json();
-        box.innerHTML = "";
+        box.replaceChildren();
         if (!d.issues.length) {
             box.className = "validation-box validation-ok";
             box.textContent = "Título, descrição, tags e capítulos estão dentro das regras do YouTube.";

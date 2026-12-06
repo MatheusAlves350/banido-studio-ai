@@ -76,7 +76,7 @@ function startTranscriptEdit(row, seg, idx) {
 function showGlossarySuggestions(terms) {
     const el = document.getElementById("glossary-suggestions");
     if (!el) return;
-    el.innerHTML = "";
+    el.replaceChildren();
     el.style.display = terms.length ? "block" : "none";
     terms.slice(0, 5).forEach(term => {
         const btn = document.createElement("button");

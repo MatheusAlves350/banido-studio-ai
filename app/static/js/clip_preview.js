@@ -113,7 +113,7 @@ function openClipPreview(opts) {
     function onKey(ev) { if (ev.key === "Escape") close(); }
 
     function drawTimeline(w0, w1) {
-        timeline.innerHTML = "";
+        timeline.replaceChildren();
         const span = Math.max(1, w1 - w0);
         const place = (el, a, b) => {
             el.style.left = `${Math.max(0, (a - w0) / span * 100)}%`;

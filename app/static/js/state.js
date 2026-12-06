@@ -36,7 +36,7 @@ let NVIDIA_MODELS = [];
 
 function fillModelSelect(select, models, selected) {
     if (!select) return;
-    select.innerHTML = "";
+    select.replaceChildren();
     models.forEach(m => {
         const opt = document.createElement("option");
         opt.value = m.value;

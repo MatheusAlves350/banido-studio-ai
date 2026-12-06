@@ -3,8 +3,8 @@ function renderThumbnails(t) {
     const grid = document.getElementById("thumbnail-grid");
     const texts = document.getElementById("thumbnail-texts");
     if (!grid || !texts) return;
-    grid.innerHTML = "";
-    texts.innerHTML = "";
+    grid.replaceChildren();
+    texts.replaceChildren();
     (t.frames || []).forEach(f => {
         const fig = document.createElement("figure");
         fig.className = "thumbnail-item";

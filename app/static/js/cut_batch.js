@@ -104,7 +104,7 @@ function renderBatchStatus(data) {
     if (cancel) cancel.hidden = !running;
     const end = { running: "", done: " Fila concluída.", cancelled: " Fila cancelada." }[data.state] || "";
     box.textContent = `${data.finished} de ${data.total} cortes processados (${data.ok} com sucesso, ${data.failed} com erro).${end}`;
-    list.innerHTML = "";
+    list.replaceChildren();
     data.items.forEach(it => {
         const li = document.createElement("li");
         let text = `${formatSecondsToHHMMSS(it.start_sec)} até ${formatSecondsToHHMMSS(it.end_sec)} - ${it.title}: ${BATCH_STATUS_LABEL[it.status] || it.status}`;

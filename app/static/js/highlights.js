@@ -1,6 +1,6 @@
 function renderHighlights(videoId, highlights, totalDurationSec = 0) {
     const grid = document.getElementById("highlights-grid");
-    grid.innerHTML = "";
+    grid.replaceChildren();
     resetBatchCards();
 
     if (highlights.length === 0) {
