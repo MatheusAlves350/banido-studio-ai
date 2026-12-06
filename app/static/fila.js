@@ -185,19 +185,28 @@
     function renderPower() {
         const pend = snap?.pending_power;
         const text = pend ? `O PC vai ${pend.action === "shutdown" ? "desligar" : "suspender"} em ${pend.seconds_left} s.` : "";
-        for (const [id, inModal] of [["fila-power-banner", true], ["fila-power-global", false]]) {
-            let el = $(id);
-            if (!pend) { if (el && !inModal) el.remove(); if (el && inModal) el.hidden = true; continue; }
-            if (!el) {
-                el = document.createElement("div");
-                el.id = id;
-                el.className = inModal ? "fila-power" : "job-end-banner is-error fila-power-global";
-                el.setAttribute("role", "alert");
-                el.addEventListener("click", ev => { if (ev.target.closest("button")) act("/api/queue/cancel-power"); });
-                document.body.appendChild(el);
+        const inModalEl = $("fila-power-banner");
+        if (inModalEl) {
+            if (!pend) {
+                inModalEl.hidden = true;
+            } else {
+                inModalEl.hidden = false;
+                inModalEl.innerHTML = `<span>${esc(text)}</span><button type="button" class="btn-secondary btn-sm">Cancelar</button>`;
             }
-            el.hidden = false;
-            el.innerHTML = `<span>${esc(text)}</span><button type="button" class="btn-secondary btn-sm">Cancelar</button>`;
+        }
+        if (typeof showToast === "function" && typeof dismissToast === "function") {
+            if (!pend || $("fila-modal")?.open) {
+                dismissToast("fila-power-global");
+            } else {
+                showToast(text, {
+                    id: "fila-power-global",
+                    kind: "error",
+                    persistent: true,
+                    actionLabel: "Cancelar",
+                    onAction: () => act("/api/queue/cancel-power"),
+                    silentUpdate: Boolean(document.getElementById("fila-power-global")),
+                });
+            }
         }
     }
 

@@ -36,8 +36,12 @@ function renderThumbnails(t) {
         btn.textContent = "Copiar";
         btn.addEventListener("click", async (ev) => {
             ev.preventDefault();
-            try { await navigator.clipboard.writeText(txt); btn.textContent = "Copiado"; } catch (_) { btn.textContent = "Selecione e copie"; }
-            setTimeout(() => { btn.textContent = "Copiar"; }, 1500);
+            if (typeof copyWithFeedback === "function") {
+                await copyWithFeedback(btn, txt, { okLabel: "Copiado!", failLabel: "Selecione e copie" });
+            } else {
+                try { await navigator.clipboard.writeText(txt); btn.textContent = "Copiado"; } catch (_) { btn.textContent = "Selecione e copie"; }
+                setTimeout(() => { btn.textContent = "Copiar"; }, 1500);
+            }
         });
         label.append(radio, span, btn);
         texts.appendChild(label);

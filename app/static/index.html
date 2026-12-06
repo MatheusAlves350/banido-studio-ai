@@ -281,6 +281,7 @@
                                         <input type="text" id="custom-title-input" placeholder="Ou escreva o seu título">
                                         <button id="btn-apply-rename" class="btn-primary">Renomear arquivo</button>
                                     </div>
+                                    <p id="rename-feedback" class="inline-feedback" role="status" hidden></p>
                                 </section>
                                 <section class="card">
                                     <h3>Cenas da gravação</h3>
@@ -335,6 +336,7 @@
                                     <button type="button" id="btn-manual-cut-preview" class="btn-secondary btn-sm">Pré-visualizar</button>
                                     <button type="button" id="btn-manual-cut-export" class="btn-secondary btn-sm">Exportar corte</button>
                                 </div>
+                                <p id="manual-cut-feedback" class="inline-feedback" role="status" hidden></p>
                                 <div class="cut-options">
                                     <label class="check-row" for="chk-keep-all-tracks">
                                         <input type="checkbox" id="chk-keep-all-tracks">
@@ -493,6 +495,7 @@
                                         <label class="sr-only" for="claude-response-input">Resposta do Claude</label>
                                         <textarea id="claude-response-input" rows="4" placeholder="Cole aqui a resposta do Claude (o bloco JSON inteiro)"></textarea>
                                         <button id="btn-import-claude-response" class="btn-primary">2. Aplicar resposta</button>
+                                        <p id="claude-import-feedback" class="inline-feedback" role="status" hidden></p>
                                     </div>
                                 </div>
                             </section>
@@ -542,6 +545,7 @@
                 </div>
                 <div class="cleanup-summary-bar">
                     <div class="cleanup-summary-meta" id="voice-cleanup-summary-meta"></div>
+                    <p id="voice-cleanup-feedback" class="inline-feedback" role="status" hidden></p>
                 </div>
                 <div class="cleanup-lists-grid">
                     <div class="cleanup-col cleanup-col-delete">
@@ -579,7 +583,7 @@
                     <button type="button" id="btn-test-google-key" class="btn-secondary">Testar</button>
                     <button type="button" id="btn-clear-google-key" class="btn-secondary" style="display: none;" title="Remover a chave salva">Remover</button>
                 </div>
-                <small id="google-key-feedback">Gratuita: entre em <a href="https://aistudio.google.com" target="_blank" rel="noopener">aistudio.google.com</a>, clique em “Get API key” e cole aqui.</small>
+                <small id="google-key-feedback" role="status">Gratuita: entre em <a href="https://aistudio.google.com" target="_blank" rel="noopener">aistudio.google.com</a>, clique em “Get API key” e cole aqui.</small>
                 <div class="form-sub">
                     <label for="select-google-default-model">Modelo padrão</label>
                     <select id="select-google-default-model"></select>
@@ -596,7 +600,7 @@
                     <button type="button" id="btn-test-nvidia-key" class="btn-secondary">Testar</button>
                     <button type="button" id="btn-clear-nvidia-key" class="btn-secondary" style="display: none;" title="Remover a chave salva">Remover</button>
                 </div>
-                <small id="nvidia-key-feedback">Alternativa ao Gemini, com modelos abertos na nuvem da NVIDIA.</small>
+                <small id="nvidia-key-feedback" role="status">Alternativa ao Gemini, com modelos abertos na nuvem da NVIDIA.</small>
                 <div class="form-sub">
                     <label for="select-nvidia-default-model">Modelo padrão</label>
                     <select id="select-nvidia-default-model"></select>
@@ -637,9 +641,13 @@
             </div>
         </div>
         <div class="modal-footer">
+            <p id="settings-global-feedback" class="inline-feedback" role="status" hidden></p>
             <button id="btn-save-settings" class="btn-primary">Salvar configurações</button>
         </div>
     </dialog>
+
+    <div id="toast-region" class="toast-region" role="region" aria-label="Notificações"></div>
+    <div id="toast-live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 
     <div id="help-popover" class="help-popover" role="tooltip" hidden></div>
 

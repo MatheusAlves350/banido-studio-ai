@@ -47,6 +47,14 @@
     }
 
     async function copyText(text, button, label) {
+        if (typeof copyWithFeedback === "function") {
+            await copyWithFeedback(button, text, {
+                okLabel: label || "Copiado!",
+                emptyLabel: "Nada para copiar",
+                failLabel: "Falha ao copiar",
+            });
+            return;
+        }
         if (!text) {
             flash(button, "Nada para copiar");
             return;
@@ -54,7 +62,6 @@
         try {
             await navigator.clipboard.writeText(text);
         } catch (_) {
-            // Navegadores que bloqueiam a área de transferência: seleciona o texto para o usuário copiar com Ctrl+C.
             const area = document.createElement("textarea");
             area.value = text;
             document.body.appendChild(area);

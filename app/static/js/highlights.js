@@ -127,7 +127,7 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0) {
                 btnPrev.textContent = "Ouvir de novo";
                 await audioPrev.play().catch(() => {});
             } catch (e) {
-                alert("Não foi possível carregar prévia do momento: " + e.message);
+                showToast("Não foi possível carregar prévia do momento: " + e.message, { kind: "error" });
                 btnPrev.textContent = orig;
             } finally {
                 btnPrev.disabled = false;
@@ -160,6 +160,7 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0) {
 
 async function exportManualCut() {
     if (!activeVideoId) return;
+    showInlineFeedback("manual-cut-feedback", "");
     const startRaw = (document.getElementById("manual-cut-start")?.value || "").trim();
     const endRaw = (document.getElementById("manual-cut-end")?.value || "").trim();
     const title = (document.getElementById("manual-cut-title")?.value || "").trim() || "Corte Manual";
@@ -168,7 +169,8 @@ async function exportManualCut() {
     const startSec = parseTimestampToSeconds(startRaw);
     const endSec = parseTimestampToSeconds(endRaw);
     if (Number.isNaN(startSec) || Number.isNaN(endSec) || endSec <= startSec) {
-        alert("Informe tempos válidos de Início e Fim (ex: 00:12:30 até 00:13:45) com Fim maior que Início.");
+        showInlineFeedback("manual-cut-feedback", "Informe tempos válidos de Início e Fim (ex: 00:12:30 até 00:13:45) com Fim maior que Início.", "error");
+        document.getElementById("manual-cut-start")?.focus();
         return;
     }
 
@@ -197,12 +199,19 @@ async function exportManualCut() {
         if (data.success) {
             const clipsDir = studioConfig.clips_dir || "Cortes";
             const savedTarget = data.clip_path || `${clipsDir}/${data.filename}`;
-            alert(`Corte exportado.\nSalvo em: ${savedTarget}${describeCutVerification(data.verification)}`);
+            const verif = describeCutVerification(data.verification).replace(/\n+/g, " ").trim();
+            const fullMsg = `Corte exportado: ${savedTarget}${verif ? " — " + verif : ""}`;
+            showInlineFeedback("manual-cut-feedback", fullMsg, "ok");
+            showToast(fullMsg, { kind: "ok", persistent: true });
         } else {
-            alert("Erro ao gerar corte manual: " + (data.detail || data.error || "Desconhecido"));
+            const errMsg = "Erro ao gerar corte manual: " + (data.detail || data.error || "Desconhecido");
+            showInlineFeedback("manual-cut-feedback", errMsg, "error");
+            showToast(errMsg, { kind: "error" });
         }
     } catch (e) {
-        alert("Erro ao gerar corte manual: " + e);
+        const errMsg = "Erro ao gerar corte manual: " + e;
+        showInlineFeedback("manual-cut-feedback", errMsg, "error");
+        showToast(errMsg, { kind: "error" });
     } finally {
         if (btn) {
             btn.disabled = false;
@@ -235,12 +244,13 @@ async function cutHighlight(btn, videoId, startSec, endSec, title) {
         if (data.success) {
             const clipsDir = studioConfig.clips_dir || "Cortes";
             const savedTarget = data.clip_path || `${clipsDir}/${data.filename}`;
-            alert(`Corte exportado.\nSalvo em: ${savedTarget}${describeCutVerification(data.verification)}`);
+            const verif = describeCutVerification(data.verification).replace(/\n+/g, " ").trim();
+            showToast(`Corte exportado: ${savedTarget}${verif ? " — " + verif : ""}`, { kind: "ok", persistent: true });
         } else {
-            alert("Erro ao gerar corte: " + (data.detail || data.error || "Desconhecido"));
+            showToast("Erro ao gerar corte: " + (data.detail || data.error || "Desconhecido"), { kind: "error" });
         }
     } catch (e) {
-        alert("Erro ao cortar: " + e);
+        showToast("Erro ao cortar: " + e, { kind: "error" });
     } finally {
         btn.innerText = "Exportar corte";
         btn.disabled = false;
@@ -258,12 +268,14 @@ function describeCutVerification(v) {
 // C1: abre a pré-visualização a partir dos campos do corte manual.
 function previewManualCut() {
     if (!activeVideoId) return;
+    showInlineFeedback("manual-cut-feedback", "");
     const startInp = document.getElementById("manual-cut-start");
     const endInp = document.getElementById("manual-cut-end");
     const startSec = parseTimestampToSeconds((startInp?.value || "").trim());
     const endSec = parseTimestampToSeconds((endInp?.value || "").trim());
     if (Number.isNaN(startSec) || Number.isNaN(endSec) || endSec <= startSec) {
-        alert("Informe tempos válidos de Início e Fim (ex: 00:12:30 até 00:13:45) com Fim maior que Início.");
+        showInlineFeedback("manual-cut-feedback", "Informe tempos válidos de Início e Fim (ex: 00:12:30 até 00:13:45) com Fim maior que Início.", "error");
+        startInp?.focus();
         return;
     }
     const video = allVideos.find(v => v.id === activeVideoId);

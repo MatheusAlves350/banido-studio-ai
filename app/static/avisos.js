@@ -102,6 +102,14 @@
     }
 
     function banner(text, kind) {
+        if (typeof showToast === "function") {
+            showToast(text, {
+                id: "job-end-banner",
+                kind: kind === "error" ? "error" : "ok",
+                persistent: true,
+            });
+            return;
+        }
         let el = $("job-end-banner");
         if (!el) {
             el = document.createElement("div");
