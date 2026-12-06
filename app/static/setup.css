@@ -1,13 +1,13 @@
 /* Assistente de primeira configuração (usa as classes de modal já existentes). */
 .setup-card { max-width: 560px; }
-.setup-intro { margin: 0 0 14px; color: var(--text-secondary); font-size: 13px; line-height: 1.5; }
+.setup-intro { margin: 0 0 14px; color: var(--text-secondary); font-size: 0.8125rem; line-height: 1.5; text-wrap: pretty; }
 .setup-row { display: flex; gap: 8px; }
 .setup-row input { flex: 1; min-width: 0; }
 .setup-sep { margin-top: 18px; border-top: 1px solid var(--border-color); padding-top: 16px; }
-.setup-optional { color: var(--text-secondary); font-size: 12px; font-weight: 400; }
+.setup-optional { color: var(--text-secondary); font-size: 0.75rem; font-weight: 400; }
 .setup-card small { display: block; margin-top: 6px; color: var(--text-secondary); line-height: 1.45; }
 .setup-card input[type="text"], .setup-card input[type="password"] { width: 100%; box-sizing: border-box; }
-.setup-feedback { margin: 14px 0 0; font-size: 13px; line-height: 1.45; }
+.setup-feedback { margin: 14px 0 0; font-size: 0.8125rem; line-height: 1.45; }
 .setup-feedback.is-error { color: var(--danger, var(--err)); }
 .setup-feedback.is-ok { color: var(--success, var(--ok)); }
 .setup-feedback.is-info { color: var(--text-secondary); }
@@ -18,7 +18,7 @@
 .env-card { max-width: 640px; }
 .env-card .modal-body { max-height: 70vh; overflow-y: auto; }
 .env-group { margin-top: 18px; border-top: 1px solid var(--border-color); padding-top: 14px; }
-.env-group h4, .env-group summary { margin: 0 0 10px; font-size: 14px; font-weight: 600; cursor: default; }
+.env-group h4, .env-group summary { margin: 0 0 10px; font-size: 0.875rem; font-weight: 600; cursor: default; }
 .env-group summary { cursor: pointer; }
 .env-card select { width: 100%; box-sizing: border-box; }
 .env-field { margin-bottom: 14px; }
