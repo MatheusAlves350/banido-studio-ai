@@ -106,7 +106,7 @@ em { font-style: italic; }
         outline-offset: -2px;
     }
     .tab[aria-selected="true"]::after {
-        background: Highlight;
+        border-block-end-color: Highlight;
     }
     .status-badge,
     .card,
@@ -118,6 +118,25 @@ em { font-style: italic; }
     .pulse-dot,
     .brand-tally {
         forced-color-adjust: none;
+    }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    @supports (interpolate-size: allow-keywords) {
+        :root {
+            interpolate-size: allow-keywords;
+        }
+        details::details-content {
+            block-size: 0;
+            overflow: clip;
+            transition-property: block-size, content-visibility;
+            transition-duration: 0.25s;
+            transition-timing-function: ease-out;
+            transition-behavior: allow-discrete;
+        }
+        details[open]::details-content {
+            block-size: auto;
+        }
     }
 }
 
@@ -265,6 +284,11 @@ button:disabled { cursor: default; opacity: 0.5; }
 .video-list { flex: 1; overflow-y: auto; padding: 0 10px 10px; }
 
 .video-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    color: inherit;
     padding: 10px 12px;
     margin-bottom: 2px;
     border-radius: var(--r-ctrl);
@@ -275,6 +299,7 @@ button:disabled { cursor: default; opacity: 0.5; }
 .video-item:hover { background: var(--panel); }
 .video-item.active { background: var(--panel); border-left-color: var(--accent); }
 .video-item-title {
+    display: block;
     font-weight: 600;
     font-size: 13.5px;
     white-space: nowrap;
@@ -552,10 +577,45 @@ button:disabled { cursor: default; opacity: 0.5; }
 
 .progress-card { border-left: 3px solid var(--accent); }
 .progress-info { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 10px; font-weight: 500; }
-#progress-pct { font-family: var(--font-data); font-size: 15px; color: var(--accent); }
-.progress-meta { font-size: 12px; color: var(--muted); margin-left: 8px; font-weight: 400; }
-.progress-bar-bg { height: 6px; background: var(--bg); border-radius: 3px; overflow: hidden; }
-.progress-bar-fill { height: 100%; width: 0; background: var(--accent); transition: width 0.6s ease; }
+#progress-pct { font-family: var(--font-data); font-size: 15px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.progress-meta { font-size: 12px; color: var(--muted); margin-left: 8px; font-weight: 400; font-variant-numeric: tabular-nums; }
+progress.progress-bar {
+    appearance: none;
+    display: block;
+    width: 100%;
+    height: 8px;
+    border: 0 solid;
+    border-radius: 1e5px;
+    overflow: clip;
+    background: var(--bg);
+    container-type: inline-size;
+    --progress-bar-indeterminate-size: 30%;
+    --progress-bar-indeterminate-animation-duration: 1.5s;
+}
+@media (prefers-reduced-motion: reduce) {
+    progress.progress-bar { --progress-bar-indeterminate-animation-duration: 10s; }
+}
+progress.progress-bar:indeterminate {
+    --progress-bar-animation: progress-bar-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear;
+}
+progress.progress-bar::-webkit-progress-bar { background: transparent; }
+progress.progress-bar::-webkit-progress-value {
+    background: var(--accent);
+    border-radius: 1e5px;
+    transition: inline-size 0.3s ease;
+    animation: var(--progress-bar-animation, none);
+}
+progress.progress-bar::-moz-progress-bar {
+    background: var(--accent);
+    border-radius: 1e5px;
+    transition: inline-size 0.3s ease;
+    animation: var(--progress-bar-animation, none);
+}
+@keyframes progress-bar-indeterminate {
+    from, to { inline-size: var(--progress-bar-indeterminate-size); margin-right: auto; }
+    from { translate: -100%; }
+    to { translate: 100cqi; }
+}
 .progress-note { margin-top: 10px; font-size: 12.5px; color: var(--faint); }
 
 .error-card { border-left: 3px solid var(--err); }
@@ -605,15 +665,45 @@ button:disabled { cursor: default; opacity: 0.5; }
 .games-summary-row { display: contents; }
 #detected-other-games-list { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 
+@property --tab-fade-start {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+}
+@property --tab-fade-end {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+}
+
 .tabs {
     display: flex;
     gap: 2px;
     margin-bottom: 16px;
     border-bottom: 1px solid var(--line);
     overflow-x: auto;
+    scroll-snap-type: inline proximity;
+    scroll-padding-inline: 2.5rem;
 }
+@supports (animation-timeline: scroll()) {
+    .tabs {
+        --tab-fade-size: 2.5rem;
+        mask:
+            linear-gradient(black, black) no-clip subtract,
+            linear-gradient(to right, black, transparent) 0 0 / var(--tab-fade-start) 100% no-repeat no-clip,
+            linear-gradient(to right, transparent, black) 100% 0 / var(--tab-fade-end) 100% no-repeat no-clip;
+        animation: tab-reveal-fade-start linear both, tab-hide-fade-end linear both;
+        animation-timeline: scroll(self inline);
+        animation-range: 0 var(--tab-fade-size), calc(100% - var(--tab-fade-size)) 100%;
+    }
+}
+@keyframes tab-reveal-fade-start { to { --tab-fade-start: var(--tab-fade-size); } }
+@keyframes tab-hide-fade-end { from { --tab-fade-end: var(--tab-fade-size); } }
+
 .tab {
     position: relative;
+    flex: none;
+    scroll-snap-align: start;
     padding: 10px 14px;
     background: none;
     border: none;
@@ -623,15 +713,14 @@ button:disabled { cursor: default; opacity: 0.5; }
     white-space: nowrap;
 }
 .tab:hover { color: var(--text); }
-.tab[aria-selected="true"] { color: var(--text); font-weight: 600; }
+.tab[aria-selected="true"] { color: var(--text); }
 .tab[aria-selected="true"]::after {
     content: "";
     position: absolute;
     left: 10px;
     right: 10px;
     bottom: -1px;
-    height: 3px;
-    background: var(--accent);
+    border-block-end: 3px solid var(--accent);
 }
 .tab-count:not(:empty) {
     display: inline-block;
@@ -644,8 +733,13 @@ button:disabled { cursor: default; opacity: 0.5; }
     font-size: 11.5px;
     font-weight: 700;
     text-align: center;
+    font-variant-numeric: tabular-nums;
 }
-.tab-panel[hidden] { display: none; }
+.tab-panel[hidden]:not([hidden="until-found"]) { display: none; }
+.chapter-ts, .topic-ts, .highlight-header, #history-count-badge,
+#pack-title-count, #pack-desc-count, #pack-tags-count, #pack-chapters-count, #yt-desc-char-count {
+    font-variant-numeric: tabular-nums;
+}
 
 /* Título */
 .title-options-list { display: grid; gap: 6px; margin-bottom: 14px; }
@@ -831,12 +925,24 @@ button:disabled { cursor: default; opacity: 0.5; }
 /* Histórico */
 .history-modal-body { flex: 1; display: grid; grid-template-columns: 340px 1fr; grid-template-rows: minmax(0, 1fr); min-height: 0; overflow: hidden; }
 .history-list-pane { overflow-y: auto; min-height: 0; border-right: 1px solid var(--line-soft); padding: 8px; }
-.history-item { padding: 10px 12px; border-radius: var(--r-ctrl); border-left: 3px solid transparent; cursor: pointer; margin-bottom: 2px; }
+.history-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    color: inherit;
+    border: none;
+    padding: 10px 12px;
+    border-radius: var(--r-ctrl);
+    border-left: 3px solid transparent;
+    cursor: pointer;
+    margin-bottom: 2px;
+}
 .history-item:hover { background: var(--panel); }
 .history-item.active { background: var(--panel); border-left-color: var(--accent); }
 .history-item-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
-.history-item-file { font-weight: 600; font-size: 13px; margin: 3px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.history-item-sub { font-size: 12px; color: var(--faint); line-height: 1.55; }
+.history-item-file { display: block; font-weight: 600; font-size: 13px; margin: 3px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.history-item-sub { display: block; font-size: 12px; color: var(--faint); line-height: 1.55; }
 .history-log-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; padding: 12px; }
 .history-log-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 13px; color: var(--muted); flex-shrink: 0; }
 .history-console { flex: 1; min-height: 0; max-height: none; overflow: auto; }

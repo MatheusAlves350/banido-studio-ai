@@ -84,21 +84,36 @@
             t.setAttribute("aria-selected", on ? "true" : "false");
             t.tabIndex = on ? 0 : -1;
             const panel = $(t.getAttribute("aria-controls"));
-            if (panel) panel.hidden = !on;
-            if (on && focus) t.focus();
+            if (panel) panel.hidden = on ? false : "until-found";
+            if (on) {
+                t.scrollIntoView({ block: "nearest", inline: "nearest" });
+                if (focus) t.focus();
+            }
         });
     }
 
     function setupTabs() {
-        tabs().forEach((t, idx, all) => {
+        const all = tabs();
+        all.forEach((t, idx) => {
             t.addEventListener("click", () => selectTab(t.getAttribute("aria-controls")));
             t.addEventListener("keydown", (e) => {
-                if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+                let targetIdx = null;
+                if (e.key === "ArrowRight") targetIdx = (idx + 1) % all.length;
+                else if (e.key === "ArrowLeft") targetIdx = (idx + all.length - 1) % all.length;
+                else if (e.key === "Home") targetIdx = 0;
+                else if (e.key === "End") targetIdx = all.length - 1;
+                if (targetIdx === null) return;
                 e.preventDefault();
-                const next = all[(idx + (e.key === "ArrowRight" ? 1 : all.length - 1)) % all.length];
-                selectTab(next.getAttribute("aria-controls"), true);
+                selectTab(all[targetIdx].getAttribute("aria-controls"), true);
             });
         });
+
+        const results = $("results-container");
+        results?.addEventListener("beforematch", (e) => {
+            const panel = e.target.closest?.('.tab-panel[role="tabpanel"]');
+            if (panel?.id) selectTab(panel.id);
+        });
+
         selectTab("tab-titulo");
     }
 

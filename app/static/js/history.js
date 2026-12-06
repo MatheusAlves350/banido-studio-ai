@@ -30,22 +30,25 @@ async function loadHistoryList(autoSelectFirst = false) {
         };
 
         jobs.forEach(j => {
-            const card = document.createElement("div");
-            card.className = `history-item ${activeHistoryJobId === j.id ? "active" : ""}`;
+            const card = document.createElement("button");
+            card.type = "button";
+            const isActive = activeHistoryJobId === j.id;
+            card.className = `history-item ${isActive ? "active" : ""}`;
+            if (isActive) card.setAttribute("aria-current", "true");
             card.dataset.jobId = String(j.id);
             card.innerHTML = `
-                <div class="history-item-top">
+                <span class="history-item-top">
                     <span style="color:var(--accent);">Job #${j.id}</span>
                     ${badgeStyle[j.status] || j.status}
-                </div>
-                <div class="history-item-file" title="${escapeHtml(j.filename)}">${escapeHtml(j.filename)}</div>
-                <div class="history-item-sub">
+                </span>
+                <span class="history-item-file" title="${escapeHtml(j.filename)}">${escapeHtml(j.filename)}</span>
+                <span class="history-item-sub">
                     ${escapeHtml(j.started_at || "")}, duração ${formatDuration(j.elapsed_sec)}<br>
                     IA: ${escapeHtml(j.engine)} (${escapeHtml(j.model || "padrão")})<br>
                     <span style="color:${j.status === 'error' ? '#f87171' : '#94a3b8'};">
                         ${escapeHtml((j.error_friendly || j.error_detail || j.last_step || "").slice(0, 110))}
                     </span>
-                </div>
+                </span>
             `;
             card.addEventListener("click", () => selectHistoryJob(j.id));
             pane.appendChild(card);
@@ -63,8 +66,11 @@ async function loadHistoryList(autoSelectFirst = false) {
 
 async function selectHistoryJob(jobId) {
     activeHistoryJobId = jobId;
-    document.querySelectorAll(".history-item").forEach(el => {
-        el.classList.toggle("active", el.dataset.jobId === String(jobId));
+    document.querySelectorAll("#history-list-pane .history-item").forEach(el => {
+        const isActive = el.dataset.jobId === String(jobId);
+        el.classList.toggle("active", isActive);
+        if (isActive) el.setAttribute("aria-current", "true");
+        else el.removeAttribute("aria-current");
     });
     const viewer = document.getElementById("history-log-viewer");
     const headerTitle = document.getElementById("history-selected-title");

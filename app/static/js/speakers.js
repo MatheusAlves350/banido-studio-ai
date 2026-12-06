@@ -389,24 +389,27 @@ function renderVoiceCleanupModal() {
     }
 
     friends.forEach(item => {
-        const div = document.createElement("div");
-        div.className = "history-item" + (item.friend === voiceCleanupSelectedFriend ? " active" : "");
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const isActive = item.friend === voiceCleanupSelectedFriend;
+        btn.className = "history-item" + (isActive ? " active" : "");
+        if (isActive) btn.setAttribute("aria-current", "true");
         const badgeCls = item.delete_count > 0 ? "status-pending" : "status-completed";
         const badgeTxt = item.delete_count > 0
             ? `${item.delete_count} p/ limpar (${_formatCleanupSize(item.delete_bytes)})`
             : "Limpo";
-        div.innerHTML = `
-            <div class="history-item-top">
+        btn.innerHTML = `
+            <span class="history-item-top">
                 <span class="history-item-file">${escapeHtml(item.friend)}</span>
                 <span class="status-badge ${badgeCls}">${escapeHtml(badgeTxt)}</span>
-            </div>
-            <div class="history-item-sub">${item.total_wavs} .wav (${_formatCleanupSize(item.total_bytes)}) · mantém ${item.keep_count}</div>
+            </span>
+            <span class="history-item-sub">${item.total_wavs} .wav (${_formatCleanupSize(item.total_bytes)}) · mantém ${item.keep_count}</span>
         `;
-        div.addEventListener("click", () => {
+        btn.addEventListener("click", () => {
             voiceCleanupSelectedFriend = item.friend;
             renderVoiceCleanupModal();
         });
-        listPane.appendChild(div);
+        listPane.appendChild(btn);
     });
 
     const current = friends.find(f => f.friend === voiceCleanupSelectedFriend) || friends[0];

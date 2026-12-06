@@ -184,8 +184,11 @@ function renderVideoList(videos) {
     }
 
     videos.forEach(v => {
-        const item = document.createElement("div");
-        item.className = `video-item ${activeVideoId === v.id ? "active" : ""}`;
+        const item = document.createElement("button");
+        item.type = "button";
+        const isActive = activeVideoId === v.id;
+        item.className = `video-item ${isActive ? "active" : ""}`;
+        if (isActive) item.setAttribute("aria-current", "true");
 
         let statusBadge = `<span class="status-badge status-unprocessed">${STATUS_LABELS.unprocessed}</span>`;
         if (v.status === "processing") {
@@ -200,12 +203,12 @@ function renderVideoList(videos) {
         const audioNormTag = v.audio_normalized ? `<span class="meta-flag" title="Volume ajustado para o YouTube">volume ok</span>` : "";
 
         item.innerHTML = `
-            <div class="video-item-title" title="${escapeHtml(v.filename)}">${escapeHtml(rec.title)}</div>
-            <div class="video-item-meta">
+            <span class="video-item-title" title="${escapeHtml(v.filename)}">${escapeHtml(rec.title)}</span>
+            <span class="video-item-meta">
                 <span>${escapeHtml(rec.when || v.filename)}</span>
                 ${statusBadge}
-            </div>
-            <div class="video-item-sub"><span>${v.size_gb} GB</span>${audioNormTag}</div>
+            </span>
+            <span class="video-item-sub"><span>${v.size_gb} GB</span>${audioNormTag}</span>
         `;
 
         item.addEventListener("click", () => selectVideo(v.id));
@@ -237,6 +240,7 @@ async function selectVideo(videoId) {
     if (trBody && trBtn) {
         trBody.style.display = "none";
         trBtn.textContent = "Abrir busca";
+        trBtn.setAttribute("aria-expanded", "false");
     }
 
     document.getElementById("empty-state").style.display = "none";
@@ -371,9 +375,14 @@ async function fetchVideoDetails(videoId, includeData = true) {
             if (btnResumePaused) {
                 btnResumePaused.style.display = pMsg.startsWith("⏸️ Pausado") ? "inline-flex" : "none";
             }
-            const pct = Math.round((v.progress_pct || 0) * 100);
-            document.getElementById("progress-pct").innerText = `${pct}%`;
-            document.getElementById("progress-bar-fill").style.width = `${pct}%`;
+            const hasPct = typeof v.progress_pct === "number" && Number.isFinite(v.progress_pct);
+            const pct = hasPct ? Math.max(0, Math.min(100, Math.round(v.progress_pct * 100))) : 0;
+            document.getElementById("progress-pct").innerText = hasPct ? `${pct}%` : "...";
+            const progressBar = document.getElementById("progress-bar");
+            if (progressBar) {
+                if (hasPct) progressBar.value = pct;
+                else progressBar.removeAttribute("value");
+            }
 
             if (v.latest_job) {
                 document.getElementById("progress-meta").innerText =
@@ -382,6 +391,7 @@ async function fetchVideoDetails(videoId, includeData = true) {
 
             // Expandir console automaticamente durante execução
             document.getElementById("console-output").style.display = "block";
+            document.getElementById("btn-toggle-console-body")?.setAttribute("aria-expanded", "true");
 
             if (!pollInterval) {
                 pollInterval = setInterval(async () => {
