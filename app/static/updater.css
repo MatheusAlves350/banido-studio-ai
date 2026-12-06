@@ -11,7 +11,7 @@
     border: 1px solid var(--border-color, #3a4048);
     border-radius: 6px;
     color: var(--text-secondary, #a0a6ae);
-    font: 500 12px/1.2 inherit;
+    font: 500 0.75rem/1.2 inherit;
     font-family: inherit;
     cursor: pointer;
     text-align: left;
@@ -36,7 +36,7 @@
     background: var(--bg-card, #24282e);
     border-bottom: 1px solid var(--border-color, #3a4048);
     border-left: 3px solid var(--accent-gold, #e8913a);
-    font-size: 13px;
+    font-size: 0.8125rem;
     color: var(--text-primary, #ece7de);
 }
 .upd-banner[hidden] { display: none; }
@@ -50,7 +50,7 @@
     border: 1px solid var(--border-color, #3a4048);
     background: var(--bg-card-hover, #2c3138);
     color: var(--text-primary, #ece7de);
-    font: 600 13px/1.2 inherit;
+    font: 600 0.8125rem/1.2 inherit;
     font-family: inherit;
     cursor: pointer;
 }
@@ -92,13 +92,13 @@
     padding: 14px 18px;
 }
 .upd-modal-head { justify-content: space-between; border-bottom: 1px solid var(--border-color, #3a4048); }
-.upd-modal-head h3 { font-size: 17px; }
+.upd-modal-head h3 { font-size: 1.0625rem; }
 .upd-modal-foot { border-top: 1px solid var(--border-color, #3a4048); }
 .upd-spacer { flex: 1; }
-.upd-modal-body { padding: 16px 18px; overflow-y: auto; font-size: 13.5px; line-height: 1.5; }
+.upd-modal-body { padding: 16px 18px; overflow-y: auto; font-size: 0.84375rem; line-height: 1.5; }
 .upd-modal-body h4 {
     margin: 16px 0 8px;
-    font-size: 12px;
+    font-size: 0.75rem;
     font-weight: 600;
     letter-spacing: 0.04em;
     text-transform: uppercase;
@@ -132,10 +132,10 @@
 }
 .upd-commit-meta {
     font-family: var(--font-data, ui-monospace, monospace);
-    font-size: 11.5px;
+    font-size: 0.71875rem;
     color: var(--text-secondary, #a0a6ae);
 }
-.upd-note { margin-top: 8px; color: var(--accent-gold, #e8913a); font-size: 12.5px; }
+.upd-note { margin-top: 8px; color: var(--accent-gold, #e8913a); font-size: 0.78125rem; }
 .upd-log {
     max-height: 200px;
     overflow: auto;
@@ -143,6 +143,6 @@
     border-radius: 6px;
     background: var(--bg-dark, #1c1f24);
     font-family: var(--font-data, ui-monospace, monospace);
-    font-size: 12px;
+    font-size: 0.75rem;
     white-space: pre-wrap;
 }
