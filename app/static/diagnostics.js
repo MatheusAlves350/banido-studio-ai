@@ -63,7 +63,7 @@
                 </div>
                 <div class="modal-body">
                     <div id="diag-privacy-box" style="background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); color: #fcd34d; padding: 10px 12px; border-radius: 8px; font-size: 0.78125rem; line-height: 1.45; margin-bottom: 12px;">
-                        <strong>⚠️ Aviso de Privacidade:</strong>
+                        <strong>Aviso de privacidade:</strong>
                         <span id="diag-privacy-text">Chaves de API, tokens, senhas e caminhos de usuário são removidos automaticamente. Revise o conteúdo abaixo antes de enviar e apague qualquer informação pessoal que não queira compartilhar.</span>
                     </div>
                     <div style="display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 10px; font-size: 0.78125rem;">
@@ -81,10 +81,10 @@
                 </div>
                 <div class="modal-footer" style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; align-items: center;">
                     <small id="diag-zip-info" style="flex: 1 1 260px; opacity: 0.85;">O .zip inclui logs das últimas 24 horas, resultado da verificação, versões, histórico das últimas execuções e relatório de queda (se houver). Nenhum vídeo ou chave de API é incluído.</small>
-                    <button type="button" id="diag-zip-btn" class="btn-primary">📦 Gerar relatório de problema (.zip)</button>
-                    <button type="button" id="diag-download-btn" class="btn-secondary">💾 Baixar .txt Sanitizado</button>
-                    <button type="button" id="diag-copy-btn" class="btn-secondary">📋 Copiar Relatório</button>
-                    <button type="button" id="diag-github-btn" class="btn-primary">🐙 Abrir Issue no GitHub</button>
+                    <button type="button" id="diag-zip-btn" class="btn-primary">Gerar relatório de problema (.zip)</button>
+                    <button type="button" id="diag-download-btn" class="btn-secondary">Baixar .txt sem dados pessoais</button>
+                    <button type="button" id="diag-copy-btn" class="btn-secondary">Copiar relatório</button>
+                    <button type="button" id="diag-github-btn" class="btn-primary">Abrir issue no GitHub</button>
                 </div>`;
             document.body.appendChild(modal);
 
