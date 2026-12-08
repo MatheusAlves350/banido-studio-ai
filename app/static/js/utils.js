@@ -421,6 +421,21 @@ function dismissToast(idOrEl, { restoreFocus = false } = {}) {
     }
 }
 
+/**
+ * Mostra, na tela, que algo não carregou, com botão "Tentar de novo".
+ * O mesmo `id` reaproveita o aviso (não empilha) enquanto o problema continua.
+ */
+function reportLoadError(id, what, retryFn) {
+    if (typeof showToast !== "function") return;
+    showToast(`Não consegui carregar ${what}. Confira se o programa está aberto e tente de novo.`, {
+        kind: "error",
+        id: `load-error-${id}`,
+        silentUpdate: true,
+        actionLabel: typeof retryFn === "function" ? "Tentar de novo" : undefined,
+        onAction: typeof retryFn === "function" ? retryFn : undefined,
+    });
+}
+
 function showToast(message, options = {}) {
     if (!message || typeof document === "undefined") return null;
     const opts = { ...options };
