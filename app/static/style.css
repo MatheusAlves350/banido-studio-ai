@@ -568,6 +568,8 @@ button:disabled { cursor: default; opacity: 0.5; }
     flex-shrink: 0;
 }
 .help:hover, .help[aria-expanded="true"] { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
+.btn-with-help { display: flex; align-items: center; gap: 8px; }
+.btn-with-help > .btn-settings { flex: 1; width: auto; }
 .help-popover {
     position: fixed;
     width: min(340px, calc(100vw - 24px));
