@@ -62,25 +62,25 @@
                     <button type="button" id="diag-close" class="btn-close" aria-label="Fechar">✕</button>
                 </div>
                 <div class="modal-body">
-                    <div id="diag-privacy-box" style="background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); color: #fcd34d; padding: 10px 12px; border-radius: 8px; font-size: 0.78125rem; line-height: 1.45; margin-bottom: 12px;">
+                    <div id="diag-privacy-box" class="diag-privacy-box">
                         <strong>⚠️ Aviso de Privacidade:</strong>
                         <span id="diag-privacy-text">Chaves de API, tokens, senhas e caminhos de usuário são removidos automaticamente. Revise o conteúdo abaixo antes de enviar e apague qualquer informação pessoal que não queira compartilhar.</span>
                     </div>
-                    <div style="display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 10px; font-size: 0.78125rem;">
-                        <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+                    <div class="diag-options">
+                        <label class="diag-option">
                             <input type="checkbox" id="diag-strip-transcripts" checked>
                             <span>Ocultar falas transcritas (<code>[FALA #...]</code>) — recomendado</span>
                         </label>
-                        <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+                        <label class="diag-option">
                             <input type="checkbox" id="diag-redact-filenames">
                             <span>Ocultar nomes de arquivos (<code>.mkv</code> / <code>.srt</code>)</span>
                         </label>
                     </div>
-                    <textarea id="diag-report-text" rows="15" style="width: 100%; font-family: var(--font-data, monospace); font-size: 0.75rem; line-height: 1.45; background: rgba(15, 23, 42, 0.75); color: #e2e8f0; border: 1px solid var(--border-color); border-radius: 8px; padding: 10px; resize: vertical;"></textarea>
+                    <textarea id="diag-report-text" rows="15" class="diag-report-text" aria-label="Relatório de diagnóstico"></textarea>
                     <p id="diag-feedback" class="inline-feedback" role="status" hidden></p>
                 </div>
-                <div class="modal-footer" style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; align-items: center;">
-                    <small id="diag-zip-info" style="flex: 1 1 260px; opacity: 0.85;">O .zip inclui logs das últimas 24 horas, resultado da verificação, versões, histórico das últimas execuções e relatório de queda (se houver). Nenhum vídeo ou chave de API é incluído.</small>
+                <div class="modal-footer diag-footer">
+                    <small id="diag-zip-info" class="diag-zip-info">O .zip inclui logs das últimas 24 horas, resultado da verificação, versões, histórico das últimas execuções e relatório de queda (se houver). Nenhum vídeo ou chave de API é incluído.</small>
                     <button type="button" id="diag-zip-btn" class="btn-primary">📦 Gerar relatório de problema (.zip)</button>
                     <button type="button" id="diag-download-btn" class="btn-secondary">💾 Baixar .txt Sanitizado</button>
                     <button type="button" id="diag-copy-btn" class="btn-secondary">📋 Copiar Relatório</button>
