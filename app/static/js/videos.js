@@ -214,7 +214,7 @@ function renderVideoList(videos) {
                 <span>${escapeHtml(rec.when || v.filename)}</span>
                 ${statusBadge}
             </span>
-            <span class="video-item-sub"><span>${v.size_gb} GB</span>${audioNormTag}</span>
+            <span class="video-item-sub"><span>${Number(v.size_gb) || 0} GB</span>${audioNormTag}</span>
         `;
 
         item.addEventListener("click", () => selectVideo(v.id));
@@ -328,7 +328,7 @@ async function fetchVideoDetails(videoId, includeData = true) {
 
         const rec = describeRecording(v.filename);
         const statusCls = { completed: "status-completed", processing: "status-processing", error: "status-error" }[v.status] || "status-unprocessed";
-        const facts = [`${v.size_gb} GB`];
+        const facts = [`${Number(v.size_gb) || 0} GB`];
         if (v.srt_path) facts.push("legenda pronta");
         facts.push(v.audio_normalized ? "volume ajustado para o YouTube" : "volume original do OBS");
         if (rec.title !== v.filename) facts.push(`arquivo: ${v.filename}`);

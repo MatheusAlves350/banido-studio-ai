@@ -206,8 +206,8 @@
         box.innerHTML = `
             <strong>Restaurar o backup de ${esc(info.criado_em)}?</strong>
             <ul style="margin: 8px 0 8px 18px;">
-                <li>Vozes no backup: ${vozes} (${info.arquivos_de_voz} arquivo(s); ${info.arquivos_de_voz_que_serao_substituidos} serão substituídos).</li>
-                <li>Vídeos no banco do backup: ${info.videos_no_backup}.</li>
+                <li>Vozes no backup: ${vozes} (${Number(info.arquivos_de_voz) || 0} arquivo(s); ${Number(info.arquivos_de_voz_que_serao_substituidos) || 0} serão substituídos).</li>
+                <li>Vídeos no banco do backup: ${Number(info.videos_no_backup) || 0}.</li>
                 <li>${esc(info.aviso)}</li>
             </ul>
             <button type="button" id="backup-confirm-restore" class="btn-primary">Sim, restaurar este backup</button>

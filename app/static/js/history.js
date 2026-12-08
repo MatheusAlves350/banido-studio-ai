@@ -60,7 +60,7 @@ async function loadHistoryList(autoSelectFirst = false) {
             selectHistoryJob(activeHistoryJobId);
         }
     } catch (e) {
-        pane.innerHTML = `<div style="padding:16px;color:var(--danger);">Erro ao carregar histórico: ${e}</div>`;
+        pane.innerHTML = `<div style="padding:16px;color:var(--danger);">Erro ao carregar histórico: ${escapeHtml(String(e))}</div>`;
     }
 }
 
