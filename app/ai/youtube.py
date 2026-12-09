@@ -282,7 +282,7 @@ def normalize_ai_data(data: Dict[str, Any], duration_sec: Optional[float] = None
     data["topics"] = [t for t in norm_topics if t["topic"]]
 
     # Normalizar highlights (garantir start/end dentro da duração real e ordem cronológica)
-    norm_highlights = []
+    norm_highlights: List[Dict[str, Any]] = []
     for h in data.get("highlights") or []:
         if not isinstance(h, dict):
             continue

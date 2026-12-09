@@ -19,7 +19,7 @@ import zipfile
 from datetime import datetime, timedelta
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from app import config
 from app.diagnostics import _safe_version_label, build_diagnostic_report, sanitize_log_text
@@ -227,7 +227,7 @@ Antes de gerar este arquivo, uma verificação automática conferiu isso.
 """
 
 
-def build_report_files(now: datetime = None) -> Dict[str, str]:
+def build_report_files(now: Optional[datetime] = None) -> Dict[str, str]:
     now = now or datetime.now()
     files: Dict[str, str] = {
         "LEIA-ME.txt": LEIA_ME.format(agora=now.strftime("%Y-%m-%d %H:%M:%S")),
@@ -263,7 +263,7 @@ def scan_for_leaks(files: Dict[str, str]) -> List[str]:
     return achados
 
 
-def build_problem_zip(now: datetime = None) -> tuple:
+def build_problem_zip(now: Optional[datetime] = None) -> tuple:
     """Devolve (bytes do .zip, nome do arquivo). Levanta ReportBlocked se a varredura achar algo."""
     now = now or datetime.now()
     files = build_report_files(now)

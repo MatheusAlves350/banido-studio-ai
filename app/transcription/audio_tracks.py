@@ -96,7 +96,7 @@ def merge_track_segments(host_segs: List[Dict[str, Any]], discord_segs: List[Dic
     host_clean = _drop_mic_bleed(sorted(host_segs, key=lambda x: (x["start"], x["end"])), discord_sorted)
     merged = host_clean + discord_sorted
     merged.sort(key=lambda x: (x["start"], x["end"]))
-    overlapped_ids = set()
+    overlapped_ids: set = set()
     for i, a in enumerate(merged):
         for b in merged[i + 1:]:
             if b["start"] >= a["end"]:

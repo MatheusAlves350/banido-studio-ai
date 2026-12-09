@@ -37,7 +37,9 @@ def make_session_value() -> str:
 
 
 def is_valid_session(cookie_value: Optional[str]) -> bool:
-    return bool(cookie_value) and hmac.compare_digest(cookie_value, make_session_value())
+    if not cookie_value:
+        return False
+    return hmac.compare_digest(cookie_value, make_session_value())
 
 
 def check_password(provided: str, expected: str) -> bool:
