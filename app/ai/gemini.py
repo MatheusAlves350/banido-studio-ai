@@ -10,6 +10,21 @@ from app.ai.parsing import parse_ai_json_response, call_with_schema_retry
 from app.ai.schema import get_structure_temperature
 from app.ai.prompt import SYSTEM_PROMPT
 
+# Tempo máximo de uma chamada ao Gemini (em segundos). Sem isso, se a conexão ficar muda no meio
+# da resposta, o processamento (e a fila inteira) fica esperando para sempre.
+GEMINI_TIMEOUT_SEC = 15 * 60
+
+
+def make_gemini_client(api_key: str, timeout_sec: float = GEMINI_TIMEOUT_SEC):
+    """Cria o cliente do Gemini com tempo limite. SDKs antigos sem `timeout` caem no cliente simples."""
+    from google import genai
+    from google.genai import types
+
+    try:
+        return genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=int(timeout_sec * 1000)))
+    except (TypeError, AttributeError, ValueError):
+        return genai.Client(api_key=api_key)
+
 def analyze_with_google_gemini_single(
     client,
     contents,
@@ -44,7 +59,9 @@ def analyze_with_google_gemini_single(
     last_progress_log = 0.0
 
     try:
-        try:
+        # Confere ANTES se o SDK tem streaming. Antes, um AttributeError qualquer dentro do laço
+        # jogava fora o texto já recebido e repetia a chamada inteira (paga) sem streaming.
+        if hasattr(client.models, "generate_content_stream"):
             stream = client.models.generate_content_stream(
                 model=model_name,
                 contents=contents,
@@ -107,7 +124,7 @@ def analyze_with_google_gemini_single(
                                 pct
                             )
             raw_text = "".join(text_parts).strip()
-        except AttributeError:
+        else:
             # SDK sem generate_content_stream: fallback síncrono mantendo heartbeat ativo
             print(f"[IA GEMINI] Streaming indisponível nesta versão do SDK; usando chamada padrão em '{model_name}'...", flush=True)
             response = client.models.generate_content(model=model_name, contents=contents, config=cfg)
@@ -161,11 +178,10 @@ def analyze_with_google_gemini(
     progress_callback: Optional[Callable[[str, float], None]] = None,
     extra_mosaic_paths: Optional[List[Path]] = None
 ) -> Dict[str, Any]:
-    from google import genai
     from google.genai import types
     from PIL import Image
 
-    client = genai.Client(api_key=api_key)
+    client = make_gemini_client(api_key)
 
     safety_settings = [
         types.SafetySetting(category=types.HarmCategory.HARM_CATEGORY_HARASSMENT, threshold=types.HarmBlockThreshold.BLOCK_NONE),
@@ -263,10 +279,9 @@ class GeminiProvider:
 
 def generate_text_gemini(api_key: str, model_name: str, system: str, user: str, temperature: float) -> str:
     """Chamada curta, só texto, sem mosaico (usada para refazer um título). Devolve o texto puro."""
-    from google import genai
     from google.genai import types
 
-    client = genai.Client(api_key=api_key)
+    client = make_gemini_client(api_key)
     cfg = types.GenerateContentConfig(system_instruction=system, temperature=temperature)
     response = client.models.generate_content(model=model_name, contents=user, config=cfg)
     return (response.text or "").strip()
