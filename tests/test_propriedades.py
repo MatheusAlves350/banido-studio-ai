@@ -157,7 +157,7 @@ def test_blocos_de_audio_cobrem_tudo_sem_buracos(tmp_path_factory, duracao_seg, 
     total = len(audio)
     assert blocos[0][0] == 0
     assert blocos[-1][1] == total
-    for (a1, b1), (a2, _b2) in zip(blocos, blocos[1:]):
+    for (_a1, b1), (a2, _b2) in zip(blocos, blocos[1:]):
         assert b1 == a2
     for a, b in blocos:
         assert b > a or total == 0
