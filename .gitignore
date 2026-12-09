@@ -2,6 +2,7 @@
 __pycache__/
 *.py[cod]
 *$py.class
+.hypothesis/
 
 # Ambientes Virtuais e Segredos
 venv/
@@ -43,5 +44,3 @@ vozes_amigos/
 .DS_Store
 Thumbs.db
 
-# Cache do Hypothesis (testes de propriedade)
-.hypothesis/
