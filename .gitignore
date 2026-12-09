@@ -42,3 +42,6 @@ vozes_amigos/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Cache do Hypothesis (testes de propriedade)
+.hypothesis/
