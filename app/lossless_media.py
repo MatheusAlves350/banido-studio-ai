@@ -267,6 +267,11 @@ def export_lossless_highlight(
             "success": False,
             "error": e.stderr.decode("utf-8", errors="ignore")[-500:]
         }
+    except FileNotFoundError:
+        return {
+            "success": False,
+            "error": "FFmpeg não encontrado. Abra o Diagnóstico para conferir a instalação."
+        }
 
 
 def _parse_ts_sec(val: Any) -> Optional[float]:
