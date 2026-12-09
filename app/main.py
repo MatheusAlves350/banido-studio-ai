@@ -72,7 +72,7 @@ async def csrf_and_token_guard(request: Request, call_next):
     )
     if needs_token:
         provided = request.headers.get("X-Banido-Token", "")
-        if not provided or not secrets.compare_digest(provided, API_AUTH_TOKEN):
+        if not provided or not secrets.compare_digest(provided.encode("utf-8"), API_AUTH_TOKEN.encode("utf-8")):
             return JSONResponse(
                 status_code=403,
                 content={"detail": "Token de sessão/CSRF inválido ou ausente. Recarregue a página."}
