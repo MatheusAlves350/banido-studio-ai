@@ -726,10 +726,10 @@ def _run_parallel_segmented_pipeline(
                     resume_flag_path=temp_dir / "force_resume.flag",
                     exclude_path=mkv_path,
                     watched_processes=PAUSE_PROCESSES,
-                    progress_cb=(lambda m: progress_callback(m, base_pause_pct)) if progress_callback else None,
+                    progress_cb=(lambda m, pct=base_pause_pct: progress_callback(m, pct)) if progress_callback else None,
                 )
 
-            def _track_cb(track_label: str):
+            def _track_cb(track_label: str, idx=idx, eff_offset_sec=eff_offset_sec):
                 if progress_callback:
                     base_pct = 0.34 + min(0.44, (eff_offset_sec / total_duration) * 0.44)
                     progress_callback(
