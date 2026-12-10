@@ -38,6 +38,31 @@ async function refreshTokenEstimate() {
     }
 }
 
+// Antes de enviar à IA: se a estimativa passa do limite do modelo, pergunta se quer mesmo enviar (#128).
+// Sem transcrição salva ainda (primeiro processamento) ou se a estimativa falhar, segue sem perguntar.
+async function confirmTokenLimitIfNeeded(videoId, engine, model) {
+    if (!videoId || engine === "manual_claude") return true;
+    let d;
+    try {
+        const res = await fetch(`/api/ai/estimate/${videoId}?engine=${encodeURIComponent(engine || "gemini")}&model=${encodeURIComponent(model || "")}`);
+        if (!res.ok) return true;
+        d = await res.json();
+    } catch (_) {
+        return true;
+    }
+    if (!d || d.level !== "estoura") return true;
+    const nome = model || engine;
+    return confirmDialog({
+        title: "Transcrição grande para este modelo",
+        message:
+            `O envio fica em cerca de ${formatTokenCount(d.total_tokens)} tokens, e o limite de ${nome} é de cerca de ${formatTokenCount(d.limit_tokens)}.\n\n` +
+            `A IA pode recusar o pedido depois de você esperar. Para sessões longas, escolha um modelo com limite maior (o Gemini aceita cerca de 1 milhão).\n\n` +
+            `A conta é aproximada. Se quiser tentar assim mesmo, clique em Enviar mesmo assim.`,
+        confirmLabel: "Enviar mesmo assim",
+        cancelLabel: "Trocar o modelo",
+    });
+}
+
 document.addEventListener("DOMContentLoaded", () => {
     const engineSel = document.getElementById("select-engine");
     const modelSel = document.getElementById("select-active-model");

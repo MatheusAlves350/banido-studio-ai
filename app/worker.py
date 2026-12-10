@@ -32,6 +32,7 @@ from app.ai.validator import probe_video_format
 from app.ai.highlight_check import check_highlights
 from app.ai.ranking import rank_highlights
 from app.ai.ollama import OllamaProvider
+from app.ai.tokens import explain_ai_failure, warn_if_over_limit
 from app.transcriber_v3 import run_transcription_pipeline
 from app.voice_bank import list_known_voice_names
 from app.ai_director import (
@@ -430,6 +431,10 @@ def run_worker(
             if extra_mosaics:
                 print(f"[MOSAICO] {len(extra_mosaics)} mosaico(s) adicional(is): {', '.join(p.name for p in extra_mosaics)}", flush=True)
 
+        def _limit_hint(err: Exception, model_name: str) -> str:
+            hint = explain_ai_failure(str(err), transcript_for_ai, engine, model_name, mosaic_count=1 + len(extra_mosaics))
+            return f" {hint}" if hint else ""
+
         google_key = get_setting("google_api_key", "")
         nvidia_key = get_setting("nvidia_api_key", "")
         google_model = custom_model or get_setting("google_model", DEFAULT_GOOGLE_MODEL)
@@ -441,6 +446,9 @@ def run_worker(
                 print(f"[AVISO IA] {msg_warn}", flush=True)
                 ai_data["ai_warning"] = msg_warn
             else:
+                aviso_limite = warn_if_over_limit(transcript_for_ai, engine, google_model, mosaic_count=1 + len(extra_mosaics))
+                if aviso_limite:
+                    print(aviso_limite, flush=True)
                 try:
                     ai_res = analyze_with_google_gemini(
                         google_key, transcript_for_ai,
@@ -453,7 +461,7 @@ def run_worker(
                     ai_data.update(ai_res)
                     ai_data["ai_warning"] = ""
                 except Exception as ai_err:
-                    err_txt = f"Falha na etapa da IA Gemini ({google_model}): {ai_err}"
+                    err_txt = f"Falha na etapa da IA Gemini ({google_model}): {ai_err}{_limit_hint(ai_err, google_model)}"
                     print(f"[AVISO IA] {err_txt}", flush=True)
                     if mode == "ai_only":
                         raise RuntimeError(err_txt)
@@ -464,6 +472,9 @@ def run_worker(
                 print(f"[AVISO IA] {msg_warn}", flush=True)
                 ai_data["ai_warning"] = msg_warn
             else:
+                aviso_limite = warn_if_over_limit(transcript_for_ai, engine, nvidia_model)
+                if aviso_limite:
+                    print(aviso_limite, flush=True)
                 try:
                     ai_res = analyze_with_nvidia_nim(
                         nvidia_key, transcript_for_ai,
@@ -474,7 +485,7 @@ def run_worker(
                     ai_data.update(ai_res)
                     ai_data["ai_warning"] = ""
                 except Exception as ai_err:
-                    err_txt = f"Falha na etapa da IA NVIDIA ({nvidia_model}): {ai_err}"
+                    err_txt = f"Falha na etapa da IA NVIDIA ({nvidia_model}): {ai_err}{_limit_hint(ai_err, nvidia_model)}"
                     print(f"[AVISO IA] {err_txt}", flush=True)
                     if mode == "ai_only":
                         raise RuntimeError(err_txt)
