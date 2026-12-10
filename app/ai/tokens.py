@@ -82,3 +82,47 @@ def estimate_request(transcript_text: str, engine: str, model: str = "", mosaic_
         "suggestion": sugestao,
         "approximate": True,
     }
+
+
+# Trechos que as APIs costumam usar quando o pedido passa do tamanho aceito.
+_LIMIT_ERROR_HINTS = (
+    "context length", "context_length", "context window", "maximum context",
+    "too many tokens", "token limit", "tokens exceed", "exceeds the maximum",
+    "input is too long", "prompt is too long", "request too large", "too large",
+)
+
+
+def _fmt_br(n: int) -> str:
+    return f"{int(n):,}".replace(",", ".")
+
+
+def explain_ai_failure(
+    error_text: str, transcript_text: str, engine: str, model: str = "", mosaic_count: int = 0
+) -> str:
+    """
+    Quando a IA falha e o envio provavelmente passou do limite do modelo (pela estimativa ou pelo
+    texto do erro), devolve uma explicação simples com o que fazer. Caso contrário, devolve "".
+    """
+    est = estimate_request(transcript_text, engine, model, mosaic_count=mosaic_count)
+    low = (error_text or "").lower()
+    looks_like_limit = any(h in low for h in _LIMIT_ERROR_HINTS)
+    if est["level"] != "estoura" and not looks_like_limit:
+        return ""
+    nome = model or engine
+    return (
+        f"Provável causa: a transcrição é grande demais para este modelo (envio de cerca de "
+        f"{_fmt_br(est['total_tokens'])} tokens; o limite de {nome} é de cerca de {_fmt_br(est['limit_tokens'])}). "
+        "A transcrição já está salva: escolha um modelo com limite maior (o Gemini aceita cerca de 1 milhão) "
+        "e use Reanalisar IA."
+    )
+
+
+def warn_if_over_limit(transcript_text: str, engine: str, model: str = "", mosaic_count: int = 0) -> str:
+    """Linha de aviso para o log antes de enviar, quando a estimativa passa do limite seguro. Senão, ""."""
+    est = estimate_request(transcript_text, engine, model, mosaic_count=mosaic_count)
+    if est["level"] != "estoura":
+        return ""
+    return (
+        f"[AVISO IA] Envio estimado de cerca de {_fmt_br(est['total_tokens'])} tokens para {model or engine}, "
+        f"perto ou acima do limite de cerca de {_fmt_br(est['limit_tokens'])}. A IA pode recusar o pedido."
+    )

@@ -9,6 +9,8 @@ async function startProcessing() {
     const sepEl = document.getElementById("chk-separate-tracks");
     const separateTracks = sepEl ? Boolean(sepEl.checked) : true;
 
+    if (!(await confirmTokenLimitIfNeeded(activeVideoId, engine, activeModel))) return;
+
     try {
         lastRawLogText = "";
         const res = await fetch(`/api/process/${activeVideoId}`, {
@@ -146,6 +148,8 @@ async function reanalyzeAiOnly() {
     const extraContext = (document.getElementById("session-context-input")?.value || "").trim();
     const engine = document.getElementById("select-engine").value;
     const activeModel = document.getElementById("select-active-model").value;
+
+    if (!(await confirmTokenLimitIfNeeded(activeVideoId, engine, activeModel))) return;
 
     try {
         lastRawLogText = "";
