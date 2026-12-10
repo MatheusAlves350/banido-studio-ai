@@ -65,8 +65,25 @@ def test_ajuste_grande_guarda_a_sugestao_para_a_previa():
     assert r["suggestion"] == {"start": 149.5, "end": 191.0}
 
 
-def test_revisao_so_por_duracao_nao_tem_sugestao():
+def test_trecho_curto_sugere_esticar_ate_o_fim_de_uma_frase():
     r, _ = refine_highlight(_h(100.0, 105.0), SEGS, [], 1000.0)
+    assert r["needs_review"] and "menor" in r["adjust_note"]
+    sug = r["suggestion"]
+    assert sug == {"start": 99.5, "end": 121.0}          # fim da frase de 120 s, mais 1 s
+    assert 15 <= sug["end"] - sug["start"] <= 180
+
+
+def test_trecho_longo_sugere_encurtar_no_fim_de_uma_frase():
+    segs = [{"start": float(i * 20), "end": float(i * 20 + 19), "text": "x"} for i in range(0, 15)]
+    r, _ = refine_highlight(_h(0.0, 250.0), segs, [], 1000.0)
+    assert r["needs_review"] and "passa de" in r["adjust_note"]
+    sug = r["suggestion"]
+    assert sug == {"start": 0.0, "end": 180.0}           # última frase que cabe em 180 s (termina em 179), mais 1 s
+
+
+def test_sem_frase_para_chegar_a_duracao_valida_nao_ha_sugestao():
+    segs = [{"start": 100.0, "end": 108.0, "text": "unica"}]
+    r, _ = refine_highlight(_h(100.0, 105.0), segs, [], 1000.0)
     assert r["needs_review"] and "suggestion" not in r
 
 

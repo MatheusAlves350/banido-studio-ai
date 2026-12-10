@@ -45,6 +45,36 @@ def _snap_end(segments: List[Dict[str, Any]], t: float) -> Optional[float]:
     return min(ends, key=lambda x: abs(x - t)) if ends else None
 
 
+def _suggest_length(
+    segments: List[Dict[str, Any]], start: float, end: float, duration_sec: Optional[float]
+) -> Optional[Tuple[float, float]]:
+    """
+    Sugere tempos para um corte curto demais (estica até MIN_LEN) ou longo demais (encurta até MAX_LEN),
+    sempre terminando no fim de uma frase. Devolve None quando não há como chegar a uma duração válida.
+    """
+    length = end - start
+    cap = float(duration_sec) if duration_sec and duration_sec > 0 else None
+    if length < MIN_LEN:
+        ends = sorted(float(s["end"]) for s in segments if float(s["end"]) >= start + MIN_LEN)
+        if ends:
+            new_end = ends[0] + PAD_AFTER
+            if cap:
+                new_end = min(new_end, cap)
+            if MIN_LEN <= new_end - start <= MAX_LEN:
+                return start, new_end
+        starts = sorted((float(s["start"]) for s in segments if float(s["start"]) <= end - MIN_LEN), reverse=True)
+        if starts:
+            new_start = max(0.0, starts[0] - PAD_BEFORE)
+            if MIN_LEN <= end - new_start <= MAX_LEN:
+                return new_start, end
+        return None
+    if length > MAX_LEN:
+        ends = sorted((float(s["end"]) for s in segments if start + MIN_LEN <= float(s["end"]) + PAD_AFTER <= start + MAX_LEN), reverse=True)
+        if ends:
+            return start, ends[0] + PAD_AFTER
+    return None
+
+
 def refine_highlight(
     h: Dict[str, Any],
     segments: List[Dict[str, Any]],
@@ -112,6 +142,10 @@ def refine_highlight(
         s_fim = end_final if sug_end is None else sug_end
         if s_fim > s_ini:
             out["suggestion"] = {"start": round(s_ini, 2), "end": round(s_fim, 2)}
+    elif length < MIN_LEN or length > MAX_LEN:
+        by_length = _suggest_length(segments, start_final, end_final, duration_sec)
+        if by_length:
+            out["suggestion"] = {"start": round(by_length[0], 2), "end": round(by_length[1], 2)}
 
     out.update({
         "start": round(start_final, 2),
