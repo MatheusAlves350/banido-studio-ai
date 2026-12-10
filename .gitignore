@@ -42,3 +42,7 @@ vozes_amigos/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Medição de cobertura de testes
+.coverage
+htmlcov/

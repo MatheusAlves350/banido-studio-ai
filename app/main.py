@@ -46,7 +46,7 @@ async def lifespan(app: FastAPI):
     queue_manager.start_scheduler()
     yield
     # No encerramento do servidor, mata workers ativos para não deixar processos zumbis
-    for vid, info in list(ACTIVE_PROCESSES.items()):
+    for _vid, info in list(ACTIVE_PROCESSES.items()):
         proc = info.get("proc")
         if proc and proc.poll() is None:
             kill_process_tree(proc.pid)
