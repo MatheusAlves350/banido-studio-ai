@@ -41,6 +41,7 @@ K_POWER_OK = "queue_power_confirmed"   # "1" depois da primeira confirmação
 K_ACTIVE = "queue_batch_active"        # "1" enquanto há uma rodada em andamento
 K_POWER_DEADLINE = "queue_power_deadline"  # timestamp (segundos) em que a ação será feita
 K_POWER_ACTION = "queue_power_action"
+K_ROUND_START = "queue_round_started_at"  # quando a rodada atual começou (now_str); separa itens de rodadas antigas
 
 _lock = threading.Lock()
 
@@ -179,6 +180,8 @@ def add_to_queue(
         save_setting(K_AFTER, after)
         if after != "none":
             save_setting(K_POWER_OK, "1")
+        if get_setting(K_ACTIVE, "") != "1":
+            save_setting(K_ROUND_START, now_str())
         save_setting(K_ACTIVE, "1")
     return {"success": True, "added": added, "skipped": skipped, "start_at": start_at if added else ""}
 
@@ -356,8 +359,15 @@ def tick(
         # Fila vazia: se havia uma rodada em andamento, ela acabou.
         if get_setting(K_ACTIVE, "") == "1":
             save_setting(K_ACTIVE, "")
-            feitos = sum(1 for i in itens if i["status"] == DONE)
-            falhas = sum(1 for i in itens if i["status"] == FAILED)
+            inicio = get_setting(K_ROUND_START, "")
+            desta_rodada = [i for i in itens if not inicio or (i.get("finished_at") or "") >= inicio]
+            feitos = sum(1 for i in desta_rodada if i["status"] == DONE)
+            falhas = sum(1 for i in desta_rodada if i["status"] == FAILED)
+            if feitos + falhas == 0:
+                # A fila foi esvaziada à mão (itens removidos antes de começar): nada rodou,
+                # então não há o que avisar e o PC NÃO pode suspender nem desligar.
+                save_setting(K_AFTER, "none")
+                return "idle"
             depois = get_setting(K_AFTER, "none")
             texto = f"{feitos} vídeo(s) concluído(s) e {falhas} com falha."
             if depois in ("sleep", "shutdown"):

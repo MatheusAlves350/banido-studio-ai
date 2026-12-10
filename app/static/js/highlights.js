@@ -4,7 +4,7 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0) {
     resetBatchCards();
 
     if (highlights.length === 0) {
-        grid.innerHTML = `<p style="color: var(--text-secondary);">Nenhum melhor momento identificado nesta sessão.</p>`;
+        grid.innerHTML = `<p class="ui-empty-note">Nenhum melhor momento identificado nesta sessão.</p>`;
         return;
     }
 
@@ -25,7 +25,7 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0) {
         card.innerHTML = `
             <div>
                 <div class="highlight-header">
-                    <span class="hl-range-label" style="font-size: 12px; font-weight: 700; color: var(--accent);"></span>
+                    <span class="hl-range-label"></span>
                     <span class="score-badge" title="${h.score_ai !== undefined ? `Nota final = IA (${escapeHtml(String(h.score_ai))}) combinada com risada e caos de vozes (${escapeHtml(String(h.score_hype))})` : "Nota da IA para o quanto o trecho é engraçado ou agitado"}">Nota ${escapeHtml(String(h.score ?? 85))}</span>
                 </div>
                 ${h.score_ai !== undefined ? `<div class="highlight-scores">IA ${escapeHtml(String(h.score_ai))} · Risada e caos ${escapeHtml(String(h.score_hype))}</div>` : ""}

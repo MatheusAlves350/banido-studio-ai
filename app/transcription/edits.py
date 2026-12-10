@@ -117,7 +117,7 @@ def corrected_words(original: str, new: str) -> List[str]:
     """Palavras que entraram no lugar de outras (ignora trechos só apagados ou só incluídos)."""
     a, b = _words(original), _words(new)
     out: List[str] = []
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=[w.lower() for w in a], b=[w.lower() for w in b]).get_opcodes():
+    for tag, _i1, _i2, j1, j2 in difflib.SequenceMatcher(a=[w.lower() for w in a], b=[w.lower() for w in b]).get_opcodes():
         if tag == "replace":
             out.extend(b[j1:j2])
     return out

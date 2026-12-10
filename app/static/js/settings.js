@@ -65,6 +65,7 @@ async function loadSettings(applyToActionBar = false) {
         }
     } catch (e) {
         console.error("Erro ao carregar configurações:", e);
+        reportLoadError("settings", "as configurações", () => loadSettings(applyToActionBar));
     }
 }
 
