@@ -75,3 +75,80 @@ def test_api_get_e_post(tmp_path, monkeypatch):
 
     ruim = client.post("/api/env-settings", json={"values": {"BANIDO_WHISPER_MODEL": "gigante"}})
     assert ruim.status_code == 400
+
+
+def test_numero_fora_da_faixa_ou_com_virgula():
+    limpo, erros = env_settings.validate({
+        "BANIDO_AI_TEMPERATURE": "0,4",
+        "BANIDO_MAX_MOSAICS": "40",
+        "BANIDO_AI_TOKEN_MARGIN_PCT": "12,5",
+        "BANIDO_OLLAMA_CTX_MAX": "abc",
+        "BANIDO_HIGHLIGHT_WEIGHT_AI": "",
+    })
+    assert limpo["BANIDO_AI_TEMPERATURE"] == "0.4"
+    assert limpo["BANIDO_HIGHLIGHT_WEIGHT_AI"] == "60"   # vazio volta ao padrão
+    assert set(erros) == {"BANIDO_MAX_MOSAICS", "BANIDO_AI_TOKEN_MARGIN_PCT", "BANIDO_OLLAMA_CTX_MAX"}
+    assert "1 a 30" in erros["BANIDO_MAX_MOSAICS"] and erros["BANIDO_MAX_MOSAICS"].endswith(".")
+
+
+def test_ollama_exige_http():
+    _, erros = env_settings.validate({"BANIDO_OLLAMA_URL": "localhost:11434"})
+    assert "BANIDO_OLLAMA_URL" in erros
+    limpo, erros = env_settings.validate({"BANIDO_OLLAMA_URL": "http://192.168.0.5:11434"})
+    assert not erros and limpo["BANIDO_OLLAMA_URL"] == "http://192.168.0.5:11434"
+
+
+def test_padroes_do_editor_batem_com_os_do_codigo():
+    from app import extra_mosaics
+    from app.ai import ollama, ranking, schema, tokens, youtube
+    padrao = {f["key"]: f["default"] for f in env_settings.FIELDS}
+    assert padrao["BANIDO_FIXED_TAGS"] == ", ".join(youtube.DEFAULT_FIXED_TAGS)
+    assert float(padrao["BANIDO_AI_TEMPERATURE"]) == schema.TEMPERATURE_STRUCTURE
+    assert int(padrao["BANIDO_AI_TOKEN_MARGIN_PCT"]) == tokens.DEFAULT_MARGIN_PCT
+    assert int(padrao["BANIDO_OLLAMA_CTX_MAX"]) == ollama.DEFAULT_CTX_MAX
+    assert int(padrao["BANIDO_HIGHLIGHT_WEIGHT_AI"]) == ranking.DEFAULT_WEIGHT_AI
+    assert int(padrao["BANIDO_HIGHLIGHT_WEIGHT_TELEMETRY"]) == ranking.DEFAULT_WEIGHT_TELEMETRY
+    assert int(padrao["BANIDO_MAX_MOSAICS"]) == extra_mosaics.DEFAULT_MAX_MOSAICS
+    assert float(padrao["BANIDO_SCENE_THRESHOLD"]) == extra_mosaics.SCENE_DEFAULT_THRESHOLD
+
+
+# Chaves BANIDO_* do código que ficam de fora do editor de propósito (e por quê).
+FORA_DO_EDITOR = {
+    "BANIDO_ACCESS_PASSWORD": "senha de rede: não deve aparecer nem ser editada na tela",
+    "BANIDO_API_TOKEN": "segredo de sessão da interface",
+    "BANIDO_BASE_DIR": "escolhida na instalação; mudar de lugar exige mover os dados",
+    "BANIDO_HOST": "rede: mexer aqui expõe o programa; só pelo .env",
+    "BANIDO_PORT": "rede: só pelo .env",
+    "BANIDO_ALLOWED_HOSTS": "rede: só pelo .env",
+    "BANIDO_UPDATE_REPO": "uso de quem mantém o programa",
+    "BANIDO_UPDATE_BRANCH": "uso de quem mantém o programa",
+    "BANIDO_UPDATE_REMOTE": "uso de quem mantém o programa",
+    "BANIDO_AI_PROVIDER": "já tem tela própria em Configurações (guardado no banco)",
+    "BANIDO_GOOGLE_MODEL": "já tem tela própria em Configurações (guardado no banco)",
+    "BANIDO_NVIDIA_MODEL": "já tem tela própria em Configurações (guardado no banco)",
+    "BANIDO_AUDIO_NORM": "marca interna gravada no vídeo, não é configuração",
+    "BANIDO_ORIGINAL_MIX": "marca interna gravada no vídeo, não é configuração",
+    "BANIDO_HARVEST_JSON": "prefixo de mensagem entre processos, não é configuração",
+    "BANIDO_CHAMADO_PELO_INICIAR": "sinal interno do Iniciar_Banido_Studio.bat",
+    "BANIDO_LAUNCHER": "sinal interno do inicializador",
+    "BANIDO_NO_AUTOINSTALL": "sinal interno do inicializador",
+    "BANIDO_PYTHON": "caminho do Python usado pelo inicializador",
+    "BANIDO_TOAST_TITLE": "uso interno do aviso do Windows",
+    "BANIDO_TOAST_TEXT": "uso interno do aviso do Windows",
+    "BANIDO_SIMULAR_ESPACO_LIVRE_GB": "só para testes manuais do aviso de disco",
+}
+
+
+def test_toda_chave_do_codigo_esta_no_editor_ou_na_lista_de_excecoes():
+    """Quem criar uma BANIDO_* nova precisa decidir: entra no editor ou vai para FORA_DO_EDITOR com o motivo."""
+    import re
+    from pathlib import Path
+    raiz = Path(__file__).resolve().parent.parent / "app"
+    achadas = set()
+    for arq in raiz.rglob("*.py"):
+        if arq.name == "env_settings.py":
+            continue
+        achadas |= set(re.findall(r'["\'](BANIDO_[A-Z0-9_]+)["\']', arq.read_text(encoding="utf-8")))
+    no_editor = {f["key"] for f in env_settings.FIELDS}
+    sem_destino = {k for k in achadas if k not in no_editor and k not in FORA_DO_EDITOR}
+    assert not sem_destino, f"Chaves sem destino: {sorted(sem_destino)}"

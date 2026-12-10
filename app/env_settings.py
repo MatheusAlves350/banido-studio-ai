@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from app import first_run
 
-TEXT, CHOICE, BOOL, FOLDER = "text", "choice", "bool", "folder"
+TEXT, CHOICE, BOOL, FOLDER, NUMBER = "text", "choice", "bool", "folder", "number"
 MAX_TEXT_LEN = 200
 
 _TRUE = ("1", "true", "yes", "sim", "on")
@@ -24,10 +24,12 @@ LANGUAGES = [
 ]
 
 
-def _field(key, label, kind, group, help_text, default="", options=None, optional=False, advanced=False):
+def _field(key, label, kind, group, help_text, default="", options=None, optional=False, advanced=False,
+           minimum=None, maximum=None, integer=False):
     return {
         "key": key, "label": label, "kind": kind, "group": group, "help": help_text,
         "default": default, "options": options or [], "optional": optional, "advanced": advanced,
+        "minimum": minimum, "maximum": maximum, "integer": integer,
     }
 
 
@@ -91,6 +93,37 @@ FIELDS: List[Dict[str, Any]] = [
            "Vazio: o programa detecta sozinho.", optional=True, advanced=True),
     _field("BANIDO_RAM_LABEL", "Memória RAM", TEXT, "Ficha técnica na descrição do vídeo",
            "Vazio: o programa detecta sozinho.", optional=True, advanced=True),
+
+    _field("BANIDO_FIXED_TAGS", "Tags fixas do canal", TEXT, "Inteligência artificial e títulos",
+           "Entram em todo vídeo, separadas por vírgula. Substituem a lista padrão.",
+           "Grupo Banido, Discord, Gameplay, Melhores Momentos", advanced=True),
+    _field("BANIDO_AI_TEMPERATURE", "Criatividade da análise da IA", NUMBER, "Inteligência artificial e títulos",
+           "De 0 a 1,5. Perto de 0 a IA segue o formato à risca; valores altos deixam as respostas mais variadas e arriscam quebrar o formato.",
+           "0.2", advanced=True, minimum=0, maximum=1.5),
+    _field("BANIDO_AI_TOKEN_MARGIN_PCT", "Margem de segurança do tamanho do envio (%)", NUMBER,
+           "Inteligência artificial e títulos",
+           "O aviso de “transcrição grande demais” aparece quando o envio chega a este percentual abaixo do limite do modelo. De 0 a 60.",
+           "20", advanced=True, minimum=0, maximum=60, integer=True),
+    _field("BANIDO_OLLAMA_URL", "Endereço do Ollama (IA no seu computador)", TEXT, "Inteligência artificial e títulos",
+           "Opcional. Só mude se o Ollama estiver em outro endereço. Vazio usa http://127.0.0.1:11434.",
+           optional=True, advanced=True),
+    _field("BANIDO_OLLAMA_CTX_MAX", "Tamanho máximo da conversa no Ollama", NUMBER, "Inteligência artificial e títulos",
+           "Em tokens. Valores altos usam mais memória da placa de vídeo. De 4096 a 262144.",
+           "32768", advanced=True, minimum=4096, maximum=262144, integer=True),
+
+    _field("BANIDO_HIGHLIGHT_WEIGHT_AI", "Peso da nota da IA nos melhores momentos", NUMBER, "Melhores momentos",
+           "De 0 a 100. A nota final mistura a opinião da IA com a risada e o caos de vozes. Só a proporção importa.",
+           "60", advanced=True, minimum=0, maximum=100, integer=True),
+    _field("BANIDO_HIGHLIGHT_WEIGHT_TELEMETRY", "Peso da risada e do caos nos melhores momentos", NUMBER,
+           "Melhores momentos", "De 0 a 100. Os dois pesos juntos definem a proporção; 60 e 40 é o padrão.",
+           "40", advanced=True, minimum=0, maximum=100, integer=True),
+
+    _field("BANIDO_MAX_MOSAICS", "Máximo de mosaicos por vídeo", NUMBER, "Mosaicos",
+           "De 1 a 30. Mais mosaicos ajudam a IA a entender o vídeo, mas aumentam o tamanho do envio.",
+           "12", advanced=True, minimum=1, maximum=30, integer=True),
+    _field("BANIDO_SCENE_THRESHOLD", "Sensibilidade para detectar troca de cena", NUMBER, "Mosaicos",
+           "De 0,02 a 0,9. Valores menores acham mais trocas de cena. O padrão ainda não foi calibrado com gravações reais.",
+           "0.25", advanced=True, minimum=0.02, maximum=0.9),
 ]
 
 FIELDS_BY_KEY = {f["key"]: f for f in FIELDS}
@@ -180,8 +213,29 @@ def validate(updates: Dict[str, Any]) -> Tuple[Dict[str, str], Dict[str, str]]:
                 errors[key] = f"“{label}”: {err}"
             else:
                 clean[key] = str(folder)
+        elif field["kind"] == NUMBER:
+            raw_num = text.strip().replace(",", ".")
+            if not raw_num:
+                clean[key] = field["default"]
+                continue
+            try:
+                number = float(raw_num)
+            except ValueError:
+                errors[key] = f"“{label}”: digite um número."
+                continue
+            low, high = field["minimum"], field["maximum"]
+            if not (low <= number <= high):
+                faixa = f"{low:g} a {high:g}".replace(".", ",")
+                errors[key] = f"“{label}”: use um valor de {faixa}."
+            elif field["integer"] and number != int(number):
+                errors[key] = f"“{label}”: use um número inteiro."
+            else:
+                clean[key] = str(int(number)) if field["integer"] else str(number)
         else:
             value = re.sub(r"\s+", " ", re.sub(r"[\r\n\t\"'#]", " ", text)).strip()
+            if key == "BANIDO_OLLAMA_URL" and value and not value.startswith(("http://", "https://")):
+                errors[key] = f"“{label}”: comece com http:// ou https://."
+                continue
             if len(value) > MAX_TEXT_LEN:
                 errors[key] = f"“{label}”: texto longo demais (máximo {MAX_TEXT_LEN} letras)."
             elif not value and not field["optional"]:
