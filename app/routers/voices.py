@@ -94,6 +94,16 @@ class SpeakerConfirmRequest(BaseModel):
     friend_name: str
 
 
+def _ensure_no_active_process(action_desc: str):
+    """Recusa com 409 enquanto qualquer processamento estiver ativo."""
+    reconcile_worker_processes()
+    if ACTIVE_PROCESSES:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Não é possível {action_desc} enquanto há um processamento ativo."
+        )
+
+
 @router.post("/api/speakers/confirm")
 def confirm_speaker(req: SpeakerConfirmRequest):
     _ensure_not_busy(req.video_id, "confirmar vozes neste vídeo")
@@ -104,6 +114,9 @@ def confirm_speaker(req: SpeakerConfirmRequest):
 
     # Lock protege cliques simultâneos em vários cards sem sobrescrever confirmações vizinhas
     with SPEAKER_CONFIRM_LOCK:
+        # A espera pelo lock pode ser longa (outra confirmação extrai amostras de voz);
+        # nesse meio tempo o vídeo pode ter entrado em processamento.
+        _ensure_not_busy(req.video_id, "confirmar vozes neste vídeo")
         video = get_video_by_id(req.video_id)
         if not video or "data" not in video:
             raise HTTPException(status_code=404, detail="Vídeo não encontrado")
@@ -160,6 +173,9 @@ def confirm_speaker(req: SpeakerConfirmRequest):
         )
         ai_data["youtube_description"] = build_youtube_description(ai_data)
 
+        # Se um processamento começou durante a extração das amostras, ele vai
+        # regravar o resultado; salvar aqui apagaria o trabalho dele.
+        _ensure_not_busy(req.video_id, "confirmar vozes neste vídeo")
         save_video_result(
             video_id=req.video_id,
             game_name=video.get("game_name", ""),
@@ -182,6 +198,7 @@ def harvest_host_samples(video_id: int):
     _ensure_not_busy(video_id, "salvar amostras vocais deste vídeo")
 
     with SPEAKER_CONFIRM_LOCK:
+        _ensure_not_busy(video_id, "salvar amostras vocais deste vídeo")
         video = get_video_by_id(video_id)
         if not video or not video.get("data"):
             raise HTTPException(status_code=404, detail="Vídeo não encontrado ou ainda não transcrito")
@@ -211,12 +228,7 @@ def rebuild_voice_bank(req: Optional[VoiceBankRebuildRequest] = Body(default=Non
     Recalcula embedding.npy e embeddings_bank.npy das pastas em vozes_amigos/
     considerando todos os arquivos .wav válidos salvos em disco.
     """
-    reconcile_worker_processes()
-    if ACTIVE_PROCESSES:
-        raise HTTPException(
-            status_code=409,
-            detail="Não é possível recalcular o banco de vozes enquanto há um processamento ativo."
-        )
+    _ensure_no_active_process("recalcular o banco de vozes")
 
     friend_target = None
     if req and req.friend_name and req.friend_name.strip():
@@ -225,6 +237,7 @@ def rebuild_voice_bank(req: Optional[VoiceBankRebuildRequest] = Body(default=Non
             raise HTTPException(status_code=400, detail="Nome de amigo inválido.")
 
     with SPEAKER_CONFIRM_LOCK:
+        _ensure_no_active_process("recalcular o banco de vozes")
         try:
             rebuild_res = _run_voice_rebuild_subprocess(friend_name=friend_target)
         except Exception as e:
@@ -257,18 +270,14 @@ def cleanup_voice_bank_friend(req: VoiceBankCleanupRequest):
     Exclui apenas os .wav selecionados dentro da pasta de UM amigo específico,
     mantendo embedding.npy e embeddings_bank.npy intactos.
     """
-    reconcile_worker_processes()
-    if ACTIVE_PROCESSES:
-        raise HTTPException(
-            status_code=409,
-            detail="Não é possível limpar amostras de voz enquanto há um processamento ativo."
-        )
+    _ensure_no_active_process("limpar amostras de voz")
 
     clean_friend = resolve_canonical_friend_name(req.friend_name)
     if not clean_friend:
         raise HTTPException(status_code=400, detail="Informe uma pasta de amigo válida.")
 
     with SPEAKER_CONFIRM_LOCK:
+        _ensure_no_active_process("limpar amostras de voz")
         try:
             cleanup_res = execute_voice_bank_cleanup(
                 friend_name=clean_friend,
