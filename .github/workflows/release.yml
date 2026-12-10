@@ -25,16 +25,27 @@ jobs:
           Set-Content -Path VERSION -Value $v -Encoding ASCII -NoNewline
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" installer\banido_studio.iss
 
+      - name: Gerar o arquivo de conferência SHA-256
+        shell: pwsh
+        run: |
+          # O atualizador do painel baixa este arquivo e confere o instalador antes de executar (issue #129).
+          $h = (Get-FileHash -Path installer\build\BanidoStudio-Setup.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path installer\build\BanidoStudio-Setup.exe.sha256 -Value "$h  BanidoStudio-Setup.exe" -Encoding ASCII -NoNewline
+
       - uses: actions/upload-artifact@v4
         with:
           name: BanidoStudio-Setup
-          path: installer/build/BanidoStudio-Setup.exe
+          path: |
+            installer/build/BanidoStudio-Setup.exe
+            installer/build/BanidoStudio-Setup.exe.sha256
 
       - name: Anexar a release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: installer/build/BanidoStudio-Setup.exe
+          files: |
+            installer/build/BanidoStudio-Setup.exe
+            installer/build/BanidoStudio-Setup.exe.sha256
           generate_release_notes: true
           body: |
             ## Como instalar (Windows, para quem não programa)

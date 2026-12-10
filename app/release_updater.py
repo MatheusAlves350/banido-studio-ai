@@ -5,6 +5,7 @@ A versão instalada fica no arquivo VERSION (gravado pelo build da release). O p
 `releases/latest` do GitHub, compara com a versão instalada e, se houver uma nova, baixa o
 BanidoStudio-Setup.exe e o executa em modo silencioso. O instalador preserva o .env e a pasta de dados.
 """
+import hashlib
 import json
 import os
 import re
@@ -18,6 +19,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 from app.config import PROJECT_ROOT
 
 ASSET_NAME = "BanidoStudio-Setup.exe"
+SHA256_ASSET_NAME = ASSET_NAME + ".sha256"
 _UA = {"Accept": "application/vnd.github+json", "User-Agent": "banido-studio-updater"}
 
 
@@ -44,11 +46,13 @@ def fetch_latest_release(repo: str) -> Dict[str, Any]:
     req = urllib.request.Request(url, headers=_UA)
     with urllib.request.urlopen(req, timeout=10) as resp:
         data = json.loads(resp.read().decode("utf-8"))
-    asset_url, asset_size = "", 0
+    asset_url, asset_size, sha256_url = "", 0, ""
     for asset in data.get("assets") or []:
         if asset.get("name") == ASSET_NAME:
             asset_url = asset.get("browser_download_url") or ""
             asset_size = int(asset.get("size") or 0)
+        elif asset.get("name") == SHA256_ASSET_NAME:
+            sha256_url = asset.get("browser_download_url") or ""
     tag = str(data.get("tag_name") or "")
     return {
         "tag": tag,
@@ -59,6 +63,7 @@ def fetch_latest_release(repo: str) -> Dict[str, Any]:
         "html_url": data.get("html_url") or "",
         "asset_url": asset_url,
         "asset_size": asset_size,
+        "sha256_url": sha256_url,
     }
 
 
@@ -78,6 +83,8 @@ def check(repo: str, installed: str, fetch: Optional[Callable[[str], Dict[str, A
         "release_url": f"https://github.com/{repo}/releases/latest",
         "notes": "",
         "asset_url": "",
+        "asset_size": 0,
+        "sha256_url": "",
     }
     try:
         rel = fetch(repo)
@@ -96,6 +103,8 @@ def check(repo: str, installed: str, fetch: Optional[Callable[[str], Dict[str, A
         "behind": 1,
         "notes": rel.get("body", ""),
         "asset_url": rel.get("asset_url", ""),
+        "asset_size": int(rel.get("asset_size") or 0),
+        "sha256_url": rel.get("sha256_url", ""),
         "commits": [{
             "sha": rel.get("tag", ""),
             "date": rel.get("published_at", ""),
@@ -114,11 +123,38 @@ def check(repo: str, installed: str, fetch: Optional[Callable[[str], Dict[str, A
     return out
 
 
-def download_installer(url: str, repo: str, progress: Optional[Callable[[str], None]] = None) -> Path:
-    """Baixa o instalador para a pasta temporária. Só aceita arquivos das releases do repositório configurado."""
+def _fetch_expected_sha256(sha256_url: str, prefix: str) -> str:
+    """Lê o arquivo .sha256 publicado no release ('<64 hex>  BanidoStudio-Setup.exe'). Vazio se não houver."""
+    if not sha256_url:
+        return ""
+    if not sha256_url.startswith(prefix):
+        raise ValueError("Endereço do hash fora das releases do repositório; atualização bloqueada.")
+    req = urllib.request.Request(sha256_url, headers={"User-Agent": _UA["User-Agent"]})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        text = resp.read(4096).decode("utf-8", errors="replace")
+    match = re.search(r"\b([0-9a-fA-F]{64})\b", text)
+    if not match:
+        raise RuntimeError("O arquivo de conferência (SHA-256) do instalador está ilegível. Atualização cancelada.")
+    return match.group(1).lower()
+
+
+def download_installer(
+    url: str,
+    repo: str,
+    progress: Optional[Callable[[str], None]] = None,
+    expected_size: int = 0,
+    sha256_url: str = "",
+) -> Path:
+    """Baixa o instalador para a pasta temporária e confere antes de liberar para execução.
+
+    Só aceita arquivos das releases do repositório configurado. Confere o tamanho informado pelo GitHub
+    (download cortado no meio é recusado) e, quando o release traz o BanidoStudio-Setup.exe.sha256,
+    o hash SHA-256 do arquivo inteiro.
+    """
     prefix = f"https://github.com/{repo}/releases/download/"
     if not url.startswith(prefix):
         raise ValueError("Endereço de download fora das releases do repositório; atualização bloqueada.")
+    expected_sha = _fetch_expected_sha256(sha256_url, prefix)
     dest_dir = Path(tempfile.gettempdir()) / "BanidoStudio-Update"
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / ASSET_NAME
@@ -126,6 +162,7 @@ def download_installer(url: str, repo: str, progress: Optional[Callable[[str], N
 
     req = urllib.request.Request(url, headers={"User-Agent": _UA["User-Agent"]})
     done, last_bucket = 0, -1
+    digest = hashlib.sha256()
     with urllib.request.urlopen(req, timeout=60) as resp, open(part, "wb") as fh:
         total = int(resp.headers.get("Content-Length") or 0)
         while True:
@@ -133,6 +170,7 @@ def download_installer(url: str, repo: str, progress: Optional[Callable[[str], N
             if not chunk:
                 break
             fh.write(chunk)
+            digest.update(chunk)
             done += len(chunk)
             if progress and total:
                 bucket = (done * 100 // total) // 25
@@ -145,6 +183,22 @@ def download_installer(url: str, repo: str, progress: Optional[Callable[[str], N
     if done < 100_000 or magic != b"MZ":
         part.unlink(missing_ok=True)
         raise RuntimeError("O arquivo baixado não parece ser o instalador. Tente novamente.")
+    if expected_size and done != expected_size:
+        part.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"O download do instalador veio incompleto ({done} de {expected_size} bytes). Tente novamente."
+        )
+    if expected_sha:
+        if digest.hexdigest() != expected_sha:
+            part.unlink(missing_ok=True)
+            raise RuntimeError(
+                "O instalador baixado não confere com o publicado (SHA-256 diferente). "
+                "Atualização cancelada por segurança; tente de novo mais tarde."
+            )
+        if progress:
+            progress("Instalador conferido (SHA-256 igual ao publicado).")
+    elif progress:
+        progress("Este release não traz o arquivo de conferência SHA-256; conferido só o tamanho.")
     os.replace(part, dest)
     return dest
 
