@@ -14,7 +14,9 @@ ORDEM = ["api", "state", "utils", "events", "status", "videos",
 
 def _scripts_do_html():
     html = (ESTATICOS / "index.html").read_text(encoding="utf-8")
-    return re.findall(r'<script src="/static/([^"?]+)', html)
+    scripts = re.findall(r'<script src="/static/([^"?]+)', html)
+    # theme.js fica no <head> de propósito, para aplicar o tema antes de a tela aparecer.
+    return [s for s in scripts if s != "theme.js"]
 
 
 def test_scripts_da_interface_na_ordem():

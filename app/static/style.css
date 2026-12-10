@@ -48,6 +48,34 @@
     scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
+:root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f6f4ef;
+    --panel: #ffffff;
+    --panel-2: #efece5;
+    --line: #c9c3b6;
+    --line-soft: #e0dbd0;
+    --text: #1f2328;
+    --muted: #555c66;
+    --faint: #606771;
+    --accent: #8a5a00;
+    --accent-ink: #ffffff;
+    --ok: #1a7245;
+    --warn: #a24a00;
+    --err: #b3261e;
+    --scrollbar-track: #e8e4da;
+    --scrollbar-thumb: #9aa0a8;
+    --bg-sidebar: #ece9e1;
+}
+
+/* O console de logs continua escuro nos dois temas. */
+.console-output {
+    --ok: #5db98a;
+    --err: #ea766c;
+    --warn: #e8913a;
+    --accent: #f0be4a;
+}
+
 @supports not (scrollbar-color: auto) {
     ::-webkit-scrollbar { width: 12px; height: 12px; }
     ::-webkit-scrollbar-track { background: var(--scrollbar-track); }
