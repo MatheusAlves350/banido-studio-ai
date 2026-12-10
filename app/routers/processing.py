@@ -18,6 +18,7 @@ from app.friendly_errors import friendly_text
 from app.worker_control import (
     ACTIVE_PROCESSES,
     AUDIO_NORM_CHECK_CACHE,
+    PROCESS_LOCK,
     _cleanup_boot_log,
     _cleanup_orphan_audio_norm_temps,
     _ensure_not_busy,
@@ -114,6 +115,11 @@ def remove_video_audio_backup(video_id: int):
 
 @router.post("/api/normalize-audio-batch")
 def normalize_all_videos_audio():
+    with PROCESS_LOCK:  # confere e registra o lote sem que outro início entre no meio (#130)
+        return _start_normalize_batch_locked()
+
+
+def _start_normalize_batch_locked():
     reconcile_worker_processes()
     if 0 in ACTIVE_PROCESSES:
         existing = ACTIVE_PROCESSES[0]

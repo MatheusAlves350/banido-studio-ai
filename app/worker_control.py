@@ -31,6 +31,11 @@ from app.ai_director import (
 # video_id -> {"proc": Popen, "job_id": int, "mode": str, "boot_log": Path, "boot_fh": file}
 ACTIVE_PROCESSES: Dict[int, Dict[str, Any]] = {}
 SPEAKER_CONFIRM_LOCK = threading.Lock()
+# Protege o "confere se está livre -> inicia -> registra" de ACTIVE_PROCESSES (#130). É RLock porque
+# launch_worker_subprocess chama reconcile_worker_processes por dentro.
+PROCESS_LOCK = threading.RLock()
+# Modos que carregam Whisper/SpeechBrain na placa de vídeo: só um por vez (8 GB não aguentam dois).
+GPU_MODES = ("full",)
 # Cache em memória para evitar rodar ffprobe a cada clique em vídeos não normalizados (video_id -> (mtime, is_norm))
 AUDIO_NORM_CHECK_CACHE: Dict[int, tuple] = {}
 
@@ -261,54 +266,56 @@ def reconcile_worker_processes():
     Verifica se algum subprocesso worker terminou e garante que o banco de dados
     nunca fique preso em 'processing' caso o subprocesso tenha morrido abruptamente.
     """
-    finished_vids = []
-    for vid, info in list(ACTIVE_PROCESSES.items()):
-        proc: subprocess.Popen = info["proc"]
+    # Cada processo encerrado é "reivindicado" (retirado do mapa) por uma única chamada. Antes, a fila,
+    # as rotas e o painel podiam ver a mesma queda ao mesmo tempo e registrá-la/notificá-la duas vezes.
+    claimed = []
+    with PROCESS_LOCK:
+        for vid, info in list(ACTIVE_PROCESSES.items()):
+            ret = info["proc"].poll()
+            if ret is not None and ACTIVE_PROCESSES.get(vid) is info:
+                ACTIVE_PROCESSES.pop(vid, None)
+                claimed.append((vid, info, ret))
+
+    for vid, info, ret in claimed:
         job_id: int = info["job_id"]
-        ret = proc.poll()
-        if ret is not None:
-            finished_vids.append(vid)
-            _cleanup_boot_log(info, append_to_job_log=(ret != 0))
-            crash_summary = ""
-            # ret == 1 com arquivos brutos ainda no disco = encerramento abrupto (ex.: Gerenciador de Tarefas no Windows)
-            if ret != 0 and (ret != 1 or crash_capture.has_pending_crash_files(job_id, LOGS_DIR)):
-                crash_summary = _record_worker_crash(info, ret)
-            if vid == 0:
-                job = get_job_by_id(job_id)
-                if job and job.get("status") == "running":
-                    st = "completed" if ret == 0 else "error"
-                    finish_job_record(
-                        job_id, status=st,
-                        error_detail="" if ret == 0 else f"Lote encerrou ({crash_summary or f'código {ret}'})",
-                    )
-                if ret != 0:
-                    _cleanup_orphan_audio_norm_temps()
-                continue
+        _cleanup_boot_log(info, append_to_job_log=(ret != 0))
+        crash_summary = ""
+        # ret == 1 com arquivos brutos ainda no disco = encerramento abrupto (ex.: Gerenciador de Tarefas no Windows)
+        if ret != 0 and (ret != 1 or crash_capture.has_pending_crash_files(job_id, LOGS_DIR)):
+            crash_summary = _record_worker_crash(info, ret)
+        if vid == 0:
+            job = get_job_by_id(job_id)
+            if job and job.get("status") == "running":
+                st = "completed" if ret == 0 else "error"
+                finish_job_record(
+                    job_id, status=st,
+                    error_detail="" if ret == 0 else f"Lote encerrou ({crash_summary or f'código {ret}'})",
+                )
+            if ret != 0:
+                _cleanup_orphan_audio_norm_temps()
+            continue
 
-            video = get_video_by_id(vid)
-            if video and video.get("status") == "processing":
-                err_msg = f"Processo worker encerrou abruptamente ({crash_summary or f'código {ret}'}). Verifique o log."
-                if has_video_data(vid):
-                    update_video_progress(
-                        vid,
-                        f"Aviso (transcrição e .SRT preservados!): {err_msg}",
-                        1.0,
-                        "completed"
-                    )
-                else:
-                    update_video_progress(vid, f"Erro: {err_msg}", 0.0, "error")
-                finish_job_record(job_id, status="error", last_step="Processo encerrado abruptamente", error_detail=err_msg)
-                # O worker caiu sem avisar ninguém: o aviso de falha sai daqui (E4).
-                from app.notifications import notify_job_end
-                notify_job_end(job_id)
+        video = get_video_by_id(vid)
+        if video and video.get("status") == "processing":
+            err_msg = f"Processo worker encerrou abruptamente ({crash_summary or f'código {ret}'}). Verifique o log."
+            if has_video_data(vid):
+                update_video_progress(
+                    vid,
+                    f"Aviso (transcrição e .SRT preservados!): {err_msg}",
+                    1.0,
+                    "completed"
+                )
             else:
-                job = get_job_by_id(job_id)
-                if job and job.get("status") == "running":
-                    st = "completed" if ret == 0 else "error"
-                    finish_job_record(job_id, status=st)
-
-    for vid in finished_vids:
-        ACTIVE_PROCESSES.pop(vid, None)
+                update_video_progress(vid, f"Erro: {err_msg}", 0.0, "error")
+            finish_job_record(job_id, status="error", last_step="Processo encerrado abruptamente", error_detail=err_msg)
+            # O worker caiu sem avisar ninguém: o aviso de falha sai daqui (E4).
+            from app.notifications import notify_job_end
+            notify_job_end(job_id)
+        else:
+            job = get_job_by_id(job_id)
+            if job and job.get("status") == "running":
+                st = "completed" if ret == 0 else "error"
+                finish_job_record(job_id, status=st)
 
 
 def read_log_tail(log_path_str: str, max_lines: int = 250) -> str:
@@ -354,6 +361,25 @@ def launch_worker_subprocess(
     separate_tracks: Optional[bool] = None,
     notify_end: bool = True,
 ) -> Dict[str, Any]:
+    # Tudo dentro da trava: dois cliques (ou a fila + um clique) não podem iniciar dois workers juntos.
+    with PROCESS_LOCK:
+        return _launch_worker_locked(
+            video_id, mode, manual_game, engine, custom_model, extra_context,
+            normalize_audio, separate_tracks, notify_end,
+        )
+
+
+def _launch_worker_locked(
+    video_id: int,
+    mode: str,
+    manual_game: str,
+    engine: str,
+    custom_model: str,
+    extra_context: str,
+    normalize_audio: bool,
+    separate_tracks: Optional[bool],
+    notify_end: bool,
+) -> Dict[str, Any]:
     reconcile_worker_processes()
     if 0 in ACTIVE_PROCESSES:
         raise HTTPException(
@@ -372,6 +398,18 @@ def launch_worker_subprocess(
             "pid": existing["proc"].pid,
             "message": f"Este vídeo já está em processamento ativo (Job #{existing['job_id']}, PID {existing['proc'].pid})."
         }
+
+    # Um vídeo por vez na placa de vídeo: Whisper large-v3 + SpeechBrain não cabem duas vezes em 8 GB.
+    if mode in GPU_MODES:
+        em_gpu = [vid for vid, info in ACTIVE_PROCESSES.items() if vid != video_id and info.get("mode") in GPU_MODES]
+        if em_gpu:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Já existe um vídeo sendo transcrito (vídeo #{em_gpu[0]}). A placa de vídeo só aguenta um "
+                    "por vez: aguarde terminar ou coloque este vídeo na Fila."
+                ),
+            )
 
     # F8: confere o espaço em disco antes de começar (a normalização avulsa já faz a própria checagem)
     space_warning = ""
