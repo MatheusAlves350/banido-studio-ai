@@ -267,6 +267,11 @@ def export_lossless_highlight(
             "success": False,
             "error": e.stderr.decode("utf-8", errors="ignore")[-500:]
         }
+    except FileNotFoundError:
+        return {
+            "success": False,
+            "error": "FFmpeg não encontrado. Abra o Diagnóstico para conferir a instalação."
+        }
 
 
 def _parse_ts_sec(val: Any) -> Optional[float]:
@@ -322,7 +327,8 @@ def _build_chapter_entries(
             if not isinstance(c, dict):
                 continue
             st = _parse_ts_sec(c.get("timestamp") or c.get("time"))
-            if st is None or st < 0 or st * 1000 >= total_ms:
+            # Compara já arredondado: 0,9996 s num vídeo de 1 s viraria um capítulo de duração zero.
+            if st is None or st < 0 or int(round(st * 1000)) >= total_ms:
                 continue
             title = str(c.get("title") or c.get("name") or "Capítulo").strip()
             entries.append({
@@ -341,7 +347,7 @@ def _build_chapter_entries(
             et = _parse_ts_sec(h.get("end"))
             if et is None:
                 et = _parse_ts_sec(h.get("end_time"))
-            if st is None or st < 0 or st * 1000 >= total_ms:
+            if st is None or st < 0 or int(round(st * 1000)) >= total_ms:
                 continue
             start_ms = int(round(st * 1000))
             end_ms = int(round(min(et, total_duration_sec) * 1000)) if (et is not None and et > st) else min(total_ms, start_ms + 30000)

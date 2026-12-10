@@ -1,0 +1,31 @@
+# Configuração central das ferramentas de qualidade (ruff e cobertura de testes).
+# O pytest continua configurado em pytest.ini.
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+# F e E9: erros graves (nome indefinido, import sem uso, erro de sintaxe).
+# B: armadilhas comuns de Python (flake8-bugbear).
+# PLE: erros detectados pelo Pylint.
+select = ["E9", "F", "B", "PLE"]
+ignore = [
+    "B008",  # Body()/Depends() como valor padrão é o padrão do FastAPI
+    "B904",  # "raise ... from err" em rotas: só muda a mensagem do traceback
+    "B905",  # zip() sem strict=: os pares desiguais são intencionais no projeto
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Testes trocam funções por lambdas e checam exceções genéricas de propósito.
+"tests/**" = ["B017"]
+
+[tool.coverage.run]
+source = ["app"]
+
+[tool.coverage.report]
+# Piso de cobertura: o CI falha se a porcentagem de código testado cair abaixo disto.
+# Hoje está em ~58%. Subir aos poucos conforme novos testes entrarem.
+fail_under = 55
+skip_covered = true
+show_missing = false

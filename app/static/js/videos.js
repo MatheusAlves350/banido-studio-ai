@@ -1,11 +1,13 @@
 async function loadVideos(sync = true) {
     try {
         const res = await fetch(`/api/videos?sync=${sync ? "1" : "0"}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         allVideos = data.videos || [];
         filterVideos();
     } catch (e) {
         console.error("Erro ao carregar vídeos:", e);
+        reportLoadError("videos", "a lista de gravações", () => loadVideos(true));
     }
 }
 
@@ -18,6 +20,7 @@ async function loadGameHistory() {
         renderGameHistoryChips();
     } catch (e) {
         console.error("Erro ao carregar histórico de jogos:", e);
+        reportLoadError("games", "o histórico de jogos", loadGameHistory);
     }
 }
 

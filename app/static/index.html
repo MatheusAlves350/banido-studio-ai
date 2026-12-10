@@ -3,7 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="color-scheme" content="dark">
+    <meta name="color-scheme" content="dark light">
+    <script src="/static/theme.js?v=1"></script>
     <title>Banido Studio</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%226%22 fill=%22%23f0be4a%22/%3E%3C/svg%3E">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -14,6 +15,7 @@
     <link rel="stylesheet" href="/static/setup.css?v=3">
 </head>
 <body>
+    <a class="skip-link" href="#content-panel">Pular para o conteúdo</a>
     <div class="app-layout" id="app-layout">
         <!-- MENU LATERAL: GRAVAÇÕES -->
         <aside class="sidebar" id="app-sidebar">
@@ -32,7 +34,7 @@
 
             <div class="sidebar-header">
                 <span id="sidebar-obs-label">Gravações</span>
-                <button id="btn-refresh" class="btn-link" title="Procurar gravações novas na pasta do OBS">Atualizar lista</button>
+                <button type="button" id="btn-refresh" class="btn-link" title="Procurar gravações novas na pasta do OBS">Atualizar lista</button>
             </div>
 
             <div class="video-list" id="video-list">
@@ -40,18 +42,18 @@
             </div>
 
             <div class="sidebar-footer">
-                <button id="btn-open-settings" class="btn-settings">Configurações</button>
-                <button id="btn-open-history" class="btn-settings">Histórico de processamentos</button>
+                <button type="button" id="btn-open-settings" class="btn-settings">Configurações</button>
+                <button type="button" id="btn-open-history" class="btn-settings">Histórico de processamentos</button>
                 <details class="sidebar-batch">
                     <summary>Ferramentas em lote</summary>
                     <p>Ajusta o volume de todas as gravações da pasta, uma por vez. Pode levar horas.</p>
-                    <button id="btn-normalize-batch" class="btn-settings" title="Ajusta o volume (Faixa 1) de todos os vídeos pendentes no padrão do YouTube, sem mexer na imagem">
+                    <button type="button" id="btn-normalize-batch" class="btn-settings" title="Ajusta o volume (Faixa 1) de todos os vídeos pendentes no padrão do YouTube, sem mexer na imagem">
                         Ajustar volume de todas
                     </button>
-                    <button id="btn-rebuild-voice-bank-sidebar" class="btn-settings" title="Recalcula embedding.npy e embeddings_bank.npy de todas as pastas em vozes_amigos/ usando todos os .wav válidos">
+                    <button type="button" id="btn-rebuild-voice-bank-sidebar" class="btn-settings" title="Recalcula embedding.npy e embeddings_bank.npy de todas as pastas em vozes_amigos/ usando todos os .wav válidos">
                         Recalcular banco de vozes
                     </button>
-                    <button id="btn-open-voice-cleanup-sidebar" class="btn-settings" title="Inspeciona e limpa amostras .wav antigas ou curtas por pasta de amigo">
+                    <button type="button" id="btn-open-voice-cleanup-sidebar" class="btn-settings" title="Inspeciona e limpa amostras .wav antigas ou curtas por pasta de amigo">
                         Limpar amostras antigas
                     </button>
                     <div id="batch-audio-status" class="batch-status" style="display: none;"></div>
@@ -75,7 +77,7 @@
                     </div>
                 </div>
                 <div class="topbar-right">
-                    <button id="btn-topbar-history" class="btn-secondary btn-sm">Histórico (<span id="history-count-badge">0</span>)</button>
+                    <button type="button" id="btn-topbar-history" class="btn-secondary btn-sm">Histórico (<span id="history-count-badge">0</span>)</button>
                     <div class="status-indicator" id="server-health-pill">
                         <span class="pulse-dot" id="server-pulse-dot"></span>
                         <span id="connection-status">Conectando...</span>
@@ -83,7 +85,7 @@
                 </div>
             </header>
 
-            <div class="content-scroll" id="content-panel">
+            <div class="content-scroll" id="content-panel" tabindex="-1">
                 <!-- BOAS-VINDAS + PRIMEIROS PASSOS -->
                 <div class="empty-state" id="empty-state">
                     <div class="welcome">
@@ -165,10 +167,10 @@
                         </div>
 
                         <div class="process-controls">
-                            <button id="btn-start-process" class="btn-primary">Processar vídeo</button>
-                            <button id="btn-reanalyze-ai" class="btn-secondary" style="display: none;" title="Cria títulos, capítulos e melhores momentos de novo, sem transcrever o áudio outra vez (alguns segundos)">Gerar títulos de novo</button>
-                            <button id="btn-reset-process" class="btn-secondary" title="Cancela o processamento em andamento ou limpa o status">Reiniciar</button>
-                            <button id="btn-remove-audio-backup" class="btn-secondary" style="display: none;" title="Remove a faixa extra com o áudio original para liberar espaço. Faça isso só depois de conferir que o volume ficou bom.">Remover cópia do áudio original</button>
+                            <button type="button" id="btn-start-process" class="btn-primary">Processar vídeo</button>
+                            <button type="button" id="btn-reanalyze-ai" class="btn-secondary" style="display: none;" title="Cria títulos, capítulos e melhores momentos de novo, sem transcrever o áudio outra vez (alguns segundos)">Gerar títulos de novo</button>
+                            <button type="button" id="btn-reset-process" class="btn-secondary" title="Cancela o processamento em andamento ou limpa o status">Reiniciar</button>
+                            <button type="button" id="btn-remove-audio-backup" class="btn-secondary" style="display: none;" title="Remove a faixa extra com o áudio original para liberar espaço. Faça isso só depois de conferir que o volume ficou bom.">Remover cópia do áudio original</button>
                         </div>
 
                         <details class="advanced">
@@ -191,7 +193,7 @@
                                 </div>
                                 <div class="field">
                                     <span class="field-label">Só o volume, sem transcrever</span>
-                                    <button id="btn-normalize-audio" class="btn-secondary" title="Ajusta só o volume deste vídeo para o padrão do YouTube, sem transcrever">Ajustar volume deste vídeo</button>
+                                    <button type="button" id="btn-normalize-audio" class="btn-secondary" title="Ajusta só o volume deste vídeo para o padrão do YouTube, sem transcrever">Ajustar volume deste vídeo</button>
                                 </div>
                             </div>
                         </details>
@@ -210,8 +212,8 @@
                                 </details>
                             </div>
                             <div class="error-actions">
-                                <button id="btn-show-log-from-err" class="btn-secondary">Ver detalhes do erro</button>
-                                <button id="btn-retry-process" class="btn-secondary">Limpar status</button>
+                                <button type="button" id="btn-show-log-from-err" class="btn-secondary">Ver detalhes do erro</button>
+                                <button type="button" id="btn-retry-process" class="btn-secondary">Limpar status</button>
                             </div>
                         </div>
                     </div>
@@ -241,7 +243,7 @@
                                 <label class="autoscroll-label">
                                     <input type="checkbox" id="chk-autoscroll" checked> Rolar automaticamente
                                 </label>
-                                <button id="btn-copy-log" class="btn-secondary btn-sm">Copiar log</button>
+                                <button type="button" id="btn-copy-log" class="btn-secondary btn-sm">Copiar log</button>
                                 <button type="button" id="btn-toggle-console-body" class="btn-secondary btn-sm" aria-expanded="true" aria-controls="console-output">Mostrar ou esconder</button>
                             </div>
                         </div>
@@ -256,7 +258,7 @@
                                     <strong>A legenda está pronta, mas a IA não conseguiu criar os títulos.</strong>
                                     <span id="ai-warning-text"></span>
                                 </div>
-                                <button id="btn-retry-ai-only" class="btn-primary btn-sm">Tentar a IA de novo</button>
+                                <button type="button" id="btn-retry-ai-only" class="btn-primary btn-sm">Tentar a IA de novo</button>
                             </div>
                         </div>
 
@@ -288,7 +290,7 @@
                                     <div class="rename-action">
                                         <label class="sr-only" for="custom-title-input">Título personalizado</label>
                                         <input type="text" id="custom-title-input" placeholder="Ou escreva o seu título">
-                                        <button id="btn-apply-rename" class="btn-primary">Renomear arquivo</button>
+                                        <button type="button" id="btn-apply-rename" class="btn-primary">Renomear arquivo</button>
                                     </div>
                                     <p id="rename-feedback" class="inline-feedback" role="status" hidden></p>
                                 </section>
@@ -435,10 +437,10 @@
                                 </div>
                                 <p class="section-desc">Inclui resumo, participantes e capítulos com horário (o YouTube transforma esses horários em marcadores no vídeo).</p>
                                 <div class="yt-actions">
-                                    <button id="btn-copy-yt-desc" class="btn-primary">Copiar descrição</button>
-                                    <button id="btn-copy-yt-tags" class="btn-secondary">Copiar tags</button>
-                                    <button id="btn-copy-chapters" class="btn-secondary">Copiar capítulos</button>
-                                    <button id="btn-save-chapters-txt" class="btn-secondary" title="Salva um arquivo .txt com os capítulos ao lado da gravação">Salvar capítulos em .txt</button>
+                                    <button type="button" id="btn-copy-yt-desc" class="btn-primary">Copiar descrição</button>
+                                    <button type="button" id="btn-copy-yt-tags" class="btn-secondary">Copiar tags</button>
+                                    <button type="button" id="btn-copy-chapters" class="btn-secondary">Copiar capítulos</button>
+                                    <button type="button" id="btn-save-chapters-txt" class="btn-secondary" title="Salva um arquivo .txt com os capítulos ao lado da gravação">Salvar capítulos em .txt</button>
                                 </div>
                                 <div id="yt-validation" class="validation-box" role="status" hidden></div>
                                 <label class="sr-only" for="yt-description-box">Descrição do YouTube</label>
@@ -448,7 +450,7 @@
                                 <h3>Sugestão de miniatura</h3>
                                 <p class="section-desc">Separa de 3 a 5 quadros nítidos dos momentos mais agitados (1280x720, prontos para o YouTube) e sugere dois textos curtos de chamada. Escolha, baixe e monte a capa no editor que preferir.</p>
                                 <div class="yt-actions">
-                                    <button id="btn-suggest-thumbnails" class="btn-secondary">Sugerir miniaturas</button>
+                                    <button type="button" id="btn-suggest-thumbnails" class="btn-secondary">Sugerir miniaturas</button>
                                     <span id="thumbnail-status" class="field-hint" role="status"></span>
                                 </div>
                                 <div id="thumbnail-texts" class="thumbnail-texts"></div>
@@ -493,7 +495,7 @@
                                         <option value="highlights">Só melhores momentos</option>
                                         <option value="chapters">Só capítulos</option>
                                     </select>
-                                    <button id="btn-embed-chapters" class="btn-secondary">Gravar no arquivo</button>
+                                    <button type="button" id="btn-embed-chapters" class="btn-secondary">Gravar no arquivo</button>
                                 </div>
                             </section>
 
@@ -501,7 +503,7 @@
                                 <h3>Usar o Claude pelo navegador</h3>
                                 <p class="section-desc">Para quem assina o Claude e não tem chave de API: copie o pedido, cole em claude.ai e traga a resposta de volta.</p>
                                 <div class="claude-steps">
-                                    <div><button id="btn-copy-claude-prompt" class="btn-secondary">1. Copiar pedido para o Claude</button></div>
+                                    <div><button type="button" id="btn-copy-claude-prompt" class="btn-secondary">1. Copiar pedido para o Claude</button></div>
                                     <div id="claude-mosaic-files" class="claude-mosaic-files" hidden>
                                         <p class="field-hint">Anexe estas imagens na conversa do Claude, junto com o pedido (ajudam a identificar o jogo e as trocas de jogo):</p>
                                         <ul id="claude-mosaic-list"></ul>
@@ -509,7 +511,7 @@
                                     <div class="claude-import-area">
                                         <label class="sr-only" for="claude-response-input">Resposta do Claude</label>
                                         <textarea id="claude-response-input" rows="4" placeholder="Cole aqui a resposta do Claude (o bloco JSON inteiro)"></textarea>
-                                        <button id="btn-import-claude-response" class="btn-primary">2. Aplicar resposta</button>
+                                        <button type="button" id="btn-import-claude-response" class="btn-primary">2. Aplicar resposta</button>
                                         <p id="claude-import-feedback" class="inline-feedback" role="status" hidden></p>
                                     </div>
                                 </div>
@@ -526,8 +528,8 @@
         <div class="modal-header">
             <h3 id="history-title">Histórico de processamentos</h3>
             <div class="modal-header-actions">
-                <button id="btn-refresh-history" class="btn-secondary btn-sm">Atualizar</button>
-                <button id="btn-close-history" class="btn-close" aria-label="Fechar">Fechar</button>
+                <button type="button" id="btn-refresh-history" class="btn-secondary btn-sm">Atualizar</button>
+                <button type="button" id="btn-close-history" class="btn-close" aria-label="Fechar">Fechar</button>
             </div>
         </div>
         <div class="history-modal-body">
@@ -535,7 +537,7 @@
             <div class="history-log-pane">
                 <div class="history-log-header">
                     <span id="history-selected-title">Escolha um processamento à esquerda para ver os detalhes</span>
-                    <button id="btn-copy-history-log" class="btn-secondary btn-sm">Copiar</button>
+                    <button type="button" id="btn-copy-history-log" class="btn-secondary btn-sm">Copiar</button>
                 </div>
                 <pre class="console-output history-console" id="history-log-viewer">Nenhum processamento selecionado.</pre>
             </div>
@@ -585,10 +587,18 @@
     <dialog class="app-dialog modal-card" id="settings-modal" closedby="closerequest" aria-labelledby="settings-title">
         <div class="modal-header">
             <h3 id="settings-title">Configurações</h3>
-            <button id="btn-close-settings" class="btn-close" aria-label="Fechar">Fechar</button>
+            <button type="button" id="btn-close-settings" class="btn-close" aria-label="Fechar">Fechar</button>
         </div>
         <div class="modal-body">
             <div class="form-group">
+                <label for="select-theme">Aparência</label>
+                <select id="select-theme">
+                    <option value="dark">Escura</option>
+                    <option value="light">Clara</option>
+                    <option value="auto">Seguir o Windows</option>
+                </select>
+            </div>
+            <div class="form-group form-group-sep">
                 <div class="form-label-row">
                     <label for="input-google-key">Chave do Google Gemini</label>
                     <button type="button" id="btn-toggle-google-key" class="btn-link">Mostrar</button>
@@ -657,7 +667,7 @@
         </div>
         <div class="modal-footer">
             <p id="settings-global-feedback" class="inline-feedback" role="status" hidden></p>
-            <button id="btn-save-settings" class="btn-primary">Salvar configurações</button>
+            <button type="button" id="btn-save-settings" class="btn-primary">Salvar configurações</button>
         </div>
     </dialog>
 

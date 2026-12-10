@@ -51,7 +51,7 @@ function renderTranscriptResults() {
 
     list.replaceChildren();
     if (shown.length === 0) {
-        list.innerHTML = `<p style="color: var(--text-secondary); font-size: 12.5px; padding: 8px;">Nenhuma fala encontrada com esse filtro.</p>`;
+        list.innerHTML = `<p class="ui-empty-note">Nenhuma fala encontrada com esse filtro.</p>`;
         return;
     }
 
@@ -130,7 +130,7 @@ function renderChapters(chapters) {
     container.replaceChildren();
 
     if (!chapters || chapters.length === 0) {
-        container.innerHTML = `<p style="color: var(--text-secondary); font-size: 13px;">Nenhum capítulo gerado ainda.</p>`;
+        container.innerHTML = `<p class="ui-empty-note">Nenhum capítulo gerado ainda.</p>`;
         return;
     }
 
@@ -150,7 +150,7 @@ function renderTopics(topics) {
     container.replaceChildren();
 
     if (!topics || topics.length === 0) {
-        container.innerHTML = `<p style="color: var(--text-secondary); font-size: 13px;">Nenhum assunto classificado ainda.</p>`;
+        container.innerHTML = `<p class="ui-empty-note">Nenhum assunto classificado ainda.</p>`;
         return;
     }
 

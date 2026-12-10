@@ -50,12 +50,12 @@
                 <button type="button" id="backup-close" class="btn-close" aria-label="Fechar">Fechar</button>
             </div>
             <div class="modal-body">
-                <p style="font-size: 0.8125rem; line-height: 1.5;">
+                <p class="ui-text">
                     O backup guarda o <strong>banco de vozes</strong> dos seus amigos e o <strong>banco de dados</strong> do programa
                     (histórico, transcrições e configurações). Gravações, cortes e modelos não entram, e as chaves de API também não.
                     <span id="backup-privacy"></span>
                 </p>
-                <p style="font-size: 0.78125rem; opacity: 0.85;">Uma cópia automática é feita a cada 7 dias ao abrir o programa (as 4 últimas são mantidas).</p>
+                <p class="ui-text-small">Uma cópia automática é feita a cada 7 dias ao abrir o programa (as 4 últimas são mantidas).</p>
                 <div class="form-group">
                     <label for="backup-folder-input">Pasta dos backups (de preferência em outro disco)</label>
                     <div class="key-row">
@@ -63,14 +63,14 @@
                         <button type="button" id="backup-folder-save" class="btn-secondary">Salvar pasta</button>
                     </div>
                 </div>
-                <div style="display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0;">
+                <div class="ui-row-wrap">
                     <button type="button" id="backup-create" class="btn-primary">Fazer backup agora</button>
                     <button type="button" id="backup-import-btn" class="btn-secondary">Importar backup de um arquivo .zip...</button>
-                    <input type="file" id="backup-import-file" accept=".zip" style="display: none;">
+                    <input type="file" id="backup-import-file" accept=".zip" hidden>
                 </div>
-                <div id="backup-msg" style="font-size: 0.8125rem; min-height: 18px; margin-bottom: 8px;"></div>
+                <div id="backup-msg" class="backup-msg" role="status"></div>
                 <div id="backup-list">Carregando...</div>
-                <div id="backup-preview" style="display: none; margin-top: 14px; padding: 12px; border: 1px solid var(--border-color); border-radius: 8px; font-size: 0.8125rem; line-height: 1.5;"></div>
+                <div id="backup-preview" class="backup-preview"></div>
             </div>`;
         document.body.appendChild(modal);
         $("backup-close").addEventListener("click", closeModal);
@@ -112,12 +112,12 @@
             box.innerHTML = "<em>Nenhum backup ainda. Clique em “Fazer backup agora”.</em>";
             return;
         }
-        box.innerHTML = `<table style="width: 100%; font-size: 13px; border-collapse: collapse;">
-            <thead><tr style="text-align: left;"><th>Data</th><th>Tipo</th><th>Tamanho</th><th></th></tr></thead>
+        box.innerHTML = `<table class="ui-table">
+            <thead><tr><th>Data</th><th>Tipo</th><th>Tamanho</th><th></th></tr></thead>
             <tbody>${items.map(b => `
                 <tr data-name="${esc(b.name)}">
                     <td>${esc(b.modified)}</td><td>${esc(KIND_LABEL[b.kind] || b.kind)}</td><td>${b.size_mb} MB</td>
-                    <td style="text-align: right; white-space: nowrap;">
+                    <td class="ui-cell-actions">
                         <button type="button" class="btn-secondary btn-sm" data-act="download">Baixar</button>
                         <button type="button" class="btn-secondary btn-sm" data-act="restore">Restaurar...</button>
                     </td>
@@ -205,7 +205,7 @@
         box.style.display = "block";
         box.innerHTML = `
             <strong>Restaurar o backup de ${esc(info.criado_em)}?</strong>
-            <ul style="margin: 8px 0 8px 18px;">
+            <ul class="ui-list-indent">
                 <li>Vozes no backup: ${vozes} (${Number(info.arquivos_de_voz) || 0} arquivo(s); ${Number(info.arquivos_de_voz_que_serao_substituidos) || 0} serão substituídos).</li>
                 <li>Vídeos no banco do backup: ${Number(info.videos_no_backup) || 0}.</li>
                 <li>${esc(info.aviso)}</li>
