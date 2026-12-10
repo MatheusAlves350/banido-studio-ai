@@ -250,7 +250,12 @@ button:disabled { cursor: default; opacity: 0.5; }
 /* ---------- Layout ---------- */
 
 .app-layout { display: flex; height: 100vh; height: 100dvh; }
-.app-layout.sidebar-collapsed .sidebar { display: none; }
+.app-layout.sidebar-collapsed .sidebar {
+    width: 0;
+    border-right-width: 0;
+    overflow: hidden;
+    visibility: hidden;
+}
 
 .sidebar {
     width: 320px;
@@ -259,6 +264,12 @@ button:disabled { cursor: default; opacity: 0.5; }
     flex-direction: column;
     background: var(--bg-sidebar);
     border-right: 1px solid var(--line-soft);
+}
+/* O conteúdo do menu mantém a largura própria enquanto a coluna encolhe. */
+.sidebar > * { min-width: 319px; }
+@media (prefers-reduced-motion: no-preference) {
+    .sidebar { transition: width 0.22s ease, border-right-width 0.22s ease, visibility 0s linear 0s; }
+    .app-layout.sidebar-collapsed .sidebar { transition: width 0.22s ease, border-right-width 0.22s ease, visibility 0s linear 0.22s; }
 }
 
 .brand {
@@ -1071,6 +1082,8 @@ dialog.modal-card[open] {
     body { overflow: auto; height: auto; }
     .app-layout { flex-direction: column; height: auto; }
     .sidebar { width: 100%; max-height: 50vh; }
+    .sidebar > * { min-width: 0; }
+    .app-layout.sidebar-collapsed .sidebar { display: none; }
     .content-scroll { padding: 18px 16px 40px; }
     .topbar { padding: 12px 16px; flex-wrap: wrap; }
     .flow-steps { grid-template-columns: 1fr 1fr; }
