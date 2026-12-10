@@ -179,7 +179,10 @@ O botão **Versão** no painel avisa quando há novidade no GitHub:
 │   ├── audio_pipeline.py        # Extração paralela, energia multifaixa e telemetria de hype
 │   ├── transcriber_v3.py        # Fachada do pipeline de transcrição
 │   ├── transcription/           # chunking, audio_tracks, hallucination, glossary, edits, prompt, srt
-│   ├── voice_bank.py            # Diarização e biometria vocal (SpeechBrain ECAPA-TDNN)
+│   ├── voice_bank.py            # Biometria vocal (SpeechBrain ECAPA-TDNN): classificador, embeddings e pesos
+│   ├── voice_bank_clustering.py # Agrupa e identifica os falantes de uma gravação
+│   ├── voice_bank_samples.py    # Coleta amostras de voz e recalcula o banco de vozes
+│   ├── voice_bank_cleanup.py    # Limpeza do banco de vozes
 │   ├── mosaic_generator.py      # Folha de contato 4x4 (chamada única FFmpeg + fallback)
 │   ├── extra_mosaics.py         # Mosaicos adicionais por hora e por mudança de cena
 │   ├── thumbnails.py            # Extração e seleção de quadros nítidos para miniatura
