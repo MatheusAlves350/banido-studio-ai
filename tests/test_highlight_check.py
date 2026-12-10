@@ -56,3 +56,21 @@ def test_check_highlights_em_lote_e_sem_segmentos():
     assert len(d["highlights"]) == 1 and any("Descartado" in x for x in log)
     vazio = {"highlights": [_h(1, 20)]}
     assert check_highlights(vazio, 100.0) == [] and len(vazio["highlights"]) == 1
+
+
+def test_ajuste_grande_guarda_a_sugestao_para_a_previa():
+    segs = [{"start": 150.0, "end": 190.0, "text": "x"}]
+    r, _ = refine_highlight(_h(120.0, 160.0), segs, [{"start": 120, "end": 125, "score": 80}], 1000.0)
+    assert r["start"] == 120.0 and r["end"] == 160.0
+    assert r["suggestion"] == {"start": 149.5, "end": 191.0}
+
+
+def test_revisao_so_por_duracao_nao_tem_sugestao():
+    r, _ = refine_highlight(_h(100.0, 105.0), SEGS, [], 1000.0)
+    assert r["needs_review"] and "suggestion" not in r
+
+
+def test_botao_de_destaque_passa_a_sugestao_para_a_previa():
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / "app" / "static" / "js" / "highlights.js").read_text(encoding="utf-8")
+    assert "suggestion: h.suggestion" in js

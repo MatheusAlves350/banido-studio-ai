@@ -59,6 +59,10 @@ def refine_highlight(
     out = dict(h)
     notes: List[str] = []
     review = False
+    # Quando o ajuste passaria de MAX_SHIFT, o corte original é mantido e o ajuste vira só uma sugestão
+    # (o botão "Usar a sugestão" da pré-visualização usa estes tempos).
+    sug_start: Optional[float] = None
+    sug_end: Optional[float] = None
 
     snapped_start = _snap_start(segments, start)
     if snapped_start is not None:
@@ -66,6 +70,7 @@ def refine_highlight(
         if abs(new_start - start) > MAX_SHIFT:
             review = True
             notes.append(f"início ficou a mais de {int(MAX_SHIFT)}s da frase mais próxima")
+            sug_start = new_start
             new_start = start
         elif abs(new_start - start) >= 0.5:
             notes.append(f"início ajustado de {_seconds_to_hhmmss(start)} para {_seconds_to_hhmmss(new_start)}")
@@ -81,6 +86,7 @@ def refine_highlight(
         if abs(new_end - end) > MAX_SHIFT:
             review = True
             notes.append(f"fim ficou a mais de {int(MAX_SHIFT)}s da frase mais próxima")
+            sug_end = new_end
             new_end = end
         elif abs(new_end - end) >= 0.5:
             notes.append(f"fim ajustado de {_seconds_to_hhmmss(end)} para {_seconds_to_hhmmss(new_end)}")
@@ -100,6 +106,12 @@ def refine_highlight(
     elif length < MIN_LEN:
         review = True
         notes.append(f"duração de {int(length)}s é menor que {int(MIN_LEN)}s")
+
+    if sug_start is not None or sug_end is not None:
+        s_ini = start_final if sug_start is None else sug_start
+        s_fim = end_final if sug_end is None else sug_end
+        if s_fim > s_ini:
+            out["suggestion"] = {"start": round(s_ini, 2), "end": round(s_fim, 2)}
 
     out.update({
         "start": round(start_final, 2),
