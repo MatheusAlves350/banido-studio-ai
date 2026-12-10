@@ -395,7 +395,10 @@ def _run_apply_installer(root: Optional[Path] = None, python_exe: Optional[str] 
                 raise RuntimeError(info.get("reason") or "Atualização indisponível.")
 
             _log(f"Baixando a versão {info.get('latest_version', '')} de {UPDATE_REPO}...", log_fh)
-            exe = release_updater.download_installer(info["asset_url"], UPDATE_REPO, progress=lambda m: _log(m, log_fh))
+            exe = release_updater.download_installer(
+                info["asset_url"], UPDATE_REPO, progress=lambda m: _log(m, log_fh),
+                expected_size=int(info.get("asset_size") or 0), sha256_url=info.get("sha256_url") or "",
+            )
             _log("Abrindo o instalador de atualização. Este painel vai fechar e reabrir sozinho quando terminar (alguns minutos).", log_fh)
             release_updater.launch_installer(exe)
 
