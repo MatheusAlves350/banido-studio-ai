@@ -46,7 +46,7 @@ async def lifespan(app: FastAPI):
     queue_manager.start_scheduler()
     yield
     # No encerramento do servidor, mata workers ativos para não deixar processos zumbis
-    for vid, info in list(ACTIVE_PROCESSES.items()):
+    for _vid, info in list(ACTIVE_PROCESSES.items()):
         proc = info.get("proc")
         if proc and proc.poll() is None:
             kill_process_tree(proc.pid)
@@ -72,7 +72,7 @@ async def csrf_and_token_guard(request: Request, call_next):
     )
     if needs_token:
         provided = request.headers.get("X-Banido-Token", "")
-        if not provided or not secrets.compare_digest(provided, API_AUTH_TOKEN):
+        if not provided or not secrets.compare_digest(provided.encode("utf-8"), API_AUTH_TOKEN.encode("utf-8")):
             return JSONResponse(
                 status_code=403,
                 content={"detail": "Token de sessão/CSRF inválido ou ausente. Recarregue a página."}

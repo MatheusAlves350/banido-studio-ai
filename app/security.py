@@ -37,7 +37,10 @@ def make_session_value() -> str:
 
 
 def is_valid_session(cookie_value: Optional[str]) -> bool:
-    return bool(cookie_value) and hmac.compare_digest(cookie_value, make_session_value())
+    if not cookie_value:
+        return False
+    # Compara em bytes: com texto, um cookie com acento derrubava a página com erro 500.
+    return hmac.compare_digest(cookie_value.encode("utf-8"), make_session_value().encode("utf-8"))
 
 
 def check_password(provided: str, expected: str) -> bool:

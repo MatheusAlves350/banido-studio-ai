@@ -78,7 +78,7 @@
                 </select>
                 <small>Antes de suspender ou desligar, o programa avisa e espera 1 minuto. Dá para cancelar nesse prazo.</small>
 
-                <p class="setup-intro" style="margin-top:12px;">A fila usa a mesma IA, o mesmo modelo e as mesmas opções de volume e falas que estão na tela principal.</p>
+                <p class="setup-intro ui-mt">A fila usa a mesma IA, o mesmo modelo e as mesmas opções de volume e falas que estão na tela principal.</p>
                 <p id="fila-feedback" class="setup-feedback" hidden></p>
 
                 <h4>Fila atual</h4>

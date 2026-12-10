@@ -1,10 +1,11 @@
 """Rotas de mídia: renomear, prévia de áudio, cortes e capítulos."""
+import math
 from fastapi import APIRouter
 from pathlib import Path
 from typing import Optional
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from app import cut_batch, security
 
 from app.config import (
@@ -26,6 +27,13 @@ from app.worker_control import (
 )
 
 router = APIRouter()
+
+
+def _tempo_finito(valor: float, nome: str) -> float:
+    """Recusa 'inf' e 'nan' (que o FastAPI aceita como número) com erro 400 em vez de 500."""
+    if not math.isfinite(valor):
+        raise HTTPException(status_code=400, detail=f"Tempo inválido em '{nome}'.")
+    return valor
 
 
 class RenameRequest(BaseModel):
@@ -70,8 +78,8 @@ def preview_highlight_audio(video_id: int, start: float = 0.0, end: float = 15.0
     if not mkv_path.exists():
         raise HTTPException(status_code=404, detail="Arquivo MKV não encontrado no disco")
 
-    s = max(0.0, float(start))
-    e = max(s + 2.0, min(s + 30.0, float(end)))
+    s = max(0.0, _tempo_finito(float(start), "start"))
+    e = max(s + 2.0, min(s + 30.0, _tempo_finito(float(end), "end")))
     preview_dir = TEMP_DIR / "previews"
     preview_wav = preview_dir / f"hl_v{video_id}_{int(video.get('mtime') or 0)}_{int(s)}_{int(e)}.wav"
 
@@ -94,7 +102,7 @@ def preview_clip_video(video_id: int, start: float = 0.0, end: float = 15.0):
     if not mkv_path.exists():
         raise HTTPException(status_code=404, detail="Arquivo MKV não encontrado no disco")
 
-    s, e = clamp_window(start, end, float(video.get("duration_sec") or 0.0))
+    s, e = clamp_window(_tempo_finito(start, "start"), _tempo_finito(end, "end"), float(video.get("duration_sec") or 0.0))
     preview_dir = TEMP_DIR / "previews"
     preview_mp4 = preview_dir / f"clip_v{video_id}_{int(video.get('mtime') or 0)}_{int(s * 10)}_{int(e * 10)}.mp4"
     if not preview_mp4.exists() or preview_mp4.stat().st_size <= 1000:
@@ -106,8 +114,8 @@ def preview_clip_video(video_id: int, start: float = 0.0, end: float = 15.0):
 
 class CutRequest(BaseModel):
     video_id: int
-    start_sec: float
-    end_sec: float
+    start_sec: float = Field(allow_inf_nan=False)
+    end_sec: float = Field(allow_inf_nan=False)
     title: str
     boost_discord: bool = True
     keep_all_tracks: bool = False
@@ -121,7 +129,19 @@ def cut_highlight(req: CutRequest):
     if not video:
         raise HTTPException(status_code=404, detail="Vídeo não encontrado")
 
+    if req.start_sec < 0 or req.end_sec <= req.start_sec:
+        raise HTTPException(status_code=400, detail="O fim do corte precisa ser maior que o início.")
     mkv_path = Path(video["file_path"])
+    if not mkv_path.exists():
+        raise HTTPException(status_code=404, detail="Arquivo MKV não encontrado no disco")
+    # Mesma conferência de espaço do corte em lote (C3): um corte longo sem recodificar enche o disco.
+    needed = cut_batch.estimate_batch_bytes(
+        [{"start_sec": req.start_sec, "end_sec": req.end_sec}],
+        int(video.get("file_size_bytes") or 0), float(video.get("duration_sec") or 0.0),
+    )
+    space_error = cut_batch.check_free_space(needed)
+    if space_error:
+        raise HTTPException(status_code=409, detail=space_error)
     res = export_lossless_highlight(
         mkv_path, req.start_sec, req.end_sec, req.title,
         boost_discord=req.boost_discord,
@@ -134,8 +154,8 @@ def cut_highlight(req: CutRequest):
 
 
 class CutItem(BaseModel):
-    start_sec: float
-    end_sec: float
+    start_sec: float = Field(allow_inf_nan=False)
+    end_sec: float = Field(allow_inf_nan=False)
     title: str = "Corte"
 
 
