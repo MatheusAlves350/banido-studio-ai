@@ -29,7 +29,8 @@ def fila_limpa():
     conn.execute("DELETE FROM process_queue")
     conn.commit()
     conn.close()
-    for k in (qm.K_START_AT, qm.K_AFTER, qm.K_POWER_OK, qm.K_ACTIVE, qm.K_POWER_DEADLINE, qm.K_POWER_ACTION):
+    for k in (qm.K_START_AT, qm.K_AFTER, qm.K_POWER_OK, qm.K_ACTIVE, qm.K_POWER_DEADLINE, qm.K_POWER_ACTION,
+              qm.K_ROUND_START):
         save_setting(k, "")
     yield
 
@@ -179,6 +180,38 @@ def test_trabalho_novo_durante_o_aviso_cancela_a_acao(tmp_path):
     save_setting(qm.K_POWER_DEADLINE, str(time.time() - 1))
     assert _tick(lanc, power=lambda a: poderes.append(a)) == "busy"
     assert poderes == [] and qm.pending_power() is None
+
+
+def test_remover_o_unico_item_nao_desliga_o_pc(tmp_path):
+    """Auditoria 09/12: tirar o último vídeo da fila antes de começar agendava o desligamento."""
+    v = _novo_video(tmp_path)
+    qm.add_to_queue([v], after="shutdown", confirm_power=True)
+    assert qm.remove_item(qm.list_items()[0]["id"]) is True
+    lanc, avisos, poderes = Lancador(), [], []
+    assert _tick(lanc, notifier=lambda t, x: avisos.append(x), power=lambda a: poderes.append(a)) == "idle"
+    assert qm.pending_power() is None and poderes == [] and avisos == []
+    assert qm.settings_snapshot()["after"] == "none"
+
+
+def test_itens_de_rodadas_antigas_nao_contam_para_desligar(tmp_path):
+    """Concluídos de ontem ainda na lista não podem fazer uma rodada vazia de hoje desligar o PC."""
+    v = _novo_video(tmp_path)
+    qm.add_to_queue([v])
+    lanc = Lancador()
+    _tick(lanc)
+    finish_job_record(qm.list_items()[0]["job_id"], status="completed")
+    assert _tick(lanc) == "finished"
+    conn = get_connection()
+    conn.execute("UPDATE process_queue SET finished_at = '2000-01-01 00:00:00'")
+    conn.commit()
+    conn.close()
+    w = _novo_video(tmp_path)
+    qm.add_to_queue([w], after="shutdown", confirm_power=True)
+    item_w = [i for i in qm.list_items() if i["video_id"] == w][0]
+    qm.remove_item(item_w["id"])
+    poderes = []
+    assert _tick(lanc, power=lambda a: poderes.append(a)) == "idle"
+    assert qm.pending_power() is None and poderes == []
 
 
 def test_falha_ao_iniciar_marca_o_item_e_segue(tmp_path):

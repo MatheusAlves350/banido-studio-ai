@@ -1,4 +1,5 @@
 """Montagem de título, descrição, tags e capítulos para o YouTube a partir da resposta da IA."""
+import math
 import os
 import re
 from typing import Dict, Any, List, Optional
@@ -42,7 +43,7 @@ def sanitize_video_title(title: str) -> str:
     return txt
 
 
-def _parse_ts_to_seconds(value: Any) -> Optional[float]:
+def _parse_ts_to_seconds_raw(value: Any) -> Optional[float]:
     if isinstance(value, (int, float)):
         return float(value)
     if not isinstance(value, str):
@@ -63,6 +64,14 @@ def _parse_ts_to_seconds(value: Any) -> Optional[float]:
     except ValueError:
         return None
     return None
+
+
+def _parse_ts_to_seconds(value: Any) -> Optional[float]:
+    """Como _parse_ts_to_seconds_raw, mas recusa 'Infinity'/'NaN' vindos da IA (viravam erro adiante)."""
+    sec = _parse_ts_to_seconds_raw(value)
+    if sec is None or not math.isfinite(sec):
+        return None
+    return sec
 
 
 def _seconds_to_hhmmss(seconds: float) -> str:
@@ -235,6 +244,16 @@ def normalize_ai_data(data: Dict[str, Any], duration_sec: Optional[float] = None
     if not isinstance(data, dict):
         raise ValueError("A resposta JSON da IA não é um objeto válido.")
 
+    # A IA às vezes devolve número, texto ou true onde deveria vir uma lista: trata como lista vazia
+    # (antes isso derrubava a análise inteira com TypeError). Texto em "topics" continua aceito.
+    for key in ("chapters", "highlights"):
+        if not isinstance(data.get(key), list):
+            data[key] = []
+    if not isinstance(data.get("topics"), (list, str)):
+        data["topics"] = []
+    elif isinstance(data.get("topics"), str):
+        data["topics"] = [data["topics"]]
+
     main_game_low = str(data.get("main_game") or "").strip().lower()
 
     # Normalizar other_games (removendo vazios, duplicados e repetições de main_game)
@@ -308,7 +327,7 @@ def normalize_ai_data(data: Dict[str, Any], duration_sec: Optional[float] = None
 
         try:
             score = int(round(float(h.get("score", 85))))
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, OverflowError):
             score = 85
         score = max(0, min(100, score))
 

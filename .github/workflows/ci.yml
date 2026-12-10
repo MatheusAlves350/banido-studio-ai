@@ -37,11 +37,13 @@ jobs:
           bash -n start.sh
 
       - name: Lint with Ruff
-        run: ruff check app tests --select E9,F63,F7,F82,F401,F541,F841
+        run: ruff check app tests
 
-      - name: Run unit & API tests
+      - name: Run unit & API tests (com medição de cobertura)
         env:
           BANIDO_BASE_DIR: /tmp/banido_ci_data
           BANIDO_OBS_DIR: /tmp/banido_ci_obs
           BANIDO_TEMP_DIR: /tmp/banido_ci_tmp
-        run: pytest -q
+        run: |
+          coverage run -m pytest -q
+          coverage report
