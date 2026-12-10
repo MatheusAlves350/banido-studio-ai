@@ -39,7 +39,7 @@
                     <label for="setup-obs"><strong>Pasta das gravações do OBS</strong></label>
                     <div class="setup-row">
                         <input type="text" id="setup-obs" placeholder="Ex.: E:\\Videos\\OBS" autocomplete="off">
-                        <button type="button" id="setup-pick" class="btn-secondary" style="white-space: nowrap;">Escolher pasta...</button>
+                        <button type="button" id="setup-pick" class="btn-secondary ui-nowrap">Escolher pasta...</button>
                     </div>
                     <small>É a pasta onde o OBS salva os vídeos (.mkv). O programa lista e processa o que estiver nela.</small>
                 </div>
