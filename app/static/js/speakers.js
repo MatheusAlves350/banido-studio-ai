@@ -420,7 +420,7 @@ function renderVoiceCleanupModal() {
                 <span class="history-item-file">${escapeHtml(item.friend)}</span>
                 <span class="status-badge ${badgeCls}">${escapeHtml(badgeTxt)}</span>
             </span>
-            <span class="history-item-sub">${item.total_wavs} .wav (${_formatCleanupSize(item.total_bytes)}) · mantém ${item.keep_count}</span>
+            <span class="history-item-sub">${Number(item.total_wavs) || 0} .wav (${_formatCleanupSize(item.total_bytes)}) · mantém ${Number(item.keep_count) || 0}</span>
         `;
         btn.addEventListener("click", () => {
             voiceCleanupSelectedFriend = item.friend;
@@ -435,9 +435,9 @@ function renderVoiceCleanupModal() {
         const embState = current.has_embedding ? "embedding.npy OK" : "sem embedding.npy";
         const bankState = current.has_prototypes_bank ? "embeddings_bank.npy OK" : "sem embeddings_bank.npy";
         summaryEl.innerHTML =
-            `<strong>Total:</strong> ${current.total_wavs} .wav (${_formatCleanupSize(current.total_bytes)}) · ` +
-            `<strong>Permanecem:</strong> ${current.keep_count} (${_formatCleanupSize(current.keep_bytes)}) · ` +
-            `<strong>Elegíveis p/ exclusão:</strong> ${current.delete_count} (${_formatCleanupSize(current.delete_bytes)})` +
+            `<strong>Total:</strong> ${Number(current.total_wavs) || 0} .wav (${_formatCleanupSize(current.total_bytes)}) · ` +
+            `<strong>Permanecem:</strong> ${Number(current.keep_count) || 0} (${_formatCleanupSize(current.keep_bytes)}) · ` +
+            `<strong>Elegíveis p/ exclusão:</strong> ${Number(current.delete_count) || 0} (${_formatCleanupSize(current.delete_bytes)})` +
             `<br>Preservados intactos: ${escapeHtml(embState)} · ${escapeHtml(bankState)}`;
     }
 
@@ -450,13 +450,13 @@ function renderVoiceCleanupModal() {
             : `Nada selecionado em ${current.friend}`;
     };
 
-    if (deleteHeadEl) deleteHeadEl.textContent = `Serão apagados (${current.delete_count})`;
-    if (keepHeadEl) keepHeadEl.textContent = `Permanecem na pasta (${current.keep_count})`;
+    if (deleteHeadEl) deleteHeadEl.textContent = `Serão apagados (${Number(current.delete_count) || 0})`;
+    if (keepHeadEl) keepHeadEl.textContent = `Permanecem na pasta (${Number(current.keep_count) || 0})`;
 
     if (deleteListEl) {
         deleteListEl.replaceChildren();
         if (!current.delete.length) {
-            deleteListEl.innerHTML = `<div class="cleanup-empty-msg">Nenhum .wav excedente ou inválido nesta pasta (limite: ${voiceCleanupPlan.keep_max}).</div>`;
+            deleteListEl.innerHTML = `<div class="cleanup-empty-msg">Nenhum .wav excedente ou inválido nesta pasta (limite: ${Number(voiceCleanupPlan.keep_max) || 0}).</div>`;
         } else {
             current.delete.forEach(file => {
                 const label = document.createElement("label");
@@ -470,7 +470,7 @@ function renderVoiceCleanupModal() {
                 info.className = "cleanup-file-info";
                 info.innerHTML = `
                     <div class="cleanup-file-name">${escapeHtml(file.filename)}</div>
-                    <div class="cleanup-file-sub">${file.duration_sec}s · ${_formatCleanupSize(file.size_bytes)} · ${escapeHtml(file.reason)}</div>
+                    <div class="cleanup-file-sub">${Number(file.duration_sec) || 0}s · ${_formatCleanupSize(file.size_bytes)} · ${escapeHtml(file.reason)}</div>
                 `;
                 label.appendChild(cb);
                 label.appendChild(info);
@@ -501,7 +501,7 @@ function renderVoiceCleanupModal() {
                 row.innerHTML = `
                     <div class="cleanup-file-info">
                         <div class="cleanup-file-name">${escapeHtml(file.filename)}</div>
-                        <div class="cleanup-file-sub">${file.duration_sec}s · ${_formatCleanupSize(file.size_bytes)} · ${escapeHtml(file.reason)}</div>
+                        <div class="cleanup-file-sub">${Number(file.duration_sec) || 0}s · ${_formatCleanupSize(file.size_bytes)} · ${escapeHtml(file.reason)}</div>
                     </div>
                 `;
                 keepListEl.appendChild(row);
