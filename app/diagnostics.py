@@ -10,8 +10,9 @@ import re
 import shutil
 import sys
 from datetime import datetime
+from importlib import metadata
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlencode
 
 from app.config import (
@@ -113,6 +114,64 @@ def _read_tail_file(path_str: str, max_lines: int) -> str:
         return f"[Não foi possível ler o arquivo de log: {e}]"
 
 
+# Bibliotecas que carregam CUDA/cuDNN no processo de transcrição (issue #127).
+GPU_PACKAGES = ("ctranslate2", "faster-whisper", "torch", "torchaudio", "speechbrain")
+
+
+def _major_minor(version: str) -> Tuple[int, int]:
+    m = re.match(r"(\d+)\.(\d+)", version or "")
+    return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+
+
+def gpu_library_versions() -> List[Tuple[str, str]]:
+    """
+    Versões exatas das bibliotecas de GPU, lidas só dos metadados instalados
+    (sem importar torch nem ctranslate2, que são pesados e podem derrubar o painel).
+    Inclui os pacotes nvidia-* (cuDNN, cuBLAS, runtime) quando existirem.
+    """
+    out: List[Tuple[str, str]] = []
+    for nome in GPU_PACKAGES:
+        try:
+            out.append((nome, metadata.version(nome)))
+        except Exception:
+            out.append((nome, "não instalado"))
+    try:
+        extras = sorted(
+            {
+                (str(d.metadata["Name"] or "").lower(), d.version)
+                for d in metadata.distributions()
+                if str(d.metadata["Name"] or "").lower().startswith("nvidia-")
+            }
+        )
+        out.extend(extras)
+    except Exception:
+        pass
+    return out
+
+
+def cudnn_mismatch_hint(versions: List[Tuple[str, str]]) -> str:
+    """
+    Aviso quando o Whisper (ctranslate2) e o torch esperam versões diferentes do cuDNN.
+    Regras públicas: ctranslate2 4.5+ usa cuDNN 9 (4.0 a 4.4 usam cuDNN 8);
+    torch 2.4+ traz cuDNN 9 (até 2.3, cuDNN 8). Combinação diferente é suspeita da queda 0xC0000409.
+    """
+    v = dict(versions)
+    ct2, torch_v = v.get("ctranslate2", ""), v.get("torch", "")
+    if not ct2[:1].isdigit() or not torch_v[:1].isdigit():
+        return ""
+    ct2_mm, torch_mm = _major_minor(ct2), _major_minor(torch_v)
+    if ct2_mm[0] < 4:
+        return ""
+    ct2_cudnn = 9 if ct2_mm >= (4, 5) else 8
+    torch_cudnn = 9 if torch_mm >= (2, 4) else 8
+    if ct2_cudnn == torch_cudnn:
+        return ""
+    return (
+        f"Atenção: ctranslate2 {ct2} espera cuDNN {ct2_cudnn}, mas torch {torch_v} traz cuDNN {torch_cudnn}. "
+        "Essa mistura é a principal suspeita da queda 0xC0000409."
+    )
+
+
 def _safe_version_label() -> str:
     local = updater.get_local_version()
     if local.get("mode") == "git" and local.get("sha"):
@@ -147,6 +206,13 @@ def build_diagnostic_report(
             f"faixas_separadas=`{'1' if SEPARATE_TRACK_TRANSCRIPTION else '0'}`)"
         ),
     ]
+    gpu_versions = gpu_library_versions()
+    env_lines.append(
+        "- **Bibliotecas de GPU:** " + " | ".join(f"{nome} `{ver}`" for nome, ver in gpu_versions)
+    )
+    mismatch = cudnn_mismatch_hint(gpu_versions)
+    if mismatch:
+        env_lines.append(f"- **{mismatch}**")
 
     job_section = []
     log_sanitized = ""
