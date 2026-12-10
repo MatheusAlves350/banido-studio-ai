@@ -45,6 +45,36 @@ def _snap_end(segments: List[Dict[str, Any]], t: float) -> Optional[float]:
     return min(ends, key=lambda x: abs(x - t)) if ends else None
 
 
+def _suggest_length(
+    segments: List[Dict[str, Any]], start: float, end: float, duration_sec: Optional[float]
+) -> Optional[Tuple[float, float]]:
+    """
+    Sugere tempos para um corte curto demais (estica até MIN_LEN) ou longo demais (encurta até MAX_LEN),
+    sempre terminando no fim de uma frase. Devolve None quando não há como chegar a uma duração válida.
+    """
+    length = end - start
+    cap = float(duration_sec) if duration_sec and duration_sec > 0 else None
+    if length < MIN_LEN:
+        ends = sorted(float(s["end"]) for s in segments if float(s["end"]) >= start + MIN_LEN)
+        if ends:
+            new_end = ends[0] + PAD_AFTER
+            if cap:
+                new_end = min(new_end, cap)
+            if MIN_LEN <= new_end - start <= MAX_LEN:
+                return start, new_end
+        starts = sorted((float(s["start"]) for s in segments if float(s["start"]) <= end - MIN_LEN), reverse=True)
+        if starts:
+            new_start = max(0.0, starts[0] - PAD_BEFORE)
+            if MIN_LEN <= end - new_start <= MAX_LEN:
+                return new_start, end
+        return None
+    if length > MAX_LEN:
+        ends = sorted((float(s["end"]) for s in segments if start + MIN_LEN <= float(s["end"]) + PAD_AFTER <= start + MAX_LEN), reverse=True)
+        if ends:
+            return start, ends[0] + PAD_AFTER
+    return None
+
+
 def refine_highlight(
     h: Dict[str, Any],
     segments: List[Dict[str, Any]],
@@ -59,6 +89,10 @@ def refine_highlight(
     out = dict(h)
     notes: List[str] = []
     review = False
+    # Quando o ajuste passaria de MAX_SHIFT, o corte original é mantido e o ajuste vira só uma sugestão
+    # (o botão "Usar a sugestão" da pré-visualização usa estes tempos).
+    sug_start: Optional[float] = None
+    sug_end: Optional[float] = None
 
     snapped_start = _snap_start(segments, start)
     if snapped_start is not None:
@@ -66,6 +100,7 @@ def refine_highlight(
         if abs(new_start - start) > MAX_SHIFT:
             review = True
             notes.append(f"início ficou a mais de {int(MAX_SHIFT)}s da frase mais próxima")
+            sug_start = new_start
             new_start = start
         elif abs(new_start - start) >= 0.5:
             notes.append(f"início ajustado de {_seconds_to_hhmmss(start)} para {_seconds_to_hhmmss(new_start)}")
@@ -81,6 +116,7 @@ def refine_highlight(
         if abs(new_end - end) > MAX_SHIFT:
             review = True
             notes.append(f"fim ficou a mais de {int(MAX_SHIFT)}s da frase mais próxima")
+            sug_end = new_end
             new_end = end
         elif abs(new_end - end) >= 0.5:
             notes.append(f"fim ajustado de {_seconds_to_hhmmss(end)} para {_seconds_to_hhmmss(new_end)}")
@@ -100,6 +136,16 @@ def refine_highlight(
     elif length < MIN_LEN:
         review = True
         notes.append(f"duração de {int(length)}s é menor que {int(MIN_LEN)}s")
+
+    if sug_start is not None or sug_end is not None:
+        s_ini = start_final if sug_start is None else sug_start
+        s_fim = end_final if sug_end is None else sug_end
+        if s_fim > s_ini:
+            out["suggestion"] = {"start": round(s_ini, 2), "end": round(s_fim, 2)}
+    elif length < MIN_LEN or length > MAX_LEN:
+        by_length = _suggest_length(segments, start_final, end_final, duration_sec)
+        if by_length:
+            out["suggestion"] = {"start": round(by_length[0], 2), "end": round(by_length[1], 2)}
 
     out.update({
         "start": round(start_final, 2),

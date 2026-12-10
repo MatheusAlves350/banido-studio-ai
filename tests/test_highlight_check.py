@@ -56,3 +56,38 @@ def test_check_highlights_em_lote_e_sem_segmentos():
     assert len(d["highlights"]) == 1 and any("Descartado" in x for x in log)
     vazio = {"highlights": [_h(1, 20)]}
     assert check_highlights(vazio, 100.0) == [] and len(vazio["highlights"]) == 1
+
+
+def test_ajuste_grande_guarda_a_sugestao_para_a_previa():
+    segs = [{"start": 150.0, "end": 190.0, "text": "x"}]
+    r, _ = refine_highlight(_h(120.0, 160.0), segs, [{"start": 120, "end": 125, "score": 80}], 1000.0)
+    assert r["start"] == 120.0 and r["end"] == 160.0
+    assert r["suggestion"] == {"start": 149.5, "end": 191.0}
+
+
+def test_trecho_curto_sugere_esticar_ate_o_fim_de_uma_frase():
+    r, _ = refine_highlight(_h(100.0, 105.0), SEGS, [], 1000.0)
+    assert r["needs_review"] and "menor" in r["adjust_note"]
+    sug = r["suggestion"]
+    assert sug == {"start": 99.5, "end": 121.0}          # fim da frase de 120 s, mais 1 s
+    assert 15 <= sug["end"] - sug["start"] <= 180
+
+
+def test_trecho_longo_sugere_encurtar_no_fim_de_uma_frase():
+    segs = [{"start": float(i * 20), "end": float(i * 20 + 19), "text": "x"} for i in range(0, 15)]
+    r, _ = refine_highlight(_h(0.0, 250.0), segs, [], 1000.0)
+    assert r["needs_review"] and "passa de" in r["adjust_note"]
+    sug = r["suggestion"]
+    assert sug == {"start": 0.0, "end": 180.0}           # última frase que cabe em 180 s (termina em 179), mais 1 s
+
+
+def test_sem_frase_para_chegar_a_duracao_valida_nao_ha_sugestao():
+    segs = [{"start": 100.0, "end": 108.0, "text": "unica"}]
+    r, _ = refine_highlight(_h(100.0, 105.0), segs, [], 1000.0)
+    assert r["needs_review"] and "suggestion" not in r
+
+
+def test_botao_de_destaque_passa_a_sugestao_para_a_previa():
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / "app" / "static" / "js" / "highlights.js").read_text(encoding="utf-8")
+    assert "suggestion: h.suggestion" in js
