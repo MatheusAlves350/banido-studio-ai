@@ -14,7 +14,7 @@ import sys
 import tempfile
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from app.config import PROJECT_ROOT
 
@@ -39,6 +39,35 @@ def parse_version(text: str) -> Tuple[int, ...]:
 
 def is_newer(latest: str, installed: str) -> bool:
     return parse_version(latest) > parse_version(installed)
+
+
+MAX_CHANGES = 80
+_HEADINGS_CHANGES = ("what's changed", "o que mudou", "mudanças", "novidades")
+
+
+def summarize_release_notes(body: str) -> List[str]:
+    """
+    Lista de mudanças em texto simples, tirada das notas da release (a lista "What's Changed" que o GitHub gera).
+    Tira o " by @usuario in <link>" do fim de cada linha e ignora o texto de instalação e o "Full Changelog".
+    """
+    lines = (body or "").replace("\r", "").split("\n")
+    start = 0
+    for i, line in enumerate(lines):
+        if line.lstrip("# ").strip().lower() in _HEADINGS_CHANGES and line.lstrip().startswith("#"):
+            start = i + 1
+            break
+    out: List[str] = []
+    for line in lines[start:]:
+        text = line.strip()
+        if not text.startswith(("* ", "- ")):
+            continue
+        item = re.sub(r"\s+by @\S+ in https?://\S+\s*$", "", text[2:].strip())
+        item = re.sub(r"\s+by @\S+\s*$", "", item).strip()
+        if item and item not in out:
+            out.append(item)
+        if len(out) >= MAX_CHANGES:
+            break
+    return out
 
 
 def fetch_latest_release(repo: str) -> Dict[str, Any]:
@@ -82,6 +111,7 @@ def check(repo: str, installed: str, fetch: Optional[Callable[[str], Dict[str, A
         "latest_version": "",
         "release_url": f"https://github.com/{repo}/releases/latest",
         "notes": "",
+        "changes": [],
         "asset_url": "",
         "asset_size": 0,
         "sha256_url": "",
@@ -102,6 +132,7 @@ def check(repo: str, installed: str, fetch: Optional[Callable[[str], Dict[str, A
         "update_available": True,
         "behind": 1,
         "notes": rel.get("body", ""),
+        "changes": summarize_release_notes(rel.get("body", "")),
         "asset_url": rel.get("asset_url", ""),
         "asset_size": int(rel.get("asset_size") or 0),
         "sha256_url": rel.get("sha256_url", ""),

@@ -92,6 +92,11 @@
                     <div id="upd-commits-wrap" hidden>
                         <h4>O que mudou</h4>
                         <ul id="upd-commits" class="upd-commits"></ul>
+                        <div id="upd-changes-wrap" hidden>
+                            <h4>Lista das mudanças</h4>
+                            <ul id="upd-changes" class="upd-changes"></ul>
+                            <p class="upd-note-link"><a id="upd-release-link" target="_blank" rel="noopener">Ver a lista completa no GitHub</a></p>
+                        </div>
                         <p id="upd-deps-note" class="upd-note" hidden>Esta atualização instala dependências novas do Python (pode levar alguns minutos).</p>
                     </div>
                     <div id="upd-progress-wrap" hidden>
@@ -199,6 +204,12 @@
         list.innerHTML = commits.map(c => `
             <li><span class="upd-commit-subject">${esc(c.subject)}</span>
             <span class="upd-commit-meta">${esc(c.sha)} · ${esc(fmtDate(c.date))}</span></li>`).join("");
+        const changes = info.changes || [];
+        const changesWrap = document.getElementById("upd-changes-wrap");
+        changesWrap.hidden = changes.length === 0;
+        document.getElementById("upd-changes").innerHTML = changes.map(c => `<li>${esc(c)}</li>`).join("");
+        const relLink = document.getElementById("upd-release-link");
+        if (info.release_url) { relLink.href = info.release_url; } else { relLink.removeAttribute("href"); }
         document.getElementById("upd-deps-note").hidden = !info.requirements_changed;
 
         const progWrap = document.getElementById("upd-progress-wrap");
