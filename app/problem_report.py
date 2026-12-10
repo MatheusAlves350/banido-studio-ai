@@ -22,7 +22,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from app import config
-from app.diagnostics import _safe_version_label, build_diagnostic_report, sanitize_log_text
+from app.diagnostics import (
+    _safe_version_label, build_diagnostic_report, cudnn_mismatch_hint, gpu_library_versions,
+    sanitize_log_text,
+)
 from app.database import get_job_history, get_setting
 
 MAX_LOG_BYTES_TOTAL = 2 * 1024 * 1024   # "últimas 24 horas, ou os últimos 2 MB"
@@ -147,6 +150,14 @@ def _versions_text() -> str:
             linhas.append(f"- {nome}: {metadata.version(nome)}")
         except Exception:
             linhas.append(f"- {nome}: não instalado")
+    gpu = gpu_library_versions()
+    nvidia = [(n, v) for n, v in gpu if n.startswith("nvidia-")]
+    if nvidia:
+        linhas.extend(["", "Pacotes NVIDIA (CUDA/cuDNN):"])
+        linhas.extend(f"- {n}: {v}" for n, v in nvidia)
+    aviso = cudnn_mismatch_hint(gpu)
+    if aviso:
+        linhas.extend(["", aviso])
     return "\n".join(linhas)
 
 
