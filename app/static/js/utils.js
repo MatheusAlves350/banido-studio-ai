@@ -51,7 +51,7 @@ const STATUS_LABELS = {
 };
 
 function colorizeLogHtml(rawText) {
-    if (!rawText) return `<span style="color:#64748b;">Nenhum log registrado ainda para este vídeo.</span>`;
+    if (!rawText) return `<span class="log-empty">Nenhum log registrado ainda para este vídeo.</span>`;
     return rawText.split("\n").map(line => {
         const safe = escapeHtml(line);
         if (line.includes("[SUCESSO]") || line.includes("✅")) {

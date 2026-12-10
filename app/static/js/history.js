@@ -15,7 +15,7 @@ async function loadHistoryList(autoSelectFirst = false) {
         const jobs = data.jobs || [];
 
         if (jobs.length === 0) {
-            pane.innerHTML = `<div style="padding:20px; text-align:center; color:var(--text-secondary); font-size:13px;">Nenhuma execução registrada no histórico ainda.</div>`;
+            pane.innerHTML = `<div class="ui-empty-note ui-empty-center">Nenhuma execução registrada no histórico ainda.</div>`;
             document.getElementById("history-log-viewer").innerHTML = "Nenhum job registrado.";
             return;
         }
@@ -38,14 +38,14 @@ async function loadHistoryList(autoSelectFirst = false) {
             card.dataset.jobId = String(j.id);
             card.innerHTML = `
                 <span class="history-item-top">
-                    <span style="color:var(--accent);">Job #${j.id}</span>
+                    <span class="history-job-id">Job #${j.id}</span>
                     ${badgeStyle[j.status] || j.status}
                 </span>
                 <span class="history-item-file" title="${escapeHtml(j.filename)}">${escapeHtml(j.filename)}</span>
                 <span class="history-item-sub">
                     ${escapeHtml(j.started_at || "")}, duração ${formatDuration(j.elapsed_sec)}<br>
                     IA: ${escapeHtml(j.engine)} (${escapeHtml(j.model || "padrão")})<br>
-                    <span style="color:${j.status === 'error' ? '#f87171' : '#94a3b8'};">
+                    <span class="history-item-msg${j.status === 'error' ? ' is-error' : ''}">
                         ${escapeHtml((j.error_friendly || j.error_detail || j.last_step || "").slice(0, 110))}
                     </span>
                 </span>
@@ -60,7 +60,7 @@ async function loadHistoryList(autoSelectFirst = false) {
             selectHistoryJob(activeHistoryJobId);
         }
     } catch (e) {
-        pane.innerHTML = `<div style="padding:16px;color:var(--danger);">Erro ao carregar histórico: ${e}</div>`;
+        pane.innerHTML = `<div class="ui-error-note">Erro ao carregar histórico: ${e}</div>`;
     }
 }
 
