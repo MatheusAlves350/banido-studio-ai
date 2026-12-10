@@ -270,6 +270,19 @@ def _rewrite_settings_json() -> None:
     config.SETTINGS_JSON_PATH.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
 
 
+def _migrate_restored_db() -> None:
+    """Um backup de versão antiga não tem as colunas/tabelas novas: aplica as migrações na hora (#131).
+
+    Também solta vídeos que estavam 'processando' no momento do backup, já que nenhum worker
+    está rodando agora (a restauração é recusada com processamento ativo).
+    """
+    from app import database, queue_manager
+
+    database.init_db()
+    queue_manager.ensure_table()
+    database.reset_interrupted_tasks()
+
+
 def restore_backup(zip_path: Path) -> Dict[str, Any]:
     """Verifica, guarda o estado atual e restaura. Devolve o resumo e o nome do backup de segurança."""
     info = verify_backup(zip_path)
@@ -290,6 +303,7 @@ def restore_backup(zip_path: Path) -> Dict[str, Any]:
             dst.close()
             src.close()
         _rewrite_settings_json()
+        _migrate_restored_db()
         root = config.VOICE_BANK_DIR.resolve()
         for name in zf.namelist():
             if not name.startswith(VOICES_PREFIX) or name.endswith("/") or _safe_member(name) is None:
@@ -303,6 +317,7 @@ def restore_backup(zip_path: Path) -> Dict[str, Any]:
             copied += 1
     info["arquivos_de_voz_restaurados"] = copied
     info["backup_de_seguranca"] = safety.name
+    info["reiniciar_recomendado"] = True
     return info
 
 

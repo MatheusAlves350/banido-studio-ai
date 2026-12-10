@@ -223,7 +223,7 @@
         try {
             const r = await post("/api/backup/restore", { name });
             $("backup-preview").style.display = "none";
-            setMsg(`Restauração concluída. O estado anterior foi guardado em ${r.backup_de_seguranca}. Recarregue a página (Ctrl+F5).`);
+            setMsg(`Restauração concluída. O estado anterior foi guardado em ${r.backup_de_seguranca}. Feche e abra o Banido Studio de novo para usar o banco restaurado.`);
             await refresh();
         } catch (e) {
             btn.disabled = false;
