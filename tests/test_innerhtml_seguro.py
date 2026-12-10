@@ -21,7 +21,7 @@ ALLOWED = {
     "i === 0 ? \"checked\" : \"\"",
     "obsDir",  # já passou por escapeHtml na linha anterior
     "j.id",  # número do banco de dados
-    "j.status === 'error' ? '#f87171' : '#94a3b8'",  # só duas cores fixas
+    "j.status === 'error' ? ' is-error' : ''",  # só uma classe fixa
 }
 ALLOWED_PREFIXES = ('edit ? \'<button type="button" class="btn-secondary btn-sm" data-act="',)
 
