@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Optional
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from app import cut_batch, security
 
 from app.config import (
@@ -114,8 +114,8 @@ def preview_clip_video(video_id: int, start: float = 0.0, end: float = 15.0):
 
 class CutRequest(BaseModel):
     video_id: int
-    start_sec: float
-    end_sec: float
+    start_sec: float = Field(allow_inf_nan=False)
+    end_sec: float = Field(allow_inf_nan=False)
     title: str
     boost_discord: bool = True
     keep_all_tracks: bool = False
@@ -129,7 +129,19 @@ def cut_highlight(req: CutRequest):
     if not video:
         raise HTTPException(status_code=404, detail="Vídeo não encontrado")
 
+    if req.start_sec < 0 or req.end_sec <= req.start_sec:
+        raise HTTPException(status_code=400, detail="O fim do corte precisa ser maior que o início.")
     mkv_path = Path(video["file_path"])
+    if not mkv_path.exists():
+        raise HTTPException(status_code=404, detail="Arquivo MKV não encontrado no disco")
+    # Mesma conferência de espaço do corte em lote (C3): um corte longo sem recodificar enche o disco.
+    needed = cut_batch.estimate_batch_bytes(
+        [{"start_sec": req.start_sec, "end_sec": req.end_sec}],
+        int(video.get("file_size_bytes") or 0), float(video.get("duration_sec") or 0.0),
+    )
+    space_error = cut_batch.check_free_space(needed)
+    if space_error:
+        raise HTTPException(status_code=409, detail=space_error)
     res = export_lossless_highlight(
         mkv_path, req.start_sec, req.end_sec, req.title,
         boost_discord=req.boost_discord,
@@ -142,8 +154,8 @@ def cut_highlight(req: CutRequest):
 
 
 class CutItem(BaseModel):
-    start_sec: float
-    end_sec: float
+    start_sec: float = Field(allow_inf_nan=False)
+    end_sec: float = Field(allow_inf_nan=False)
     title: str = "Corte"
 
 
