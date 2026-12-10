@@ -433,6 +433,10 @@ class SegmentedAudioExtractor:
         self.current_speed: str = ""
         self.stderr_log = self.seg_dir.parent / "ffmpeg_extract.err"
         self.t_start: float = 0.0
+        # Vigia de FFmpeg travado: guarda o último sinal de progresso e quando ele mudou.
+        self._stall_sig: Optional[tuple] = None
+        self._stall_since: float = 0.0
+        self._stall_checked_at: float = 0.0
 
     def _fmt_hhmmss(self, sec: float) -> str:
         s = max(0, int(sec))
@@ -628,6 +632,54 @@ class SegmentedAudioExtractor:
         self._reader_thread = threading.Thread(target=_monitor, daemon=True)
         self._reader_thread.start()
 
+    # Sem nenhum avanço do FFmpeg por esse tempo, a extração é considerada travada.
+    STALL_TIMEOUT_SEC = 600.0
+    STALL_CHECK_EVERY_SEC = 5.0
+
+    def _progress_signature(self) -> tuple:
+        total_bytes = 0
+        count = 0
+        try:
+            for wav in self.seg_dir.glob("*.wav"):
+                try:
+                    total_bytes += wav.stat().st_size
+                    count += 1
+                except OSError:
+                    pass
+        except OSError:
+            pass
+        return (round(self.current_sec, 1), count, total_bytes)
+
+    def check_stalled(self):
+        """
+        Interrompe a extração se o FFmpeg ficar STALL_TIMEOUT_SEC sem avançar nada
+        (nem o tempo informado por ele, nem o tamanho dos blocos no SSD). Sem isso, um
+        FFmpeg travado (disco cheio, arquivo corrompido, driver) deixava o vídeo
+        "processando" para sempre.
+        """
+        if self.done_event.is_set():
+            return
+        now_t = time.time()
+        if self._stall_sig is not None and (now_t - self._stall_checked_at) < self.STALL_CHECK_EVERY_SEC:
+            return
+        self._stall_checked_at = now_t
+        sig = self._progress_signature()
+        if sig != self._stall_sig:
+            self._stall_sig = sig
+            self._stall_since = now_t
+            return
+        parado = now_t - self._stall_since
+        if parado >= self.STALL_TIMEOUT_SEC:
+            minutos = max(1, int(round(parado / 60)))
+            onde = self._fmt_hhmmss(self.current_sec)
+            print(f"[FFMPEG] Extração parada há {minutos} min em {onde}. Encerrando o FFmpeg.", flush=True)
+            self.terminate()
+            raise RuntimeError(
+                f"A extração do áudio parou de avançar há {minutos} minutos (parou em {onde} de "
+                f"{self._fmt_hhmmss(self.total_dur)}). Confira se há espaço livre no disco e se o "
+                f"arquivo '{self.mkv_path.name}' abre normalmente, e tente processar de novo."
+            )
+
     def check_error(self):
         if self.done_event.is_set() and self.returncode not in (0, None):
             raise RuntimeError(
@@ -676,6 +728,7 @@ class SegmentedAudioExtractor:
         last_cb = 0.0
         while True:
             self.check_error()
+            self.check_stalled()
             ready = self.ready_chunk_count()
             if self.done_event.is_set():
                 print(f"[PIPELINE] FFmpeg concluiu o vídeo inteiro ({ready} bloco(s)) antes do Whisper iniciar!", flush=True)
@@ -711,6 +764,7 @@ class SegmentedAudioExtractor:
             if self.done_event.is_set():
                 # FFmpeg finalizou e não existe bloco idx -> fim do vídeo!
                 return False
+            self.check_stalled()
             if not waited_logged:
                 waited_logged = True
                 print(f"[PIPELINE] Aguardando FFmpeg fechar bloco #{idx + 1} no SSD...", flush=True)
