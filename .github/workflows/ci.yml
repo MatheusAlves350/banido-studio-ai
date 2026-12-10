@@ -27,6 +27,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
 
+      - name: Type check (mypy, modo brando; ver mypy.ini)
+        run: mypy app
+
       - name: Syntax check (Python AST & JS)
         run: |
           python -c "import ast, pathlib; [ast.parse(f.read_text(encoding='utf-8'), filename=str(f)) for f in pathlib.Path('app').glob('*.py')]"

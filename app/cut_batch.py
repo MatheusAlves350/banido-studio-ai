@@ -48,7 +48,7 @@ def check_free_space(needed_bytes: int, directory: Path = CLIPS_DIR) -> Optional
 
 
 def _normalize_items(raw: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    items = []
+    items: List[Dict[str, Any]] = []
     for i, r in enumerate(raw):
         start, end = float(r["start_sec"]), float(r["end_sec"])
         if end <= start or start < 0:

@@ -166,7 +166,7 @@ def create_backup(prefix: str = MANUAL_PREFIX, folder: Optional[Path] = None) ->
 
 def list_backups(folder: Optional[Path] = None) -> List[Dict[str, Any]]:
     folder = folder or get_backup_dir()
-    out = []
+    out: List[Dict[str, Any]] = []
     for p in folder.glob("banido-backup*.zip"):
         if not _NAME_RE.match(p.name):
             continue
