@@ -195,3 +195,39 @@ def test_restaurar_e_recusado_com_processamento_ativo(ambiente, monkeypatch):
     monkeypatch.setattr(rb, "ACTIVE_PROCESSES", {1: {}})
     r = client.post("/api/backup/restore", json={"name": z.name}, headers={"X-Banido-Token": token})
     assert r.status_code == 409
+
+
+def test_restaurar_backup_de_versao_antiga_aplica_migracoes(ambiente, tmp_path):
+    """Issue #131: backup sem colunas/tabelas novas não pode deixar o banco quebrado até reiniciar."""
+    z = bk.create_backup()
+    antigo = tmp_path / "antigo.db"
+    conn = sqlite3.connect(str(antigo))
+    conn.execute("CREATE TABLE videos (id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT UNIQUE, file_path TEXT, "
+                 "size_gb REAL, duration_sec REAL, mtime REAL, status TEXT DEFAULT 'unprocessed', "
+                 "progress_msg TEXT DEFAULT '', progress_pct REAL DEFAULT 0.0, game_name TEXT DEFAULT '', "
+                 "chosen_title TEXT DEFAULT '', mosaic_path TEXT DEFAULT '', srt_path TEXT DEFAULT '', "
+                 "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+    conn.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)")
+    conn.execute("INSERT INTO videos (filename, file_path, status) VALUES ('velho.mkv', 'x', 'processing')")
+    conn.commit()
+    conn.close()
+    trocado = tmp_path / z.name
+    with zipfile.ZipFile(z) as src, zipfile.ZipFile(trocado, "w") as dst:
+        for item in src.infolist():
+            if item.filename == bk.DB_NAME_IN_ZIP:
+                dst.write(antigo, bk.DB_NAME_IN_ZIP)
+            else:
+                dst.writestr(item, src.read(item.filename))
+    trocado.replace(z)
+
+    res = bk.restore_backup(z)
+
+    assert res["reiniciar_recomendado"] is True
+    conn = sqlite3.connect(str(ambiente["db"]))
+    colunas = {r[1] for r in conn.execute("PRAGMA table_info(videos)")}
+    tabelas = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    status = conn.execute("SELECT status FROM videos WHERE filename='velho.mkv'").fetchone()[0]
+    conn.close()
+    assert {"file_size_bytes", "is_missing", "session_context"} <= colunas
+    assert {"job_history", "video_data", "process_queue"} <= tabelas
+    assert status != "processing"  # nenhum worker roda agora: o vídeo não pode ficar preso
