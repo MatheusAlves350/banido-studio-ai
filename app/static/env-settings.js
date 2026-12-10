@@ -34,6 +34,10 @@
                 <option value="1"${value === "1" ? " selected" : ""}>Ligado</option>
                 <option value="0"${value === "0" ? " selected" : ""}>Desligado</option></select>`;
         }
+        if (f.kind === "number") {
+            const step = f.integer ? "1" : "any";
+            return `<input type="number" id="${id}" data-key="${f.key}" value="${esc(value)}" min="${f.minimum}" max="${f.maximum}" step="${step}" inputmode="${f.integer ? "numeric" : "decimal"}" autocomplete="off">`;
+        }
         const ph = f.default ? ` placeholder="${esc(f.default)}"` : "";
         const input = `<input type="text" id="${id}" data-key="${f.key}" value="${esc(value)}"${ph} autocomplete="off">`;
         if (f.kind === "folder") {
