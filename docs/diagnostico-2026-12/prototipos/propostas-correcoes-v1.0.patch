@@ -1,0 +1,260 @@
+diff --git a/app/cut_batch.py b/app/cut_batch.py
+index 4ed7df7..ef625a8 100644
+--- a/app/cut_batch.py
++++ b/app/cut_batch.py
+@@ -88,6 +88,16 @@ def running_job_id() -> Optional[str]:
+     return None
+ 
+ 
++def running_video_id() -> Optional[int]:
++    """Vídeo cujo lote de cortes está em andamento (ou None). Usado para impedir que renomear,
++    normalizar ou reprocessar o mesmo MKV aconteça enquanto os cortes ainda o leem."""
++    with _LOCK:
++        for job in _JOBS.values():
++            if job["state"] == "running":
++                return job.get("video_id")
++    return None
++
++
+ def cancel_job(job_id: str) -> bool:
+     with _LOCK:
+         job = _JOBS.get(job_id)
+diff --git a/app/main.py b/app/main.py
+index 14d6504..5bcaa9e 100644
+--- a/app/main.py
++++ b/app/main.py
+@@ -59,6 +59,24 @@ app = FastAPI(title="Banido Studio AI", lifespan=lifespan)
+ app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
+ 
+ 
++_SECURITY_HEADERS = {
++    # O painel controla o computador (desligar, restaurar backup, apagar): não pode ser
++    # embutido em página de terceiros (clickjacking).
++    "X-Frame-Options": "DENY",
++    "Content-Security-Policy": "frame-ancestors 'none'",
++    "X-Content-Type-Options": "nosniff",
++    "Referrer-Policy": "same-origin",
++}
++
++
++@app.middleware("http")
++async def security_headers(request: Request, call_next):
++    response = await call_next(request)
++    for nome, valor in _SECURITY_HEADERS.items():
++        response.headers.setdefault(nome, valor)
++    return response
++
++
+ @app.middleware("http")
+ async def csrf_and_token_guard(request: Request, call_next):
+     path = request.url.path
+diff --git a/app/queue_manager.py b/app/queue_manager.py
+index c7b6ec5..75d7ef4 100644
+--- a/app/queue_manager.py
++++ b/app/queue_manager.py
+@@ -280,6 +280,14 @@ def _finish_running_items(active_video_ids) -> None:
+     conn.close()
+ 
+ 
++def _update_running() -> bool:
++    try:
++        from app import updater
++        return updater.get_apply_state().get("state") == "running"
++    except Exception:
++        return False
++
++
+ def tick(
+     now: Optional[datetime] = None,
+     launcher: Optional[Callable[..., Any]] = None,
+@@ -317,6 +325,10 @@ def tick(
+         if ativos:
+             return "busy"
+ 
++        # Atualização em andamento (git/pip ou instalador): não inicia nada novo até ela terminar.
++        if _update_running():
++            return "updating"
++
+         itens = list_items()
+         aguardando = [i for i in itens if i["status"] == WAITING]
+         if aguardando:
+diff --git a/app/routers/media.py b/app/routers/media.py
+index 33e2ea0..84ce144 100644
+--- a/app/routers/media.py
++++ b/app/routers/media.py
+@@ -81,7 +81,7 @@ def preview_highlight_audio(video_id: int, start: float = 0.0, end: float = 15.0
+     s = max(0.0, _tempo_finito(float(start), "start"))
+     e = max(s + 2.0, min(s + 30.0, _tempo_finito(float(end), "end")))
+     preview_dir = TEMP_DIR / "previews"
+-    preview_wav = preview_dir / f"hl_v{video_id}_{int(video.get('mtime') or 0)}_{int(s)}_{int(e)}.wav"
++    preview_wav = preview_dir / f"hl_v{video_id}_{int(video.get('mtime') or 0)}_{int(round(s * 1000))}_{int(round(e * 1000))}.wav"
+ 
+     if not preview_wav.exists() or preview_wav.stat().st_size <= 1000:
+         ok = extract_highlight_preview_wav(mkv_path, s, e, preview_wav, max_duration=30.0)
+@@ -124,7 +124,7 @@ class CutRequest(BaseModel):
+ 
+ @router.post("/api/cut")
+ def cut_highlight(req: CutRequest):
+-    _ensure_not_busy(req.video_id, "exportar cortes deste vídeo")
++    _ensure_not_busy(req.video_id, "exportar cortes deste vídeo", include_cuts=False)
+     video = get_video_by_id(req.video_id)
+     if not video:
+         raise HTTPException(status_code=404, detail="Vídeo não encontrado")
+@@ -170,7 +170,7 @@ class CutBatchRequest(BaseModel):
+ @router.post("/api/cut/batch")
+ def start_cut_batch(req: CutBatchRequest):
+     """C3: exporta vários cortes em fila (um por vez, em ordem cronológica)."""
+-    _ensure_not_busy(req.video_id, "exportar cortes deste vídeo")
++    _ensure_not_busy(req.video_id, "exportar cortes deste vídeo", include_cuts=False)
+     video = get_video_by_id(req.video_id, include_data=False)
+     if not video:
+         raise HTTPException(status_code=404, detail="Vídeo não encontrado")
+@@ -185,7 +185,7 @@ def start_cut_batch(req: CutBatchRequest):
+                 "keep_all_tracks": req.keep_all_tracks,
+                 "exact_cut": req.exact_cut,
+             },
+-            busy_check=lambda: _ensure_not_busy(req.video_id, "exportar cortes deste vídeo"),
++            busy_check=lambda: _ensure_not_busy(req.video_id, "exportar cortes deste vídeo", include_cuts=False),
+             source_bytes=int(video.get("file_size_bytes") or 0),
+             source_duration=float(video.get("duration_sec") or 0.0),
+         )
+diff --git a/app/worker_control.py b/app/worker_control.py
+index 974205a..a44aa12 100644
+--- a/app/worker_control.py
++++ b/app/worker_control.py
+@@ -166,8 +166,20 @@ def _run_voice_rebuild_subprocess(
+     return {"rebuilt_friends": [], "skipped_friends": [], "details": []}
+ 
+ 
+-def _ensure_not_busy(video_id: Optional[int], action_desc: str):
++def _ensure_no_cut_batch(video_id: Optional[int], action_desc: str):
++    from app import cut_batch
++    em_corte = cut_batch.running_video_id()
++    if em_corte is not None and (video_id is None or em_corte == video_id):
++        raise HTTPException(
++            status_code=409,
++            detail=f"Não é possível {action_desc} enquanto os cortes deste vídeo estão sendo exportados."
++        )
++
++
++def _ensure_not_busy(video_id: Optional[int], action_desc: str, include_cuts: bool = True):
+     reconcile_worker_processes()
++    if include_cuts:
++        _ensure_no_cut_batch(video_id, action_desc)
+     if 0 in ACTIVE_PROCESSES:
+         raise HTTPException(
+             status_code=409,
+@@ -386,6 +398,7 @@ def _launch_worker_locked(
+             status_code=409,
+             detail="Já existe uma normalização de áudio em lote em execução. Aguarde ou cancele o lote antes."
+         )
++    _ensure_no_cut_batch(video_id, "processar este vídeo")
+     video = get_video_by_id(video_id, include_data=False)
+     if not video:
+         raise HTTPException(status_code=404, detail="Vídeo não encontrado")
+@@ -467,10 +480,12 @@ def _launch_worker_locked(
+         "--job-id", str(job_id),
+         "--video-id", str(video_id),
+         "--mode", mode,
+-        "--game", manual_game or "",
+-        "--context", extra_context or "",
+-        "--engine", engine or "gemini",
+-        "--model", effective_model or ""
++        # Forma "--opcao=valor": um texto que começa com "-" (ex.: jogo "-ARK-") não é confundido
++        # com outra opção pelo argparse do worker, que antes recusava o comando com código 2.
++        f"--game={manual_game or ''}",
++        f"--context={extra_context or ''}",
++        f"--engine={engine or 'gemini'}",
++        f"--model={effective_model or ''}",
+     ]
+     if mode == "full" and normalize_audio:
+         cmd.append("--normalize-audio")
+diff --git a/requirements-dev.txt b/requirements-dev.txt
+index fdcc682..08e8d18 100644
+--- a/requirements-dev.txt
++++ b/requirements-dev.txt
+@@ -12,5 +12,5 @@ soundfile>=0.12.1,<1.0.0
+ scipy>=1.12.0,<2.0.0
+ hypothesis>=6.100.0,<7.0.0
+ scikit-learn>=1.4.0,<2.0.0
+-pillow>=10.2.0,<13.0.0
++pillow>=10.2.0,<14.0.0
+ mypy>=1.10.0,<2.0.0
+diff --git a/requirements.txt b/requirements.txt
+index fb3031f..07a5a50 100644
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -16,7 +16,7 @@ torch>=2.1.0,<2.8.0
+ torchaudio>=2.1.0,<2.8.0
+ google-genai>=0.1.0,<2.0.0
+ openai>=1.14.0,<3.0.0
+-pillow>=10.2.0,<13.0.0
++pillow>=10.2.0,<14.0.0
+ soundfile>=0.12.1,<1.0.0
+ scipy>=1.12.0,<2.0.0
+ scikit-learn>=1.4.0,<2.0.0
+diff --git a/tests/test_argumentos_worker.py b/tests/test_argumentos_worker.py
+new file mode 100644
+index 0000000..654e7fd
+--- /dev/null
++++ b/tests/test_argumentos_worker.py
+@@ -0,0 +1,22 @@
++"""Textos que começam com "-" chegam inteiros ao worker (proposta do diagnóstico 2026-12)."""
++import argparse
++
++
++def _parser():
++    p = argparse.ArgumentParser()
++    p.add_argument("--game", default="")
++    p.add_argument("--context", default="")
++    return p
++
++
++def test_forma_com_igual_aceita_texto_com_hifen():
++    for texto in ("-ARK-", "--estranho", "-", "Minecraft"):
++        args = _parser().parse_args([f"--game={texto}", f"--context={texto}"])
++        assert args.game == texto and args.context == texto
++
++
++def test_comando_do_worker_usa_forma_com_igual():
++    from pathlib import Path
++    fonte = Path("app/worker_control.py").read_text(encoding="utf-8")
++    assert 'f"--game={manual_game' in fonte
++    assert '"--game", manual_game' not in fonte
+diff --git a/tests/test_propostas_diagnostico.py b/tests/test_propostas_diagnostico.py
+new file mode 100644
+index 0000000..a21ceab
+--- /dev/null
++++ b/tests/test_propostas_diagnostico.py
+@@ -0,0 +1,31 @@
++"""Testes das propostas do diagnóstico 2026-12 (cabeçalhos, fila x atualização, cortes x ocupado)."""
++import pytest
++from fastapi import HTTPException
++from fastapi.testclient import TestClient
++
++
++def test_cabecalhos_de_seguranca_no_painel():
++    from app.main import app
++    r = TestClient(app).get("/")
++    assert r.headers.get("X-Frame-Options") == "DENY"
++    assert "frame-ancestors 'none'" in r.headers.get("Content-Security-Policy", "")
++    assert r.headers.get("X-Content-Type-Options") == "nosniff"
++
++
++def test_fila_nao_inicia_durante_atualizacao(monkeypatch):
++    from app import queue_manager, updater
++    monkeypatch.setattr(updater, "get_apply_state", lambda: {"state": "running"})
++    assert queue_manager._update_running() is True
++    monkeypatch.setattr(updater, "get_apply_state", lambda: {"state": "idle"})
++    assert queue_manager._update_running() is False
++
++
++def test_lote_de_cortes_bloqueia_acoes_no_mesmo_video(monkeypatch):
++    from app import cut_batch, worker_control
++    monkeypatch.setattr(worker_control, "reconcile_worker_processes", lambda: None)
++    monkeypatch.setattr(cut_batch, "running_video_id", lambda: 7)
++    with pytest.raises(HTTPException) as exc:
++        worker_control._ensure_not_busy(7, "renomear este vídeo")
++    assert exc.value.status_code == 409
++    worker_control._ensure_not_busy(8, "renomear este vídeo")
++    worker_control._ensure_not_busy(7, "exportar cortes deste vídeo", include_cuts=False)
