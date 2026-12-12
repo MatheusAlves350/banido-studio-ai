@@ -104,7 +104,18 @@ A coluna **Especificação** aponta onde o trabalho já está descrito em detalh
 | 48 | Diarização com sobreposição (pyannote) | A8, #5 | Feature | Médio | Alto | Só se o A1 mostrar necessidade; exige conta no Hugging Face, o que fere "sem configuração manual" |
 | 49 | Calibrações (B3 pesos, C4 tolerâncias, B6 limiares, B8 cena, D5 em 4K) | B3, C4, B6, B8, D5 | Ajuste | Médio | Baixo cada | A1 e gravações reais |
 
-### 3.5 Fora do backlog por decisão registrada
+### 3.5 Acréscimos da revisão de UX e documentação (documento 12)
+
+Estes itens vieram da Frente 5, depois que a numeração acima já estava fechada. A coluna **Prioridade** diz onde cada um entra na fila.
+
+| # | Trabalho | Códigos reunidos | Tipo | Impacto | Esforço | Prioridade | Especificação |
+|---|---|---|---|---|---|---|---|
+| 50 | Salvar configurações sem susto: avisar antes se há trabalho rodando e, se o reinício for recusado, mostrar "Configurações salvas" com botão "Reiniciar agora" | U-05, U-06 | Correção de UX | Alto | Baixo | **P0, no mesmo PR do item 1** (E-01) | Doc. 12, seção 3.1 |
+| 51 | Erros 500 das rotas em linguagem simples (função única com a tabela do E6) e mensagens sem "o que fazer" reescritas | U-01, U-02, U-03 | Correção de UX | Alto | Baixo | P1, depois do item 4 (E-07) | Doc. 12, seção 2 |
+| 52 | Guia dos amigos atualizado e README em duas camadas, junto com o changelog da 1.1 | U-12, U-13, U-14, item 34 | Documentação | Alto | Baixo | P1 | Doc. 12, seções 4 e 5 |
+| 53 | Lote de cortes lembrado depois de reiniciar ("5 de 8 prontos; refazer os que faltaram") | U-07 | Feature | Médio | Médio | P3, depois do item 1 | Doc. 12, seção 3.2 |
+
+### 3.6 Fora do backlog por decisão registrada
 
 1. **Envio ao YouTube pela API:** descartado (25/11).
 2. **C2** (Shorts 9:16) e **B5** (monetização): descartados (25/11).
@@ -127,6 +138,7 @@ Estes itens não andam sem uma decisão, um dado ou uma ação sua. Estão em or
 | **D-9** | A atualização por git deve seguir **tags de versão** em vez da `main`? (afeta só quem usa a cópia git) | Item 36 |
 | **D-10** | Rodar as sessões de teste no Windows do documento 10 (A e B primeiro) | Confirma F21, F22, F26 e a hipótese do risco 4 |
 | **D-11** | Fechar as issues **#14** (divisão de arquivos já feita) e **#62** (depois do D6) | Organização |
+| **D-12** | Trocar o nome do motor de "copiar o prompt e colar a resposta", que hoje usa o **nome comercial de um serviço de IA de terceiros**, por um nome neutro como **"IA pelo navegador (copiar e colar)"**? | U-04 (doc. 12) |
 
 **Já resolvido desde a lista de 10/12:** a "nova release" foi publicada (v1.1, em 10/12, igual à `main` atual e já com o `.sha256`), e as chaves B3/B4 entraram no editor do `.env` pelo #143.
 

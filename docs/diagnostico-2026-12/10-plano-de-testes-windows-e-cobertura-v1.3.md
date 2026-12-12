@@ -112,7 +112,7 @@ O roteiro foi agrupado para caber em **quatro sessões de 30 a 45 minutos**. A c
 2. **Quando:** agora e depois do E-07.
 3. **Passos:** abrir a gravação de teste no player e, com ela tocando, renomear pelo painel.
 4. **Esperado hoje:** "Erro 500" ou mensagem técnica; nada em `logs`.
-5. **Esperado depois:** "O arquivo está aberto em outro programa. Feche o player e tente de novo." e uma entrada em `logs\servidor.log`; o vídeo continua com o nome antigo e aparece normalmente na biblioteca.
+5. **Esperado depois:** a mensagem simples "O Windows não deixou o programa mexer em um arquivo, porque ele está em uso…" e uma entrada em `logs\servidor.log`; o vídeo continua com o nome antigo e aparece normalmente na biblioteca.
 6. **Bônus:** gerar "Relatar um problema" e conferir que o `.zip` contém `servidor.log`.
 
 ### W-09 — Restaurar backup com fila agendada
@@ -238,7 +238,7 @@ Cada teste roda em Linux, sem GPU e sem rede, e pode entrar no mesmo PR da espec
 
 **Estimativa:** com T-01 a T-10, a cobertura total sobe de **62%** para algo entre **66% e 68%**. A estimativa é aproximada, feita pelas linhas descobertas de cada módulo. Mais importante que o número é que os caminhos dos achados F17 a F28 passam a ter teste.
 
-**Observação sobre o T-12:** em repositório público, os minutos de Windows na CI são gratuitos; em repositório privado, contam em dobro. A decisão fica com o Matheus e está no backlog.
+**Observação sobre o T-12:** o repositório é **público** hoje, e em repositório público os minutos de Windows na CI são gratuitos. Se ele voltar a ser privado, esses minutos passam a contar em dobro na cota. Por isso o custo não impede o T-12 agora.
 
 ### 6.3 O que continua só manual
 

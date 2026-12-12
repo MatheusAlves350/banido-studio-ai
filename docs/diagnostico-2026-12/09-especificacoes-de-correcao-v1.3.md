@@ -102,17 +102,17 @@ Os documentos 02, 07 e 08 dizem **o que está errado**. Este diz **como corrigir
 2. **Comportamento esperado:**
    1. Dois cortes com o mesmo título, ao mesmo tempo, geram **dois arquivos** (`Título.mkv` e `Título (2).mkv`), cada um com o trecho pedido.
    2. Um corte que falha **não deixa arquivo** com o nome final; o parcial é apagado.
-   3. Disco cheio no meio do corte mostra: "O disco encheu durante o corte. Libere espaço e tente de novo."
-3. **Mudanças** (só em `app/lossless_media.py` e `app/friendly_errors.py`):
+   3. Disco cheio no meio do corte mostra a mensagem simples que já existe na tabela do E6 (`sem_espaco_disco`: "Acabou o espaço no disco. Libere espaço…"), e não o fim do log do FFmpeg.
+3. **Mudanças** (só em `app/lossless_media.py`):
    1. Nova `_reservar_caminho(path) -> Path`: dentro de uma `threading.Lock` do módulo, procura o primeiro nome livre como `_unique_path` e o cria vazio com `os.open(..., O_CREAT | O_EXCL)`; em `FileExistsError`, tenta o próximo sufixo.
    2. `export_lossless_highlight` grava em `<nome>.parcial.mkv` na mesma pasta; no sucesso, `os.replace` para o nome reservado; em qualquer exceção (incluindo `KeyboardInterrupt`), apaga o parcial e o reservado vazio.
    3. Manter `-y` apenas para o arquivo `.parcial` (que é sempre novo).
-   4. `friendly_errors`: padrão para `No space left on device` e `There is not enough space on the disk` com a frase do item 2.3.
+   4. Na falha, montar o erro devolvido com `friendly_errors.friendly_text(stderr)`, guardando o fim do log do FFmpeg só no log do servidor. A tabela já reconhece `No space left on device`, `Errno 28`, `WinError 112` e "not enough space on the disk" (conferido em 12/12), então não é preciso padrão novo.
 4. **Fora do escopo:** cortes do mosaico e da miniatura; troca da estimativa de espaço do C3.
 5. **Testes de aceite automáticos** (`tests/test_corte_concorrente.py`, novo; usa vídeo sintético de 20 s gerado por FFmpeg, pulado se o FFmpeg não existir, como em `test_clip_verify.py`):
    1. Dado um vídeo sintético, quando duas threads exportarem 1–4 s e 10–18 s com o título "Mesmo título", então existem **dois** arquivos, com durações de cerca de 3 s e 8 s (tolerância de 1 s).
    2. Dado um `subprocess.run` falso que grava 1 KB no destino e levanta `CalledProcessError`, quando exportar, então **nenhum** arquivo com o título fica na pasta de cortes.
-   3. Dado o mesmo dublê com `stderr` contendo "No space left on device", então a mensagem devolvida contém "O disco encheu".
+   3. Dado o mesmo dublê com `stderr` contendo "No space left on device", então a mensagem devolvida começa com "Acabou o espaço no disco".
    4. `_reservar_caminho` chamado 50 vezes em 8 threads para o mesmo nome devolve 50 caminhos diferentes.
 6. **Teste manual no Windows:** W-04 (passo do lote mais corte avulso com o mesmo título).
 7. **Tamanho e risco:** cerca de 60 linhas. Risco baixo; o único efeito colateral é um arquivo `.parcial.mkv` visível durante o corte.
@@ -143,13 +143,13 @@ Os documentos 02, 07 e 08 dizem **o que está errado**. Este diz **como corrigir
 
 1. **Achados cobertos:** F27a (500 em texto puro), F27b (traceback só no console), F27c (relatório sem `update_*.log`), traceback ausente no agendador da fila.
 2. **Comportamento esperado:**
-   1. Um erro inesperado em qualquer rota devolve **JSON** com a mensagem simples do E6, por exemplo: `{"detail": "O arquivo está aberto em outro programa. Feche o player e tente de novo.", "codigo": "arquivo_em_uso"}`.
+   1. Um erro inesperado em qualquer rota devolve **JSON** com a mensagem simples do E6, por exemplo: `{"detail": "O Windows não deixou o programa mexer em um arquivo, porque ele está em uso. Feche o OBS, o player de vídeo…", "codigo": "arquivo_em_uso"}`.
    2. O traceback completo vai para `logs/servidor.log`, com data e rota.
    3. "Relatar um problema" passa a incluir `servidor.log` e os `update_*.log` das últimas 24 h.
 3. **Mudanças:**
    1. `app/main.py`: `@app.exception_handler(Exception)` que chama `friendly_errors.explain(str(exc))`, grava o traceback com `logging.getLogger("banido.servidor")` e responde 500 em JSON. **Não** capturar `HTTPException` (o FastAPI já trata).
    2. Configurar o logger com `RotatingFileHandler(LOGS_DIR / "servidor.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8")` no `lifespan`.
-   3. `friendly_errors`: padrão para `WinError 32` e `PermissionError` ("O arquivo está aberto em outro programa…").
+   3. `friendly_errors` já reconhece `PermissionError`, `WinError 32` e "being used by another process" (`arquivo_em_uso`, conferido em 12/12); não é preciso padrão novo. O tratador só precisa chamar `explain`.
    4. `problem_report.collect_logs`: aceitar uma lista de padrões (`job_*.log`, `update_*.log`, `servidor.log*`) e manter o limite de 2 MB.
    5. `queue_manager` (linha 399): `logging.getLogger("banido.fila").exception(...)` além do `print`.
    6. `app/static/js/highlights.js`: trocar os dois `await res.json()` sem proteção pelo `api()` comum de `app/static/js/api.js`.
