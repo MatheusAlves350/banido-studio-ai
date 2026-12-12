@@ -503,10 +503,10 @@ Especificação E-18. Seguir tags em vez da `main` é a decisão D-9 do backlog.
 
 ```markdown
 ## Resumo
-`requirements.txt`, linha 19, limita `pillow>=10.2.0,<13.0.0`. O `pip-audit` aponta 42 vulnerabilidades conhecidas nas versões permitidas.
+`requirements.txt` (linha 19) e `requirements-dev.txt` limitam `pillow>=10.2.0,<13.0.0`. O `pip-audit` aponta 42 vulnerabilidades conhecidas nas versões permitidas.
 
 ## Critério de aceite
-- [ ] Faixa alterada para `<14.0.0`.
+- [ ] Faixa alterada para `<14.0.0` em `requirements.txt` **e** em `requirements-dev.txt` (a CI instala só o segundo).
 - [ ] Suíte inteira passando com a versão 13 (principalmente `test_thumbnails.py` e `test_mosaic_generator.py`).
 - [ ] Saída do `pip-audit -r requirements.txt` anexada ao PR.
 
