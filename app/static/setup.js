@@ -191,7 +191,10 @@
         btn.textContent = "Abrir assistente de configuração";
         btn.addEventListener("click", async () => {
             const settings = document.getElementById("settings-modal");
-            if (settings?.open) settings.close();
+            if (settings?.open) {
+                if (typeof closeDialog === "function") closeDialog(settings);
+                else settings.close();
+            }
             await load();
             if (info) open();
         });

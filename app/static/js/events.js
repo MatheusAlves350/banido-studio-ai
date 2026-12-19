@@ -113,38 +113,46 @@ function setupEventListeners() {
     if (chkNormProcess) {
         try {
             chkNormProcess.checked = localStorage.getItem("banido_normalize_on_process") === "1";
-            chkNormProcess.addEventListener("change", () => {
-                localStorage.setItem("banido_normalize_on_process", chkNormProcess.checked ? "1" : "0");
-            });
         } catch (_) {}
+        chkNormProcess.addEventListener("change", () => {
+            try {
+                localStorage.setItem("banido_normalize_on_process", chkNormProcess.checked ? "1" : "0");
+            } catch (_) {}
+        });
     }
     const chkSeparateTracks = document.getElementById("chk-separate-tracks");
     if (chkSeparateTracks) {
         try {
             const savedSep = localStorage.getItem("banido_separate_tracks");
             if (savedSep !== null) chkSeparateTracks.checked = savedSep === "1";
-            chkSeparateTracks.addEventListener("change", () => {
-                localStorage.setItem("banido_separate_tracks", chkSeparateTracks.checked ? "1" : "0");
-            });
         } catch (_) {}
+        chkSeparateTracks.addEventListener("change", () => {
+            try {
+                localStorage.setItem("banido_separate_tracks", chkSeparateTracks.checked ? "1" : "0");
+            } catch (_) {}
+        });
     }
     const chkKeepTracks = document.getElementById("chk-keep-all-tracks");
     if (chkKeepTracks) {
         try {
             chkKeepTracks.checked = localStorage.getItem("banido_keep_all_tracks") === "1";
-            chkKeepTracks.addEventListener("change", () => {
-                localStorage.setItem("banido_keep_all_tracks", chkKeepTracks.checked ? "1" : "0");
-            });
         } catch (_) {}
+        chkKeepTracks.addEventListener("change", () => {
+            try {
+                localStorage.setItem("banido_keep_all_tracks", chkKeepTracks.checked ? "1" : "0");
+            } catch (_) {}
+        });
     }
     const chkExactCut = document.getElementById("chk-exact-cut");
     if (chkExactCut) {
         try {
             chkExactCut.checked = localStorage.getItem("banido_exact_cut") === "1";
-            chkExactCut.addEventListener("change", () => {
-                localStorage.setItem("banido_exact_cut", chkExactCut.checked ? "1" : "0");
-            });
         } catch (_) {}
+        chkExactCut.addEventListener("change", () => {
+            try {
+                localStorage.setItem("banido_exact_cut", chkExactCut.checked ? "1" : "0");
+            } catch (_) {}
+        });
     }
 
     document.getElementById("btn-start-process").addEventListener("click", startProcessing);
@@ -251,14 +259,20 @@ function setupEventListeners() {
     });
     document.getElementById("btn-save-settings").addEventListener("click", saveSettings);
 
-    document.getElementById("btn-toggle-google-key").addEventListener("click", () => {
-        const inp = document.getElementById("input-google-key");
-        inp.type = inp.type === "password" ? "text" : "password";
-    });
-    document.getElementById("btn-toggle-nvidia-key").addEventListener("click", () => {
-        const inp = document.getElementById("input-nvidia-key");
-        inp.type = inp.type === "password" ? "text" : "password";
-    });
+    const bindKeyToggle = (btnId, inputId) => {
+        const btn = document.getElementById(btnId);
+        const inp = document.getElementById(inputId);
+        if (!btn || !inp) return;
+        btn.setAttribute("aria-pressed", inp.type === "text" ? "true" : "false");
+        btn.addEventListener("click", () => {
+            const show = inp.type === "password";
+            inp.type = show ? "text" : "password";
+            btn.textContent = show ? "Esconder" : "Mostrar";
+            btn.setAttribute("aria-pressed", show ? "true" : "false");
+        });
+    };
+    bindKeyToggle("btn-toggle-google-key", "input-google-key");
+    bindKeyToggle("btn-toggle-nvidia-key", "input-nvidia-key");
 
     document.getElementById("btn-test-google-key").addEventListener("click", () => testGoogleKey(true));
     document.getElementById("btn-test-nvidia-key").addEventListener("click", () => testNvidiaKey(true));

@@ -236,11 +236,15 @@
         }
 
         if (supportsPop) {
+            const escId = (id) => (typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(id) : id);
             buttons.forEach((trigger) => {
                 const clearEsc = () => { delete trigger.dataset.escDismissed; };
                 trigger.addEventListener("pointerdown", clearEsc);
                 trigger.addEventListener("mouseleave", clearEsc);
                 trigger.addEventListener("blur", clearEsc);
+                trigger.addEventListener("keydown", (e) => {
+                    if (e.key === "Enter" || e.key === " ") clearEsc();
+                });
             });
 
             document.addEventListener("beforetoggle", (e) => {
@@ -250,7 +254,7 @@
                     pop.setAttribute("popover", "auto");
                 }
                 if (e.newState !== "open") return;
-                const trigger = pop.id ? document.querySelector(`[popovertarget="${pop.id}"]`) : null;
+                const trigger = pop.id ? document.querySelector(`[popovertarget="${escId(pop.id)}"]`) : null;
                 if (trigger && trigger.dataset.escDismissed === "1") {
                     e.preventDefault();
                     return;
@@ -263,7 +267,8 @@
                 const pop = e.target;
                 if (!pop || !pop.classList || !pop.classList.contains("help-popover") || !pop.id) return;
                 const open = e.newState === "open";
-                document.querySelectorAll(`[popovertarget="${pop.id}"], [interestfor="${pop.id}"]`).forEach((trigger) => {
+                const safeId = escId(pop.id);
+                document.querySelectorAll(`[popovertarget="${safeId}"], [interestfor="${safeId}"]`).forEach((trigger) => {
                     trigger.setAttribute("aria-expanded", open ? "true" : "false");
                 });
             }, true);
@@ -272,7 +277,8 @@
                 if (e.key !== "Escape") return;
                 document.querySelectorAll(".help-popover:popover-open").forEach((pop) => {
                     if (pop.id) {
-                        document.querySelectorAll(`[popovertarget="${pop.id}"], [interestfor="${pop.id}"]`).forEach((trigger) => {
+                        const safeId = escId(pop.id);
+                        document.querySelectorAll(`[popovertarget="${safeId}"], [interestfor="${safeId}"]`).forEach((trigger) => {
                             trigger.dataset.escDismissed = "1";
                         });
                     }

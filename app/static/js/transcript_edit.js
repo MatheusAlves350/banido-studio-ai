@@ -46,7 +46,8 @@ function startTranscriptEdit(row, seg, idx) {
         const act = ev.target?.dataset?.act;
         if (!act) return;
         if (act === "cancel") { renderTranscriptResults(); return; }
-        const url = `/api/video/${activeVideoId}/transcript/${act === "save" ? "edit" : "undo"}`;
+        const reqVideoId = activeVideoId;
+        const url = `/api/video/${reqVideoId}/transcript/${act === "save" ? "edit" : "undo"}`;
         const payload = { index: idx, start: seg.start };
         if (act === "save") payload.text = area.value;
         msg.textContent = "Salvando...";
@@ -57,18 +58,45 @@ function startTranscriptEdit(row, seg, idx) {
                 body: JSON.stringify(payload)
             });
             const data = await res.json().catch(() => ({}));
+            if (reqVideoId !== activeVideoId) return;
             if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
             transcriptEdits = data.edits || {};
             const e = getSegmentEdit(seg, idx);
             seg.text = typeof data.text === "string" ? data.text : (e ? e.text : (edit ? edit.original : area.value));
             if (typeof data.youtube_description === "string") {
+                const ytDesc = data.youtube_description;
                 const ytBox = document.getElementById("yt-description-box");
-                if (ytBox) ytBox.value = data.youtube_description;
+                if (ytBox) ytBox.value = ytDesc;
+                const charBadge = document.getElementById("yt-desc-char-count");
+                if (charBadge) {
+                    const len = ytDesc.length;
+                    charBadge.textContent = `${len.toLocaleString("pt-BR")} / 5.000 caracteres`;
+                    if (len > 5000) {
+                        charBadge.style.color = "#f87171";
+                        charBadge.style.background = "rgba(239, 68, 68, 0.18)";
+                    } else if (len >= 4500) {
+                        charBadge.style.color = "var(--accent-gold)";
+                        charBadge.style.background = "rgba(255, 183, 3, 0.18)";
+                    } else {
+                        charBadge.style.color = "var(--accent)";
+                        charBadge.style.background = "rgba(0, 229, 255, 0.1)";
+                    }
+                }
+                if (typeof renderPublishPack === "function") {
+                    const cur = allVideos.find(v => v.id === reqVideoId);
+                    const curData = cur && cur.data ? cur.data : {};
+                    curData.youtube_description = ytDesc;
+                    renderPublishPack({
+                        ...curData,
+                        youtube_description: ytDesc,
+                        youtube_tags_csv: typeof lastYoutubeTagsCsv === "string" ? lastYoutubeTagsCsv : (curData.youtube_tags_csv || ""),
+                    });
+                }
             }
             renderTranscriptResults();
             showGlossarySuggestions(data.glossary_suggestions || []);
         } catch (err) {
-            msg.textContent = "Erro: " + err.message;
+            if (reqVideoId === activeVideoId) msg.textContent = "Erro: " + err.message;
         }
     });
 }
