@@ -1,4 +1,5 @@
 """Peças comuns aos provedores: acompanhamento de progresso, erros definitivos e interface LLMProvider."""
+import re
 import time
 import threading
 from pathlib import Path
@@ -59,12 +60,17 @@ def _start_ai_heartbeat(
 
 
 
+_NON_RETRYABLE_STATUS_RE = re.compile(r"\b40[13]\b")
+
+
 def _is_non_retryable_ai_error(err: Exception) -> bool:
     """Retorna True para erros definitivos (chave inválida, permissão negada, conta bloqueada)."""
     msg = str(err or "").lower()
+    if _NON_RETRYABLE_STATUS_RE.search(msg):
+        return True
     fatal_tokens = (
         "api_key_invalid", "invalid api key", "invalid_api_key",
-        "401", "403", "unauthorized", "permission_denied", "permission denied",
+        "unauthorized", "permission_denied", "permission denied",
         "authentication", "invalid x-api-key", "account suspended", "billing"
     )
     return any(tok in msg for tok in fatal_tokens)

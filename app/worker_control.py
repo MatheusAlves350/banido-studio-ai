@@ -167,17 +167,18 @@ def _run_voice_rebuild_subprocess(
 
 
 def _ensure_not_busy(video_id: Optional[int], action_desc: str):
-    reconcile_worker_processes()
-    if 0 in ACTIVE_PROCESSES:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Não é possível {action_desc} enquanto a normalização de áudio em lote está em execução."
-        )
-    if video_id is not None and video_id in ACTIVE_PROCESSES:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Não é possível {action_desc} enquanto este vídeo está sendo processado."
-        )
+    with PROCESS_LOCK:
+        reconcile_worker_processes()
+        if 0 in ACTIVE_PROCESSES:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Não é possível {action_desc} enquanto a normalização de áudio em lote está em execução."
+            )
+        if video_id is not None and video_id in ACTIVE_PROCESSES:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Não é possível {action_desc} enquanto este vídeo está sendo processado."
+            )
 
 
 def kill_process_tree(pid: int):
@@ -423,11 +424,13 @@ def _launch_worker_locked(
 
     # Salvar imediatamente o jogo e o contexto escolhidos no vídeo e no histórico de jogos
     if mode in ("full", "ai_only") and (manual_game.strip() or extra_context.strip()):
+        clean_game = manual_game.strip()
+        clean_ctx = extra_context.strip()
         update_video_game_and_context(
             video_id=video_id,
-            game_name=manual_game.strip() if manual_game.strip() else None,
-            session_context=extra_context.strip(),
-            save_default_context=bool(manual_game.strip() and extra_context.strip())
+            game_name=clean_game if clean_game else None,
+            session_context=clean_ctx if clean_ctx else None,
+            save_default_context=bool(clean_game and clean_ctx)
         )
     if mode == "normalize_audio" or (mode == "full" and normalize_audio):
         AUDIO_NORM_CHECK_CACHE.pop(video_id, None)

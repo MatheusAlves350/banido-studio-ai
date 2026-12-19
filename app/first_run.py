@@ -83,16 +83,19 @@ def pick_folder_windows(title: str = "Escolha a pasta") -> str:
     """Abre a janela de pastas do Windows (no próprio computador do servidor). Vazio se cancelar."""
     if os.name != "nt":
         return ""
+    env = os.environ.copy()
+    env["BANIDO_DIALOG_TITLE"] = str(title or "Escolha a pasta")
     script = (
         "[Console]::OutputEncoding = [Text.Encoding]::UTF8;"
         "Add-Type -AssemblyName System.Windows.Forms;"
         "$d = New-Object System.Windows.Forms.FolderBrowserDialog;"
-        f"$d.Description = '{title.replace(chr(39), '')}';"
+        "$d.Description = $env:BANIDO_DIALOG_TITLE;"
         "$d.ShowNewFolderButton = $true;"
         "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }"
     )
     res = subprocess.run(
         ["powershell.exe", "-NoProfile", "-STA", "-Command", script],
+        env=env,
         capture_output=True, timeout=600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     return (res.stdout or b"").decode("utf-8", errors="replace").strip()

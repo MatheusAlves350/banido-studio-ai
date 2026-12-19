@@ -64,15 +64,28 @@ def inspect_mkv_audio_norm(mkv_path: Path) -> Dict[str, Any]:
     }
 
 
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+
+
 def sanitize_filename(name: str, max_len: int = 120) -> str:
-    clean = re.sub(r'[\\/*?:"<>|]', "", str(name or ""))
+    clean = re.sub(r'[\x00-\x1f\\/*?:"<>|]', "", str(name or ""))
     # Substituir colchetes [] por hífen conforme padrão YouTube / Windows
     clean = re.sub(r"^\[\s*([^\[\]]+?)\s*\]\s*[-–—:]?\s*", r"\1 - ", clean)
     clean = re.sub(r"\[\s*([^\[\]]+?)\s*\]", r"\1", clean)
     clean = clean.replace("[", "-").replace("]", "-")
     clean = re.sub(r"\s*-\s*-\s*", " - ", clean)
-    clean = re.sub(r'\s+', " ", clean).strip(" -")
-    return clean[:max_len]
+    clean = re.sub(r"\s+", " ", clean).strip(" -").rstrip(" .-")
+    clean = clean[:max_len].rstrip(" .-")
+    if not clean:
+        return "video"
+    head = clean.split(".", 1)[0].rstrip(" ").upper()
+    if head in _WINDOWS_RESERVED_NAMES:
+        clean = f"_{clean}"[:max_len].rstrip(" .-") or "_video"
+    return clean
 
 
 def _unique_path(path: Path) -> Path:

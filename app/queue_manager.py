@@ -13,6 +13,7 @@ Regras:
 O "relógio" do agendador é a função tick(), chamada a cada poucos segundos por uma thread (start_scheduler).
 Tudo que toca o Windows ou o worker entra por parâmetro, para os testes rodarem sem nada disso.
 """
+import ctypes
 import os
 import subprocess
 import threading
@@ -96,8 +97,12 @@ def pending_power(now: Optional[float] = None) -> Optional[Dict[str, Any]]:
     deadline = get_setting(K_POWER_DEADLINE, "")
     if not action or not deadline:
         return None
+    try:
+        deadline_f = float(deadline)
+    except (TypeError, ValueError):
+        return None
     now = time.time() if now is None else now
-    return {"action": action, "seconds_left": max(0, int(float(deadline) - now))}
+    return {"action": action, "seconds_left": max(0, int(deadline_f - now))}
 
 
 def snapshot() -> Dict[str, Any]:
@@ -215,6 +220,7 @@ def cancel_waiting() -> int:
         conn.commit()
         conn.close()
     save_setting(K_START_AT, "")
+    cancel_power()
     return cur.rowcount
 
 
@@ -249,12 +255,14 @@ def run_power_action(action: str) -> bool:
     try:
         if action == "shutdown":
             cmd = ["shutdown", "/s", "/t", "0"]
-        elif action == "sleep":
-            cmd = ["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"]
-        else:
-            return False
-        subprocess.Popen(cmd, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return True
+            subprocess.Popen(cmd, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            return True
+        if action == "sleep":
+            set_suspend = ctypes.windll.powrprof.SetSuspendState
+            set_suspend.argtypes = [ctypes.c_ubyte, ctypes.c_ubyte, ctypes.c_ubyte]
+            set_suspend.restype = ctypes.c_ubyte
+            return bool(set_suspend(False, False, False))
+        return False
     except Exception:
         return False
 
@@ -293,7 +301,11 @@ def tick(
     ensure_table()
     launcher = launcher or worker_control.launch_worker_subprocess
     worker_control.reconcile_worker_processes()
-    ativos = set(active_video_ids() if active_video_ids else worker_control.ACTIVE_PROCESSES.keys())
+    if active_video_ids:
+        ativos = set(active_video_ids())
+    else:
+        with worker_control.PROCESS_LOCK:
+            ativos = set(worker_control.ACTIVE_PROCESSES.keys())
 
     with _lock:
         _finish_running_items(ativos)
@@ -306,7 +318,11 @@ def tick(
                 save_setting(K_POWER_DEADLINE, "")
                 return "busy"
             prazo = get_setting(K_POWER_DEADLINE, "")
-            if prazo and time.time() >= float(prazo):
+            try:
+                prazo_vencido = bool(prazo) and time.time() >= float(prazo)
+            except (TypeError, ValueError):
+                prazo_vencido = False
+            if prazo_vencido:
                 save_setting(K_POWER_ACTION, "")
                 save_setting(K_POWER_DEADLINE, "")
                 save_setting(K_AFTER, "none")
