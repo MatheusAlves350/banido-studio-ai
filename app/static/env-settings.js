@@ -56,8 +56,7 @@
         const key = esc(f.key);
         const help = f.help ? `<small>${esc(f.help)}</small>` : "";
         const opt = f.optional ? ` <span class="setup-optional">(opcional)</span>` : "";
-        const errSlot = `<small class="env-field-error" data-error-for="${key}" role="alert" hidden></small>`;
-        return `<div class="form-group env-field"><label for="env-${key}"><strong>${esc(f.label)}</strong>${opt}</label>${controlHtml(f, value)}${errSlot}${help}</div>`;
+        return `<div class="form-group env-field"><label for="env-${key}"><strong>${esc(f.label)}</strong>${opt}</label>${controlHtml(f, value)}<small class="env-field-error" data-error-for="${key}" role="alert" hidden></small>${help}</div>`;
     }
 
     function bodyHtml() {
