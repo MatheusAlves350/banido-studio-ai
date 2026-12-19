@@ -6,9 +6,17 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -32,8 +40,8 @@ jobs:
 
       - name: Syntax check (Python AST & JS)
         run: |
-          python -c "import ast, pathlib; [ast.parse(f.read_text(encoding='utf-8'), filename=str(f)) for f in pathlib.Path('app').glob('*.py')]"
-          for f in app/static/*.js app/static/js/*.js; do node --check "$f"; done
+          python -c "import ast, pathlib; [ast.parse(f.read_text(encoding='utf-8'), filename=str(f)) for f in pathlib.Path('app').rglob('*.py')]"
+          find app/static -name '*.js' -print0 | xargs -0 -n1 node --check
           bash -n start.sh
 
       - name: Lint with Ruff

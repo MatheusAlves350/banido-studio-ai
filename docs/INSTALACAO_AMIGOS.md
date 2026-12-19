@@ -6,7 +6,7 @@ Este guia explica como instalar o Banido Studio AI **sem** instalar Python, FFmp
 
 1. Windows 10 ou 11 de 64 bits.
 2. Placa de vídeo **NVIDIA** com o driver atualizado (recomendado: 8 GB de VRAM). Sem placa NVIDIA o programa roda, porém a transcrição fica muito mais lenta.
-3. Cerca de **15 GB livres** no disco para o programa e os modelos (as gravações ocupam espaço à parte).
+3. Cerca de **25 GB livres** se programa e dados ficarem no mesmo disco (**10 GB** para o programa + **15 GB** para dados e modelos; gravações ocupam espaço à parte). Se separar em dois discos, basta ter 10 GB no do programa e 15 GB no dos dados.
 4. Conexão com a internet durante a instalação (downloads grandes).
 
 ## Opção A: instalador (.exe)
@@ -25,17 +25,18 @@ Este guia explica como instalar o Banido Studio AI **sem** instalar Python, FFmp
 
 Se já existe uma instalação em uma das opções, ela aparece marcada como "já instalado aqui (será atualizado)" e é a opção padrão. Nada é alterado no restante do Windows.
 
-Para instalar uma cópia separada (por exemplo, de teste), escolha **outra pasta ou outro disco** na lista. A cópia ganha um atalho com nome próprio na Área de Trabalho.
+Para instalar uma cópia separada (por exemplo, de teste), escolha **outra pasta ou outro disco** na lista. A cópia ganha um atalho com nome próprio (`Banido Studio AI (<pasta>)`) na Área de Trabalho.
 
 ## Primeiro uso
 
 - Na primeira transcrição o modelo Whisper (cerca de 3 GB) é baixado automaticamente.
-- Para escolher onde ficam as gravações e os cortes, edite o arquivo `%LOCALAPPDATA%\BanidoStudio\codigo\.env` (campos `BANIDO_OBS_DIR`, `BANIDO_CLIPS_DIR` e `BANIDO_BASE_DIR`). Recomenda-se um SSD com bastante espaço, não uma pasta sincronizada (Google Drive, OneDrive).
-- As chaves de IA (Gemini, NVIDIA) podem ser colocadas pela tela de Configurações do painel.
+- Para escolher onde ficam as gravações, cortes, pastas e ajustes do Whisper, use o **editor visual de `.env`** direto no painel (**Configurações → Configurações avançadas**). Se preferir editar manualmente, o arquivo fica em `<pasta-de-instalacao>\codigo\.env` (por padrão `%LOCALAPPDATA%\BanidoStudio\codigo\.env`). Recomenda-se um SSD com bastante espaço, não uma pasta sincronizada (Google Drive, OneDrive).
+- As chaves de IA (Gemini, NVIDIA) também são configuradas pela tela de **Configurações** do painel.
 
 ## Atualizar
 
-Baixe o instalador novo e execute-o de novo (ou rode `Instalar_Banido_Studio.bat` de uma versão mais nova). O código é atualizado e a pasta `data` (gravações, banco, cortes, vozes) é preservada.
+- **Instalação via `.exe` (1 clique):** abra o painel e clique em **Versão** (canto inferior esquerdo do menu lateral). O programa consulta a última release no GitHub, baixa `BanidoStudio-Setup.exe`, confere tamanho e **SHA-256** antes de executar e atualiza preservando `.env` e dados.
+- **Reinstalação manual ou ZIP:** você também pode baixar e executar o instalador novo por cima (ou rodar `Instalar_Banido_Studio.bat` de uma versão mais nova). A pasta de dados (gravações, banco, cortes, vozes) é preservada.
 
 ## Problemas comuns
 
@@ -43,12 +44,12 @@ Baixe o instalador novo e execute-o de novo (ou rode `Instalar_Banido_Studio.bat
 |---|---|
 | A instalação parou no meio | Execute o instalador de novo: ele continua de onde parou. |
 | "CUDA disponível: nao" no final | Atualize o driver da NVIDIA e reinstale com o instalador. |
-| Erro de rede/download | Verifique a internet/antivírus e execute de novo. O registro fica em `%LOCALAPPDATA%\BanidoStudio\instalacao.log`. |
+| Erro de rede/download | Verifique a internet/antivírus e execute de novo. O registro fica em `<pasta-de-instalacao>\instalacao.log` (por padrão `%LOCALAPPDATA%\BanidoStudio\instalacao.log`). |
 | Duas cópias ao mesmo tempo | Use portas diferentes (`BANIDO_PORT` no `.env`). |
 
 ## Para quem mantém o projeto
 
-- `installer/Instalar.ps1`: faz toda a instalação (Python embutido 3.11, PyTorch CUDA 12.1, FFmpeg BtbN, MKVToolNix).
+- `installer/Instalar.ps1`: faz toda a instalação (Python embutido 3.11, PyTorch CUDA 12.1 ou CPU, FFmpeg BtbN, MKVToolNix).
 - `installer/banido_studio.iss`: script do Inno Setup que empacota o código no `.exe`.
-- `.github/workflows/release.yml`: ao criar uma tag `v*` (ex.: `v0.1.0`), o GitHub Actions compila o instalador e o anexa à release.
-- Observação: o atualizador por "git clone" (PR #2) não funciona nesta instalação, porque a pasta não é um repositório git; a atualização é feita reinstalando por cima.
+- `.github/workflows/release.yml`: ao criar uma tag `v*` (ex.: `v1.1`), o GitHub Actions compila o instalador, gera `BanidoStudio-Setup.exe.sha256` e anexa ambos à release.
+- Atualizador integrado: instalações feitas via `.exe` usam `app/release_updater.py` (GitHub Releases com verificação de tamanho e SHA-256); instalações feitas via `git clone` usam `app/updater.py` (`git merge --ff-only`).
