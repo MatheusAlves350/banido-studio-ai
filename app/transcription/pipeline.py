@@ -7,6 +7,7 @@ import numpy as np
 import soundfile as sf
 from pathlib import Path
 from typing import List, Dict, Any, Callable, Optional, Tuple
+from app import config as app_config
 from app.config import (
     HOST_SPEAKER_NAME, WHISPER_MODEL_SIZE,
     WHISPER_LANGUAGE, SEPARATE_TRACK_TRANSCRIPTION
@@ -16,7 +17,6 @@ from app.audio_pipeline import (
     build_balanced_mix_array,
     SegmentedAudioExtractor, analyze_segmented_hype
 )
-from app.voice_bank import load_known_voice_profiles, cluster_and_identify_speakers
 from app.transcription.audio_tracks import (
     _mic_segment_is_real,
     _track_has_speech,
@@ -43,6 +43,57 @@ from app.transcription.runtime import (
 from app.transcription.srt import (
     export_srt_file,
 )
+from app.transcription.voice_ipc import (
+    has_eligible_discord_segments,
+    run_voice_cluster_subprocess,
+)
+
+
+def _identify_discord_speakers(
+    audio_path: Path,
+    raw_segments: List[Dict[str, Any]],
+    exclude_host: bool,
+    progress_callback: Optional[Callable[[str, float], None]] = None,
+    chunk_timeline: Optional[List[Tuple[float, float, Path]]] = None,
+    hype_scores: Optional[List[Dict[str, Any]]] = None,
+) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    """
+    Identifica e agrupa vozes do Discord pulando o SpeechBrain em gravações solo.
+    Quando ISOLATE_VOICE_SUBPROCESS está ativo (padrão), roda num processo separado (issue #127).
+    """
+    if not has_eligible_discord_segments(raw_segments, HOST_SPEAKER_NAME):
+        print(
+            "[VOZES] Gravação solo / sem falas elegíveis no Discord (>= 0.45s); "
+            "pulando carregamento do SpeechBrain.",
+            flush=True,
+        )
+        return raw_segments, {}
+
+    if progress_callback:
+        progress_callback("Agrupando timbres de voz no Discord (SpeechBrain ECAPA-TDNN)...", 0.80)
+
+    if app_config.ISOLATE_VOICE_SUBPROCESS:
+        return run_voice_cluster_subprocess(
+            audio_path,
+            raw_segments,
+            exclude_host=exclude_host,
+            progress_callback=progress_callback,
+            chunk_timeline=chunk_timeline,
+            hype_scores=hype_scores,
+        )
+
+    from app.voice_bank import cluster_and_identify_speakers, load_known_voice_profiles
+
+    known_profiles = load_known_voice_profiles(exclude_host=exclude_host)
+    print(f"[VOZES] Perfis já conhecidos em vozes_amigos/: {list(known_profiles.keys()) or 'Nenhum ainda'}", flush=True)
+    return cluster_and_identify_speakers(
+        audio_path,
+        raw_segments,
+        known_profiles,
+        progress_callback=progress_callback,
+        chunk_timeline=chunk_timeline,
+        hype_scores=hype_scores,
+    )
 
 
 def _transcribe_block(
@@ -387,16 +438,13 @@ def run_transcription_pipeline(
     gc.collect()
     _log_memory_status("[MEMÓRIA PÓS-WHISPER]")
 
-    if progress_callback:
-        progress_callback("Agrupando timbres de voz no Discord (SpeechBrain ECAPA-TDNN)...", 0.80)
-
-    # 5. Agrupamento de vozes dos amigos no Discord (PyTorch só é carregado agora!)
-    known_profiles = load_known_voice_profiles(exclude_host=has_isolated_mic)
-    print(f"[VOZES] Perfis já conhecidos em vozes_amigos/: {list(known_profiles.keys()) or 'Nenhum ainda'}", flush=True)
-    enriched_segments, speaker_samples = cluster_and_identify_speakers(
-        discord_wav, raw_segments, known_profiles,
+    # 5. Agrupamento de vozes dos amigos no Discord (subprocesso isolado por padrão; pula em gravação solo)
+    enriched_segments, speaker_samples = _identify_discord_speakers(
+        discord_wav,
+        raw_segments,
+        exclude_host=has_isolated_mic,
         progress_callback=progress_callback,
-        hype_scores=dynamics["hype_scores"]
+        hype_scores=dynamics["hype_scores"],
     )
     print(f"[VOZES] Vozes detectadas no Discord nesta sessão: {list(speaker_samples.keys()) or 'Nenhuma fala longa no Discord'}", flush=True)
     print("[VOZES] Amostras vocais NÃO são salvas automaticamente — revise/ouça os trechos no painel antes de salvar.", flush=True)
@@ -868,17 +916,14 @@ def _run_parallel_segmented_pipeline(
     )
     gc.collect()
 
-    if progress_callback:
-        progress_callback("Agrupando timbres de voz no Discord (SpeechBrain ECAPA-TDNN)...", 0.80)
-
-    # Identificação de vozes dos amigos lendo bloco a bloco do SSD (~20-40 MB RAM!)
-    known_profiles = load_known_voice_profiles(exclude_host=has_isolated_mic)
-    print(f"[VOZES] Perfis já conhecidos em vozes_amigos/: {list(known_profiles.keys()) or 'Nenhum ainda'}", flush=True)
-    enriched_segments, speaker_samples = cluster_and_identify_speakers(
-        seg_dir, raw_segments, known_profiles,
+    # Identificação de vozes dos amigos lendo bloco a bloco do SSD (subprocesso isolado por padrão; pula em gravação solo)
+    enriched_segments, speaker_samples = _identify_discord_speakers(
+        seg_dir,
+        raw_segments,
+        exclude_host=has_isolated_mic,
         progress_callback=progress_callback,
         chunk_timeline=chunk_timeline,
-        hype_scores=hype_scores
+        hype_scores=hype_scores,
     )
     print(f"[VOZES] Vozes detectadas no Discord nesta sessão: {list(speaker_samples.keys()) or 'Nenhuma fala longa no Discord'}", flush=True)
     print("[VOZES] Amostras vocais NÃO são salvas automaticamente — revise/ouça os trechos no painel antes de salvar.", flush=True)

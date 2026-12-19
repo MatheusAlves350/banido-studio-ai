@@ -554,20 +554,70 @@ def __getattr__(name: str) -> Any:
 def _cli_main():
     import argparse
     import json
-    from app.voice_bank_samples import (
-        harvest_friend_voice_samples_from_mkv,
-        harvest_host_voice_samples_from_mkv,
-        rebuild_voice_bank_from_folders,
-    )
 
     parser = argparse.ArgumentParser(description="Subprocesso isolado de coleta e recálculo de amostras vocais (SpeechBrain)")
-    parser.add_argument("--mode", choices=["friend", "host", "rebuild"], required=True)
+    parser.add_argument("--mode", choices=["friend", "host", "rebuild", "cluster"], required=True)
     parser.add_argument("--mkv", default="")
     parser.add_argument("--segments-json", default="")
     parser.add_argument("--speaker-tag", default="")
     parser.add_argument("--friend-name", default="")
     parser.add_argument("--max-samples", type=int, default=3)
+    parser.add_argument("--input-json", default="")
+    parser.add_argument("--output-json", default="")
     args = parser.parse_args()
+
+    if args.mode == "cluster":
+        if not args.input_json or not args.output_json:
+            parser.error("--input-json e --output-json são obrigatórios para o modo cluster.")
+        from app.voice_bank_clustering import cluster_and_identify_speakers
+
+        payload = json.loads(Path(args.input_json).read_text(encoding="utf-8"))
+        audio_path = Path(payload["audio_path"])
+        raw_segments = payload.get("segments") or []
+        exclude_host = bool(payload.get("exclude_host", False))
+        raw_timeline = payload.get("chunk_timeline")
+        chunk_timeline = (
+            [(float(item[0]), float(item[1]), Path(item[2])) for item in raw_timeline]
+            if raw_timeline is not None
+            else None
+        )
+        hype_scores = payload.get("hype_scores")
+
+        def _emit_progress(msg: str, pct: float) -> None:
+            print(
+                "BANIDO_PROGRESS:" + json.dumps({"msg": str(msg), "pct": float(pct)}, ensure_ascii=False),
+                flush=True,
+            )
+
+        known_profiles = load_known_voice_profiles(exclude_host=exclude_host)
+        print(f"[VOZES] Perfis já conhecidos em vozes_amigos/: {list(known_profiles.keys()) or 'Nenhum ainda'}", flush=True)
+        enriched_segments, speaker_samples = cluster_and_identify_speakers(
+            audio_path,
+            raw_segments,
+            known_profiles,
+            progress_callback=_emit_progress,
+            chunk_timeline=chunk_timeline,
+            hype_scores=hype_scores,
+        )
+
+        out_path = Path(args.output_json)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = out_path.with_name(f"{out_path.name}.tmp")
+        tmp_path.write_text(
+            json.dumps(
+                {"segments": enriched_segments, "speaker_samples": speaker_samples},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        os.replace(str(tmp_path), str(out_path))
+        return
+
+    from app.voice_bank_samples import (
+        harvest_friend_voice_samples_from_mkv,
+        harvest_host_voice_samples_from_mkv,
+        rebuild_voice_bank_from_folders,
+    )
 
     if args.mode == "rebuild":
         res = rebuild_voice_bank_from_folders(friend_name=args.friend_name or None)

@@ -19,6 +19,7 @@ def test_valores_atuais_usam_padrao_e_leem_o_env(tmp_path):
     assert vals["BANIDO_HOST_NAME"] == "Zé"
     assert vals["BANIDO_WHISPER_LANGUAGE"] == "pt"
     assert vals["BANIDO_AUTO_PAUSE_ON_RECORDING"] == "1"
+    assert vals["BANIDO_ISOLATE_VOICE_SUBPROCESS"] == "1"
 
 
 def test_validar_rejeita_valor_fora_da_lista_e_opcao_desconhecida():

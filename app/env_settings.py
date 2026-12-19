@@ -67,6 +67,10 @@ FIELDS: List[Dict[str, Any]] = [
            "pt", LANGUAGES),
     _field("BANIDO_SEPARATE_TRACKS", "Transcrever o microfone e o Discord separados", BOOL, "Transcrição",
            "Detecta falas sobrepostas, mas transcreve uma vez por faixa (mais lento). Desligado usa o mix único.", "1"),
+    _field("BANIDO_ISOLATE_VOICE_SUBPROCESS", "Isolar o reconhecimento de vozes em processo separado", BOOL, "Transcrição",
+           "Roda o reconhecimento de vozes (SpeechBrain) em um processo separado para evitar quedas 0xC0000409 "
+           "depois da transcrição. Se falhar, mantém a legenda separada entre você e o Discord.",
+           "1", advanced=True),
     _field("BANIDO_KEEP_ORIG_AUDIO_BACKUP", "Guardar o áudio original ao normalizar o volume", BOOL, "Transcrição",
            "Mantém uma cópia do mix original dentro do vídeo. Desligar economiza espaço, mas não há como desfazer.", "1"),
 
