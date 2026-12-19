@@ -22,13 +22,13 @@ async function loadHistoryList(autoSelectFirst = false) {
         }
 
         pane.replaceChildren();
-        const badgeStyle = {
+        const badgeStyle = Object.assign(Object.create(null), {
             running: `<span class="status-badge status-processing">Em andamento</span>`,
             completed: `<span class="status-badge status-completed">Concluído</span>`,
             error: `<span class="status-badge status-error">Erro</span>`,
             cancelled: `<span class="status-badge status-warn">Cancelado</span>`,
             interrupted: `<span class="status-badge status-unprocessed">Interrompido</span>`
-        };
+        });
 
         jobs.forEach(j => {
             const card = document.createElement("button");

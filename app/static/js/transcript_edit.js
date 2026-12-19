@@ -82,15 +82,10 @@ function startTranscriptEdit(row, seg, idx) {
                         charBadge.style.background = "rgba(0, 229, 255, 0.1)";
                     }
                 }
-                if (typeof renderPublishPack === "function") {
-                    const cur = allVideos.find(v => v.id === reqVideoId);
-                    const curData = cur && cur.data ? cur.data : {};
-                    curData.youtube_description = ytDesc;
-                    renderPublishPack({
-                        ...curData,
-                        youtube_description: ytDesc,
-                        youtube_tags_csv: typeof lastYoutubeTagsCsv === "string" ? lastYoutubeTagsCsv : (curData.youtube_tags_csv || ""),
-                    });
+                const cur = allVideos.find(v => v.id === reqVideoId);
+                if (cur && cur.data) cur.data.youtube_description = ytDesc;
+                if (typeof updatePublishPackDescription === "function") {
+                    updatePublishPackDescription(ytDesc);
                 }
             }
             renderTranscriptResults();
