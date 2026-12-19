@@ -75,6 +75,23 @@ def test_api_get_e_post(tmp_path, monkeypatch):
 
     ruim = client.post("/api/env-settings", json={"values": {"BANIDO_WHISPER_MODEL": "gigante"}})
     assert ruim.status_code == 400
+    assert "BANIDO_WHISPER_MODEL" in ruim.json()["errors"]
+
+
+def test_tags_fixas_pode_ficar_vazio(tmp_path, monkeypatch):
+    from app.ai import youtube
+
+    env = tmp_path / ".env"
+    env.write_text("", encoding="utf-8")
+    assert env_settings.current_values(env)["BANIDO_FIXED_TAGS"] == ", ".join(youtube.DEFAULT_FIXED_TAGS)
+
+    limpo, erros = env_settings.validate({"BANIDO_FIXED_TAGS": "  "})
+    assert erros == {} and limpo["BANIDO_FIXED_TAGS"] == ""
+
+    env.write_text('BANIDO_FIXED_TAGS=""\n', encoding="utf-8")
+    assert env_settings.current_values(env)["BANIDO_FIXED_TAGS"] == ""
+    monkeypatch.setenv("BANIDO_FIXED_TAGS", "")
+    assert youtube.get_fixed_tags() == []
 
 
 def test_numero_fora_da_faixa_ou_com_virgula():

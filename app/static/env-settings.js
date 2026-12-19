@@ -14,7 +14,11 @@
         const res = await fetch(path, opts);
         let data = {};
         try { data = await res.json(); } catch (_) {}
-        if (!res.ok) throw new Error(data.detail || `Erro ${res.status}`);
+        if (!res.ok) {
+            const err = new Error(data.detail || `Erro ${res.status}`);
+            err.errors = data.errors || null;
+            throw err;
+        }
         return data;
     }
 
@@ -49,9 +53,11 @@
     }
 
     function fieldHtml(f, value) {
+        const key = esc(f.key);
         const help = f.help ? `<small>${esc(f.help)}</small>` : "";
         const opt = f.optional ? ` <span class="setup-optional">(opcional)</span>` : "";
-        return `<div class="form-group env-field"><label for="env-${f.key}"><strong>${esc(f.label)}</strong>${opt}</label>${controlHtml(f, value)}${help}</div>`;
+        const errSlot = `<small class="env-field-error" data-error-for="${key}" role="alert" hidden></small>`;
+        return `<div class="form-group env-field"><label for="env-${key}"><strong>${esc(f.label)}</strong>${opt}</label>${controlHtml(f, value)}${errSlot}${help}</div>`;
     }
 
     function bodyHtml() {
@@ -99,6 +105,64 @@
             const btn = ev.target.closest(".env-pick");
             if (btn) pickFolder(btn);
         });
+        const onEdit = (ev) => {
+            const el = ev.target.closest("[data-key]");
+            if (el) clearFieldError(el.dataset.key);
+        };
+        $("env-body").addEventListener("input", onEdit);
+        $("env-body").addEventListener("change", onEdit);
+    }
+
+    function clearFieldError(key) {
+        document.querySelectorAll("#env-body [data-key]").forEach(el => {
+            if (el.dataset.key === key) {
+                el.classList.remove("is-invalid");
+                el.removeAttribute("aria-invalid");
+            }
+        });
+        document.querySelectorAll("#env-body .env-field-error").forEach(el => {
+            if (el.dataset.errorFor === key) {
+                el.textContent = "";
+                el.hidden = true;
+            }
+        });
+    }
+
+    function clearFieldErrors() {
+        document.querySelectorAll("#env-body [data-key]").forEach(el => {
+            el.classList.remove("is-invalid");
+            el.removeAttribute("aria-invalid");
+        });
+        document.querySelectorAll("#env-body .env-field-error").forEach(el => {
+            el.textContent = "";
+            el.hidden = true;
+        });
+    }
+
+    function showFieldErrors(errors) {
+        clearFieldErrors();
+        const keys = Object.keys(errors || {});
+        let firstInput = null;
+        document.querySelectorAll("#env-body [data-key]").forEach(el => {
+            const msg = errors[el.dataset.key];
+            if (!msg) return;
+            el.classList.add("is-invalid");
+            el.setAttribute("aria-invalid", "true");
+            const group = el.closest("details.env-group");
+            if (group) group.open = true;
+            if (!firstInput) firstInput = el;
+        });
+        document.querySelectorAll("#env-body .env-field-error").forEach(el => {
+            const msg = errors[el.dataset.errorFor];
+            if (!msg) return;
+            el.textContent = msg;
+            el.hidden = false;
+        });
+        if (firstInput) {
+            firstInput.scrollIntoView({ block: "center", behavior: "smooth" });
+            firstInput.focus({ preventScroll: true });
+        }
+        return keys.length;
     }
 
     function feedback(text, kind) {
@@ -175,6 +239,7 @@
     async function save() {
         const btn = $("env-save");
         btn.disabled = true;
+        clearFieldErrors();
         feedback("Salvando...", "info");
         try {
             const res = await api("/api/env-settings", "POST", { values: collect() });
@@ -192,7 +257,12 @@
                 btn.hidden = true;
             }
         } catch (e) {
-            feedback(e.message, "error");
+            if (e.errors && Object.keys(e.errors).length > 0) {
+                const n = showFieldErrors(e.errors);
+                feedback(n === 1 ? "Corrija o campo destacado acima." : `Corrija os ${n} campos destacados acima.`, "error");
+            } else {
+                feedback(e.message, "error");
+            }
             btn.disabled = false;
         }
     }
