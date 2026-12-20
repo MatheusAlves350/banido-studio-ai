@@ -22,3 +22,6 @@
 .env-group summary { cursor: pointer; }
 .env-card select { width: 100%; box-sizing: border-box; }
 .env-field { margin-bottom: 14px; }
+.env-field-error { display: block; margin-top: 4px; color: var(--danger, var(--err)); font-weight: 500; }
+.env-field-error[hidden] { display: none; }
+.env-field .is-invalid { border-color: var(--danger, var(--err)); }

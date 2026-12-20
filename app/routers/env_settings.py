@@ -3,6 +3,7 @@ import os
 from typing import Any, Dict
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app import env_settings, first_run, security, updater
@@ -55,7 +56,10 @@ def env_settings_pick_folder(title: str = "Escolha a pasta"):
 def save_env_settings(req: EnvSettingsModel):
     clean, errors = env_settings.validate(req.values)
     if errors:
-        raise HTTPException(status_code=400, detail=" ".join(errors.values()))
+        return JSONResponse(
+            status_code=400,
+            content={"detail": " ".join(errors.values()), "errors": errors},
+        )
     baseline = env_settings.describe(_effective_folders())["values"]
     changes = env_settings.changed_only(clean, baseline)
     if changes:

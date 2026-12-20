@@ -99,8 +99,8 @@ FIELDS: List[Dict[str, Any]] = [
            "Vazio: o programa detecta sozinho.", optional=True, advanced=True),
 
     _field("BANIDO_FIXED_TAGS", "Tags fixas do canal", TEXT, "Inteligência artificial e títulos",
-           "Entram em todo vídeo, separadas por vírgula. Substituem a lista padrão.",
-           "Grupo Banido, Discord, Gameplay, Melhores Momentos", advanced=True),
+           "Opcional. Entram em todo vídeo, separadas por vírgula. Deixe vazio para não usar tags fixas.",
+           "Grupo Banido, Discord, Gameplay, Melhores Momentos", optional=True, advanced=True),
     _field("BANIDO_AI_TEMPERATURE", "Criatividade da análise da IA", NUMBER, "Inteligência artificial e títulos",
            "De 0 a 1,5. Perto de 0 a IA segue o formato à risca; valores altos deixam as respostas mais variadas e arriscam quebrar o formato.",
            "0.2", advanced=True, minimum=0, maximum=1.5),
@@ -167,6 +167,8 @@ def current_values(path: Optional[Path] = None) -> Dict[str, str]:
         raw = saved.get(f["key"])
         if f["kind"] == BOOL:
             out[f["key"]] = _normalize_bool(raw if raw is not None else f["default"], f["default"])
+        elif f["key"] == "BANIDO_FIXED_TAGS":
+            out[f["key"]] = f["default"] if raw is None else raw.strip()
         elif raw is None or not raw.strip():
             out[f["key"]] = "" if f["optional"] or f["kind"] == FOLDER else f["default"]
         else:
