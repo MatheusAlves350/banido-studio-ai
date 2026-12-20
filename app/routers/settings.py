@@ -93,8 +93,8 @@ def test_google_key(req: TestKeyModel):
     if not key:
         return {"success": False, "error": "Nenhuma chave informada ou salva."}
     try:
-        from google import genai
-        client = genai.Client(api_key=key)
+        from app.ai.gemini import make_gemini_client
+        client = make_gemini_client(key, timeout_sec=30.0)
         resp = client.models.generate_content(
             model=model,
             contents="Responda apenas: OK"

@@ -29,6 +29,7 @@ from app.friendly_errors import explain
 from app.worker_control import (
     ACTIVE_PROCESSES,
     AUDIO_NORM_CHECK_CACHE,
+    PROCESS_LOCK,
     reconcile_worker_processes,
 )
 
@@ -38,9 +39,11 @@ router = APIRouter()
 @router.get("/api/status")
 def server_status():
     reconcile_worker_processes()
+    with PROCESS_LOCK:
+        active_snapshot = list(ACTIVE_PROCESSES.items())
     active_jobs = []
     batch_job = None
-    for vid, info in ACTIVE_PROCESSES.items():
+    for vid, info in active_snapshot:
         job = get_job_by_id(info["job_id"])
         if job:
             entry = {
@@ -123,16 +126,17 @@ def save_video_game_and_context(video_id: int, req: VideoGameContextRequest):
     video = get_video_by_id(video_id, include_data=False)
     if not video:
         raise HTTPException(status_code=404, detail="Vídeo não encontrado")
+    clean_ctx = str(req.session_context or "").strip()
     update_video_game_and_context(
         video_id=video_id,
         game_name=req.game_name,
-        session_context=req.session_context,
+        session_context=clean_ctx if clean_ctx else None,
         save_default_context=req.save_default_context
     )
     return {
         "success": True,
         "game_name": " ".join(str(req.game_name or "").strip().split()),
-        "session_context": str(req.session_context or "").strip(),
+        "session_context": clean_ctx if clean_ctx else str(video.get("session_context") or "").strip(),
         "games": get_game_history(limit=40)
     }
 
@@ -143,7 +147,8 @@ def get_video_details(video_id: int, include_data: bool = True):
     video = get_video_by_id(video_id, include_data=include_data)
     if not video:
         raise HTTPException(status_code=404, detail="Vídeo não encontrado")
-    video["is_worker_alive"] = video_id in ACTIVE_PROCESSES
+    with PROCESS_LOCK:
+        video["is_worker_alive"] = video_id in ACTIVE_PROCESSES
     msg = video.get("progress_msg") or ""
     if video.get("status") == "error" or (video.get("status") == "unprocessed" and "interrompido" in msg):
         video["error_info"] = explain(msg)
