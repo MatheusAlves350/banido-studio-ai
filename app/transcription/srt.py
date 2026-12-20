@@ -20,8 +20,17 @@ def export_srt_file(segments: List[Dict], srt_path: Path):
             end_str = seconds_to_srt_time(seg["end"])
             speaker = seg.get("speaker", "Amigo")
             text = seg["text"].strip()
+            speaker_str = str(speaker)
+            speaker_norm = speaker_str.strip().lower()
+            is_multi = bool(seg.get("multi_speaker")) or speaker_norm in ("vários", "varios")
+            if is_multi:
+                label = "Vários"
+            elif seg.get("overlap"):
+                label = f"{speaker_str} | sobreposta"
+            else:
+                label = speaker_str
 
             f.write(f"{idx}\n")
             f.write(f"{start_str} --> {end_str}\n")
-            f.write(f"[{speaker}]: {text}\n\n")
+            f.write(f"[{label}]: {text}\n\n")
     print(f"[SRT] Legenda exportada com sucesso ({len(segments)} falas): {srt_path}", flush=True)

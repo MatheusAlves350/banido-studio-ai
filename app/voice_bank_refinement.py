@@ -390,7 +390,9 @@ def _rescue_short_interjections(
         if str(seg.get("speaker") or "").strip().lower() != "discord":
             continue
         dur = float(seg["end"]) - float(seg["start"])
-        if dur >= 0.90 or seg.get("multi_speaker") or seg.get("overlap") or _overlaps_noisy_window(seg, noisy_windows):
+        # Sobreposição apenas entre faixas (overlap=True sem multi_speaker) mantém o WAV do Discord limpo;
+        # só descartamos mistura intra-Discord (multi_speaker) ou janelas ruidosas (Soundpad/caos).
+        if dur >= 0.90 or seg.get("multi_speaker") or _overlaps_noisy_window(seg, noisy_windows):
             continue
 
         prev_spk = None
@@ -462,14 +464,23 @@ def _collect_speaker_samples(
 
     # Ordenar amigos reconhecidos e Voz_X por quantidade de falas
     for spk, idx_list in sorted(grouped_indices.items(), key=lambda kv: len(kv[1]), reverse=True):
+        # Sobreposição apenas entre faixas (Host × Discord) mantém o WAV do Discord limpo;
+        # filtramos mistura intra-Discord (multi_speaker) e janelas ruidosas (Soundpad/caos).
         clean_idxs = [
             i for i in idx_list
             if not segments[i].get("multi_speaker")
-            and not segments[i].get("overlap")
             and not _overlaps_noisy_window(segments[i], noisy_windows)
         ]
         pool = clean_idxs if clean_idxs else idx_list
-        best_idx = max(pool, key=lambda i: _segment_sample_quality(segments[i], min_sub_sim.get(i, 1.0)))
+
+        def _quality_score(i: int) -> float:
+            seg = segments[i]
+            # _segment_sample_quality (voice_bank.py) ainda penaliza overlap=-1.0 mesmo sem multi_speaker.
+            if seg.get("overlap") and not seg.get("multi_speaker"):
+                seg = {**seg, "overlap": False}
+            return _segment_sample_quality(seg, min_sub_sim.get(i, 1.0))
+
+        best_idx = max(pool, key=_quality_score)
         best_seg = segments[best_idx]
         is_known = spk in known_bank
         confs = [

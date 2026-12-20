@@ -1,9 +1,49 @@
+let lastTranscriptVideoId = null;
+
+function isOverlapSegment(seg) {
+    return Boolean(seg && (seg.overlap || seg.multi_speaker || seg.speaker === "Vários"));
+}
+
 function setupTranscriptExplorer(segments) {
     activeSegments = Array.isArray(segments) ? segments : [];
     const badge = document.getElementById("transcript-count-badge");
     if (badge) {
         badge.textContent = `${activeSegments.length.toLocaleString("pt-BR")} falas`;
     }
+
+    const overlapCount = activeSegments.filter(isOverlapSegment).length;
+    const overlapBadge = document.getElementById("transcript-overlap-badge");
+    if (overlapBadge) {
+        if (overlapCount > 0) {
+            const label = overlapCount === 1 ? "sobreposta" : "sobrepostas";
+            overlapBadge.textContent = `${overlapCount.toLocaleString("pt-BR")} ${label}`;
+            overlapBadge.hidden = false;
+        } else {
+            overlapBadge.textContent = "";
+            overlapBadge.hidden = true;
+        }
+    }
+
+    const currentVideoId = typeof activeVideoId !== "undefined" ? activeVideoId : null;
+    const videoChanged = currentVideoId !== lastTranscriptVideoId;
+    lastTranscriptVideoId = currentVideoId;
+
+    const overlapChk = document.getElementById("transcript-overlap-only");
+    if (overlapChk) {
+        if (overlapChk.dataset.bound !== "1") {
+            overlapChk.addEventListener("change", renderTranscriptResults);
+            overlapChk.dataset.bound = "1";
+        }
+        if (videoChanged || overlapCount === 0) {
+            overlapChk.checked = false;
+        }
+        overlapChk.disabled = overlapCount === 0;
+        const filterLabel = overlapChk.closest(".transcript-overlap-filter");
+        if (filterLabel) {
+            filterLabel.hidden = overlapCount === 0;
+        }
+    }
+
     const sel = document.getElementById("transcript-speaker-filter");
     if (sel) {
         const prev = sel.value;
@@ -30,9 +70,11 @@ function renderTranscriptResults() {
 
     const q = (document.getElementById("transcript-search-input")?.value || "").trim().toLowerCase();
     const spkFilter = document.getElementById("transcript-speaker-filter")?.value || "";
+    const overlapOnly = Boolean(document.getElementById("transcript-overlap-only")?.checked);
 
     const matched = activeSegments.filter(seg => {
         if (spkFilter && (seg.speaker || "Discord") !== spkFilter) return false;
+        if (overlapOnly && !isOverlapSegment(seg)) return false;
         if (q) {
             const txt = String(seg.text || "").toLowerCase();
             const spk = String(seg.speaker || "").toLowerCase();
@@ -103,12 +145,26 @@ function renderTranscriptResults() {
 
         const idx = activeSegments.indexOf(seg);
         const edit = getSegmentEdit(seg, idx);
-        if (edit) {
+        const textBox = row.querySelector(".transcript-row-text");
+        if (edit && textBox) {
             const mark = document.createElement("span");
             mark.className = "tag-badge";
             mark.textContent = "editada";
             mark.title = `Original: ${edit.original}`;
-            row.querySelector(".transcript-row-text").appendChild(mark);
+            textBox.appendChild(mark);
+        }
+        if (isOverlapSegment(seg)) {
+            row.classList.add("is-overlap");
+            if (textBox) {
+                const overlapMark = document.createElement("span");
+                overlapMark.className = "tag-badge tag-overlap";
+                const isMulti = Boolean(seg.multi_speaker || seg.speaker === "Vários");
+                overlapMark.textContent = isMulti ? "Várias vozes" : "Sobreposta";
+                overlapMark.title = isMulti
+                    ? "Mais de uma pessoa falando ao mesmo tempo no Discord"
+                    : "Fala simultânea entre o seu microfone e o Discord";
+                textBox.appendChild(overlapMark);
+            }
         }
         const btnEdit = document.createElement("button");
         btnEdit.type = "button";
