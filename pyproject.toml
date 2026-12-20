@@ -25,7 +25,7 @@ source = ["app"]
 
 [tool.coverage.report]
 # Piso de cobertura: o CI falha se a porcentagem de código testado cair abaixo disto.
-# Hoje está em ~58%. Subir aos poucos conforme novos testes entrarem.
+# Hoje está em ~61%. Subir aos poucos conforme novos testes entrarem.
 fail_under = 55
 skip_covered = true
 show_missing = false

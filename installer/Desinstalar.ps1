@@ -45,7 +45,7 @@ function Remover([string]$caminho) {
 
 function LerEnv([string]$arq, [string]$chave) {
     if (-not (Test-Path $arq)) { return $null }
-    foreach ($l in (Get-Content $arq)) {
+    foreach ($l in (Get-Content $arq -Encoding UTF8)) {
         if ($l -match "^\s*$chave\s*=\s*(.*)$") { return $Matches[1].Trim().Trim('"').Trim("'") }
     }
     return $null
@@ -87,7 +87,22 @@ try {
     Start-Sleep -Seconds 2
 
     Write-Host 'Removendo atalho...'
-    Remover (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Banido Studio AI.lnk')
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    $instalacaoPadrao = Join-Path $env:LOCALAPPDATA 'BanidoStudio'
+    if ($InstallDir.TrimEnd('\') -ieq $instalacaoPadrao.TrimEnd('\')) {
+        Remover (Join-Path $desktop 'Banido Studio AI.lnk')
+    } else {
+        $folha = Split-Path $InstallDir -Leaf
+        Remover (Join-Path $desktop ('Banido Studio AI (' + $folha + ').lnk'))
+        $lnkPadrao = Join-Path $desktop 'Banido Studio AI.lnk'
+        if (Test-Path -LiteralPath $lnkPadrao) {
+            try {
+                $shell = New-Object -ComObject WScript.Shell
+                $alvo = $shell.CreateShortcut($lnkPadrao).TargetPath
+                if ($alvo -ieq (Join-Path $InstallDir 'Banido_Studio.bat')) { Remover $lnkPadrao }
+            } catch {}
+        }
+    }
 
     Write-Host 'Removendo programa...'
     foreach ($sub in 'runtime', 'tools', 'cache', 'fonte') { Remover (Join-Path $InstallDir $sub) }

@@ -6,13 +6,18 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-installer:
     runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Instalar Inno Setup
         run: choco install innosetup -y --no-progress
@@ -54,8 +59,8 @@ jobs:
             2. Dê dois cliques e siga o assistente. Se o Windows avisar "O Windows protegeu o computador", clique em **Mais informações** e depois em **Executar assim mesmo**.
             3. Aguarde (10 a 30 minutos; downloads grandes) e abra o atalho **Banido Studio AI**.
 
-            **Não baixe "Source code (zip)" ou "Source code (tar.gz)"**: são apenas o código-fonte, para programadores.
+            **Usuário final:** baixe **`BanidoStudio-Setup.exe`** acima. Os arquivos "Source code (zip)" e "Source code (tar.gz)" são o código-fonte, voltados para desenvolvedores, testes locais ou instalação via ZIP (`Instalar_Banido_Studio.bat`).
 
             Já tem o programa instalado? Abra o painel e clique em **Versão** (canto inferior esquerdo) para atualizar com um clique.
 
-            Requisitos: Windows 10/11 de 64 bits, placa NVIDIA (recomendado) e cerca de 15 GB livres.
+            Requisitos: Windows 10/11 de 64 bits, placa NVIDIA (recomendado) e cerca de 25 GB livres (10 GB programa + 15 GB dados no mesmo disco).
