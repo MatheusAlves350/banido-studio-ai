@@ -89,9 +89,10 @@ function updateActiveModelDropdown(preferredModel = null) {
             opt.textContent = m.label;
             modelSelect.appendChild(opt);
         });
-        const defaultGoogle = preferredModel || document.getElementById("select-google-default-model")?.value || GOOGLE_MODELS[0].value;
-        const validGoogle = GOOGLE_MODELS.some(m => m.value === defaultGoogle) ? defaultGoogle : GOOGLE_MODELS[0].value;
-        modelSelect.value = validGoogle;
+        const fallbackGoogle = GOOGLE_MODELS.length ? GOOGLE_MODELS[0].value : "";
+        const defaultGoogle = preferredModel || document.getElementById("select-google-default-model")?.value || fallbackGoogle;
+        const validGoogle = GOOGLE_MODELS.some(m => m.value === defaultGoogle) ? defaultGoogle : fallbackGoogle;
+        if (validGoogle) modelSelect.value = validGoogle;
     } else if (engine === "nvidia") {
         modelSelect.style.display = "inline-block";
         NVIDIA_MODELS.forEach(m => {
@@ -100,9 +101,10 @@ function updateActiveModelDropdown(preferredModel = null) {
             opt.textContent = m.label;
             modelSelect.appendChild(opt);
         });
-        const defaultNvidia = preferredModel || document.getElementById("select-nvidia-default-model")?.value || NVIDIA_MODELS[0].value;
-        const validNvidia = NVIDIA_MODELS.some(m => m.value === defaultNvidia) ? defaultNvidia : NVIDIA_MODELS[0].value;
-        modelSelect.value = validNvidia;
+        const fallbackNvidia = NVIDIA_MODELS.length ? NVIDIA_MODELS[0].value : "";
+        const defaultNvidia = preferredModel || document.getElementById("select-nvidia-default-model")?.value || fallbackNvidia;
+        const validNvidia = NVIDIA_MODELS.some(m => m.value === defaultNvidia) ? defaultNvidia : fallbackNvidia;
+        if (validNvidia) modelSelect.value = validNvidia;
     } else if (engine === "ollama") {
         modelSelect.style.display = "inline-block";
         loadOllamaModels(preferredModel);
@@ -120,30 +122,31 @@ async function loadOllamaModels(preferredModel = null) {
     const hint = document.getElementById("ollama-status");
     try {
         const res = await fetch("/api/ollama/status");
-        const d = await res.json();
+        const d = await res.json().catch(() => ({}));
         if (document.getElementById("select-engine").value !== "ollama") return;
         modelSelect.replaceChildren();
         if (!d.running) {
             modelSelect.style.display = "none";
-            hint.textContent = "O Ollama não está aberto. Instale em ollama.com, abra o programa e baixe um modelo (exemplo: ollama pull qwen2.5:7b). A IA local costuma ser mais fraca que Gemini e NVIDIA em português e humor.";
+            if (hint) hint.textContent = "O Ollama não está aberto. Instale em ollama.com, abra o programa e baixe um modelo (exemplo: ollama pull qwen2.5:7b). A IA local costuma ser mais fraca que Gemini e NVIDIA em português e humor.";
             return;
         }
-        if (!d.models.length) {
+        const models = Array.isArray(d.models) ? d.models : [];
+        if (!models.length) {
             modelSelect.style.display = "none";
-            hint.textContent = "O Ollama está aberto, mas sem modelos. Baixe um com: ollama pull qwen2.5:7b";
+            if (hint) hint.textContent = "O Ollama está aberto, mas sem modelos. Baixe um com: ollama pull qwen2.5:7b";
             return;
         }
-        d.models.forEach(m => {
+        models.forEach(m => {
             const opt = document.createElement("option");
             opt.value = m.value;
             opt.textContent = m.label;
             modelSelect.appendChild(opt);
         });
-        if (preferredModel && d.models.some(m => m.value === preferredModel)) modelSelect.value = preferredModel;
+        if (preferredModel && models.some(m => m.value === preferredModel)) modelSelect.value = preferredModel;
         modelSelect.style.display = "inline-block";
-        hint.textContent = "IA local: a transcrição não sai do seu PC. Pode demorar bem mais que a nuvem.";
+        if (hint) hint.textContent = "IA local: a transcrição não sai do seu PC. Pode demorar bem mais que a nuvem.";
     } catch (_) {
-        hint.textContent = "Não foi possível consultar o Ollama agora.";
+        if (hint) hint.textContent = "Não foi possível consultar o Ollama agora.";
     }
 }
 

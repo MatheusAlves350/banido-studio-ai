@@ -201,6 +201,26 @@ def _safe_member(name: str) -> Optional[str]:
     return name
 
 
+MAX_DB_BYTES = 512 * 1024 * 1024
+
+
+def _extract_db_checked(zf: zipfile.ZipFile, dest: Path) -> None:
+    """Extrai o SQLite do .zip validando tamanho máximo (evita estourar RAM/disco com zip bomb)."""
+    db_info = zf.getinfo(DB_NAME_IN_ZIP)
+    if db_info.file_size > MAX_DB_BYTES:
+        raise BackupError("O banco de dados dentro do backup é grande demais (limite de 512 MB).")
+    written = 0
+    with zf.open(DB_NAME_IN_ZIP, "r") as src, open(dest, "wb") as dst:
+        while True:
+            chunk = src.read(1024 * 1024)
+            if not chunk:
+                break
+            written += len(chunk)
+            if written > MAX_DB_BYTES:
+                raise BackupError("O banco de dados dentro do backup é grande demais (limite de 512 MB).")
+            dst.write(chunk)
+
+
 def verify_backup(zip_path: Path) -> Dict[str, Any]:
     """Confere o .zip e o SQLite dentro dele e descreve o que a restauração vai fazer."""
     try:
@@ -225,8 +245,8 @@ def verify_backup(zip_path: Path) -> Dict[str, Any]:
             raise BackupError("O backup contém arquivos inesperados e foi recusado por segurança.")
         with tempfile.TemporaryDirectory() as td:
             db_tmp = Path(td) / DB_NAME_IN_ZIP
-            db_tmp.write_bytes(zf.read(DB_NAME_IN_ZIP))
-            conn = sqlite3.connect(f"file:{db_tmp}?mode=ro", uri=True)
+            _extract_db_checked(zf, db_tmp)
+            conn = sqlite3.connect(f"{db_tmp.resolve().as_uri()}?mode=ro", uri=True)
             try:
                 if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                     raise BackupError("O banco de dados dentro do backup está corrompido.")
@@ -291,7 +311,7 @@ def restore_backup(zip_path: Path) -> Dict[str, Any]:
     copied = 0
     with zipfile.ZipFile(zip_path) as zf, tempfile.TemporaryDirectory() as td:
         db_tmp = Path(td) / DB_NAME_IN_ZIP
-        db_tmp.write_bytes(zf.read(DB_NAME_IN_ZIP))
+        _extract_db_checked(zf, db_tmp)
         src = sqlite3.connect(str(db_tmp))
         dst = sqlite3.connect(str(config.DB_PATH), timeout=30.0)
         try:

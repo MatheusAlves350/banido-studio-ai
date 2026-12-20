@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlencode
 
 from app.config import (
+    ISOLATE_VOICE_SUBPROCESS,
     PC_SPECS,
     SEPARATE_TRACK_TRANSCRIPTION,
     WHISPER_COMPUTE_TYPE,
@@ -203,7 +204,8 @@ def build_diagnostic_report(
         (
             f"- **Whisper:** `{WHISPER_MODEL_SIZE}` "
             f"(device=`{WHISPER_DEVICE}`, compute=`{WHISPER_COMPUTE_TYPE}`, "
-            f"faixas_separadas=`{'1' if SEPARATE_TRACK_TRANSCRIPTION else '0'}`)"
+            f"faixas_separadas=`{'1' if SEPARATE_TRACK_TRANSCRIPTION else '0'}`, "
+            f"vozes_isoladas=`{'1' if ISOLATE_VOICE_SUBPROCESS else '0'}`)"
         ),
     ]
     gpu_versions = gpu_library_versions()

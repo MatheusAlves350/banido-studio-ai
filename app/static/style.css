@@ -943,8 +943,39 @@ progress.progress-bar::-moz-progress-bar {
 .yt-actions { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 
 /* Legenda */
+.tag-badge[hidden] { display: none; }
+.tag-overlap {
+    color: var(--warn);
+    border-color: var(--warn);
+    border-color: color-mix(in oklab, var(--warn) 60%, var(--line));
+    background: var(--panel);
+}
+.transcript-badge-group { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .transcript-search-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
-.transcript-search-bar input { flex: 1; min-width: 220px; }
+.transcript-search-bar input[type="search"] { flex: 1; min-width: 220px; }
+.transcript-overlap-filter {
+    color: var(--text);
+    font-size: 0.8125rem;
+    white-space: nowrap;
+    min-block-size: 24px;
+}
+.transcript-overlap-filter[hidden] { display: none; }
+.transcript-overlap-filter input[type="checkbox"] {
+    flex: 0 0 auto;
+    min-width: 0;
+    inline-size: 1.05em;
+    aspect-ratio: 1;
+    margin: 0;
+    cursor: pointer;
+}
+.transcript-overlap-filter input[type="checkbox"]:disabled { cursor: not-allowed; opacity: 0.5; }
+.transcript-overlap-filter input[type="checkbox"]:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+@media (pointer: coarse) {
+    .transcript-overlap-filter { min-block-size: 44px; }
+}
 .transcript-results-list { max-height: 460px; overflow-y: auto; display: grid; gap: 2px; }
 .transcript-row {
     display: flex;
@@ -957,7 +988,13 @@ progress.progress-bar::-moz-progress-bar {
     content-visibility: auto;
     contain-intrinsic-size: auto none auto 48px;
 }
+.transcript-row.is-overlap {
+    border-left: 3px solid var(--warn);
+    padding-left: 8px;
+    background: color-mix(in oklab, var(--warn) 7%, transparent);
+}
 .transcript-row-text { flex: 1; }
+.transcript-row-text .tag-badge { margin-left: 6px; }
 .transcript-row-speaker { color: var(--muted); font-weight: 600; margin-right: 6px; }
 .transcript-row-actions { display: flex; gap: 4px; flex-shrink: 0; }
 

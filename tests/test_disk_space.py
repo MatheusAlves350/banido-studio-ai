@@ -96,6 +96,7 @@ def test_simulacao_de_espaco_livre_pelo_ambiente(monkeypatch, tmp_path):
 
 
 def test_video_ja_normalizado_nao_conta_espaco_do_mkv(monkeypatch, tmp_path):
+    from fastapi import HTTPException
     import app.worker_control as wc
 
     seen = {}
@@ -110,6 +111,7 @@ def test_video_ja_normalizado_nao_conta_espaco_do_mkv(monkeypatch, tmp_path):
         return {"level": ds.BLOCKED, "message": "Espaço insuficiente"}
 
     monkeypatch.setattr(wc, "check_process_space", fake_check)
-    with pytest.raises(Exception):
+    with pytest.raises(HTTPException) as exc:
         wc.launch_worker_subprocess(7, "full", "", "gemini", "", normalize_audio=True)
+    assert exc.value.status_code == 507
     assert seen["norm"] is False

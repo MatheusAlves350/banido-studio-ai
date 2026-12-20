@@ -259,7 +259,7 @@ function ProblemaPastaPrograma([string]$dir) {
 
 function LerEnv([string]$arq, [string]$chave) {
     if (-not (Test-Path $arq)) { return $null }
-    foreach ($l in (Get-Content $arq)) {
+    foreach ($l in (Get-Content $arq -Encoding UTF8)) {
         if ($l -match "^\s*$chave\s*=\s*(.*)$") { return $Matches[1].Trim().Trim('"').Trim("'") }
     }
     return $null
@@ -268,7 +268,7 @@ function LerEnv([string]$arq, [string]$chave) {
 # valor $null = comenta a linha (a pasta passa a ser derivada de BANIDO_BASE_DIR).
 function GravarEnv([string]$arq, [string]$chave, [string]$valor) {
     $linhas = @()
-    if (Test-Path $arq) { $linhas = @(Get-Content $arq) }
+    if (Test-Path $arq) { $linhas = @(Get-Content $arq -Encoding UTF8) }
     $achou = $false
     $novas = New-Object System.Collections.Generic.List[string]
     foreach ($l in $linhas) {
@@ -323,7 +323,8 @@ try {
     if ((Resolve-Path $FonteDir).Path -ne (Resolve-Path $InstallDir -ErrorAction SilentlyContinue).Path -and
         (Resolve-Path $FonteDir).Path -ne $CodigoDir) {
         # /E copia subpastas; nada e apagado no destino (a pasta data fica intacta).
-        & robocopy $FonteDir $CodigoDir /E /NFL /NDL /NJH /NJS /NP /XD .git .venv venv data __pycache__ .pytest_cache installer\build /XF .env | Out-Null
+        $buildExcluir = Join-Path $FonteDir 'installer\build'
+        & robocopy $FonteDir $CodigoDir /E /NFL /NDL /NJH /NJS /NP /XD .git .github .venv venv data __pycache__ .pytest_cache .mypy_cache .ruff_cache .hypothesis $buildExcluir /XF .env | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "robocopy falhou (codigo $LASTEXITCODE)" }
         $global:LASTEXITCODE = 0
     }
@@ -428,7 +429,7 @@ try {
         ExecutarPython @('-m', 'pip', 'install', '--no-warn-script-location', 'torch', 'torchaudio', '--index-url', $TorchIndexUrl)
     } else {
         Write-Host '    Nenhuma placa NVIDIA detectada: instalando PyTorch para CPU (a transcricao sera bem mais lenta).' -ForegroundColor Yellow
-        ExecutarPython @('-m', 'pip', 'install', '--no-warn-script-location', 'torch', 'torchaudio')
+        ExecutarPython @('-m', 'pip', 'install', '--no-warn-script-location', 'torch>=2.1.0,<2.8.0', 'torchaudio>=2.1.0,<2.8.0')
     }
 
     # Trava as versoes do PyTorch recem instaladas: sem isso, o pip pode trocar o PyTorch com CUDA

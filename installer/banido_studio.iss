@@ -30,7 +30,7 @@ Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortugue
 Name: "desktopicon"; Description: "Criar um atalho na Area de Trabalho"; GroupDescription: "Atalhos:"
 
 [Files]
-Source: "..\*"; DestDir: "{app}\fonte"; Excludes: ".git\*,.venv\*,venv\*,data\*,installer\build\*,__pycache__\*,.env"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\*"; DestDir: "{app}\fonte"; Excludes: ".git\*,.github\*,.venv\*,venv\*,data\*,installer\build\*,__pycache__\*,.pytest_cache\*,.mypy_cache\*,.ruff_cache\*,.hypothesis\*,.env"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Banido Studio AI"; Filename: "{app}\Banido_Studio.bat"; WorkingDir: "{app}"

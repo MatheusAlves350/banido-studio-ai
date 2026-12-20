@@ -101,6 +101,12 @@
         refresh();
     };
 
+    // Chamada por transcript_edit.js: atualiza só a descrição preservando tags e capítulos carregados.
+    window.updatePublishPackDescription = function (desc) {
+        pack.desc = typeof desc === "string" ? desc : "";
+        refresh();
+    };
+
     document.addEventListener("DOMContentLoaded", () => {
         $("pack-copy-all")?.addEventListener("click", e => copyText(allText(), e.currentTarget, "Tudo copiado!"));
         document.querySelectorAll("[data-pack-copy]").forEach(btn => {

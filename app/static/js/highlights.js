@@ -196,7 +196,7 @@ async function exportManualCut() {
                 exact_cut: exactCut
             })
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (data.success) {
             const clipsDir = studioConfig.clips_dir || "Cortes";
             const savedTarget = data.clip_path || `${clipsDir}/${data.filename}`;
@@ -241,7 +241,7 @@ async function cutHighlight(btn, videoId, startSec, endSec, title) {
                 exact_cut: exactCut
             })
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (data.success) {
             const clipsDir = studioConfig.clips_dir || "Cortes";
             const savedTarget = data.clip_path || `${clipsDir}/${data.filename}`;

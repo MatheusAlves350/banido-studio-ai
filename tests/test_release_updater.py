@@ -148,3 +148,47 @@ def test_check_repassa_tamanho_e_hash():
     rel = dict(_release(), sha256_url=_PREFIX + "BanidoStudio-Setup.exe.sha256")
     out = ru.check("o/r", "0.1.0", fetch=lambda repo: rel, windows=True)
     assert out["asset_size"] == 123 and out["sha256_url"].endswith(".sha256")
+
+
+CORPO_RELEASE = """## Como instalar (Windows, para quem não programa)
+
+1. Role até **Assets** e baixe **`BanidoStudio-Setup.exe`**.
+2. Dê dois cliques e siga o assistente.
+
+**Não baixe "Source code (zip)"**: são apenas o código-fonte.
+
+
+## What's Changed
+* Corrige: Gemini sem tempo limite by @MatheusAlves350 in https://github.com/o/r/pull/122
+* feat(ui): tema claro opcional em Configurações by @MatheusAlves350 in https://github.com/o/r/pull/117
+* Corrige: Gemini sem tempo limite by @MatheusAlves350 in https://github.com/o/r/pull/122
+* Sem autor no fim
+
+**Full Changelog**: https://github.com/o/r/compare/v1.0...v1.1
+"""
+
+
+def test_resumo_das_notas_tira_autor_link_e_texto_de_instalacao():
+    assert ru.summarize_release_notes(CORPO_RELEASE) == [
+        "Corrige: Gemini sem tempo limite",
+        "feat(ui): tema claro opcional em Configurações",
+        "Sem autor no fim",
+    ]
+
+
+def test_resumo_de_notas_vazias_ou_sem_lista():
+    assert ru.summarize_release_notes("") == []
+    assert ru.summarize_release_notes("Só texto, sem lista.") == []
+
+
+def test_check_devolve_a_lista_de_mudancas():
+    rel = _release()
+    rel["body"] = CORPO_RELEASE
+    out = ru.check("o/r", "0.1.0", fetch=lambda repo: rel, windows=True)
+    assert out["changes"][0] == "Corrige: Gemini sem tempo limite" and len(out["changes"]) == 3
+    assert ru.check("o/r", "0.2.0", fetch=lambda repo: rel, windows=True)["changes"] == []
+
+
+def test_painel_mostra_a_lista_de_mudancas():
+    js = (Path(__file__).resolve().parent.parent / "app" / "static" / "updater.js").read_text(encoding="utf-8")
+    assert "upd-changes" in js and "info.changes" in js

@@ -20,7 +20,7 @@
     }
 
     function esc(s) {
-        return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+        return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     }
 
     function buildDom() {
@@ -116,7 +116,7 @@
             <thead><tr><th>Data</th><th>Tipo</th><th>Tamanho</th><th></th></tr></thead>
             <tbody>${items.map(b => `
                 <tr data-name="${esc(b.name)}">
-                    <td>${esc(b.modified)}</td><td>${esc(KIND_LABEL[b.kind] || b.kind)}</td><td>${b.size_mb} MB</td>
+                    <td>${esc(b.modified)}</td><td>${esc(KIND_LABEL[b.kind] || b.kind)}</td><td>${esc(b.size_mb)} MB</td>
                     <td class="ui-cell-actions">
                         <button type="button" class="btn-secondary btn-sm" data-act="download">Baixar</button>
                         <button type="button" class="btn-secondary btn-sm" data-act="restore">Restaurar...</button>
@@ -158,7 +158,10 @@
             const res = await fetch("/api/backup/download", {
                 method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
             });
-            if (!res.ok) throw new Error((await res.json()).detail || `HTTP ${res.status}`);
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                throw new Error((err && err.detail) || `HTTP ${res.status}`);
+            }
             const url = URL.createObjectURL(await res.blob());
             const a = document.createElement("a");
             a.href = url;

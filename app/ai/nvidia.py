@@ -106,7 +106,7 @@ def _call_nvidia_single(
 
             text = "".join(text_parts).strip()
         except Exception as stream_err:
-            if state["json_chars"] > 0 or state["think_chars"] > 0:
+            if state["json_chars"] > 0 or state["think_chars"] > 0 or _is_non_retryable_ai_error(stream_err):
                 raise stream_err
             print(f"[IA NVIDIA] Aviso ao abrir streaming ({stream_err}); tentando chamada padrão...", flush=True)
             response = _invoke(use_json_format=False, use_stream=False)

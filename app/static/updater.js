@@ -33,6 +33,14 @@
     }
 
     // ---------- DOM ----------
+    function dismissKey(info) {
+        if (!info) return null;
+        if (info.commits && info.commits[0] && info.commits[0].sha) return String(info.commits[0].sha);
+        if (info.latest_version) return `v:${info.latest_version}`;
+        if (info.release_url) return `url:${info.release_url}`;
+        return info.update_available ? "available" : null;
+    }
+
     function buildDom() {
         const footer = document.querySelector(".sidebar-footer");
         if (footer && !document.getElementById("upd-version-btn")) {
@@ -65,8 +73,11 @@
             main.insertBefore(banner, main.firstChild);
             banner.querySelector("#upd-banner-open").addEventListener("click", openModal);
             banner.querySelector("#upd-banner-dismiss").addEventListener("click", () => {
-                state.dismissedSha = state.info && state.info.commits && state.info.commits[0] ? state.info.commits[0].sha : "x";
-                try { localStorage.setItem("banido-upd-dismissed", state.dismissedSha); } catch (_) {}
+                const key = dismissKey(state.info);
+                state.dismissedSha = key;
+                if (key) {
+                    try { localStorage.setItem("banido-upd-dismissed", key); } catch (_) {}
+                }
                 banner.hidden = true;
             });
         }
@@ -92,6 +103,11 @@
                     <div id="upd-commits-wrap" hidden>
                         <h4>O que mudou</h4>
                         <ul id="upd-commits" class="upd-commits"></ul>
+                        <div id="upd-changes-wrap" hidden>
+                            <h4>Lista das mudanças</h4>
+                            <ul id="upd-changes" class="upd-changes"></ul>
+                            <p class="upd-note-link"><a id="upd-release-link" target="_blank" rel="noopener">Ver a lista completa no GitHub</a></p>
+                        </div>
                         <p id="upd-deps-note" class="upd-note" hidden>Esta atualização instala dependências novas do Python (pode levar alguns minutos).</p>
                     </div>
                     <div id="upd-progress-wrap" hidden>
@@ -140,7 +156,7 @@
         // Banner
         const banner = document.getElementById("upd-banner");
         if (banner) {
-            const newest = info.commits && info.commits[0] ? info.commits[0].sha : null;
+            const newest = dismissKey(info);
             let dismissed = state.dismissedSha;
             try { dismissed = dismissed || localStorage.getItem("banido-upd-dismissed"); } catch (_) {}
             const show = info.update_available && apply.state !== "done" && newest !== dismissed;
@@ -170,7 +186,12 @@
                 ? "Cópia baixada como ZIP (sem Git)"
                 : `${local.sha || "?"} — ${local.subject || ""} (${fmtDate(local.date)})`);
         const link = document.getElementById("upd-repo-link");
-        link.href = (installed && info.release_url) || (local.mode === "zip" && info.releases_url) || info.repo_url || "#";
+        const rawUrl = (installed && info.release_url) || (local.mode === "zip" && info.releases_url) || info.repo_url || "";
+        if (typeof rawUrl === "string" && /^https:\/\//i.test(rawUrl)) {
+            link.href = rawUrl;
+        } else {
+            link.removeAttribute("href");
+        }
         link.textContent = (local.mode === "zip" && info.releases_url) ? `${info.repo || ""} (Releases)` : (info.repo || "");
         document.getElementById("upd-checked").textContent = info.checked_at || "";
 
@@ -199,6 +220,12 @@
         list.innerHTML = commits.map(c => `
             <li><span class="upd-commit-subject">${esc(c.subject)}</span>
             <span class="upd-commit-meta">${esc(c.sha)} · ${esc(fmtDate(c.date))}</span></li>`).join("");
+        const changes = info.changes || [];
+        const changesWrap = document.getElementById("upd-changes-wrap");
+        changesWrap.hidden = changes.length === 0;
+        document.getElementById("upd-changes").innerHTML = changes.map(c => `<li>${esc(c)}</li>`).join("");
+        const relLink = document.getElementById("upd-release-link");
+        if (info.release_url) { relLink.href = info.release_url; } else { relLink.removeAttribute("href"); }
         document.getElementById("upd-deps-note").hidden = !info.requirements_changed;
 
         const progWrap = document.getElementById("upd-progress-wrap");
@@ -207,7 +234,7 @@
         logEl.textContent = (apply.log || []).join("\n");
         logEl.scrollTop = logEl.scrollHeight;
 
-        const busy = apply.state === "running";
+        const busy = apply.state === "running" || Boolean(state.applying);
         document.getElementById("upd-apply").hidden = !(info.update_available && info.can_apply) || apply.state === "done";
         document.getElementById("upd-apply").disabled = busy;
         document.getElementById("upd-apply").textContent = busy ? "Atualizando..." : "Atualizar agora";
@@ -240,6 +267,7 @@
     }
 
     async function applyUpdate() {
+        if (state.applying) return;
         setUpdFeedback("");
         const installed = state.info && state.info.local && state.info.local.mode === "installed";
         const msg = installed
@@ -250,21 +278,33 @@
             message: msg,
             confirmLabel: "Atualizar agora",
         }))) return;
+        const btn = document.getElementById("upd-apply");
+        state.applying = true;
+        if (btn) { btn.disabled = true; btn.textContent = "Atualizando..."; }
         try {
             const res = await api("/api/update/apply", "POST");
-            state.info.apply = res.apply;
+            state.info = { ...(state.info || {}), apply: res.apply };
+            state.applying = false;
             render();
             pollProgress();
         } catch (e) {
+            state.applying = false;
             setUpdFeedback(e.message, "error");
+            render();
         }
     }
 
     function pollProgress() {
         clearInterval(state.pollTimer);
+        let errors = 0;
+        let inFlight = false;
+        const MAX_ERRORS = 5;
         state.pollTimer = setInterval(async () => {
+            if (inFlight) return;
+            inFlight = true;
             try {
                 const apply = await api("/api/update/progress");
+                errors = 0;
                 state.info.apply = apply;
                 if (apply.state !== "running") {
                     clearInterval(state.pollTimer);
@@ -279,7 +319,20 @@
                     if (apply.state === "error") setUpdFeedback(`A atualização falhou: ${apply.error || "veja o andamento"}`, "error");
                 }
                 render();
-            } catch (_) {}
+            } catch (e) {
+                errors += 1;
+                if (errors >= MAX_ERRORS) {
+                    clearInterval(state.pollTimer);
+                    state.pollTimer = null;
+                    setUpdFeedback(`Não foi possível acompanhar o andamento: ${e.message || "falha de conexão"}`, "error");
+                    const applyBtn = document.getElementById("upd-apply");
+                    if (applyBtn) { applyBtn.disabled = false; applyBtn.textContent = "Atualizar agora"; }
+                    const checkBtn = document.getElementById("upd-check");
+                    if (checkBtn) checkBtn.disabled = false;
+                }
+            } finally {
+                inFlight = false;
+            }
         }, 1500);
     }
 

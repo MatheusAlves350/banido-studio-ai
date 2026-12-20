@@ -23,7 +23,7 @@ def estimate_ai_tokens(video_id: int, engine: str = "gemini", model: str = ""):
     from app.ai.tokens import estimate_request
     from app.config import DATABASE_DIR
     video = get_video_by_id(video_id)
-    if not video or "data" not in video:
+    if not video or not video.get("data"):
         raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
     transcript = video["data"].get("raw_transcript_prompt", "")
     mosaics = list((DATABASE_DIR / "mosaics").glob(f"{video_id}_mosaic*.jpg"))
@@ -36,7 +36,7 @@ def validate_metadata(video_id: int, title: str = ""):
     from pathlib import Path
     from app.ai.validator import validate_youtube_metadata, probe_video_format
     video = get_video_by_id(video_id)
-    if not video or "data" not in video:
+    if not video or not video.get("data"):
         raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
     ai_data = video["data"]
     if not ai_data.get("video_info") and video.get("file_path"):
@@ -58,8 +58,9 @@ def regenerate_video_title(video_id: int, req: RegenerateTitleRequest):
     from app.database import get_setting
     from app.model_catalog import DEFAULT_GOOGLE_MODEL, DEFAULT_NVIDIA_MODEL
 
+    _ensure_not_busy(video_id, "refazer título deste vídeo")
     video = get_video_by_id(video_id)
-    if not video or "data" not in video:
+    if not video or not video.get("data"):
         raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
     ai_data = video["data"]
 
@@ -81,6 +82,7 @@ def regenerate_video_title(video_id: int, req: RegenerateTitleRequest):
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"A IA não respondeu: {e}")
 
+    _ensure_not_busy(video_id, "refazer título deste vídeo")
     ai_data["title_options"][req.index] = new_title
     save_video_result(
         video_id=video_id,
@@ -122,7 +124,7 @@ class ThumbnailRequest(BaseModel):
 def get_thumbnails(video_id: int):
     """Última sugestão de miniaturas salva para o vídeo (B6)."""
     video = get_video_by_id(video_id)
-    if not video or "data" not in video:
+    if not video or not video.get("data"):
         raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
     return video["data"].get("thumbnails") or {"frames": [], "texts": []}
 
@@ -139,7 +141,7 @@ def suggest_thumbnails(video_id: int, req: ThumbnailRequest):
 
     _ensure_not_busy(video_id, "gerar miniaturas neste vídeo")
     video = get_video_by_id(video_id)
-    if not video or "data" not in video:
+    if not video or not video.get("data"):
         raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
     if not video.get("file_path") or not Path(video["file_path"]).exists():
         raise HTTPException(status_code=404, detail="O arquivo de vídeo não foi encontrado no disco.")
@@ -187,7 +189,7 @@ def get_ollama_status():
 @router.get("/api/claude-prompt/{video_id}")
 def get_claude_prompt(video_id: int):
     video = get_video_by_id(video_id)
-    if not video or "data" not in video:
+    if not video or not video.get("data"):
         raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
     raw_prompt = video["data"].get("raw_transcript_prompt", "")
     full_prompt = generate_claude_web_prompt(raw_prompt)
@@ -202,7 +204,7 @@ class ClaudeImportRequest(BaseModel):
 def import_claude_response(video_id: int, req: ClaudeImportRequest):
     _ensure_not_busy(video_id, "importar análise do Claude neste vídeo")
     video = get_video_by_id(video_id)
-    if not video or "data" not in video:
+    if not video or not video.get("data"):
         raise HTTPException(status_code=404, detail="Vídeo não encontrado")
 
     try:

@@ -78,6 +78,9 @@
         };
     }
 
+    let previewSeq = 0;
+    const escSel = (v) => (typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(v) : String(v).replace(/["\\]/g, "\\$&"));
+
     function renderBody() {
         const body = $("obs-body");
         if (!state.found) {
@@ -85,14 +88,14 @@
             return;
         }
         const layouts = state.layouts.map(l => `
-            <label class="obs-layout"><input type="radio" name="obs-layout" value="${l.id}"${l.id === state.default_layout ? " checked" : ""}>
+            <label class="obs-layout"><input type="radio" name="obs-layout" value="${esc(l.id)}"${l.id === state.default_layout ? " checked" : ""}>
                 <span><strong>${esc(l.label)}</strong><small>${esc(l.help)}</small></span></label>`).join("");
         const rows = state.sources.map(s => `
             <tr>
                 <td>${esc(s.name)}</td>
                 <td>${esc(tracksText(s.tracks_now))}</td>
                 <td><select data-key="${esc(s.key)}" aria-label="Função de ${esc(s.name)}">
-                    ${state.roles.map(r => `<option value="${r.id}"${r.id === s.role ? " selected" : ""}>${esc(r.label)}</option>`).join("")}
+                    ${state.roles.map(r => `<option value="${esc(r.id)}"${r.id === s.role ? " selected" : ""}>${esc(r.label)}</option>`).join("")}
                 </select></td>
                 <td class="obs-new" data-new-for="${esc(s.key)}">-</td>
             </tr>`).join("");
@@ -119,16 +122,23 @@
 
     function schedulePreview() {
         clearTimeout(previewTimer);
+        previewSeq += 1;
+        const applyBtn = $("obs-apply");
+        if (applyBtn) applyBtn.disabled = true;
         previewTimer = setTimeout(runPreview, 150);
     }
 
     async function runPreview() {
         if (!state?.found) return;
+        const seq = ++previewSeq;
+        const applyBtn = $("obs-apply");
+        if (applyBtn) applyBtn.disabled = true;
         try {
             const res = await api("/api/obs/preview", "POST", choice());
+            if (seq !== previewSeq || !state?.found) return;
             document.querySelectorAll("#obs-body [data-new-for]").forEach(td => { td.textContent = "não muda"; });
             res.plan.forEach(p => {
-                const td = document.querySelector(`#obs-body [data-new-for="${p.key}"]`);
+                const td = document.querySelector(`#obs-body [data-new-for="${escSel(p.key)}"]`);
                 if (td) td.textContent = tracksText(p.tracks_new);
             });
             const box = $("obs-diff");
@@ -138,9 +148,11 @@
                 box.innerHTML = "<ul>" + res.diff.map(d =>
                     `<li><strong>${esc(d.name)}</strong> (${esc(d.role_label)}): ${d.changes.map(esc).join("; ")}.</li>`).join("") + "</ul>";
             }
-            $("obs-apply").disabled = !res.diff.length || state.obs_running;
+            if (applyBtn) applyBtn.disabled = !res.diff.length || state.obs_running;
             feedback("");
         } catch (e) {
+            if (seq !== previewSeq) return;
+            if (applyBtn) applyBtn.disabled = true;
             feedback(e.message, "error");
         }
     }
@@ -180,6 +192,9 @@
     }
 
     async function load() {
+        previewSeq += 1;
+        clearTimeout(previewTimer);
+        $("obs-apply").disabled = true;
         try {
             state = await api("/api/obs/state");
         } catch (e) {
@@ -199,6 +214,8 @@
     }
 
     function close() {
+        previewSeq += 1;
+        clearTimeout(previewTimer);
         closeDialog($("obs-modal"));
     }
 

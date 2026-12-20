@@ -4,6 +4,47 @@ Todas as mudanças relevantes deste projeto estão documentadas neste arquivo.
 
 ---
 
+## [1.1.0] — 2026-12-10
+
+Atualização de estabilidade, modernização da interface (M1–M7), qualidade automatizada e diagnóstico, reunindo **37 commits** desde a `v1.0` (tag `v1.1`).
+
+### 🛡️ Estabilidade, Processos & Diagnóstico
+- **Trava única em `ACTIVE_PROCESSES` e fila na GPU (`#136`):** serializa o uso da placa de vídeo para um vídeo por vez e evita condições de corrida no controle de processos ativos.
+- **Timeout de 10 min no FFmpeg (`#138`):** encerra a extração com erro claro caso o processo fique travado sem avançar.
+- **Revalidação ao confirmar voz (`#137`):** checa novamente se o vídeo entrou em processamento antes de aplicar alterações no banco de vozes.
+- **Versões exatas de GPU e aviso de cuDNN misturado (`#140`, parcial `#127`):** diagnóstico e relatório passam a registrar as versões das bibliotecas `nvidia-*` / GPU e avisar sobre conflitos cuDNN 8/9.
+- **Gemini com tempo limite e streaming seguro (`#122`):** evita chamadas travadas e não repete chamada paga em caso de erro durante o streaming.
+- **Resiliência da resposta da IA (`#125`):** tipos inválidos retornados pela IA não derrubam mais a análise.
+- **Validação de entrada na API (`#124`):** token, cookie e tempos inválidos retornam `400`/`403` em vez de erro `500`.
+- **Fila noturna mais segura (`#123`):** remover o último vídeo da fila não agenda mais desligamento do computador.
+- **Corte manual protegido (`#126`):** aplica as mesmas verificações e proteções já usadas no corte em lote.
+- **Integridade do atualizador (`#133` / `#129`):** confere tamanho e hash **SHA-256** do `BanidoStudio-Setup.exe` antes de executar.
+- **Restauração de backup antigo (`#134` / `#131`):** aplica as migrações do banco SQLite ao restaurar backups de versões anteriores.
+- **Vozes, UTF-8/`cp1252` e UI (`#101`):** melhora reconhecimento/sobreposição de vozes, corrige problemas de codificação `cp1252` e ajusta histórico e menu.
+
+### ✨ Novos Recursos & Configuração
+- **Botão "Usar a sugestão" (`#142`):** aplica diretamente o ajuste sugerido na pré-visualização dos melhores momentos.
+- **Aviso de limite de tokens do modelo (`#139`, parcial `#128`):** avisa antes do envio quando a transcrição ultrapassa o limite do modelo escolhido.
+- **Editor de `.env` completo (`#143`):** adiciona ao editor visual do painel e ao `.env.example` as chaves que faltavam.
+
+### 🎨 Modernização da Interface (UI/UX)
+- **Plano M1–M7 (`#102`–`#109`):** tema escuro nativo com contraste WCAG AA e cores da UI do navegador (`M1`), higiene de JavaScript moderno (`M2`), semântica nativa/teclado/`<progress>`/abas/`<details>` (`M3`), tipografia em `rem`/`@container` queries/`content-visibility` (`M4`), migração de 11 modais para `<dialog>` + `confirmDialog` (`M5`), toasts empilháveis com `popover="manual"` + `copyWithFeedback` sem `alert()` (`M6`) e toggletips (`?`) + tour ancorados com Popover + Anchor Positioning (`M7`).
+- **Menu recolhível animado e CSS unificado (`#110`, `#114`):** menu recolhido libera largura, adiciona link para pular ao conteúdo, anima abertura/fechamento e move estilos inline do JS para o CSS.
+- **Aviso com "Tentar de novo" (`#116`):** exibe alerta recuperável na tela quando uma seção não carrega.
+- **Tema claro opcional (`#117`):** opção de alternar entre tema escuro e claro em Configurações.
+- **Microtextos e limpeza visual (`#112`, `#113`):** explicações longas em botões de lote/vozes movidas para toggletips (`?`) e remoção de emojis nos botões e avisos do Diagnóstico.
+- **Proteção anti-XSS (`#115`):** auditoria de todos os usos de `innerHTML` e teste automatizado que impede valores sem escape.
+
+### 🧪 Qualidade, Refatoração & Documentação
+- **Modularização do banco de vozes (`#135`, `#141`, issue `#14`):** divide `voice_bank.py` em quatro módulos (`voice_bank.py`, `voice_bank_clustering.py`, `voice_bank_refinement.py`, `voice_bank_samples.py`, além de `voice_bank_cleanup.py`) e quebra `cluster_and_identify_speakers` em etapas menores.
+- **Ruff ampliado e cobertura mínima (`#118`):** ativa regras `B` (Bugbear) e `PLE` (Pylint) e impõe piso de cobertura de testes de `55%`.
+- **Checagem de tipos com `mypy` (`#119`):** adiciona verificação de tipos em modo brando no CI (`mypy.ini`).
+- **Testes de propriedade com Hypothesis (`#120`):** valida tempos, capítulos e blocos de áudio por geração automática de casos.
+- **Testes de fronteira de importação (`#121`):** impede acoplamentos indevidos entre painel web, worker e bibliotecas internas.
+- **Referência de arquitetura Rust (`#111`):** documenta avaliação técnica de eventual migração para Rust em `docs/referencia-rust/`.
+
+---
+
 ## [1.0.0] — 2026-11-28
 
 Primeira versão completa (**v1.0.0**) pronta para uso contínuo do OBS Studio até a publicação no YouTube, reunindo **26 melhorias** integradas após a série `v0.1.x` e validadas com **287 testes automatizados**.

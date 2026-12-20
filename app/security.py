@@ -107,13 +107,22 @@ NO_PASSWORD_MESSAGE = (
 def prune_directory(directory: Path, max_bytes: int = 200 * 1024 * 1024, keep_newest: int = 10) -> int:
     """Apaga os arquivos mais antigos de `directory` até ficar abaixo de `max_bytes`. Retorna quantos apagou."""
     try:
-        files = [p for p in directory.iterdir() if p.is_file()]
+        entries = list(directory.iterdir())
     except OSError:
         return 0
-    files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    total = sum(p.stat().st_size for p in files)
+    stats: list[tuple[float, int, Path]] = []
+    for p in entries:
+        try:
+            if not p.is_file():
+                continue
+            st = p.stat()
+            stats.append((st.st_mtime, st.st_size, p))
+        except OSError:
+            continue
+    stats.sort(key=lambda item: item[0], reverse=True)
+    total = sum(size for _, size, _ in stats)
     removed = 0
-    for p in reversed(files[keep_newest:]):  # do mais antigo para o mais novo
+    for _, _, p in reversed(stats[keep_newest:]):  # do mais antigo para o mais novo
         if total <= max_bytes:
             break
         try:

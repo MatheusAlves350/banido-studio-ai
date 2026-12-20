@@ -473,7 +473,10 @@
                             <section class="card">
                                 <div class="card-title-group">
                                     <h3>Procurar na legenda</h3>
-                                    <span class="tag-badge" id="transcript-count-badge">0 falas</span>
+                                    <div class="transcript-badge-group">
+                                        <span class="tag-badge" id="transcript-count-badge">0 falas</span>
+                                        <span class="tag-badge tag-overlap" id="transcript-overlap-badge" hidden></span>
+                                    </div>
                                 </div>
                                 <p class="section-desc">Ache aquela frase ou piada e veja em que momento do vídeo ela aconteceu. Para corrigir uma palavra, clique em Editar na fala: o arquivo .srt ao lado do vídeo é refeito e dá para desfazer.</p>
                                 <div id="glossary-suggestions" class="field-hint" style="display: none;"></div>
@@ -486,6 +489,10 @@
                                         <select id="transcript-speaker-filter">
                                             <option value="">Todas as pessoas</option>
                                         </select>
+                                        <label class="check-row transcript-overlap-filter" for="transcript-overlap-only" hidden>
+                                            <input type="checkbox" id="transcript-overlap-only">
+                                            <span>Só sobrepostas</span>
+                                        </label>
                                         <span id="transcript-match-count" class="field-hint"></span>
                                     </div>
                                     <div class="transcript-results-list" id="transcript-results-list"></div>

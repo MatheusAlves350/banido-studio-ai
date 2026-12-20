@@ -165,7 +165,7 @@ async function harvestHostSamples(videoId, btnEl) {
             btnEl.textContent = `Salvando amostras de ${hostName}...`;
         }
         const res = await fetch(`/api/speakers/harvest-host/${videoId}`, { method: "POST" });
-        const d = await res.json();
+        const d = await res.json().catch(() => ({}));
         if (d.success) {
             const countSaved = (d.harvest && d.harvest.samples_saved) ? d.harvest.samples_saved.length : 0;
             showToast(`${countSaved} amostra(s) da voz de ${hostName} salvas.`, { kind: "ok" });
@@ -208,7 +208,7 @@ async function embedChaptersIntoMkv() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ mode: mode })
         });
-        const d = await res.json();
+        const d = await res.json().catch(() => ({}));
         if (res.ok && d.success) {
             showToast(`${d.chapters_count} capítulo(s) gravados em ${d.filename} (${d.method}).`, { kind: "ok", persistent: true });
         } else {
@@ -242,6 +242,7 @@ async function confirmSpeakerName(videoId, tag, inputEl, btnEl) {
         return;
     }
 
+    const origLabel = btnEl ? btnEl.textContent : "";
     try {
         if (btnEl) {
             btnEl.disabled = true;
@@ -256,7 +257,7 @@ async function confirmSpeakerName(videoId, tag, inputEl, btnEl) {
                 friend_name: name
             })
         });
-        const d = await res.json();
+        const d = await res.json().catch(() => ({}));
         if (d.success) {
             const countSaved = (d.harvest && d.harvest.samples_saved) ? d.harvest.samples_saved.length : 0;
             showToast(`Pronto: ${d.updated_segments || 0} falas agora aparecem como ${d.friend_name || name} na legenda, e ${countSaved} amostra(s) salvas.`, { kind: "ok" });
@@ -269,7 +270,7 @@ async function confirmSpeakerName(videoId, tag, inputEl, btnEl) {
     } finally {
         if (btnEl) {
             btnEl.disabled = false;
-            btnEl.textContent = "Confirmar nome";
+            btnEl.textContent = origLabel;
         }
     }
 }
@@ -300,7 +301,7 @@ async function rebuildVoiceBank() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({})
         });
-        const d = await res.json();
+        const d = await res.json().catch(() => ({}));
         if (!res.ok || !d.success) {
             throw new Error(d.detail || `HTTP ${res.status}`);
         }
@@ -364,7 +365,7 @@ async function refreshVoiceCleanupPreview(preferredFriend = null) {
 
     try {
         const res = await fetch(`/api/speakers/cleanup-preview?t=${Date.now()}`, { cache: "no-store" });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
         voiceCleanupPlan = data;
         const friends = Array.isArray(data.friends) ? data.friends : [];
@@ -540,7 +541,7 @@ async function executeFriendVoiceCleanup() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ friend_name: friend, filenames: selectedFiles })
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.success) {
             throw new Error(data.detail || `HTTP ${res.status}`);
         }

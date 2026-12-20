@@ -101,12 +101,20 @@ function openClipPreview(opts) {
     const footer = document.createElement("div");
     footer.className = "modal-footer clip-preview-footer";
 
+    let closed = false;
+    let loadSeq = 0;
+
     function close() {
         closeDialog(dialog);
     }
 
     dialog.addEventListener("close", () => {
-        if (objUrl) { try { URL.revokeObjectURL(objUrl); } catch (_) {} }
+        closed = true;
+        loadSeq += 1;
+        if (objUrl) {
+            try { URL.revokeObjectURL(objUrl); } catch (_) {}
+            objUrl = null;
+        }
         dialog.remove();
     });
 
@@ -140,6 +148,7 @@ function openClipPreview(opts) {
     }
 
     async function loadPreview([a, b]) {
+        const seq = ++loadSeq;
         a = Math.max(0, a);
         b = Math.min(cap(), Math.max(a + 2, b));
         if (b - a > CLIP_PREVIEW_MAX_SEC) {
@@ -156,17 +165,27 @@ function openClipPreview(opts) {
                 throw new Error(err.detail || `HTTP ${res.status}`);
             }
             const blob = await res.blob();
+            if (closed || !dialog.open || seq !== loadSeq) return;
+            const nextUrl = URL.createObjectURL(blob);
+            if (closed || !dialog.open || seq !== loadSeq) {
+                try { URL.revokeObjectURL(nextUrl); } catch (_) {}
+                return;
+            }
             if (objUrl) { try { URL.revokeObjectURL(objUrl); } catch (_) {} }
-            objUrl = URL.createObjectURL(blob);
+            objUrl = nextUrl;
             windowStart = a;
             video.src = objUrl;
             video.onloadedmetadata = refresh;
             status.textContent = `Prévia de ${formatSecondsToHHMMSS(a)} a ${formatSecondsToHHMMSS(b)}.`;
             video.play().catch(() => {});
         } catch (e) {
-            status.textContent = "Não foi possível gerar a prévia: " + e.message;
+            if (!closed && seq === loadSeq) {
+                status.textContent = "Não foi possível gerar a prévia: " + e.message;
+            }
         } finally {
-            loadBtns.forEach(x => { x.disabled = false; });
+            if (!closed && seq === loadSeq) {
+                loadBtns.forEach(x => { x.disabled = false; });
+            }
         }
     }
 
