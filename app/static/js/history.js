@@ -11,7 +11,8 @@ async function loadHistoryList(autoSelectFirst = false) {
     const pane = document.getElementById("history-list-pane");
     try {
         const res = await fetch("/api/history?limit=60");
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
         const jobs = data.jobs || [];
 
         if (jobs.length === 0) {
@@ -21,13 +22,13 @@ async function loadHistoryList(autoSelectFirst = false) {
         }
 
         pane.replaceChildren();
-        const badgeStyle = {
+        const badgeStyle = Object.assign(Object.create(null), {
             running: `<span class="status-badge status-processing">Em andamento</span>`,
             completed: `<span class="status-badge status-completed">Concluído</span>`,
             error: `<span class="status-badge status-error">Erro</span>`,
             cancelled: `<span class="status-badge status-warn">Cancelado</span>`,
             interrupted: `<span class="status-badge status-unprocessed">Interrompido</span>`
-        };
+        });
 
         jobs.forEach(j => {
             const card = document.createElement("button");
@@ -38,8 +39,8 @@ async function loadHistoryList(autoSelectFirst = false) {
             card.dataset.jobId = String(j.id);
             card.innerHTML = `
                 <span class="history-item-top">
-                    <span class="history-job-id">Job #${j.id}</span>
-                    ${badgeStyle[j.status] || j.status}
+                    <span class="history-job-id">Job #${Number(j.id) || 0}</span>
+                    ${badgeStyle[j.status] || escapeHtml(j.status)}
                 </span>
                 <span class="history-item-file" title="${escapeHtml(j.filename)}">${escapeHtml(j.filename)}</span>
                 <span class="history-item-sub">
@@ -78,13 +79,18 @@ async function selectHistoryJob(jobId) {
 
     try {
         const res = await fetch(`/api/logs/job/${jobId}?tail=1000`);
-        const d = await res.json();
+        if (activeHistoryJobId !== jobId) return;
+        const d = await res.json().catch(() => ({}));
+        if (activeHistoryJobId !== jobId) return;
+        if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
         const j = d.job;
-        headerTitle.innerText = `Job #${j.id} — ${j.filename} (${j.status.toUpperCase()} • ${formatDuration(j.elapsed_sec)})`;
+        headerTitle.innerText = `Job #${j.id} — ${j.filename} (${String(j.status || "").toUpperCase()} • ${formatDuration(j.elapsed_sec)})`;
         viewer.innerHTML = colorizeLogHtml(d.log_text || "(Arquivo de log vazio)");
         viewer.scrollTop = viewer.scrollHeight;
     } catch (e) {
-        viewer.innerText = "Erro ao abrir log: " + e;
+        if (activeHistoryJobId === jobId) {
+            viewer.innerText = "Erro ao abrir log: " + e;
+        }
     }
 }
 

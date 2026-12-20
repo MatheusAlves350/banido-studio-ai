@@ -46,11 +46,11 @@ async function loadSettings(applyToActionBar = false) {
             if (btnClearNvidia) btnClearNvidia.style.display = "none";
         }
 
-        if (data.google_model && googleModelSelect) {
+        if (data.google_model && googleModelSelect && GOOGLE_MODELS.length) {
             const validG = GOOGLE_MODELS.some(m => m.value === data.google_model) ? data.google_model : GOOGLE_MODELS[0].value;
             googleModelSelect.value = validG;
         }
-        if (data.nvidia_model && nvidiaModelSelect) {
+        if (data.nvidia_model && nvidiaModelSelect && NVIDIA_MODELS.length) {
             const validN = NVIDIA_MODELS.some(m => m.value === data.nvidia_model) ? data.nvidia_model : NVIDIA_MODELS[0].value;
             nvidiaModelSelect.value = validN;
         }

@@ -11,7 +11,9 @@
     border: 1px solid var(--border-color, #3a4048);
     border-radius: 6px;
     color: var(--text-secondary, #a0a6ae);
-    font: 500 0.75rem/1.2 inherit;
+    font-weight: 500;
+    font-size: 0.75rem;
+    line-height: 1.2;
     font-family: inherit;
     cursor: pointer;
     text-align: left;
@@ -50,7 +52,9 @@
     border: 1px solid var(--border-color, #3a4048);
     background: var(--bg-card-hover, #2c3138);
     color: var(--text-primary, #ece7de);
-    font: 600 0.8125rem/1.2 inherit;
+    font-weight: 600;
+    font-size: 0.8125rem;
+    line-height: 1.2;
     font-family: inherit;
     cursor: pointer;
 }

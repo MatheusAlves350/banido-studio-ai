@@ -132,10 +132,18 @@
         });
     }
 
+    let lastVideosSig = null;
+    let lastQueueHtml = null;
+    let lastPowerText = null;
+
     function renderVideos() {
         const queued = new Set((snap?.items || []).filter(i => i.status === "waiting" || i.status === "running").map(i => i.video_id));
         const list = (typeof allVideos !== "undefined" ? allVideos : []).filter(v => v.status !== "processing" && !queued.has(v.id));
         const box = $("fila-videos");
+        if (!box) return;
+        const sig = list.map(v => `${v.id}\0${v.filename}\0${v.status}`).join("\n");
+        if (sig === lastVideosSig) return;
+        lastVideosSig = sig;
         const checked = new Set(Array.from(box.querySelectorAll("input:checked")).map(cb => cb.value));
         if (!list.length) {
             box.innerHTML = `<p class="fila-empty">Nenhuma gravação livre para a fila agora.</p>`;
@@ -144,7 +152,7 @@
         const labels = { unprocessed: "Não processado", completed: "Pronto", error: "Erro" };
         box.innerHTML = list.map(v => `
             <label class="fila-video">
-                <input type="checkbox" value="${v.id}"${checked.has(String(v.id)) ? " checked" : ""}>
+                <input type="checkbox" value="${esc(v.id)}"${checked.has(String(v.id)) ? " checked" : ""}>
                 <span class="fila-video-name">${esc(title(v.filename))}<small>${esc(whenText(v))}</small></span>
                 <span class="fila-video-status">${esc(labels[v.status] || v.status)}</span>
             </label>`).join("");
@@ -153,26 +161,35 @@
     function renderQueue() {
         const items = snap?.items || [];
         const box = $("fila-items");
-        if (!items.length) {
-            box.innerHTML = `<p class="fila-empty">A fila está vazia.</p>`;
-        } else {
-            box.innerHTML = items.map(i => {
+        if (!box) return;
+        const nextHtml = !items.length
+            ? `<p class="fila-empty">A fila está vazia.</p>`
+            : items.map(i => {
                 const erro = i.status === "failed" && i.error_friendly ? `<small class="fila-error">${esc(i.error_friendly)}</small>` : "";
-                const tirar = i.status === "waiting" ? `<button type="button" class="btn-link" data-remove="${i.id}">Tirar</button>` : "";
+                const tirar = i.status === "waiting" ? `<button type="button" class="btn-link" data-remove="${esc(i.id)}">Tirar</button>` : "";
                 return `<div class="fila-item is-${esc(i.status)}">
                     <span class="fila-item-name">${esc(title(i.filename || ("Vídeo " + i.video_id)))}${erro}</span>
                     <span class="fila-item-state">${esc(STATE_LABEL[i.status] || i.status)}</span>${tirar}
                 </div>`;
             }).join("");
+        if (nextHtml !== lastQueueHtml) {
+            lastQueueHtml = nextHtml;
+            box.innerHTML = nextHtml;
         }
         const s = snap?.settings || {};
         const waiting = items.some(i => i.status === "waiting");
         const info = $("fila-start-info");
         info.hidden = !(waiting && s.start_at);
         if (!info.hidden) {
-            const [dia, hora] = s.start_at.split(" ");
-            const [a, m, d] = dia.split("-");
-            info.textContent = `Começa em ${d}/${m}/${a} às ${hora} (hora do PC).`;
+            if (typeof s.start_at === "string" && s.start_at.includes(" ")) {
+                const [dia, hora] = s.start_at.split(" ");
+                const [a, m, d] = dia.split("-");
+                info.textContent = (a && m && d)
+                    ? `Começa em ${d}/${m}/${a} às ${hora} (hora do PC).`
+                    : `Começa em ${s.start_at} (hora do PC).`;
+            } else {
+                info.textContent = `Começa em ${s.start_at} (hora do PC).`;
+            }
         }
         $("fila-start-now").hidden = !(waiting && s.start_at);
         const after = { sleep: "suspender", shutdown: "desligar" }[s.after];
@@ -189,9 +206,13 @@
         if (inModalEl) {
             if (!pend) {
                 inModalEl.hidden = true;
+                lastPowerText = "";
             } else {
                 inModalEl.hidden = false;
-                inModalEl.innerHTML = `<span>${esc(text)}</span><button type="button" class="btn-secondary btn-sm">Cancelar</button>`;
+                if (text !== lastPowerText) {
+                    lastPowerText = text;
+                    inModalEl.innerHTML = `<span>${esc(text)}</span><button type="button" class="btn-secondary btn-sm">Cancelar</button>`;
+                }
             }
         }
         if (typeof showToast === "function" && typeof dismissToast === "function") {
@@ -246,7 +267,7 @@
     async function addToQueue() {
         const ids = Array.from(document.querySelectorAll("#fila-videos input:checked")).map(cb => Number(cb.value));
         if (!ids.length) { feedback("Marque pelo menos uma gravação.", "error"); return; }
-        const at = document.querySelector('input[name="fila-start"]:checked').value === "at";
+        const at = document.querySelector('input[name="fila-start"]:checked')?.value === "at";
         const after = $("fila-after").value;
         let confirmPower = Boolean(snap?.settings?.power_confirmed);
         if (after !== "none" && !confirmPower) {

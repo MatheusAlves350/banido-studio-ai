@@ -25,7 +25,7 @@ async function startProcessing() {
                 separate_tracks: separateTracks
             })
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok) {
             showToast("Não foi possível iniciar: " + (data.detail || `HTTP ${res.status}`), { kind: "error" });
             return;
@@ -70,7 +70,7 @@ async function normalizeVideoAudio() {
     try {
         lastRawLogText = "";
         const res = await fetch(`/api/normalize-audio/${activeVideoId}`, { method: "POST" });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok) {
             showToast("Não foi possível iniciar: " + (data.detail || `HTTP ${res.status}`), { kind: "error" });
             return;
@@ -99,7 +99,11 @@ async function toggleBatchAudioNormalize() {
         }
         try {
             const res = await fetch("/api/normalize-audio-batch/cancel", { method: "POST" });
-            const d = await res.json();
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                showToast("Erro ao cancelar lote: " + (d.detail || `HTTP ${res.status}`), { kind: "error" });
+                return;
+            }
             showToast(d.message || "Lote cancelado.", { kind: "info" });
             pollServerStatus();
             loadVideos();
@@ -127,7 +131,7 @@ async function toggleBatchAudioNormalize() {
 
     try {
         const res = await fetch("/api/normalize-audio-batch", { method: "POST" });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok) {
             showToast("Não foi possível iniciar o lote: " + (data.detail || `HTTP ${res.status}`), { kind: "error" });
             return;
@@ -163,7 +167,11 @@ async function reanalyzeAiOnly() {
                 custom_model: activeModel
             })
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            showToast("Não foi possível iniciar reanálise de IA: " + (data.detail || `HTTP ${res.status}`), { kind: "error" });
+            return;
+        }
         if (data.already_running) {
             showToast(data.message, { kind: "info" });
         }
@@ -226,7 +234,7 @@ async function applyRename() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ title: title, game_name: gameName })
         });
-        const d = await res.json();
+        const d = await res.json().catch(() => ({}));
         if (d.success) {
             const obsDir = studioConfig.obs_dir || "pasta OBS configurada";
             const msg = `Arquivo renomeado em ${obsDir} para: ${d.new_name}`;
@@ -252,7 +260,8 @@ async function copyClaudePrompt() {
     const btn = document.getElementById("btn-copy-claude-prompt");
     try {
         const res = await fetch(`/api/claude-prompt/${activeVideoId}`);
-        const d = await res.json();
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
         await copyWithFeedback(btn, d.prompt, { okLabel: "Prompt copiado! Cole no claude.ai (Ctrl+V)." });
     } catch (e) {
         showToast("Erro ao copiar prompt: " + e, { kind: "error" });
@@ -276,7 +285,7 @@ async function importClaudeResponse() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ claude_response: respText })
         });
-        const d = await res.json();
+        const d = await res.json().catch(() => ({}));
         if (d.success) {
             showInlineFeedback("claude-import-feedback", "Resposta do Claude aplicada com sucesso!", "ok");
             showToast("Resposta do Claude aplicada com sucesso no vídeo!", { kind: "ok" });

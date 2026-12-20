@@ -20,26 +20,27 @@
 
     function $(id) { return document.getElementById(id); }
     function esc(s) {
-        return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+        return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     }
 
     function controlHtml(f, value) {
-        const id = "env-" + f.key;
+        const key = esc(f.key);
+        const id = "env-" + key;
         if (f.kind === "choice") {
             const opts = f.options.map(([v, l]) => `<option value="${esc(v)}"${v === value ? " selected" : ""}>${esc(l)}</option>`).join("");
-            return `<select id="${id}" data-key="${f.key}">${opts}</select>`;
+            return `<select id="${id}" data-key="${key}">${opts}</select>`;
         }
         if (f.kind === "bool") {
-            return `<select id="${id}" data-key="${f.key}">
+            return `<select id="${id}" data-key="${key}">
                 <option value="1"${value === "1" ? " selected" : ""}>Ligado</option>
                 <option value="0"${value === "0" ? " selected" : ""}>Desligado</option></select>`;
         }
         if (f.kind === "number") {
             const step = f.integer ? "1" : "any";
-            return `<input type="number" id="${id}" data-key="${f.key}" value="${esc(value)}" min="${f.minimum}" max="${f.maximum}" step="${step}" inputmode="${f.integer ? "numeric" : "decimal"}" autocomplete="off">`;
+            return `<input type="number" id="${id}" data-key="${key}" value="${esc(value)}" min="${esc(f.minimum)}" max="${esc(f.maximum)}" step="${esc(step)}" inputmode="${f.integer ? "numeric" : "decimal"}" autocomplete="off">`;
         }
         const ph = f.default ? ` placeholder="${esc(f.default)}"` : "";
-        const input = `<input type="text" id="${id}" data-key="${f.key}" value="${esc(value)}"${ph} autocomplete="off">`;
+        const input = `<input type="text" id="${id}" data-key="${key}" value="${esc(value)}"${ph} autocomplete="off">`;
         if (f.kind === "folder") {
             const pick = info.can_pick_folder
                 ? `<button type="button" class="btn-secondary env-pick" data-target="${id}" data-title="${esc(f.label)}">Escolher pasta...</button>` : "";
@@ -51,7 +52,7 @@
     function fieldHtml(f, value) {
         const help = f.help ? `<small>${esc(f.help)}</small>` : "";
         const opt = f.optional ? ` <span class="setup-optional">(opcional)</span>` : "";
-        return `<div class="form-group env-field"><label for="env-${f.key}"><strong>${esc(f.label)}</strong>${opt}</label>${controlHtml(f, value)}${help}</div>`;
+        return `<div class="form-group env-field"><label for="env-${esc(f.key)}"><strong>${esc(f.label)}</strong>${opt}</label>${controlHtml(f, value)}${help}</div>`;
     }
 
     function bodyHtml() {
@@ -210,7 +211,10 @@
         btn.textContent = "Configurações avançadas";
         btn.addEventListener("click", () => {
             const settings = $("settings-modal");
-            if (settings?.open) settings.close();
+            if (settings?.open) {
+                if (typeof closeDialog === "function") closeDialog(settings);
+                else settings.close();
+            }
             open();
         });
         host.parentNode.insertBefore(btn, host.nextSibling);
