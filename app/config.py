@@ -78,6 +78,9 @@ WHISPER_COMPUTE_TYPE = (os.getenv("BANIDO_WHISPER_COMPUTE_TYPE") or "auto").stri
 # Transcrição separada por faixa (microfone do anfitrião x Discord) quando há mic isolado.
 # Detecta falas sobrepostas, mas roda o Whisper uma vez por faixa. "0" volta ao modo de mix único.
 SEPARATE_TRACK_TRANSCRIPTION = (os.getenv("BANIDO_SEPARATE_TRACKS") or "1").strip().lower() not in ("0", "false", "no", "nao", "não")
+# Executa o reconhecimento de vozes (SpeechBrain/PyTorch) em um subprocesso separado para evitar
+# quedas 0xC0000409 ao carregar PyTorch após o Whisper/ctranslate2 no mesmo processo ("0" volta ao modo in-process).
+ISOLATE_VOICE_SUBPROCESS = (os.getenv("BANIDO_ISOLATE_VOICE_SUBPROCESS") or "1").strip().lower() not in ("0", "false", "no", "nao", "não")
 # Preserva o mix original (Faixa 1) como faixa extra de backup lossless na normalização de áudio ("0" desativa).
 KEEP_ORIG_AUDIO_BACKUP = (os.getenv("BANIDO_KEEP_ORIG_AUDIO_BACKUP") or "1").strip().lower() not in ("0", "false", "no", "nao", "não")
 # Pausa automaticamente entre blocos se detectar gravação ativa do OBS (ou processo listado em BANIDO_PAUSE_PROCESSES)
