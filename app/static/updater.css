@@ -31,9 +31,10 @@
 
 .upd-banner {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
+    gap: 10px 16px;
     padding: 10px 20px;
     background: var(--bg-card, #24282e);
     border-bottom: 1px solid var(--border-color, #3a4048);
@@ -42,9 +43,10 @@
     color: var(--text-primary, #ece7de);
 }
 .upd-banner[hidden] { display: none; }
+.upd-banner-text { flex: 1 1 200px; min-width: 0; }
 .upd-banner-text strong { margin-right: 6px; }
 .upd-banner-text span { color: var(--text-secondary, #a0a6ae); }
-.upd-banner-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.upd-banner-actions { display: flex; flex-wrap: wrap; gap: 8px; max-width: 100%; }
 
 .upd-btn {
     padding: 7px 14px;
