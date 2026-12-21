@@ -18,9 +18,9 @@ import tempfile
 import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-from app import config
+from app import config, security
 from app.database import get_setting, save_setting
 
 DB_NAME_IN_ZIP = "banido_studio.db"
@@ -203,6 +203,145 @@ def _safe_member(name: str) -> Optional[str]:
 
 MAX_DB_BYTES = 512 * 1024 * 1024
 
+ALLOWED_TABLE_COLUMNS: Dict[str, Tuple[str, ...]] = {
+    "videos": (
+        "id", "filename", "file_path", "size_gb", "duration_sec", "mtime",
+        "status", "progress_msg", "progress_pct", "game_name", "session_context",
+        "chosen_title", "mosaic_path", "srt_path", "audio_normalized",
+        "is_missing", "file_size_bytes", "created_at",
+    ),
+    "video_data": ("video_id", "data_json"),
+    "settings": ("key", "value"),
+    "game_history": ("name", "use_count", "last_used_at", "default_context"),
+    "job_history": (
+        "id", "video_id", "filename", "engine", "model", "manual_game",
+        "pid", "status", "last_step", "progress_pct", "started_at",
+        "started_ts", "finished_at", "elapsed_sec", "error_detail", "log_file",
+    ),
+    "process_queue": (
+        "id", "video_id", "position", "status", "engine", "model",
+        "normalize_audio", "separate_tracks", "job_id", "error",
+        "added_at", "finished_at",
+    ),
+}
+_ACCEPTED_SCHEMA_TABLES = frozenset(ALLOWED_TABLE_COLUMNS) | {"processing_queue"}
+_INTERNAL_SCHEMA_TABLES = frozenset({"sqlite_sequence"})
+_VIRTUAL_TABLE_RE = re.compile(r"^\s*CREATE\s+VIRTUAL\s+TABLE\b", re.IGNORECASE)
+_CREATE_TABLE_RE = re.compile(r"^\s*CREATE\s+TABLE\b", re.IGNORECASE)
+
+
+def _open_untrusted_db_readonly(db_path: Path) -> sqlite3.Connection:
+    """Abre um SQLite enviado em modo somente leitura e desativa trusted_schema antes de qualquer consulta."""
+    conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+    conn.execute("PRAGMA trusted_schema = OFF")
+    return conn
+
+
+def _validate_sqlite_schema(conn: sqlite3.Connection) -> None:
+    """Inspeciona sqlite_master e recusa triggers, views, tabelas virtuais ou objetos inesperados."""
+    rows = conn.execute("SELECT type, name, tbl_name, sql FROM sqlite_master").fetchall()
+    seen_tables = set()
+    for obj_type, name, tbl_name, sql in rows:
+        kind = str(obj_type or "").lower()
+        obj_name = str(name or "")
+        table_name = str(tbl_name or "")
+        sql_text = str(sql or "").strip()
+
+        if kind in ("trigger", "view"):
+            raise BackupError(f"O banco de dados do backup contém objeto não permitido ({kind}: {obj_name}).")
+        if kind == "table":
+            if obj_name in _INTERNAL_SCHEMA_TABLES:
+                if _VIRTUAL_TABLE_RE.match(sql_text):
+                    raise BackupError(f"O banco de dados do backup contém tabela virtual não permitida ({obj_name}).")
+                continue
+            if _VIRTUAL_TABLE_RE.match(sql_text):
+                raise BackupError(f"O banco de dados do backup contém tabela virtual não permitida ({obj_name}).")
+            if obj_name not in _ACCEPTED_SCHEMA_TABLES:
+                raise BackupError(f"O banco de dados do backup contém tabela inesperada ({obj_name}).")
+            if not _CREATE_TABLE_RE.match(sql_text):
+                raise BackupError(f"O banco de dados do backup contém definição de tabela inválida ({obj_name}).")
+            seen_tables.add(obj_name)
+        elif kind == "index":
+            # Permite apenas índices automáticos criados pelo próprio SQLite para PRIMARY KEY / UNIQUE
+            if table_name not in _ACCEPTED_SCHEMA_TABLES or sql_text != "" or not obj_name.startswith("sqlite_autoindex_"):
+                raise BackupError(f"O banco de dados do backup contém índice inesperado ({obj_name}).")
+        else:
+            raise BackupError(f"O banco de dados do backup contém objeto de esquema inesperado ({kind}: {obj_name}).")
+
+    if "videos" not in seen_tables:
+        raise BackupError("O banco de dados dentro do backup está incompleto (tabela videos ausente).")
+
+
+def _sanitize_mosaic_path(raw: Any) -> str:
+    if not isinstance(raw, str):
+        return ""
+    val = raw.strip()
+    if not val:
+        return ""
+    mosaics_dir = config.DATABASE_DIR / "mosaics"
+    if val.startswith("/mosaics/"):
+        rel = val[len("/mosaics/"):]
+        if not rel or "\\" in rel:
+            return ""
+        resolved = security.resolve_contained_path(mosaics_dir / rel, mosaics_dir)
+        if resolved is None:
+            return ""
+        return f"/mosaics/{resolved.relative_to(mosaics_dir.resolve()).as_posix()}"
+    resolved = security.resolve_contained_path(val, mosaics_dir)
+    return str(resolved) if resolved is not None else ""
+
+
+def _sanitize_row_value(table: str, col: str, value: Any) -> Any:
+    if table == "job_history" and col == "log_file":
+        if not isinstance(value, str) or not value.strip():
+            return ""
+        resolved = security.resolve_contained_path(value, config.LOGS_DIR)
+        return str(resolved) if resolved is not None else ""
+    if table == "videos" and col in ("file_path", "srt_path"):
+        if not isinstance(value, str) or not value.strip():
+            return ""
+        resolved = security.resolve_contained_path(value, config.OBS_RECORDINGS_DIR)
+        return str(resolved) if resolved is not None else ""
+    if table == "videos" and col == "mosaic_path":
+        return _sanitize_mosaic_path(value)
+    return value
+
+
+def _extract_allowed_rows(src: sqlite3.Connection) -> Dict[str, Tuple[List[str], List[Tuple[Any, ...]]]]:
+    """Extrai somente colunas da allowlist das tabelas conhecidas, sem segredos e com caminhos sanitizados."""
+    existing_tables = {
+        str(r[0])
+        for r in src.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+    }
+    extracted: Dict[str, Tuple[List[str], List[Tuple[Any, ...]]]] = {}
+    for table, allowed_cols in ALLOWED_TABLE_COLUMNS.items():
+        if table not in existing_tables:
+            continue
+        src_cols = {str(r[1]) for r in src.execute(f'PRAGMA table_info("{table}")').fetchall()}
+        cols = [c for c in allowed_cols if c in src_cols]
+        if not cols:
+            continue
+        col_sql = ", ".join(f'"{c}"' for c in cols)
+        raw_rows = src.execute(f'SELECT {col_sql} FROM "{table}"').fetchall()
+        clean_rows: List[Tuple[Any, ...]] = []
+        key_idx = cols.index("key") if table == "settings" and "key" in cols else -1
+        for row in raw_rows:
+            if key_idx >= 0:
+                raw_key = row[key_idx]
+                if raw_key is None or is_secret_key(str(raw_key)):
+                    continue
+            clean_rows.append(
+                tuple(_sanitize_row_value(table, col, val) for col, val in zip(cols, row))
+            )
+        extracted[table] = (cols, clean_rows)
+    return extracted
+
+
+def _remove_db_files(db_path: Path) -> None:
+    """Remove o arquivo principal do SQLite e eventuais sidecars WAL/SHM antes de recriar o esquema limpo."""
+    for candidate in (db_path, Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):
+        candidate.unlink(missing_ok=True)
+
 
 def _extract_db_checked(zf: zipfile.ZipFile, dest: Path) -> None:
     """Extrai o SQLite do .zip validando tamanho máximo (evita estourar RAM/disco com zip bomb)."""
@@ -246,8 +385,9 @@ def verify_backup(zip_path: Path) -> Dict[str, Any]:
         with tempfile.TemporaryDirectory() as td:
             db_tmp = Path(td) / DB_NAME_IN_ZIP
             _extract_db_checked(zf, db_tmp)
-            conn = sqlite3.connect(f"{db_tmp.resolve().as_uri()}?mode=ro", uri=True)
+            conn = _open_untrusted_db_readonly(db_tmp)
             try:
+                _validate_sqlite_schema(conn)
                 if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                     raise BackupError("O banco de dados dentro do backup está corrompido.")
                 videos = int(conn.execute("SELECT COUNT(*) FROM videos").fetchone()[0])
@@ -305,6 +445,8 @@ def _migrate_restored_db() -> None:
 
 def restore_backup(zip_path: Path) -> Dict[str, Any]:
     """Verifica, guarda o estado atual e restaura. Devolve o resumo e o nome do backup de segurança."""
+    from app import database, queue_manager
+
     info = verify_backup(zip_path)
     safety = create_backup(prefix=PRE_RESTORE_PREFIX)
     preserved = _current_preserved_settings()
@@ -312,24 +454,49 @@ def restore_backup(zip_path: Path) -> Dict[str, Any]:
     with zipfile.ZipFile(zip_path) as zf, tempfile.TemporaryDirectory() as td:
         db_tmp = Path(td) / DB_NAME_IN_ZIP
         _extract_db_checked(zf, db_tmp)
-        src = sqlite3.connect(str(db_tmp))
+        src = _open_untrusted_db_readonly(db_tmp)
+        try:
+            _validate_sqlite_schema(src)
+            extracted = _extract_allowed_rows(src)
+        except sqlite3.DatabaseError:
+            raise BackupError("O banco de dados dentro do backup não pôde ser lido.")
+        finally:
+            src.close()
+
+        # Recria o banco do zero com o esquema limpo da aplicação antes de importar apenas os dados permitidos
+        _remove_db_files(config.DB_PATH)
+        database.init_db()
+        queue_manager.ensure_table()
+
         dst = sqlite3.connect(str(config.DB_PATH), timeout=30.0)
         try:
-            src.backup(dst)
+            for table in ALLOWED_TABLE_COLUMNS:
+                if table not in extracted:
+                    continue
+                cols, rows = extracted[table]
+                if not rows:
+                    continue
+                col_sql = ", ".join(f'"{c}"' for c in cols)
+                placeholders = ", ".join("?" for _ in cols)
+                dst.executemany(
+                    f'INSERT OR REPLACE INTO "{table}" ({col_sql}) VALUES ({placeholders})',
+                    rows,
+                )
             for k, v in preserved.items():
                 dst.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, v))
             dst.commit()
         finally:
             dst.close()
-            src.close()
+        database.reset_interrupted_tasks()
         _rewrite_settings_json()
-        _migrate_restored_db()
-        root = config.VOICE_BANK_DIR.resolve()
         for name in zf.namelist():
             if not name.startswith(VOICES_PREFIX) or name.endswith("/") or _safe_member(name) is None:
                 continue
-            target = (config.VOICE_BANK_DIR / name[len(VOICES_PREFIX):]).resolve()
-            if root not in target.parents:
+            target = security.resolve_contained_path(
+                config.VOICE_BANK_DIR / name[len(VOICES_PREFIX):],
+                config.VOICE_BANK_DIR,
+            )
+            if target is None:
                 continue  # proteção extra contra caminhos fora da pasta de vozes
             target.parent.mkdir(parents=True, exist_ok=True)
             with zf.open(name) as fsrc, open(target, "wb") as fdst:

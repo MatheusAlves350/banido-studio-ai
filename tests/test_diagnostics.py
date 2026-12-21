@@ -32,12 +32,14 @@ def test_sanitize_log_text_redacts_secrets_paths_ips_and_transcripts():
 
 def test_diagnostics_endpoint_requires_token_and_returns_sanitized_report(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
+    import app.config as config
     import app.database as db
     import app.main as m
 
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "diag.db")
     monkeypatch.setattr(db, "SETTINGS_JSON_PATH", tmp_path / "diag.json")
     monkeypatch.setattr(db, "LOGS_DIR", tmp_path / "logs")
+    monkeypatch.setattr(config, "LOGS_DIR", tmp_path / "logs")
     (tmp_path / "logs").mkdir(parents=True, exist_ok=True)
     db.init_db()
 

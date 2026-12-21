@@ -5,8 +5,9 @@ import time
 import pytest
 from fastapi import HTTPException
 
+from pathlib import Path
+from app import config, worker_control
 from app.routers import voices
-from app import worker_control
 
 
 class _ProcVivo:
@@ -31,6 +32,7 @@ def _video():
 @pytest.fixture
 def ambiente(monkeypatch):
     salvos = []
+    monkeypatch.setattr(config, "OBS_RECORDINGS_DIR", Path("/tmp"))
     monkeypatch.setattr(voices, "get_video_by_id", lambda vid: _video())
     monkeypatch.setattr(voices, "export_srt_file", lambda segs, path: None)
     monkeypatch.setattr(voices, "resolve_canonical_friend_name", lambda nome: nome)
