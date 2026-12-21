@@ -23,7 +23,6 @@
 
     // Uma dica por tela. "tela" é descoberta por telaAtual() abaixo.
     const DICAS = {
-        inicio: "Antes do primeiro vídeo, confira a lista “Seu computador está pronto?”. Ela mostra o que falta, e como resolver.",
         processar: "Dica: depois de clicar em Processar, você pode fechar esta tela. O processamento continua e o programa avisa quando terminar.",
         vozes: "Dica: confirme o nome de cada voz só uma vez. Nas próximas gravações o programa já reconhece essa pessoa.",
         publicar: "Dica: use “Copiar tudo” e cole no YouTube Studio. A publicação é feita por você; o programa não envia nada.",
@@ -52,6 +51,7 @@
     }
 
     let passo = 0;
+    let passosAtivos = [];
     let tourAberto = false;
     let dicaAtual = null;
     let anchorTargetEl = null;
@@ -92,6 +92,10 @@
         return null;
     }
 
+    function passosVisiveis() {
+        return TEXTOS.passos.filter(p => resolverAlvo(p.alvo) !== null);
+    }
+
     function destacarEPosicionar(id, card) {
         limparDestaque();
         const el = resolverAlvo(id);
@@ -116,6 +120,7 @@
 
     function fecharTour(marcarVisto) {
         tourAberto = false;
+        passosAtivos = [];
         limparDestaque();
         const card = $("tour-card");
         if (card) {
@@ -129,8 +134,12 @@
     }
 
     function mostrarPasso({ moveFocus = true } = {}) {
-        const total = TEXTOS.passos.length;
-        const p = TEXTOS.passos[passo];
+        const total = passosAtivos.length;
+        const p = passosAtivos[passo];
+        if (!p) {
+            fecharTour(false);
+            return;
+        }
         let card = $("tour-card");
         if (!card) {
             card = document.createElement("dialog");
@@ -170,7 +179,10 @@
     }
 
     function abrirTour({ moveFocus = true } = {}) {
+        const ativos = passosVisiveis();
+        if (!ativos.length) return;
         removerDica();
+        passosAtivos = ativos;
         tourAberto = true;
         passo = 0;
         mostrarPasso({ moveFocus });
@@ -180,7 +192,7 @@
         const b = ev.target.closest("[data-tour]");
         if (!b) return;
         const acao = b.dataset.tour;
-        if (acao === "proximo") { passo = Math.min(passo + 1, TEXTOS.passos.length - 1); mostrarPasso({ moveFocus: true }); }
+        if (acao === "proximo") { passo = Math.min(passo + 1, passosAtivos.length - 1); mostrarPasso({ moveFocus: true }); }
         else if (acao === "voltar") { passo = Math.max(passo - 1, 0); mostrarPasso({ moveFocus: true }); }
         else { fecharTour(true); }
     }
@@ -188,7 +200,6 @@
     // ------------------------------------------------------------ dicas
 
     function telaAtual() {
-        if (visivel($("empty-state"))) return "inicio";
         if (!visivel($("video-workspace"))) return null;
         if (visivel($("tab-publicar")) || visivel($("tab-youtube"))) return "publicar";
         if (visivel($("tab-vozes"))) return "vozes";
@@ -222,10 +233,6 @@
 
     function verificar() {
         if (tourAberto || haModalAberto()) return;
-        if (lerLS(K_TOUR, "") !== "1") {
-            abrirTour({ moveFocus: false });
-            return;
-        }
         const tela = telaAtual();
         if (dicaAtual && dicaAtual !== tela) removerDica();
         if (!tela || dicaAtual || !DICAS[tela] || dicasVistas().includes(tela)) return;
@@ -263,12 +270,11 @@
         document.addEventListener("click", e => { if ($("tour-card")?.contains(e.target)) onTourClick(e); });
         // Espera os outros botões da barra lateral existirem antes de acrescentar o seu.
         setTimeout(botaoReabrir, 0);
-        setTimeout(verificar, 1500);
 
         const obsConfig = { attributes: true, attributeFilter: ["style", "hidden", "class"] };
-        const obs = new MutationObserver(() => {
-            if (tourAberto && passo === 0 && $("tour-card")) {
-                destacarEPosicionar(TEXTOS.passos[0].alvo, $("tour-card"));
+        const obs = new MutationObserver((records) => {
+            if (tourAberto && passosAtivos[passo] && $("tour-card") && records.some(r => r.target === $("app-layout"))) {
+                destacarEPosicionar(passosAtivos[passo].alvo, $("tour-card"));
             }
             agendarVerificar();
         });
@@ -279,11 +285,10 @@
         $("video-list")?.addEventListener("click", agendarVerificar);
         $("btn-toggle-sidebar")?.addEventListener("click", () => {
             setTimeout(() => {
-                if (tourAberto && $("tour-card")) {
-                    destacarEPosicionar(TEXTOS.passos[passo].alvo, $("tour-card"));
+                if (tourAberto && passosAtivos[passo] && $("tour-card")) {
+                    destacarEPosicionar(passosAtivos[passo].alvo, $("tour-card"));
                 }
             }, 40);
         });
-        document.addEventListener("close", agendarVerificar, true);
     });
 })();

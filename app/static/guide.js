@@ -316,6 +316,8 @@
         document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeFallback(); });
     }
 
+    window.BanidoGuide = { loadSetupCheck };
+
     document.addEventListener("DOMContentLoaded", () => {
         setupTabs();
         setupSteps();
