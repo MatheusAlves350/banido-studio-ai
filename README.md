@@ -197,7 +197,6 @@ O botão **Versão** no painel avisa quando há novidade no GitHub:
 │   ├── config.py                # Configuração portável via .env / variáveis de ambiente
 │   ├── database.py              # SQLite (WAL), histórico de jobs, vídeos e configurações
 │   ├── audio_pipeline.py        # Extração paralela, energia multifaixa e telemetria de hype
-│   ├── transcriber_v3.py        # Fachada do pipeline de transcrição
 │   ├── transcription/           # pipeline, runtime, chunking, audio_tracks, hallucination, glossary, edits, prompt, srt
 │   ├── voice_bank.py            # Biometria vocal (SpeechBrain ECAPA-TDNN): classificador, embeddings e pesos
 │   ├── voice_bank_clustering.py # Extração de timbres, calibração de sessão e orquestração da identificação

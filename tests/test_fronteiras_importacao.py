@@ -25,6 +25,14 @@ BIBLIOTECAS_PESADAS = {
     "speechbrain", "transformers", "onnxruntime",
 }
 SERVIDOR_WEB = {"fastapi", "starlette", "uvicorn"}
+SUBMODULOS_TRANSCRICAO_WORKER = {
+    "app.transcription.audio_tracks",
+    "app.transcription.chunking",
+    "app.transcription.hallucination",
+    "app.transcription.pipeline",
+    "app.transcription.prompt",
+    "app.transcription.runtime",
+}
 
 
 def _nome_modulo(caminho: Path) -> str:
@@ -105,6 +113,15 @@ def test_painel_nao_carrega_bibliotecas_pesadas_ao_abrir():
 def test_painel_nao_carrega_o_worker_ao_abrir():
     assert "app.worker" not in _carregados_ao_abrir("app.main"), (
         "app.worker roda em subprocesso separado; o painel não deve importá-lo."
+    )
+
+
+def test_painel_nao_carrega_submodulos_de_transcricao_do_worker():
+    carregados = set(_carregados_ao_abrir("app.main"))
+    indevidos = sorted(carregados & SUBMODULOS_TRANSCRICAO_WORKER)
+    assert not indevidos, (
+        "O painel não deve carregar submódulos de transcrição exclusivos do worker ao abrir:\n"
+        + "\n".join(indevidos)
     )
 
 

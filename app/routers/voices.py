@@ -13,7 +13,7 @@ from app.config import (
 from app.database import (
     get_video_by_id, save_video_result
 )
-from app.transcriber_v3 import export_srt_file
+from app.transcription.srt import export_srt_file
 from app.ai.prompt import format_transcript_for_ai
 from app.ai.youtube import build_youtube_description
 from app.voice_bank import (
