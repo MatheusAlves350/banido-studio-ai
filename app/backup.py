@@ -12,10 +12,10 @@ de voz do backup são copiados por cima (os que só existem no PC atual continua
 """
 import json
 import re
-import shutil
 import sqlite3
 import tempfile
 import zipfile
+import zlib
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -201,24 +201,145 @@ def _safe_member(name: str) -> Optional[str]:
     return name
 
 
+MAX_ZIP_MEMBERS = 5000
+MAX_MANIFEST_BYTES = 1 * 1024 * 1024
+MAX_SETTINGS_BYTES = 1 * 1024 * 1024
 MAX_DB_BYTES = 512 * 1024 * 1024
+MAX_VOICE_FILE_BYTES = 256 * 1024 * 1024
+MAX_TOTAL_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024
+MAX_COMPRESSION_RATIO = 100.0
+MIN_RATIO_CHECK_BYTES = 1 * 1024 * 1024
+ZIP_READ_CHUNK_BYTES = 64 * 1024
 
 
-def _extract_db_checked(zf: zipfile.ZipFile, dest: Path) -> None:
+class _DecompressionBudget:
+    """Rastreia o total de bytes descomprimidos ao longo de um arquivo .zip."""
+
+    def __init__(self, max_total_bytes: Optional[int] = None) -> None:
+        self.max_total_bytes = MAX_TOTAL_UNCOMPRESSED_BYTES if max_total_bytes is None else max_total_bytes
+        self.total_bytes = 0
+
+    def consume(self, amount: int) -> None:
+        self.total_bytes += amount
+        if self.total_bytes > self.max_total_bytes:
+            raise BackupError(
+                "O backup excede o limite total de tamanho descomprimido e foi recusado por segurança."
+            )
+
+
+def _member_size_limit(name: str) -> int:
+    if name == MANIFEST:
+        return MAX_MANIFEST_BYTES
+    if name == SETTINGS_NAME_IN_ZIP:
+        return MAX_SETTINGS_BYTES
+    if name == DB_NAME_IN_ZIP:
+        return MAX_DB_BYTES
+    return MAX_VOICE_FILE_BYTES
+
+
+def _member_too_large_error(name: str) -> BackupError:
+    if name == DB_NAME_IN_ZIP:
+        return BackupError("O banco de dados dentro do backup é grande demais (limite de 512 MB).")
+    return BackupError(f"O arquivo '{name}' dentro do backup é grande demais e foi recusado por segurança.")
+
+
+def _check_compression_ratio(uncompressed_bytes: int, compress_size: int, filename: str) -> None:
+    if uncompressed_bytes < MIN_RATIO_CHECK_BYTES:
+        return
+    if compress_size <= 0 or (uncompressed_bytes / compress_size) > MAX_COMPRESSION_RATIO:
+        raise BackupError(
+            f"O backup tem taxa de compressão suspeita em '{filename}' e foi recusado por segurança."
+        )
+
+
+def _validate_zip_infolist(zf: zipfile.ZipFile) -> List[zipfile.ZipInfo]:
+    """Valida metadados declarados do .zip antes de qualquer leitura ou descompressão."""
+    infos = zf.infolist()
+    if len(infos) > MAX_ZIP_MEMBERS:
+        raise BackupError(
+            f"O backup contém arquivos demais (limite de {MAX_ZIP_MEMBERS} entradas) e foi recusado por segurança."
+        )
+    seen_files: set[str] = set()
+    total_declared = 0
+    for info in infos:
+        if info.is_dir() or info.filename.endswith("/"):
+            continue
+        if info.filename in seen_files:
+            raise BackupError(f"O backup contém entradas duplicadas ('{info.filename}') e foi recusado por segurança.")
+        seen_files.add(info.filename)
+        if info.file_size < 0 or info.file_size > _member_size_limit(info.filename):
+            raise _member_too_large_error(info.filename)
+        total_declared += info.file_size
+        if total_declared > MAX_TOTAL_UNCOMPRESSED_BYTES:
+            raise BackupError(
+                "O backup excede o limite total de tamanho descomprimido e foi recusado por segurança."
+            )
+        _check_compression_ratio(info.file_size, info.compress_size, info.filename)
+    return infos
+
+
+def _stream_member_checked(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    max_member_bytes: int,
+    budget: _DecompressionBudget,
+    dest: Optional[Path] = None,
+    collect: bool = False,
+) -> Optional[bytes]:
+    """Lê um membro do .zip em blocos fixos impondo limites reais de bytes e taxa de compressão."""
+    if info.file_size < 0 or info.file_size > max_member_bytes:
+        raise _member_too_large_error(info.filename)
+    _check_compression_ratio(info.file_size, info.compress_size, info.filename)
+
+    written = 0
+    collected = bytearray() if collect else None
+    dst_fh = open(dest, "wb") if dest is not None else None
+    try:
+        with zf.open(info, "r") as src:
+            while True:
+                chunk = src.read(ZIP_READ_CHUNK_BYTES)
+                if not chunk:
+                    break
+                n = len(chunk)
+                written += n
+                if written > max_member_bytes:
+                    raise _member_too_large_error(info.filename)
+                budget.consume(n)
+                _check_compression_ratio(written, info.compress_size, info.filename)
+                if dst_fh is not None:
+                    dst_fh.write(chunk)
+                if collected is not None:
+                    collected.extend(chunk)
+    except (zipfile.BadZipFile, zlib.error, EOFError):
+        if dst_fh is not None:
+            dst_fh.close()
+            dst_fh = None
+        if dest is not None:
+            dest.unlink(missing_ok=True)
+        raise BackupError(f"O backup está corrompido (arquivo com defeito: {info.filename}).")
+    except BaseException:
+        if dst_fh is not None:
+            dst_fh.close()
+            dst_fh = None
+        if dest is not None:
+            dest.unlink(missing_ok=True)
+        raise
+    finally:
+        if dst_fh is not None:
+            dst_fh.close()
+
+    return bytes(collected) if collected is not None else None
+
+
+def _extract_db_checked(
+    zf: zipfile.ZipFile,
+    dest: Path,
+    budget: Optional[_DecompressionBudget] = None,
+) -> None:
     """Extrai o SQLite do .zip validando tamanho máximo (evita estourar RAM/disco com zip bomb)."""
     db_info = zf.getinfo(DB_NAME_IN_ZIP)
-    if db_info.file_size > MAX_DB_BYTES:
-        raise BackupError("O banco de dados dentro do backup é grande demais (limite de 512 MB).")
-    written = 0
-    with zf.open(DB_NAME_IN_ZIP, "r") as src, open(dest, "wb") as dst:
-        while True:
-            chunk = src.read(1024 * 1024)
-            if not chunk:
-                break
-            written += len(chunk)
-            if written > MAX_DB_BYTES:
-                raise BackupError("O banco de dados dentro do backup é grande demais (limite de 512 MB).")
-            dst.write(chunk)
+    active_budget = budget if budget is not None else _DecompressionBudget()
+    _stream_member_checked(zf, db_info, MAX_DB_BYTES, active_budget, dest=dest)
 
 
 def verify_backup(zip_path: Path) -> Dict[str, Any]:
@@ -228,24 +349,34 @@ def verify_backup(zip_path: Path) -> Dict[str, Any]:
     except zipfile.BadZipFile:
         raise BackupError("Este arquivo não é um .zip válido.")
     with zf:
-        bad = zf.testzip()
-        if bad:
-            raise BackupError(f"O backup está corrompido (arquivo com defeito: {bad}).")
-        names = zf.namelist()
+        infos = _validate_zip_infolist(zf)
+        names = [info.filename for info in infos]
         if MANIFEST not in names or DB_NAME_IN_ZIP not in names:
             raise BackupError("Este .zip não parece ser um backup do Banido Studio.")
-        try:
-            manifest = json.loads(zf.read(MANIFEST).decode("utf-8"))
-        except Exception:
-            raise BackupError("O backup está sem o registro de conteúdo (manifest) legível.")
-        if manifest.get("formato", 0) > FORMAT_VERSION:
-            raise BackupError("Este backup foi feito por uma versão mais nova do programa. Atualize antes de restaurar.")
         strange = [n for n in names if not n.endswith("/") and _safe_member(n) is None]
         if strange:
             raise BackupError("O backup contém arquivos inesperados e foi recusado por segurança.")
+
+        budget = _DecompressionBudget()
+        manifest_bytes: Optional[bytes] = None
         with tempfile.TemporaryDirectory() as td:
             db_tmp = Path(td) / DB_NAME_IN_ZIP
-            _extract_db_checked(zf, db_tmp)
+            for info in infos:
+                if info.is_dir() or info.filename.endswith("/"):
+                    continue
+                limit = _member_size_limit(info.filename)
+                if info.filename == MANIFEST:
+                    manifest_bytes = _stream_member_checked(zf, info, limit, budget, collect=True)
+                elif info.filename == DB_NAME_IN_ZIP:
+                    _stream_member_checked(zf, info, limit, budget, dest=db_tmp)
+                else:
+                    _stream_member_checked(zf, info, limit, budget)
+            try:
+                manifest = json.loads((manifest_bytes or b"").decode("utf-8"))
+            except Exception:
+                raise BackupError("O backup está sem o registro de conteúdo (manifest) legível.")
+            if manifest.get("formato", 0) > FORMAT_VERSION:
+                raise BackupError("Este backup foi feito por uma versão mais nova do programa. Atualize antes de restaurar.")
             conn = sqlite3.connect(f"{db_tmp.resolve().as_uri()}?mode=ro", uri=True)
             try:
                 if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
@@ -310,8 +441,10 @@ def restore_backup(zip_path: Path) -> Dict[str, Any]:
     preserved = _current_preserved_settings()
     copied = 0
     with zipfile.ZipFile(zip_path) as zf, tempfile.TemporaryDirectory() as td:
+        infos = _validate_zip_infolist(zf)
+        budget = _DecompressionBudget()
         db_tmp = Path(td) / DB_NAME_IN_ZIP
-        _extract_db_checked(zf, db_tmp)
+        _extract_db_checked(zf, db_tmp, budget=budget)
         src = sqlite3.connect(str(db_tmp))
         dst = sqlite3.connect(str(config.DB_PATH), timeout=30.0)
         try:
@@ -325,15 +458,21 @@ def restore_backup(zip_path: Path) -> Dict[str, Any]:
         _rewrite_settings_json()
         _migrate_restored_db()
         root = config.VOICE_BANK_DIR.resolve()
-        for name in zf.namelist():
-            if not name.startswith(VOICES_PREFIX) or name.endswith("/") or _safe_member(name) is None:
+        for member in infos:
+            name = member.filename
+            if not name.startswith(VOICES_PREFIX) or member.is_dir() or name.endswith("/") or _safe_member(name) is None:
                 continue
             target = (config.VOICE_BANK_DIR / name[len(VOICES_PREFIX):]).resolve()
             if root not in target.parents:
                 continue  # proteção extra contra caminhos fora da pasta de vozes
             target.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(name) as fsrc, open(target, "wb") as fdst:
-                shutil.copyfileobj(fsrc, fdst)
+            tmp_target = target.with_name(f".{target.name}.parcial")
+            try:
+                _stream_member_checked(zf, member, MAX_VOICE_FILE_BYTES, budget, dest=tmp_target)
+                tmp_target.replace(target)
+            except BaseException:
+                tmp_target.unlink(missing_ok=True)
+                raise
             copied += 1
     info["arquivos_de_voz_restaurados"] = copied
     info["backup_de_seguranca"] = safety.name
