@@ -10,6 +10,7 @@
     --panel-2: #2c3138;
     --line: #3a4048;
     --line-soft: #30353c;
+    --line-control: #828b98;
     --text: #ece7de;
     --muted: #a0a6ae;
     --faint: #9198a1;
@@ -35,6 +36,7 @@
     --bg-card: var(--panel);
     --bg-card-hover: var(--panel-2);
     --border-color: var(--line);
+    --control-border-color: var(--line-control);
     --accent-gold: var(--warn);
     --accent-glow: transparent;
     --accent-purple: var(--muted);
@@ -55,6 +57,7 @@
     --panel-2: #efece5;
     --line: #c9c3b6;
     --line-soft: #e0dbd0;
+    --line-control: #736f65;
     --text: #1f2328;
     --muted: #555c66;
     --faint: #606771;
@@ -183,7 +186,7 @@ input[type="text"], input[type="search"], input[type="password"], select, textar
     font: inherit;
     color: var(--text);
     background: var(--bg);
-    border: 1px solid var(--line);
+    border: 1px solid var(--line-control);
     border-radius: var(--r-ctrl);
     padding: 8px 10px;
     min-width: 0;
@@ -211,7 +214,7 @@ button:disabled { cursor: default; opacity: 0.5; }
     font-weight: 600;
     font-size: 0.84375rem;
     line-height: 1.2;
-    border: 1px solid var(--line);
+    border: 1px solid var(--line-control);
     background: var(--panel-2);
     color: var(--text);
     text-align: center;
@@ -228,7 +231,7 @@ button:disabled { cursor: default; opacity: 0.5; }
 .btn-secondary:hover:not(:disabled), .btn-settings:hover, .btn-cut:hover:not(:disabled), .btn-close:hover {
     border-color: var(--muted);
 }
-.btn-danger { color: var(--err); border-color: color-mix(in oklab, var(--err) 50%, transparent); background: transparent; }
+.btn-danger { color: var(--err); border-color: var(--err); background: transparent; }
 .btn-danger:hover { background: color-mix(in oklab, var(--err) 12%, transparent); }
 .btn-sm { padding: 6px 11px; font-size: 0.78125rem; }
 .btn-close { background: transparent; padding: 6px 12px; font-size: 0.8125rem; }
@@ -561,7 +564,7 @@ button:disabled { cursor: default; opacity: 0.5; }
 .btn-chip-wrap {
     display: inline-flex;
     align-items: center;
-    border: 1px solid var(--line);
+    border: 1px solid var(--line-control);
     border-radius: var(--r-tag);
     background: var(--bg);
 }
@@ -596,7 +599,7 @@ button:disabled { cursor: default; opacity: 0.5; }
     height: 18px;
     padding: 0;
     border-radius: 50%;
-    border: 1px solid var(--line);
+    border: 1px solid var(--line-control);
     background: transparent;
     color: var(--muted);
     font-size: 0.75rem;
@@ -675,7 +678,7 @@ progress.progress-bar {
     display: block;
     width: 100%;
     height: 8px;
-    border: 0 solid;
+    border: 1px solid var(--line-control);
     border-radius: 1e5px;
     overflow: clip;
     background: var(--bg);
@@ -839,12 +842,12 @@ progress.progress-bar::-moz-progress-bar {
     align-items: flex-start;
     gap: 10px;
     padding: 10px 12px;
-    border: 1px solid var(--line-soft);
+    border: 1px solid var(--line-control);
     border-radius: var(--r-ctrl);
     cursor: pointer;
     font-size: 0.875rem;
 }
-.title-option-item:hover { border-color: var(--line); background: var(--panel-2); }
+.title-option-item:hover { border-color: var(--muted); background: var(--panel-2); }
 .title-option-item:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
 .title-option-item input { margin-top: 3px; accent-color: var(--accent); }
 .rename-action { display: flex; gap: 8px; }
@@ -930,7 +933,7 @@ progress.progress-bar::-moz-progress-bar {
 .btn-tweak {
     padding: 2px 7px;
     background: var(--panel-2);
-    border: 1px solid var(--line);
+    border: 1px solid var(--line-control);
     border-radius: var(--r-tag);
     color: var(--text);
     font-family: var(--font-data);
@@ -1182,11 +1185,11 @@ dialog.modal-card[open] {
     position: relative;
     height: 22px;
     margin-bottom: 10px;
-    border: 1px solid var(--line-soft);
+    border: 1px solid var(--line-control);
     border-radius: 4px;
     overflow: hidden;
 }
-.clip-preview-speech { position: absolute; top: 4px; height: 14px; background: var(--muted); opacity: 0.55; border-radius: 2px; }
+.clip-preview-speech { position: absolute; top: 4px; height: 14px; background: var(--muted); opacity: 0.8; border-radius: 2px; }
 .clip-preview-marker { position: absolute; top: 0; height: 100%; background: var(--accent); }
 .clip-preview-footer { gap: 8px; }
 
@@ -1249,7 +1252,7 @@ button[hidden] { display: none !important; }
 .fila-start-info { margin: 0 0 8px; font-size: 0.8125rem; color: var(--text); }
 .fila-power { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--err); border-radius: var(--r-ctrl); margin-bottom: 8px; }
 .fila-power[hidden] { display: none; }
-.fila-card input[type="time"] { color-scheme: dark; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-ctrl); padding: 3px 6px; }
+.fila-card input[type="time"] { color-scheme: dark; background: var(--panel-2); color: var(--text); border: 1px solid var(--line-control); border-radius: var(--r-ctrl); padding: 3px 6px; }
 
 /* ---------- Pacote de publicação (E2) ---------- */
 .pack-block textarea, .pack-block input[type="text"] { width: 100%; box-sizing: border-box; }
@@ -1263,7 +1266,7 @@ button[hidden] { display: none !important; }
 .obs-scene, .obs-help { margin: 0 0 8px; font-size: 0.8125rem; color: var(--muted); }
 .obs-warn { margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--warn); border-radius: var(--r-ctrl); font-size: 0.8125rem; }
 .obs-layouts { display: grid; gap: 6px; }
-.obs-layout { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-ctrl); font-size: 0.8125rem; }
+.obs-layout { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line-control); border-radius: var(--r-ctrl); font-size: 0.8125rem; }
 .obs-layout small { display: block; color: var(--muted); margin-top: 2px; }
 .obs-table-wrap { overflow-x: auto; }
 .obs-table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; }
@@ -1527,7 +1530,7 @@ dialog.tour-card:is(:popover-open, .\:popover-open, [open]) { display: block; }
     line-height: 1.45;
     background: var(--bg);
     color: var(--text);
-    border: 1px solid var(--line);
+    border: 1px solid var(--line-control);
     border-radius: var(--r-ctrl);
     padding: 10px;
     resize: vertical;
