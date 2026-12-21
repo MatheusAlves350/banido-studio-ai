@@ -65,18 +65,17 @@
                 </div>
                 <div id="fila-videos" class="fila-videos"></div>
 
-                <h4>2. Quando começar</h4>
-                <label class="check-row"><input type="radio" name="fila-start" value="now" checked> <span>Agora</span></label>
-                <label class="check-row"><input type="radio" name="fila-start" value="at"> <span>À noite, às <input type="time" id="fila-time" value="23:00"></span></label>
-                <small id="fila-start-hint">O relógio do PC é a referência. Se o horário já passou hoje, começa amanhã.</small>
+                <fieldset class="fila-fieldset" aria-describedby="fila-start-hint">
+                    <legend class="fila-legend">2. Quando começar</legend>
+                    <label class="check-row"><input type="radio" name="fila-start" value="now" checked aria-describedby="fila-start-hint"> <span>Agora</span></label>
+                    <div class="fila-start-at-row">
+                        <label class="check-row"><input type="radio" name="fila-start" value="at" aria-describedby="fila-start-hint"> <span>À noite</span></label>
+                        <div id="fila-time-slot"></div>
+                    </div>
+                    <small id="fila-start-hint" class="field-hint">O relógio do PC é a referência. Se o horário já passou hoje, começa amanhã.</small>
+                </fieldset>
 
-                <h4>3. Quando terminar</h4>
-                <select id="fila-after">
-                    <option value="none">Não fazer nada (o PC continua ligado)</option>
-                    <option value="sleep">Suspender o PC</option>
-                    <option value="shutdown">Desligar o PC</option>
-                </select>
-                <small>Antes de suspender ou desligar, o programa avisa e espera 1 minuto. Dá para cancelar nesse prazo.</small>
+                <div id="fila-after-slot"></div>
 
                 <p class="setup-intro ui-mt">A fila usa a mesma IA, o mesmo modelo e as mesmas opções de volume e falas que estão na tela principal.</p>
                 <p id="fila-feedback" class="setup-feedback" hidden></p>
@@ -95,6 +94,42 @@
                 <button type="button" id="fila-add" class="btn-primary">Adicionar à fila</button>
             </div>`;
         document.body.appendChild(modal);
+
+        const timeInput = document.createElement("input");
+        timeInput.type = "time";
+        timeInput.id = "fila-time";
+        timeInput.value = "23:00";
+        const timeField = createLabeledField({
+            id: "fila-time",
+            label: "Horário",
+            control: timeInput,
+            describedBy: "fila-start-hint",
+            wrapperClass: "fila-time-field",
+        });
+        modal.querySelector("#fila-time-slot").replaceWith(timeField.wrapper);
+
+        const afterSelect = document.createElement("select");
+        afterSelect.id = "fila-after";
+        [
+            ["none", "Não fazer nada (o PC continua ligado)"],
+            ["sleep", "Suspender o PC"],
+            ["shutdown", "Desligar o PC"],
+        ].forEach(([val, text]) => {
+            const opt = document.createElement("option");
+            opt.value = val;
+            opt.textContent = text;
+            afterSelect.appendChild(opt);
+        });
+        const afterField = createLabeledField({
+            id: "fila-after",
+            label: "3. Quando terminar",
+            control: afterSelect,
+            hint: "Antes de suspender ou desligar, o programa avisa e espera 1 minuto. Dá para cancelar nesse prazo.",
+            hintId: "fila-after-hint",
+            wrapperClass: "fila-after-field",
+        });
+        modal.querySelector("#fila-after-slot").replaceWith(afterField.wrapper);
+
         $("fila-close").addEventListener("click", close);
         $("fila-close2").addEventListener("click", close);
         $("fila-add").addEventListener("click", addToQueue);

@@ -888,6 +888,8 @@ progress.progress-bar::-moz-progress-bar {
 .speaker-card input { width: 100%; }
 .speaker-card button { width: 100%; }
 .speaker-card audio { width: 100%; height: 34px; }
+.speaker-name-field { gap: 4px; }
+.speaker-name-field .field-label { font-size: 0.78125rem; }
 
 /* Melhores momentos */
 .manual-cut-bar {
@@ -1235,6 +1237,13 @@ button[hidden] { display: none !important; }
 .fila-card { max-width: 640px; }
 .fila-card .modal-body { max-height: 72vh; overflow-y: auto; }
 .fila-card h4 { margin: 18px 0 8px; font-size: 0.875rem; }
+.fila-fieldset { border: 0; padding: 0; margin: 18px 0 0; min-inline-size: 0; display: flex; flex-direction: column; gap: 6px; }
+.fila-legend { font-weight: 600; font-size: 0.875rem; line-height: 1.25; margin: 0 0 8px; padding: 0; }
+.fila-start-at-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.fila-time-field { flex-direction: row; align-items: center; gap: 6px; }
+.fila-time-field .field-label { font-weight: 500; font-size: 0.8125rem; }
+.fila-after-field { margin-top: 18px; }
+.fila-after-field .field-label { font-size: 0.875rem; }
 .fila-tools { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
 .fila-videos, .fila-items { border: 1px solid var(--line); border-radius: var(--r-ctrl); max-height: 220px; overflow-y: auto; }
 .fila-video, .fila-item { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line-soft); font-size: 0.8125rem; }
