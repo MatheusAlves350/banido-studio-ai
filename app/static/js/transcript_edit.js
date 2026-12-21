@@ -42,10 +42,28 @@ function startTranscriptEdit(row, seg, idx) {
     row.insertBefore(box, textBox);
     area.focus();
 
+    const rebuildWithFocus = () => {
+        const list = document.getElementById("transcript-results-list");
+        if (typeof rebuildListWithFocus === "function" && list) {
+            rebuildListWithFocus(list, renderTranscriptResults, {
+                key: String(idx),
+                itemSelector: ".transcript-row",
+                getItemKey: (item) => item?.dataset?.segmentIndex ?? null,
+                focusSelector: '[data-act="edit"]',
+                findTarget: (container, key) => key !== null
+                    ? container.querySelector(`[data-segment-index="${key}"] [data-act="edit"]`)
+                    : null,
+                fallbacks: ["#transcript-search-input", "#content-panel"],
+            });
+        } else {
+            renderTranscriptResults();
+        }
+    };
+
     box.addEventListener("click", async (ev) => {
-        const act = ev.target?.dataset?.act;
+        const act = ev.target?.closest?.("[data-act]")?.dataset?.act || ev.target?.dataset?.act;
         if (!act) return;
-        if (act === "cancel") { renderTranscriptResults(); return; }
+        if (act === "cancel") { rebuildWithFocus(); return; }
         const reqVideoId = activeVideoId;
         const url = `/api/video/${reqVideoId}/transcript/${act === "save" ? "edit" : "undo"}`;
         const payload = { index: idx, start: seg.start };
@@ -88,7 +106,7 @@ function startTranscriptEdit(row, seg, idx) {
                     updatePublishPackDescription(ytDesc);
                 }
             }
-            renderTranscriptResults();
+            rebuildWithFocus();
             showGlossarySuggestions(data.glossary_suggestions || []);
         } catch (err) {
             if (reqVideoId === activeVideoId) msg.textContent = "Erro: " + err.message;
@@ -108,7 +126,9 @@ function showGlossarySuggestions(terms) {
         btn.textContent = `Adicionar "${term}" ao glossário`;
         btn.title = "Você corrigiu esta palavra mais de uma vez. Ela ajuda o Whisper nas próximas transcrições.";
         btn.addEventListener("click", async () => {
-            btn.disabled = true;
+            if (btn.dataset.saving === "1") return;
+            btn.dataset.saving = "1";
+            btn.setAttribute("aria-disabled", "true");
             try {
                 const cur = await (await fetch("/api/glossary")).json();
                 const res = await fetch("/api/glossary", {
@@ -117,10 +137,23 @@ function showGlossarySuggestions(terms) {
                     body: JSON.stringify({ text: [...(cur.terms || []), term].join("\n") })
                 });
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                btn.remove();
-                if (!el.children.length) el.style.display = "none";
+                if (typeof removeOrHideWithFocus === "function") {
+                    removeOrHideWithFocus(btn, {
+                        mode: "remove",
+                        siblingSelector: "button",
+                        afterMutate: () => {
+                            if (!el.children.length) el.style.display = "none";
+                        },
+                        fallbacks: ["#btn-toggle-transcript", "#transcript-search-input", "#content-panel"],
+                        preventScroll: true,
+                    });
+                } else {
+                    btn.remove();
+                    if (!el.children.length) el.style.display = "none";
+                }
             } catch (err) {
-                btn.disabled = false;
+                delete btn.dataset.saving;
+                btn.removeAttribute("aria-disabled");
                 btn.textContent = "Erro ao salvar no glossário";
             }
         });

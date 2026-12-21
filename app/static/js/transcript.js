@@ -98,10 +98,12 @@ function renderTranscriptResults() {
     }
 
     shown.forEach(seg => {
+        const idx = activeSegments.indexOf(seg);
         const tsStart = formatSecondsToHHMMSS(seg.start);
         const tsEnd = formatSecondsToHHMMSS(seg.end);
         const row = document.createElement("div");
         row.className = "transcript-row";
+        row.dataset.segmentIndex = String(idx);
         row.innerHTML = `
             <div class="transcript-row-text">
                 <span class="chapter-ts">${escapeHtml(tsStart)}</span>
@@ -143,7 +145,6 @@ function renderTranscriptResults() {
             document.getElementById("manual-cut-end")?.scrollIntoView({ behavior: "smooth", block: "center" });
         });
 
-        const idx = activeSegments.indexOf(seg);
         const edit = getSegmentEdit(seg, idx);
         const textBox = row.querySelector(".transcript-row-text");
         if (edit && textBox) {
@@ -169,6 +170,7 @@ function renderTranscriptResults() {
         const btnEdit = document.createElement("button");
         btnEdit.type = "button";
         btnEdit.className = "btn-tweak";
+        btnEdit.dataset.act = "edit";
         btnEdit.textContent = "Editar";
         btnEdit.title = "Corrigir o texto desta fala";
         btnEdit.addEventListener("click", () => startTranscriptEdit(row, seg, idx));
