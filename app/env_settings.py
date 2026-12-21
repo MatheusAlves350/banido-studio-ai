@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from app import first_run
+from app.ai.ollama import validate_ollama_url
 
 TEXT, CHOICE, BOOL, FOLDER, NUMBER = "text", "choice", "bool", "folder", "number"
 MAX_TEXT_LEN = 200
@@ -243,11 +244,20 @@ def validate(updates: Dict[str, Any]) -> Tuple[Dict[str, str], Dict[str, str]]:
                 errors[key] = f"“{label}”: use um número inteiro."
             else:
                 clean[key] = str(int(number)) if field["integer"] else str(number)
+        elif key == "BANIDO_OLLAMA_URL":
+            raw_url = text.strip()
+            if not raw_url:
+                clean[key] = ""
+            elif len(raw_url) > MAX_TEXT_LEN:
+                errors[key] = f"“{label}”: texto longo demais (máximo {MAX_TEXT_LEN} letras)."
+            else:
+                normalized, url_err = validate_ollama_url(raw_url)
+                if url_err or not normalized:
+                    errors[key] = f"“{label}”: {url_err}"
+                else:
+                    clean[key] = normalized
         else:
             value = re.sub(r"\s+", " ", re.sub(r"[\r\n\t\"'#]", " ", text)).strip()
-            if key == "BANIDO_OLLAMA_URL" and value and not value.startswith(("http://", "https://")):
-                errors[key] = f"“{label}”: comece com http:// ou https://."
-                continue
             if len(value) > MAX_TEXT_LEN:
                 errors[key] = f"“{label}”: texto longo demais (máximo {MAX_TEXT_LEN} letras)."
             elif not value and not field["optional"]:
