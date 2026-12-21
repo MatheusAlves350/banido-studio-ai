@@ -8,7 +8,7 @@ Funciona de duas formas:
    - compara HEAD local com `origin/<branch>` e lista as novidades (commits);
    - aplica com `git merge --ff-only` (nunca sobrescreve alterações locais nem cria merges);
    - se `requirements.txt` mudou, roda `pip install -r requirements.txt` no Python atual;
-   - pede ao launcher (Iniciar_Banido_Studio.bat / start.sh) para reiniciar o servidor (código de saída 3).
+   - pede ao launcher (Iniciar_Banido_Studio.bat) para reiniciar o servidor (código de saída 3).
 
 2. Instalação pelo BanidoStudio-Setup.exe (sem pasta .git, com arquivo VERSION): consulta a última release do GitHub
    e, ao aplicar, baixa e executa o novo instalador em modo silencioso (ver app/release_updater.py).

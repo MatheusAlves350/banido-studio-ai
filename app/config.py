@@ -172,11 +172,6 @@ def _detect_ram_label() -> str:
             if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
                 gb = round(stat.ullTotalPhys / (1024 ** 3))
                 return f"{gb} GB"
-        elif Path("/proc/meminfo").is_file():
-            for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
-                if line.startswith("MemTotal:"):
-                    kb = int(line.split()[1])
-                    return f"{round(kb / (1024 ** 2))} GB"
     except Exception:
         pass
     return "Auto-detectado"

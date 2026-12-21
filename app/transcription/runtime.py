@@ -88,16 +88,6 @@ def _log_memory_status(prefix: str = "[MEMÓRIA]"):
                 f"Commit disponível: {m.ullAvailPageFile / g:.1f}/{m.ullTotalPageFile / g:.1f} GB",
                 flush=True
             )
-        elif Path("/proc/meminfo").is_file():
-            info = {}
-            for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
-                if ":" in line:
-                    k, v = line.split(":", 1)
-                    info[k.strip()] = int(v.strip().split()[0])
-            tot = info.get("MemTotal", 0) / (1024 ** 2)
-            avail = info.get("MemAvailable", 0) / (1024 ** 2)
-            if tot > 0:
-                print(f"{prefix} RAM disponível: {avail:.1f}/{tot:.1f} GB", flush=True)
     except Exception:
         pass
 

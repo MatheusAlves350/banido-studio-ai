@@ -1,7 +1,7 @@
 """
 Proteção de desempenho durante partidas/gravações (D4).
 
-- Reduz a prioridade de CPU do worker (BELOW_NORMAL_PRIORITY_CLASS no Windows / nice +10 no Linux)
+- Reduz a prioridade de CPU do worker (BELOW_NORMAL_PRIORITY_CLASS no Windows)
   para nunca engasgar o jogo nem o Discord.
 - Detecta automaticamente gravações ativas do OBS em OBS_RECORDINGS_DIR (zero configuração —
   não exige WebSocket do OBS) e processos opcionais listados em BANIDO_PAUSE_PROCESSES.
@@ -27,9 +27,6 @@ def lower_current_process_priority() -> bool:
             import ctypes
             handle = ctypes.windll.kernel32.GetCurrentProcess()
             return bool(ctypes.windll.kernel32.SetPriorityClass(handle, BELOW_NORMAL_PRIORITY_CLASS))
-        if hasattr(os, "nice"):
-            os.nice(10)
-            return True
     except Exception:
         return False
     return False
@@ -93,13 +90,7 @@ def _list_running_process_names() -> set:
                 if row and row[0].strip():
                     names.add(row[0].strip().lower())
             return names
-        res = subprocess.run(
-            ["ps", "-eo", "comm="],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3,
-        )
-        if res.returncode != 0:
-            return set()
-        return {ln.strip().lower() for ln in (res.stdout or "").splitlines() if ln.strip()}
+        return set()
     except Exception:
         return set()
 

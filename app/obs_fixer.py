@@ -2,7 +2,6 @@ import configparser
 import json
 import os
 import subprocess
-import sys
 import shutil
 import uuid
 from datetime import datetime
@@ -12,12 +11,7 @@ from app.config import BASE_DIR
 
 
 def _resolve_obs_config_dir() -> Path:
-    if os.name == "nt":
-        base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
-    elif sys.platform == "darwin":
-        base = Path.home() / "Library" / "Application Support"
-    else:
-        base = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
+    base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
     return base / "obs-studio"
 
 
@@ -48,8 +42,7 @@ def _is_obs_running() -> bool:
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3
             )
             return "obs32.exe" in (res32.stdout or "").lower()
-        res = subprocess.run(["pgrep", "-x", "obs"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3)
-        return res.returncode == 0
+        return False
     except Exception:
         return False
 
