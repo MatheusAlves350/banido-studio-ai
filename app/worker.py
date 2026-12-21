@@ -1,6 +1,5 @@
 import sys
 import os
-import re
 import time
 import shutil
 import argparse
@@ -13,7 +12,7 @@ from typing import Optional
 os.environ["PYTHONIOENCODING"] = "utf-8"
 
 from app import crash_capture
-from app.config import DATABASE_DIR, LOGS_DIR, TEMP_DIR, LEGACY_TEMP_DIR, OBS_RECORDINGS_DIR, HOST_SPEAKER_NAME, GROUP_NAME
+from app.config import DATABASE_DIR, LOGS_DIR, TEMP_DIR, LEGACY_TEMP_DIR, OBS_RECORDINGS_DIR, GROUP_NAME
 from app.database import (
     get_video_by_id, get_all_videos, get_job_by_id, update_video_progress,
     update_job_step, finish_job_record, save_video_result,
@@ -40,37 +39,6 @@ from app.ai_director import (
     format_transcript_for_ai, analyze_with_google_gemini,
     analyze_with_nvidia_nim, build_youtube_description
 )
-
-INVALID_AUTO_SPEAKER_NAMES = {
-    "desconhecido", "desconhecida", "desconhecidos", "amigo", "amiga",
-    "voz", "não", "nao", "indefinido", "indefinida", "provavelmente",
-    "possivelmente", "talvez", "sem", "ninguém", "ninguem", "outro",
-    "outra", "participante", "usuário", "usuario", "host", "discord",
-    "vários", "varios", "vários (discord)", "varios (discord)",
-    "anônimo", "anonimo", "incerto", "incerta", "n/a", "none", "null",
-    HOST_SPEAKER_NAME.strip().lower(),
-}
-
-
-def extract_clean_deduced_name(deduced_info) -> Optional[str]:
-    if isinstance(deduced_info, dict):
-        raw_str = str(deduced_info.get("name") or "")
-    else:
-        raw_str = str(deduced_info or "")
-
-    # Pegar o trecho antes de parênteses/traço e extrair o primeiro nome limpo
-    head = re.split(r"[\(\-\—\:\[]", raw_str, maxsplit=1)[0].strip()
-    parts = head.split()
-    if not parts:
-        return None
-    candidate = parts[0].strip("():,[]\"'!.?")
-    if len(candidate) < 2 or len(candidate) > 30:
-        return None
-    if candidate.lower() in INVALID_AUTO_SPEAKER_NAMES:
-        return None
-    if not re.match(r"^[A-Za-zÀ-ÖØ-öø-ÿ]+$", candidate):
-        return None
-    return candidate.title()
 
 
 class TimestampedLogWriter:
