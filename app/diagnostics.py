@@ -11,11 +11,10 @@ import shutil
 import sys
 from datetime import datetime
 from importlib import metadata
-from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlencode
 
-from app import config, updater
+from app import config, security, updater
 from app.config import (
     ISOLATE_VOICE_SUBPROCESS,
     PC_SPECS,
@@ -139,10 +138,8 @@ def sanitize_log_text(
 
 
 def _read_tail_file(path_str: str, max_lines: int) -> str:
-    if not path_str:
-        return ""
-    p = Path(path_str)
-    if not p.is_file():
+    p = security.resolve_contained_path(path_str, config.LOGS_DIR)
+    if p is None or not p.is_file():
         return ""
     try:
         lines = p.read_text(encoding="utf-8", errors="replace").splitlines()

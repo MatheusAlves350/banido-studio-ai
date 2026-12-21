@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Dict, Any, Optional, List
 from fastapi import HTTPException
 
+from app import config, security
 from app.config import (
     PROJECT_ROOT, OBS_RECORDINGS_DIR, TEMP_DIR, LOGS_DIR, VENV_PYTHON, HOST_SPEAKER_NAME
 )
@@ -320,10 +321,8 @@ def reconcile_worker_processes():
 
 
 def read_log_tail(log_path_str: str, max_lines: int = 250) -> str:
-    if not log_path_str:
-        return ""
-    p = Path(log_path_str)
-    if not p.exists():
+    p = security.resolve_contained_path(log_path_str, config.LOGS_DIR)
+    if p is None or not p.is_file():
         return ""
     try:
         file_size = p.stat().st_size

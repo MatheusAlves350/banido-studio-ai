@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Dict, Any, Optional, List
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from app import security
+from app import config, security
 
 from app.config import (
     TEMP_DIR, HOST_SPEAKER_NAME
@@ -135,10 +135,15 @@ def confirm_speaker(req: SpeakerConfirmRequest):
                 seg["speaker"] = clean_name
                 updated_count += 1
 
-        srt_path = Path(video["srt_path"]) if video.get("srt_path") else Path(video["file_path"]).with_suffix(".srt")
+        mkv_path = security.resolve_contained_path(video.get("file_path"), config.OBS_RECORDINGS_DIR)
+        if mkv_path is None:
+            raise HTTPException(status_code=400, detail="Caminho do vídeo fora da pasta de gravações permitida.")
+        srt_candidate = Path(video["srt_path"]) if video.get("srt_path") else mkv_path.with_suffix(".srt")
+        srt_path = security.resolve_contained_path(srt_candidate, config.OBS_RECORDINGS_DIR)
+        if srt_path is None:
+            raise HTTPException(status_code=400, detail="Caminho da legenda fora da pasta de gravações permitida.")
         export_srt_file(segments, srt_path)
 
-        mkv_path = Path(video["file_path"])
         harvest_res: Dict[str, Any] = {}
         try:
             harvest_res = _run_voice_harvest_subprocess(

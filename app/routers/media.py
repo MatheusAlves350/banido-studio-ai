@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from app import cut_batch, security
+from app import config, cut_batch, security
 
 from app.config import (
     TEMP_DIR
@@ -48,7 +48,9 @@ def rename_video(video_id: int, req: RenameRequest):
     if not video:
         raise HTTPException(status_code=404, detail="Vídeo não encontrado")
 
-    mkv_path = Path(video["file_path"])
+    mkv_path = security.resolve_contained_path(video.get("file_path"), config.OBS_RECORDINGS_DIR)
+    if mkv_path is None:
+        raise HTTPException(status_code=400, detail="Caminho do vídeo fora da pasta de gravações permitida.")
     effective_game = (req.game_name or "").strip() or video.get("game_name", "")
     res = rename_mkv_and_srt(mkv_path, req.title, effective_game)
     if not res["success"]:
@@ -263,8 +265,15 @@ def get_chapters_text(video_id: int):
 def export_chapters_txt(video_id: int):
     """C5: salva `<nome da gravação> - capitulos.txt` ao lado do MKV (sobrescreve a versão anterior)."""
     video, text, count, warning = _chapters_text_for_video(video_id)
-    mkv_path = Path(video["file_path"])
-    out_path = mkv_path.with_name(f"{mkv_path.stem} - capitulos.txt")
+    mkv_path = security.resolve_contained_path(video.get("file_path"), config.OBS_RECORDINGS_DIR)
+    if mkv_path is None:
+        raise HTTPException(status_code=400, detail="Caminho do vídeo fora da pasta de gravações permitida.")
+    out_path = security.resolve_contained_path(
+        mkv_path.with_name(f"{mkv_path.stem} - capitulos.txt"),
+        config.OBS_RECORDINGS_DIR,
+    )
+    if out_path is None:
+        raise HTTPException(status_code=400, detail="Caminho do arquivo de capítulos fora da pasta de gravações permitida.")
     try:
         out_path.write_text(text + "\n", encoding="utf-8")
     except OSError as e:

@@ -15,7 +15,7 @@ import secrets
 import threading
 import time
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Union
 from urllib.parse import parse_qs
 
 LOCAL_BIND_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
@@ -160,3 +160,25 @@ def prune_directory(directory: Path, max_bytes: int = 200 * 1024 * 1024, keep_ne
         except OSError:
             pass
     return removed
+
+
+def resolve_contained_path(raw_path: Optional[Union[str, Path]], allowed_root: Path) -> Optional[Path]:
+    """Resolve `raw_path` e devolve o Path somente se estiver estritamente dentro de `allowed_root`.
+
+    Retorna None para caminhos vazios, inválidos, o próprio diretório raiz ou qualquer alvo
+    (incluindo symlinks) que resolva fora de `allowed_root`.
+    """
+    if not raw_path:
+        return None
+    raw_str = str(raw_path).strip()
+    if not raw_str:
+        return None
+    try:
+        root = Path(allowed_root).resolve()
+        target = Path(raw_str).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if target == root or not target.is_relative_to(root):
+        return None
+    return target
+

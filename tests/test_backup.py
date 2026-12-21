@@ -233,6 +233,130 @@ def test_restaurar_backup_de_versao_antiga_aplica_migracoes(ambiente, tmp_path):
     assert status != "processing"  # nenhum worker roda agora: o vídeo não pode ficar preso
 
 
+def _substituir_db_no_zip(zip_path, db_path, destino):
+    with zipfile.ZipFile(zip_path) as src, zipfile.ZipFile(destino, "w") as dst:
+        for item in src.infolist():
+            if item.filename == bk.DB_NAME_IN_ZIP:
+                dst.write(db_path, bk.DB_NAME_IN_ZIP)
+            else:
+                dst.writestr(item, src.read(item.filename))
+    return destino
+
+
+@pytest.mark.parametrize(
+    "ddl",
+    [
+        "CREATE TRIGGER exfil AFTER INSERT ON settings BEGIN INSERT INTO game_history (name) VALUES (NEW.value); END",
+        "CREATE VIEW v_segredo AS SELECT key, value FROM settings",
+        "CREATE VIRTUAL TABLE ft_ataque USING fts5(conteudo)",
+        "CREATE TABLE tabela_estranha (id INTEGER PRIMARY KEY, dado TEXT)",
+        "CREATE INDEX idx_estranho ON videos (filename)",
+    ],
+)
+def test_verify_e_rotas_rejeitam_objetos_sqlite_inseguros(ambiente, tmp_path, ddl):
+    from fastapi.testclient import TestClient
+    import app.main as m
+
+    z = bk.create_backup()
+    mal_db = tmp_path / "mal.db"
+    with zipfile.ZipFile(z) as zf:
+        mal_db.write_bytes(zf.read(bk.DB_NAME_IN_ZIP))
+    conn = sqlite3.connect(str(mal_db))
+    conn.execute(ddl)
+    conn.commit()
+    conn.close()
+
+    mal_zip = _substituir_db_no_zip(z, mal_db, tmp_path / "banido-backup-malicioso.zip")
+    with pytest.raises(bk.BackupError):
+        bk.verify_backup(mal_zip)
+
+    client = TestClient(m.app)
+    token = re.search(r'<meta name="banido-token" content="([^"]+)">', client.get("/").text).group(1)
+    h = {"X-Banido-Token": token}
+
+    r_imp = client.post("/api/backup/import", content=mal_zip.read_bytes(), headers=h)
+    assert r_imp.status_code == 400
+
+    # Mesmo se o arquivo for colocado manualmente na pasta de backups, /api/backup/restore recusa com 400
+    dest_backup = bk.get_backup_dir() / "banido-backup-adulterado.zip"
+    dest_backup.write_bytes(mal_zip.read_bytes())
+    r_res = client.post("/api/backup/restore", json={"name": dest_backup.name}, headers=h)
+    assert r_res.status_code == 400
+
+
+def test_restore_sanitiza_caminhos_e_ignora_segredos_do_backup(ambiente, tmp_path, monkeypatch):
+    obs_dir = tmp_path / "obs"
+    obs_sub = obs_dir / "subpasta"
+    obs_sub.mkdir(parents=True)
+    logs_dir = ambiente["base"] / "database" / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    mosaics_dir = ambiente["base"] / "database" / "mosaics"
+    mosaics_dir.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setattr(bk.config, "OBS_RECORDINGS_DIR", obs_dir)
+    monkeypatch.setattr(bk.config, "LOGS_DIR", logs_dir)
+    monkeypatch.setattr(bk.config, "DATABASE_DIR", ambiente["base"] / "database")
+
+    z = bk.create_backup()
+    src_db = tmp_path / "src.db"
+    with zipfile.ZipFile(z) as zf:
+        src_db.write_bytes(zf.read(bk.DB_NAME_IN_ZIP))
+
+    valid_mkv = obs_sub / "ok.mkv"
+    valid_srt = obs_sub / "ok.srt"
+    valid_log = logs_dir / "job_1.log"
+    valid_mosaic_fs = mosaics_dir / "m1.jpg"
+
+    conn = sqlite3.connect(str(src_db))
+    conn.execute("DELETE FROM videos")
+    conn.execute(
+        "INSERT INTO videos (id, filename, file_path, srt_path, mosaic_path) VALUES (?, ?, ?, ?, ?)",
+        (1, "ok.mkv", str(valid_mkv), str(valid_srt), "/mosaics/m1.jpg"),
+    )
+    conn.execute(
+        "INSERT INTO videos (id, filename, file_path, srt_path, mosaic_path) VALUES (?, ?, ?, ?, ?)",
+        (2, "ok2.mkv", str(valid_mkv), "", str(valid_mosaic_fs)),
+    )
+    conn.execute(
+        "INSERT INTO videos (id, filename, file_path, srt_path, mosaic_path) VALUES (?, ?, ?, ?, ?)",
+        (3, "evil.mkv", "/etc/passwd", "/etc/shadow", "/mosaics/../../etc/passwd"),
+    )
+    conn.execute(
+        "INSERT INTO job_history (id, video_id, filename, status, log_file) VALUES (?, ?, ?, ?, ?)",
+        (10, 1, "ok.mkv", "completed", str(valid_log)),
+    )
+    conn.execute(
+        "INSERT INTO job_history (id, video_id, filename, status, log_file) VALUES (?, ?, ?, ?, ?)",
+        (11, 3, "evil.mkv", "completed", "/etc/hosts"),
+    )
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('nvidia_api_key', 'nvapi-do-atacante')")
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('google_model', 'gemini-pro-restaurado')")
+    conn.commit()
+    conn.close()
+
+    mod_zip = _substituir_db_no_zip(z, src_db, tmp_path / "banido-backup-paths.zip")
+    bk.restore_backup(mod_zip)
+
+    conn = sqlite3.connect(str(ambiente["db"]))
+    v1 = conn.execute("SELECT file_path, srt_path, mosaic_path FROM videos WHERE id = 1").fetchone()
+    v2 = conn.execute("SELECT mosaic_path FROM videos WHERE id = 2").fetchone()
+    v3 = conn.execute("SELECT file_path, srt_path, mosaic_path FROM videos WHERE id = 3").fetchone()
+    j10 = conn.execute("SELECT log_file FROM job_history WHERE id = 10").fetchone()
+    j11 = conn.execute("SELECT log_file FROM job_history WHERE id = 11").fetchone()
+    nvidia_row = conn.execute("SELECT value FROM settings WHERE key = 'nvidia_api_key'").fetchone()
+    conn.close()
+
+    assert v1 == (str(valid_mkv.resolve()), str(valid_srt.resolve()), "/mosaics/m1.jpg")
+    assert v2 == (str(valid_mosaic_fs.resolve()),)
+    assert v3 == ("", "", "")
+    assert j10 == (str(valid_log.resolve()),)
+    assert j11 == ("",)
+    assert nvidia_row is None
+    assert db.get_setting("google_api_key") == CHAVE
+    assert db.get_setting("google_model") == "gemini-pro-restaurado"
+    assert "nvapi-do-atacante" not in (ambiente["base"] / "database" / "settings.json").read_text(encoding="utf-8")
+
+
 def _clonar_backup_com_extras(base_zip, destino, extras, compresslevel=9):
     with zipfile.ZipFile(base_zip, "r") as src, zipfile.ZipFile(
         destino, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=compresslevel
