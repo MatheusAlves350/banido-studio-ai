@@ -189,16 +189,6 @@ function setupEventListeners() {
     // Rename, Embed Chapters & YouTube
     document.getElementById("btn-apply-rename").addEventListener("click", applyRename);
     document.getElementById("btn-embed-chapters").addEventListener("click", embedChaptersIntoMkv);
-    document.getElementById("btn-copy-yt-tags").addEventListener("click", (e) => {
-        copyWithFeedback(e.currentTarget, lastYoutubeTagsCsv || "", {
-            okLabel: "Tags copiadas!",
-            emptyLabel: "Nenhuma tag gerada",
-        });
-    });
-    document.getElementById("btn-copy-yt-desc").addEventListener("click", (e) => {
-        const text = document.getElementById("yt-description-box").value;
-        copyWithFeedback(e.currentTarget, text, { okLabel: "Descrição copiada!" });
-    });
 
     // C5: capítulos prontos para colar na descrição do YouTube
     document.getElementById("btn-copy-chapters")?.addEventListener("click", async (e) => {
