@@ -9,14 +9,16 @@ Pontos de cuidado (GPU de 8 GB):
 - O contexto padrão do Ollama (2.048 tokens) cortaria a transcrição; calculamos `num_ctx` pelo tamanho dela.
 """
 import gc
+import ipaddress
 import json
 import os
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from app.ai.base import _start_ai_heartbeat
 from app.ai.parsing import call_with_schema_retry, parse_ai_json_response
@@ -30,10 +32,106 @@ MIN_CTX = 8192
 DEFAULT_CTX_MAX = 32768
 CHAT_TIMEOUT_SEC = 3600.0   # modelo local em GPU de 8 GB pode levar muitos minutos
 
+_RFC1918_NETWORKS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+)
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Bloqueia qualquer redirecionamento HTTP 3xx para evitar SSRF via redirect."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(
+            req.full_url,
+            code,
+            "Redirecionamento HTTP não permitido para o Ollama",
+            headers,
+            fp,
+        )
+
+
+_OLLAMA_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+
+
+def validate_ollama_url(raw: str) -> Tuple[Optional[str], Optional[str]]:
+    """Valida e normaliza a origem base do Ollama.
+
+    Aceita apenas http:// ou https:// apontando para localhost, loopback ou IP privado
+    de LAN (RFC 1918), com porta opcional (1-65535), sem credenciais, caminho não vazio,
+    query string ou fragmento. Devolve (url_normalizada, mensagem_de_erro).
+    """
+    text = (raw or "").strip()
+    if not text:
+        return None, "informe um endereço começando com http:// ou https://."
+    if any(ch.isspace() or ord(ch) < 32 for ch in text):
+        return None, "o endereço não pode conter espaços ou caracteres de controle."
+
+    try:
+        parsed = urllib.parse.urlparse(text)
+    except ValueError:
+        return None, "endereço inválido."
+
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        return None, "comece com http:// ou https://."
+
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        return None, "não use usuário ou senha no endereço do Ollama."
+
+    if parsed.params or parsed.query or parsed.fragment or any(ch in text for ch in ("?", "#", ";")):
+        return None, "use apenas o endereço base (sem parâmetros de consulta ou fragmento)."
+
+    if parsed.path not in ("", "/"):
+        return None, "use apenas o endereço base, sem caminho extra (exemplo: http://127.0.0.1:11434)."
+
+    if parsed.netloc.endswith(":"):
+        return None, "porta inválida (use um número de 1 a 65535)."
+
+    try:
+        port = parsed.port
+    except ValueError:
+        return None, "porta inválida (use um número de 1 a 65535)."
+    if port is not None and not (1 <= port <= 65535):
+        return None, "porta inválida (use um número de 1 a 65535)."
+
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return None, "informe o host do Ollama (exemplo: http://127.0.0.1:11434)."
+
+    if host == "localhost":
+        host_out = "localhost"
+    else:
+        if "%" in host:
+            return None, "use localhost ou um endereço IP local (loopback ou rede local privada)."
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            return None, "use apenas localhost ou um IP local (loopback ou rede local privada)."
+
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+
+        if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+            return None, "endereço IP não permitido (link-local, multicast ou não especificado)."
+
+        is_rfc1918 = isinstance(ip, ipaddress.IPv4Address) and any(ip in net for net in _RFC1918_NETWORKS)
+        if not (ip.is_loopback or is_rfc1918):
+            return None, "use apenas localhost, loopback ou IP privado de rede local (10.x, 172.16-31.x, 192.168.x)."
+
+        host_out = f"[{ip.compressed}]" if ip.version == 6 else ip.compressed
+
+    origin = f"{scheme}://{host_out}"
+    if port is not None:
+        origin = f"{origin}:{port}"
+    return origin, None
+
 
 def get_base_url() -> str:
-    url = os.getenv("BANIDO_OLLAMA_URL", "").strip().rstrip("/")
-    return url if url.startswith(("http://", "https://")) else DEFAULT_URL
+    raw = os.getenv("BANIDO_OLLAMA_URL", "")
+    normalized, err = validate_ollama_url(raw)
+    return normalized if not err and normalized else DEFAULT_URL
 
 
 def get_ctx_max() -> int:
@@ -61,12 +159,26 @@ def ollama_status(timeout: float = 2.0) -> Dict[str, Any]:
     """Ollama está aberto? Quais modelos já foram baixados? Nunca levanta erro."""
     base = get_base_url()
     try:
-        with urllib.request.urlopen(f"{base}/api/tags", timeout=timeout) as resp:
+        with _OLLAMA_OPENER.open(f"{base}/api/tags", timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        names = sorted(str(m.get("name")) for m in data.get("models", []) if m.get("name"))
+        if not isinstance(data, dict) or not isinstance(data.get("models", []), list):
+            return {"running": False, "url": base, "models": [], "error": "Resposta inválida do Ollama."}
+        names = sorted(
+            str(m.get("name"))
+            for m in data.get("models", [])
+            if isinstance(m, dict) and m.get("name")
+        )
         return {"running": True, "url": base, "models": [{"value": n, "label": n} for n in names]}
-    except Exception as e:
-        return {"running": False, "url": base, "models": [], "error": str(e)}
+    except urllib.error.HTTPError as e:
+        if 300 <= e.code < 400:
+            return {"running": False, "url": base, "models": [], "error": f"Redirecionamento HTTP ({e.code}) bloqueado."}
+        return {"running": False, "url": base, "models": [], "error": f"Ollama respondeu HTTP {e.code}."}
+    except (urllib.error.URLError, ConnectionError, TimeoutError):
+        return {"running": False, "url": base, "models": [], "error": "Não foi possível conectar ao Ollama."}
+    except (ValueError, TypeError, KeyError):
+        return {"running": False, "url": base, "models": [], "error": "Resposta inválida do Ollama."}
+    except Exception:
+        return {"running": False, "url": base, "models": [], "error": "Falha ao consultar o Ollama."}
 
 
 def compute_num_ctx(transcript_text: str) -> int:
@@ -83,20 +195,28 @@ def compute_num_ctx(transcript_text: str) -> int:
 
 
 def _chat(base: str, payload: Dict[str, Any]) -> str:
+    normalized, err = validate_ollama_url(base)
+    if err or not normalized:
+        raise RuntimeError(f"Endereço do Ollama inválido: {err}")
     req = urllib.request.Request(
-        f"{base}/api/chat", data=json.dumps(payload).encode("utf-8"),
+        f"{normalized}/api/chat", data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json"}, method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=CHAT_TIMEOUT_SEC) as resp:
+        with _OLLAMA_OPENER.open(req, timeout=CHAT_TIMEOUT_SEC) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", "replace")
+        if 300 <= e.code < 400:
+            raise RuntimeError(f"O servidor Ollama em {normalized} tentou redirecionar (HTTP {e.code}), o que não é permitido.")
         if e.code == 404:
             raise RuntimeError(f"O modelo '{payload['model']}' não está baixado no Ollama. Baixe com: ollama pull {payload['model']}")
-        raise RuntimeError(f"Ollama respondeu erro {e.code}: {body[:300]}")
-    except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
-        raise RuntimeError(f"Não consegui falar com o Ollama em {base}. Confira se ele está instalado e aberto. ({e})")
+        raise RuntimeError(f"Ollama respondeu erro HTTP {e.code}.")
+    except (urllib.error.URLError, ConnectionError, TimeoutError):
+        raise RuntimeError(f"Não consegui falar com o Ollama em {normalized}. Confira se ele está instalado e aberto.")
+    except (ValueError, TypeError):
+        raise RuntimeError(f"Resposta inválida do Ollama em {normalized}.")
+    if not isinstance(data, dict):
+        raise RuntimeError(f"Resposta inválida do Ollama em {normalized}.")
     return str((data.get("message") or {}).get("content") or "").strip()
 
 
