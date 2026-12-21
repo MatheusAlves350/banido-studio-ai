@@ -8,11 +8,17 @@ from app import release_updater as ru
 from app import updater
 
 
-def _release(version="0.2.0", asset="https://github.com/o/r/releases/download/v0.2.0/BanidoStudio-Setup.exe"):
+def _release(
+    version="0.2.0",
+    asset="https://github.com/o/r/releases/download/v0.2.0/BanidoStudio-Setup.exe",
+    sha256=None,
+):
+    if sha256 is None:
+        sha256 = f"{asset}.sha256" if asset else ""
     return {
         "tag": f"v{version}", "version": version, "name": f"Versão {version}", "body": "Novidades",
         "published_at": "2026-11-25T00:00:00Z", "html_url": f"https://github.com/o/r/releases/tag/v{version}",
-        "asset_url": asset, "asset_size": 123,
+        "asset_url": asset, "asset_size": 123, "sha256_url": sha256,
     }
 
 
@@ -128,14 +134,33 @@ def test_sha256_diferente_recusa_e_apaga(tmp_path, monkeypatch):
 
 
 def test_download_incompleto_e_recusado(tmp_path, monkeypatch):
-    files = {_PREFIX + "BanidoStudio-Setup.exe": _EXE}
+    sha = hashlib.sha256(_EXE).hexdigest()
+    files = {
+        _PREFIX + "BanidoStudio-Setup.exe": _EXE,
+        _PREFIX + "BanidoStudio-Setup.exe.sha256": f"{sha}  BanidoStudio-Setup.exe".encode(),
+    }
     with pytest.raises(RuntimeError, match="incompleto"):
-        _baixar(monkeypatch, tmp_path, files, expected_size=len(_EXE) + 10)
+        _baixar(
+            monkeypatch,
+            tmp_path,
+            files,
+            expected_size=len(_EXE) + 10,
+            sha256_url=_PREFIX + "BanidoStudio-Setup.exe.sha256",
+        )
 
 
-def test_release_antigo_sem_sha256_confere_so_o_tamanho(tmp_path, monkeypatch):
+def test_check_bloqueia_can_apply_quando_sha256_esta_ausente():
+    out = ru.check("o/r", "0.1.0", fetch=lambda repo: _release(sha256=""), windows=True)
+    assert out["update_available"] is True
+    assert out["can_apply"] is False
+    assert ".sha256" in out["reason"]
+
+
+def test_download_recusa_release_sem_sha256(tmp_path, monkeypatch):
     files = {_PREFIX + "BanidoStudio-Setup.exe": _EXE}
-    assert _baixar(monkeypatch, tmp_path, files, expected_size=len(_EXE)).exists()
+    with pytest.raises(RuntimeError, match="SHA-256"):
+        _baixar(monkeypatch, tmp_path, files, expected_size=len(_EXE), sha256_url="")
+    assert not list((tmp_path / "BanidoStudio-Update").glob("BanidoStudio-Setup.exe*"))
 
 
 def test_hash_de_outro_site_e_bloqueado(tmp_path, monkeypatch):
