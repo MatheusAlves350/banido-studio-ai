@@ -39,6 +39,12 @@ async def lifespan(app: FastAPI):
             print(f"[SEGURANÇA] Servidor aberto na rede ({SERVER_HOST}): acesso protegido por senha.", flush=True)
         else:
             print(f"[SEGURANÇA] {security.NO_PASSWORD_MESSAGE}", flush=True)
+        if ALLOWED_HOSTS == ["*"]:
+            print(
+                "[SEGURANÇA] Aviso: validação do cabeçalho Host está em modo curinga (*). "
+                "Defina BANIDO_ALLOWED_HOSTS no .env (ex.: IP ou hostname da rede) para restringir os hosts aceitos.",
+                flush=True,
+            )
     AUDIO_NORM_CHECK_CACHE.clear()
     sync_obs_videos(OBS_RECORDINGS_DIR)
     # F4: backup automático semanal, em segundo plano para não atrasar a abertura
@@ -68,6 +74,7 @@ async def csrf_and_token_guard(request: Request, call_next):
         or (path in ("/api/settings", "/api/setup/check") and method == "GET")
         or (path.startswith("/api/models/") and method == "GET")
         # GETs que executam FFmpeg/rede ou gravam/expõem logs locais: também exigem o token
+        or (path == "/api/ollama/status" and method == "GET")
         or (path.startswith(("/api/audio/preview/", "/api/video/preview/", "/api/speakers/preview/", "/api/speakers/cleanup-preview", "/api/update/", "/api/diagnostics/", "/api/backup/")) and method == "GET")
     )
     if needs_token:
@@ -130,8 +137,9 @@ async def login_submit(request: Request):
 
 
 @app.api_route("/logout", methods=["GET", "POST"])
-def logout():
+def logout(request: Request):
     from fastapi.responses import RedirectResponse
+    security.revoke_session(request.cookies.get(security.SESSION_COOKIE))
     resp = RedirectResponse(url="/login", status_code=303)
     resp.delete_cookie(security.SESSION_COOKIE, path="/")
     return resp

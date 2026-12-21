@@ -65,6 +65,8 @@ def save_env_settings(req: EnvSettingsModel):
     if changes:
         try:
             first_run.upsert_env(changes)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Não consegui gravar o arquivo .env: {e}")
     return {
