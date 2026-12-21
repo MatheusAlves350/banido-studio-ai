@@ -123,3 +123,38 @@ def test_sanitize_log_text_e_report_ocultam_segredos_runtime_sem_prefixo(tmp_pat
     md = r.json()["report_markdown"]
     assert senha not in md
     assert token not in md
+
+
+def test_sanitize_log_text_oculta_sobrenomes_em_todos_formatos_windows():
+    from app.diagnostics import sanitize_log_text
+
+    raw = "\n".join([
+        r"Barra simples: C:\Users\Nome Sobrenome\Videos\gravacao.mkv",
+        "Barra normal: C:/Users/Nome Sobrenome/Videos/gravacao.mkv",
+        r'JSON escapado: {"path": "C:\\Users\\Nome Sobrenome\\Videos\\gravacao.mkv"}',
+        r"Sem unidade: \\Users\\Nome Sobrenome\\Videos\\gravacao.mkv",
+        "macOS: /Users/Nome Sobrenome/Movies/gravacao.mkv",
+    ])
+
+    clean = sanitize_log_text(raw)
+    assert "Nome" not in clean
+    assert "Sobrenome" not in clean
+    assert r"C:\Users\<USER>\Videos\gravacao.mkv" in clean
+    assert "C:/Users/<USER>/Videos/gravacao.mkv" in clean
+    assert r'C:\\Users\\<USER>\\Videos\\gravacao.mkv' in clean
+    assert r"\\Users\\<USER>\\Videos\\gravacao.mkv" in clean
+    assert "/Users/<USER>/Movies/gravacao.mkv" in clean
+
+
+def test_build_diagnostic_report_usa_find_mkvpropedit_fora_do_path_e_exibe_cpu(monkeypatch):
+    import app.diagnostics as diag
+    import app.lossless_media as lm
+
+    monkeypatch.setattr(diag.shutil, "which", lambda name: None if name == "mkvpropedit" else f"/usr/bin/{name}")
+    monkeypatch.setattr(lm, "find_mkvpropedit", lambda: r"C:\Program Files\MKVToolNix\mkvpropedit.exe")
+    monkeypatch.setitem(diag.PC_SPECS, "cpu", "AMD Ryzen 7 7800X3D (16 Threads)")
+
+    md = diag.build_diagnostic_report()["report_markdown"]
+    assert "**mkvpropedit:** OK" in md
+    assert "**CPU:** AMD Ryzen 7 7800X3D (16 Threads)" in md
+

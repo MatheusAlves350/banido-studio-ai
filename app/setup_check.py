@@ -6,10 +6,10 @@ Não importa PyTorch nem Whisper (resposta rápida, < 1 s na maioria das máquin
 """
 import os
 import shutil
-import subprocess
 from pathlib import Path
 from typing import Any, Dict, List
 
+from app import windows_probe
 from app.config import (
     OBS_RECORDINGS_DIR, TEMP_DIR, MODELS_DIR, VOICE_BANK_DIR, PC_SPECS, WHISPER_MODEL_SIZE
 )
@@ -56,21 +56,24 @@ def _check_mkvpropedit() -> Dict[str, str]:
 
 
 def _check_gpu() -> Dict[str, str]:
-    has_nvidia = False
-    if shutil.which("nvidia-smi"):
-        try:
-            res = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3)
-            has_nvidia = res.returncode == 0 and "GPU" in (res.stdout or "")
-        except Exception:
-            has_nvidia = False
-    gpu_label = str(PC_SPECS.get("gpu") or "")
-    if has_nvidia:
-        return _item("gpu", OK, "Placa de vídeo NVIDIA detectada", f"{gpu_label}. A transcrição vai usar a GPU (bem mais rápido).")
-    return _item(
-        "gpu", WARN, "Sem placa de vídeo NVIDIA",
-        "A transcrição vai rodar no processador. Funciona, mas uma sessão de 2 horas pode levar horas.",
-        "Se o PC tem placa NVIDIA, atualize o driver. Sem GPU, use BANIDO_WHISPER_MODEL=medium no arquivo .env para ganhar velocidade.",
-    )
+    probe = windows_probe.probe_gpu_readiness()
+    gpu_label = str(probe.get("gpu_label") or PC_SPECS.get("gpu") or "").strip()
+    if not probe.get("has_nvidia"):
+        return _item(
+            "gpu", WARN, "Sem placa de vídeo NVIDIA",
+            "A transcrição vai rodar no processador. Funciona, mas uma sessão de 2 horas pode levar horas.",
+            "Se o PC tem placa NVIDIA, atualize o driver. Sem GPU, use BANIDO_WHISPER_MODEL=medium no arquivo .env para ganhar velocidade.",
+        )
+    if not probe.get("cuda_ready"):
+        issue = str(probe.get("issue") or "Bibliotecas CUDA/cuDNN indisponíveis ou incompatíveis no ambiente Python.")
+        fix = str(probe.get("fix") or "Reinstale as dependências de GPU pelo instalador oficial do Banido Studio.")
+        detail = f"{gpu_label}. {issue}" if gpu_label else issue
+        return _item(
+            "gpu", WARN, "GPU NVIDIA detectada, mas CUDA/cuDNN requer atenção",
+            detail,
+            fix,
+        )
+    return _item("gpu", OK, "Placa de vídeo NVIDIA detectada", f"{gpu_label}. A transcrição vai usar a GPU (bem mais rápido).")
 
 
 def _check_whisper_model() -> Dict[str, str]:
@@ -125,6 +128,10 @@ def _free_gb(path: Path) -> float:
         return -1.0
 
 
+def _fmt_free_gb(val: float) -> str:
+    return f"{val:.0f} GB" if val >= 0 else "não disponível"
+
+
 def _check_disk() -> Dict[str, str]:
     rec_free = _free_gb(OBS_RECORDINGS_DIR)
     tmp_free = _free_gb(TEMP_DIR)
@@ -133,14 +140,27 @@ def _check_disk() -> Dict[str, str]:
         biggest = max((p.stat().st_size for p in OBS_RECORDINGS_DIR.glob("*.mkv")), default=0) / (1024 ** 3)
     except Exception:
         pass
-    detail = f"Livre no disco das gravações: {rec_free:.0f} GB. No disco temporário: {tmp_free:.0f} GB."
-    if rec_free >= 0 and biggest > 0 and rec_free < biggest + 2:
+    detail = f"Livre no disco das gravações: {_fmt_free_gb(rec_free)}. No disco temporário: {_fmt_free_gb(tmp_free)}."
+
+    inaccessible: List[str] = []
+    if rec_free < 0:
+        inaccessible.append(f"pasta de gravações ({OBS_RECORDINGS_DIR})")
+    if tmp_free < 0:
+        inaccessible.append(f"pasta temporária ({TEMP_DIR})")
+    if inaccessible:
+        return _item(
+            "disk", WARN, "Não foi possível medir o espaço em disco",
+            f"{detail} Não foi possível acessar: {' e '.join(inaccessible)}.",
+            "Verifique se as pastas configuradas existem e se os discos estão conectados (ajuste BANIDO_OBS_DIR ou BANIDO_TEMP_DIR no arquivo .env se necessário).",
+        )
+
+    if biggest > 0 and rec_free < biggest + 2:
         return _item(
             "disk", WARN, "Pouco espaço para ajustar o áudio",
             detail + f" Ajustar o áudio da maior gravação ({biggest:.0f} GB) precisa de espaço igual ao tamanho dela.",
             "Libere espaço no disco das gravações. Transcrever e criar títulos continua funcionando.",
         )
-    if 0 <= tmp_free < 5:
+    if tmp_free < 5:
         return _item("disk", WARN, "Pouco espaço temporário", detail, "Libere espaço ou aponte BANIDO_TEMP_DIR para outro disco no .env.")
     return _item("disk", OK, "Espaço em disco suficiente", detail)
 

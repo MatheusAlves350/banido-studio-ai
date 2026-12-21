@@ -129,10 +129,14 @@ def check_process_space(
             if free < needed:
                 item["level"] = BLOCKED
                 lack = needed - free
+                if "temp" in g["keys"]:
+                    orientacao = "Libere espaço ou escolha outra pasta de temporários nas configurações."
+                else:
+                    orientacao = "Libere espaço na pasta das gravações (apague gravações antigas ou mova arquivos para outro disco)."
                 messages.append(
                     f"Espaço insuficiente em {g['folder']}: faltam cerca de {_fmt_gb(lack)} "
                     f"(livre {_fmt_gb(free)}, necessário {_fmt_gb(needed)}). "
-                    "Libere espaço ou escolha outra pasta de temporários nas configurações."
+                    f"{orientacao}"
                 )
             elif free < needed + margin:
                 item["level"] = WARNING
