@@ -32,15 +32,35 @@ function escapeHtml(str) {
 }
 
 // Nome amigável: "2026-11-20 21-14-03 - Overwatch 2 - Título.mkv" -> título + "qui., 20/11/2026 às 21:14"
+const _recordingWeekdayFormatter = new Intl.DateTimeFormat("pt-BR", { weekday: "short" });
+const _describeRecordingCache = new Map();
+const _DESCRIBE_RECORDING_CACHE_MAX = 2000;
+
 function describeRecording(filename) {
     const raw = String(filename || "");
+    const cached = _describeRecordingCache.get(raw);
+    if (cached) return cached;
+
     const name = raw.replace(/\.mkv$/i, "");
     const m = name.match(/^(\d{4})-(\d{2})-(\d{2})[ _](\d{2})-(\d{2})(?:-(\d{2}))?(?:\s*-\s*(.+))?$/);
-    if (!m) return { title: raw || name, when: "" };
-    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
-    const weekday = d.toLocaleDateString("pt-BR", { weekday: "short" });
-    const when = `${weekday} ${m[3]}/${m[2]}/${m[1]} às ${m[4]}:${m[5]}`;
-    return { title: m[7] ? m[7] : (raw || name), when };
+    let result;
+    if (!m) {
+        result = { title: raw || name, when: "" };
+    } else {
+        const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
+        const weekday = _recordingWeekdayFormatter.format(d);
+        const when = `${weekday} ${m[3]}/${m[2]}/${m[1]} às ${m[4]}:${m[5]}`;
+        result = { title: m[7] ? m[7] : (raw || name), when };
+    }
+
+    if (_describeRecordingCache.size >= _DESCRIBE_RECORDING_CACHE_MAX) {
+        const oldestKey = _describeRecordingCache.keys().next().value;
+        if (oldestKey !== undefined) {
+            _describeRecordingCache.delete(oldestKey);
+        }
+    }
+    _describeRecordingCache.set(raw, result);
+    return result;
 }
 
 const STATUS_LABELS = {
