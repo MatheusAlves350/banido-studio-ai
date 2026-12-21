@@ -99,7 +99,11 @@ def _known_dirs() -> List[tuple]:
     vistos = set()
     for caminho, apelido in pares:
         p = Path(caminho)
-        for texto in {str(p), p.as_posix(), str(p).replace("\\", "\\\\")}:
+        brutos = {str(p), p.as_posix(), str(p).replace("\\", "\\\\")}
+        expandidos = set(brutos)
+        for texto in brutos:
+            expandidos.add(sanitize_log_text(texto, strip_transcript_lines=False, redact_filenames=False))
+        for texto in expandidos:
             if len(texto) > 3 and (texto, apelido) not in vistos:  # evita trocar "C:\" ou "/" sozinhos
                 vistos.add((texto, apelido))
                 variantes.append((texto, apelido))
