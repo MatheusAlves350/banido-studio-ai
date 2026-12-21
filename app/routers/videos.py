@@ -21,6 +21,7 @@ from app.ai_director import (
 from app.lossless_media import (
     inspect_mkv_audio_norm
 )
+from app.thumbnails import sanitize_thumbnails
 from app.transcription.edits import load_edits
 from app.voice_bank import (
     list_known_voice_names
@@ -185,4 +186,6 @@ def get_video_details(video_id: int, include_data: bool = True):
             data["chapters"] = normalize_youtube_chapters(data["chapters"], duration_sec=video.get("duration_sec"))
         data["youtube_tags_csv"] = build_youtube_tags_csv(data)
         data["youtube_description"] = build_youtube_description(data)
+        if "thumbnails" in data:
+            data["thumbnails"] = sanitize_thumbnails(data.get("thumbnails"))
     return video

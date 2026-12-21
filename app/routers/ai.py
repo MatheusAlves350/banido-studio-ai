@@ -6,10 +6,12 @@ from pydantic import BaseModel
 from app.database import (
     get_video_by_id, save_video_result
 )
+from app.ai.youtube import ALLOWED_AI_KEYS
 from app.ai_director import (
     generate_claude_web_prompt, parse_claude_web_response,
     build_youtube_description
 )
+from app.thumbnails import sanitize_thumbnails
 from app.worker_control import (
     _ensure_not_busy,
 )
@@ -126,7 +128,7 @@ def get_thumbnails(video_id: int):
     video = get_video_by_id(video_id)
     if not video or not video.get("data"):
         raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
-    return video["data"].get("thumbnails") or {"frames": [], "texts": []}
+    return sanitize_thumbnails(video["data"].get("thumbnails"))
 
 
 @router.post("/api/thumbnails/{video_id}")
@@ -209,8 +211,9 @@ def import_claude_response(video_id: int, req: ClaudeImportRequest):
 
     try:
         parsed = parse_claude_web_response(req.claude_response, duration_sec=video.get("duration_sec"))
+        safe_parsed = {k: parsed[k] for k in ALLOWED_AI_KEYS if k in parsed}
         ai_data = video["data"]
-        ai_data.update(parsed)
+        ai_data.update(safe_parsed)
         ai_data["ai_warning"] = ""
         from app.ai.highlight_check import check_highlights
         from app.ai.ranking import rank_highlights
@@ -226,6 +229,8 @@ def import_claude_response(video_id: int, req: ClaudeImportRequest):
             srt_path=video.get("srt_path", ""),
             ai_data=ai_data
         )
+        if "thumbnails" in ai_data:
+            ai_data["thumbnails"] = sanitize_thumbnails(ai_data.get("thumbnails"))
         return {"success": True, "data": ai_data}
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Erro ao interpretar resposta do Claude: {e}")
