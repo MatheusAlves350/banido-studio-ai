@@ -532,8 +532,8 @@ _MOVIDAS = {
     "app.voice_bank_clustering": ("cluster_and_identify_speakers",),
     "app.voice_bank_samples": (
         "_save_embeddings_to_bank", "_select_candidate_segments",
-        "harvest_friend_voice_samples", "harvest_friend_voice_samples_from_mkv",
-        "harvest_host_voice_samples", "harvest_host_voice_samples_from_mkv",
+        "harvest_friend_voice_samples_from_mkv",
+        "harvest_host_voice_samples_from_mkv",
         "rebuild_voice_bank_from_folders",
     ),
     "app.voice_bank_cleanup": ("execute_voice_bank_cleanup", "plan_voice_bank_cleanup"),
