@@ -10,7 +10,7 @@ pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git não in
 def _git(cwd: Path, *args: str) -> str:
     res = subprocess.run(
         ["git", "-c", "user.name=Teste", "-c", "user.email=teste@example.com", *args],
-        cwd=str(cwd), capture_output=True, text=True, check=True
+        cwd=str(cwd), capture_output=True, text=True, encoding="utf-8", check=True
     )
     return res.stdout.strip()
 

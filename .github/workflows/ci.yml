@@ -107,7 +107,17 @@ jobs:
       - name: Run unit & API tests (Windows, sem GPU)
         shell: pwsh
         env:
+          PYTHONUTF8: "1"
           BANIDO_BASE_DIR: ${{ runner.temp }}\banido_ci_data
           BANIDO_OBS_DIR: ${{ runner.temp }}\banido_ci_obs
           BANIDO_TEMP_DIR: ${{ runner.temp }}\banido_ci_tmp
-        run: pytest -q
+        run: |
+          $output = & pytest -q --tb=short 2>&1
+          $exitCode = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+          if ($exitCode -ne 0) {
+            $output | Where-Object { $_ -match "^(FAILED|ERROR) " } | Select-Object -First 20 | ForEach-Object {
+              Write-Output "::error::$_"
+            }
+            exit $exitCode
+          }
