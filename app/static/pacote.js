@@ -113,7 +113,8 @@
             btn.addEventListener("click", () => copyText(values()[btn.dataset.packCopy], btn));
         });
         // O título pode ter sido trocado na outra aba: atualiza ao abrir esta.
-        $("tab-btn-publicar")?.addEventListener("click", refresh);
-        document.querySelector('[data-step="4"]')?.addEventListener("click", () => setTimeout(refresh, 0));
+        document.addEventListener("guide:tabchange", (e) => {
+            if (e.detail?.panelId === "tab-publicar") refresh();
+        });
     });
 })();
