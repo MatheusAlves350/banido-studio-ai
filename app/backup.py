@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from app import config, security
 from app.database import get_setting, save_setting
+from app.win_fs import safe_replace_windows
 
 DB_NAME_IN_ZIP = "banido_studio.db"
 SETTINGS_NAME_IN_ZIP = "settings.json"
@@ -156,7 +157,7 @@ def create_backup(prefix: str = MANUAL_PREFIX, folder: Optional[Path] = None) ->
                 zf.writestr(SETTINGS_NAME_IN_ZIP, json.dumps(_settings_without_secrets(), ensure_ascii=False, indent=2))
                 for p in voices:
                     zf.write(p, VOICES_PREFIX + p.relative_to(config.VOICE_BANK_DIR).as_posix())
-            tmp_zip.replace(final)
+            safe_replace_windows(tmp_zip, final)
         finally:
             tmp_zip.unlink(missing_ok=True)
     return final
@@ -637,7 +638,7 @@ def restore_backup(zip_path: Path) -> Dict[str, Any]:
             tmp_target = target.with_name(f".{target.name}.parcial")
             try:
                 _stream_member_checked(zf, member, MAX_VOICE_FILE_BYTES, budget, dest=tmp_target)
-                tmp_target.replace(target)
+                safe_replace_windows(tmp_target, target)
             except BaseException:
                 tmp_target.unlink(missing_ok=True)
                 raise

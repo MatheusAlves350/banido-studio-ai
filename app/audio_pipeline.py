@@ -8,6 +8,8 @@ import soundfile as sf
 from pathlib import Path
 from typing import List, Dict, Tuple, Any, Callable, Optional, Iterable
 
+from app.win_fs import safe_unlink_windows
+
 DISCORD_NORM_FILTER = "dynaudnorm=f=150:g=15:p=0.90:m=20"
 # Reamostra para 16 kHz mono ANTES do dynaudnorm (~6x menos amostras no filtro, mesma qualidade vocal!)
 DISCORD_NORM_FILTER_16K = f"aresample=16000,aformat=channel_layouts=mono,{DISCORD_NORM_FILTER}"
@@ -795,10 +797,14 @@ class SegmentedAudioExtractor:
                     self.proc.kill()
                 except Exception:
                     pass
+                try:
+                    self.proc.wait(timeout=5)
+                except Exception:
+                    pass
         if self.norm_output_mkv and self.norm_output_mkv.exists():
             if not self.done_event.is_set() or self.returncode != 0:
                 try:
-                    self.norm_output_mkv.unlink()
+                    safe_unlink_windows(self.norm_output_mkv, missing_ok=True)
                 except Exception:
                     pass
 

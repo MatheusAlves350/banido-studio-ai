@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import List, Dict, Tuple, Optional, Any
 from app.config import VOICE_BANK_DIR, MODELS_DIR, HOST_SPEAKER_NAME
 from app.audio_pipeline import DISCORD_NORM_FILTER, get_audio_stream_count_and_duration
+from app.win_fs import safe_replace_windows
 
 _classifier = None
 
@@ -610,7 +611,7 @@ def _cli_main():
             ),
             encoding="utf-8",
         )
-        os.replace(str(tmp_path), str(out_path))
+        safe_replace_windows(tmp_path, out_path)
         return
 
     from app.voice_bank_samples import (

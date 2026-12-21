@@ -304,12 +304,22 @@ def reset_video_status(video_id: int, msg: str = "", restore_completed: bool = F
     conn.close()
 
 
+def _is_temp_mkv_file(filename: str) -> bool:
+    """Identifica arquivos MKV temporários (.*_tmp.mkv) gerados por remux ou normalização."""
+    name = filename.lower()
+    return (
+        (name.startswith(".") and name.endswith("_tmp.mkv"))
+        or name.endswith((".audio_norm_tmp.mkv", ".chapters_tmp.mkv", ".strip_backup_tmp.mkv"))
+    )
+
+
 def sync_obs_videos(obs_dir: Path, min_stable_age_sec: float = 60.0):
     """
     Sincroniza a pasta de gravações OBS configurada sem NUNCA resetar vídeos em processamento:
     - Marca arquivos ausentes como is_missing=1 (remoção suave, preservando análises/transcrições).
     - Reassocia arquivos renomeados fora do app pelo par (tamanho + mtime).
     - Ignora arquivos recém-modificados (< min_stable_age_sec) para evitar processar gravações ativas do OBS.
+    - Ignora arquivos temporários .*_tmp.mkv gerados por normalização/remux.
     - Atualiza size_gb, file_size_bytes e mtime de arquivos já cadastrados.
     """
     if not obs_dir.exists():
@@ -319,7 +329,10 @@ def sync_obs_videos(obs_dir: Path, min_stable_age_sec: float = 60.0):
     conn = get_connection()
     c = conn.cursor()
 
-    current_files = list(obs_dir.glob("*.mkv"))
+    current_files = [
+        f for f in obs_dir.glob("*.mkv")
+        if not _is_temp_mkv_file(f.name)
+    ]
     current_filenames = {f.name: f for f in current_files}
     now_epoch = time.time()
 
