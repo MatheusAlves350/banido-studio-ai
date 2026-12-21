@@ -3,16 +3,17 @@ import re
 import time
 import threading
 from pathlib import Path
-from typing import Dict, Any, Optional, Callable, Protocol
+from typing import Any, Protocol
+from collections.abc import Callable
 
 
 def _start_ai_heartbeat(
     tag: str,
     model_name: str,
     t0: float,
-    state: Dict[str, Any],
+    state: dict[str, Any],
     stop_event: threading.Event,
-    progress_callback: Optional[Callable[[str, float], None]] = None,
+    progress_callback: Callable[[str, float], None] | None = None,
     interval_sec: float = 15.0
 ) -> threading.Thread:
     """
@@ -84,9 +85,9 @@ class LLMProvider(Protocol):
     def analyze(
         self,
         transcript_text: str,
-        mosaic_jpg_path: Optional[Path] = None,
-        duration_sec: Optional[float] = None,
-        progress_callback: Optional[Callable[[str, float], None]] = None,
-        extra_mosaic_paths: Optional[list] = None,
-    ) -> Dict[str, Any]:
+        mosaic_jpg_path: Path | None = None,
+        duration_sec: float | None = None,
+        progress_callback: Callable[[str, float], None] | None = None,
+        extra_mosaic_paths: list | None = None,
+    ) -> dict[str, Any]:
         ...

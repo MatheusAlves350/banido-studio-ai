@@ -15,7 +15,7 @@ e ficam num só lugar para serem apertadas depois das medições manuais do item
 import json
 import subprocess
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 # Corte sem recodificar começa no quadro-chave anterior, então algum excesso é normal.
 DURATION_WARN_SEC = 1.0      # acima disso: amarelo
@@ -24,7 +24,7 @@ SYNC_WARN_SEC = 0.5          # diferença entre o início do vídeo e o do áudi
 SYNC_BAD_SEC = 3.0           # vermelho
 
 
-def probe_media(path: Path) -> Dict[str, Any]:
+def probe_media(path: Path) -> dict[str, Any]:
     """Roda o ffprobe e devolve um resumo simples (levanta exceção se o arquivo for ilegível)."""
     res = subprocess.run(
         ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
@@ -33,7 +33,7 @@ def probe_media(path: Path) -> Dict[str, Any]:
     data = json.loads(res.stdout or "{}")
     streams = data.get("streams") or []
 
-    def _num(v: Any) -> Optional[float]:
+    def _num(v: Any) -> float | None:
         try:
             return float(v)
         except (TypeError, ValueError):
@@ -50,7 +50,7 @@ def probe_media(path: Path) -> Dict[str, Any]:
     }
 
 
-def read_whole_file(path: Path) -> Dict[str, Any]:
+def read_whole_file(path: Path) -> dict[str, Any]:
     """Lê todos os pacotes do arquivo (sem decodificar, é rápido) para achar corte truncado.
 
     Devolve ``readable`` e ``measured_duration`` (até onde os pacotes realmente vão, que pode ser
@@ -75,15 +75,15 @@ def read_whole_file(path: Path) -> Dict[str, Any]:
 
 
 def evaluate_clip(
-    probe: Dict[str, Any],
+    probe: dict[str, Any],
     expected_duration: float,
     expected_audio_tracks: int,
     readable: bool = True,
-    measured_duration: Optional[float] = None,
-) -> Dict[str, Any]:
+    measured_duration: float | None = None,
+) -> dict[str, Any]:
     """Decide verde/amarelo/vermelho. Função pura (não chama ffprobe), por isso fácil de testar."""
-    problems: List[str] = []
-    notices: List[str] = []
+    problems: list[str] = []
+    notices: list[str] = []
 
     if not readable:
         problems.append("O arquivo do corte não pôde ser lido até o fim.")
@@ -133,7 +133,7 @@ def evaluate_clip(
     }
 
 
-def verify_clip(clip_path: Path, expected_duration: float, expected_audio_tracks: int) -> Dict[str, Any]:
+def verify_clip(clip_path: Path, expected_duration: float, expected_audio_tracks: int) -> dict[str, Any]:
     """Confere um corte já salvo. Nunca levanta exceção: falha de leitura vira resultado vermelho."""
     clip_path = Path(clip_path)
     try:

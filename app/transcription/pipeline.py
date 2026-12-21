@@ -6,7 +6,8 @@ import time
 import numpy as np
 import soundfile as sf
 from pathlib import Path
-from typing import List, Dict, Any, Callable, Optional, Tuple
+from typing import Any
+from collections.abc import Callable
 from app import config as app_config
 from app.config import (
     HOST_SPEAKER_NAME, WHISPER_MODEL_SIZE,
@@ -51,12 +52,12 @@ from app.transcription.voice_ipc import (
 
 def _identify_discord_speakers(
     audio_path: Path,
-    raw_segments: List[Dict[str, Any]],
+    raw_segments: list[dict[str, Any]],
     exclude_host: bool,
-    progress_callback: Optional[Callable[[str, float], None]] = None,
-    chunk_timeline: Optional[List[Tuple[float, float, Path]]] = None,
-    hype_scores: Optional[List[Dict[str, Any]]] = None,
-) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    progress_callback: Callable[[str, float], None] | None = None,
+    chunk_timeline: list[tuple[float, float, Path]] | None = None,
+    hype_scores: list[dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
     """
     Identifica e agrupa vozes do Discord pulando o SpeechBrain em gravações solo.
     Quando ISOLATE_VOICE_SUBPROCESS está ativo (padrão), roda num processo separado (issue #127).
@@ -99,20 +100,20 @@ def _identify_discord_speakers(
 def _transcribe_block(
     model: Any,
     mix_chunk: np.ndarray,
-    mic_work: Optional[np.ndarray],
+    mic_work: np.ndarray | None,
     disc_work: np.ndarray,
     eff_offset_sec: float,
-    block_dynamics: Dict[str, Any],
+    block_dynamics: dict[str, Any],
     initial_prompt: str,
-    separate_tracks: Optional[bool] = None,
-    track_status_cb: Optional[Callable[[str], None]] = None,
-) -> List[Dict[str, Any]]:
+    separate_tracks: bool | None = None,
+    track_status_cb: Callable[[str], None] | None = None,
+) -> list[dict[str, Any]]:
     """
     Transcreve um bloco. Com microfone isolado (e separate_tracks ativo) roda o Whisper
     uma vez por faixa (Anfitrião e Discord), preservando falas simultâneas; sem mic isolado
     (1 faixa ou 2 faixas duplicadas) mantém o mix único com classificação acústica.
     """
-    def _run(audio: np.ndarray, forced: Optional[str]) -> List[Dict[str, Any]]:
+    def _run(audio: np.ndarray, forced: str | None) -> list[dict[str, Any]]:
         gen, _ = model.transcribe(
             audio,
             language=WHISPER_LANGUAGE,
@@ -126,7 +127,7 @@ def _transcribe_block(
             hallucination_silence_threshold=WHISPER_HALLUCINATION_SILENCE_THRESHOLD,
             initial_prompt=initial_prompt
         )
-        out: List[Dict[str, Any]] = []
+        out: list[dict[str, Any]] = []
         for s in gen:
             out.extend(_refine_whisper_segment(
                 s, eff_offset_sec, block_dynamics, use_local_dynamics=True, forced_speaker=forced
@@ -145,8 +146,8 @@ def _transcribe_block(
 
     m_rms = block_dynamics["mic_rms"]
     d_rms = block_dynamics["discord_rms"]
-    host_segs: List[Dict[str, Any]] = []
-    discord_segs: List[Dict[str, Any]] = []
+    host_segs: list[dict[str, Any]] = []
+    discord_segs: list[dict[str, Any]] = []
     ts_block = format_hhmmss(eff_offset_sec)
     if _track_has_speech(m_rms):
         print(f"[WHISPER] [{ts_block}] Transcrevendo faixa isolada ({HOST_SPEAKER_NAME})...", flush=True)
@@ -168,12 +169,12 @@ def run_transcription_pipeline(
     mkv_path: Path,
     temp_dir: Path,
     output_srt_path: Path,
-    progress_callback: Optional[Callable[[str, float], None]] = None,
+    progress_callback: Callable[[str, float], None] | None = None,
     manual_game: str = "",
     extra_context: str = "",
-    norm_output_mkv: Optional[Path] = None,
-    separate_tracks: Optional[bool] = None,
-) -> Dict[str, Any]:
+    norm_output_mkv: Path | None = None,
+    separate_tracks: bool | None = None,
+) -> dict[str, Any]:
     temp_dir.mkdir(parents=True, exist_ok=True)
     stat = mkv_path.stat()
     mkv_sig = f"{mkv_path.name}|{stat.st_size}|{int(stat.st_mtime)}"
@@ -291,7 +292,7 @@ def run_transcription_pipeline(
     num_chunks = len(chunk_bounds)
 
     # Tentar retomar checkpoint salvo se for o mesmo vídeo e mesma divisão de blocos
-    raw_segments: List[Dict[str, Any]] = []
+    raw_segments: list[dict[str, Any]] = []
     host_count = 0
     discord_count = 0
     start_chunk_idx = 1
@@ -486,14 +487,14 @@ def _run_parallel_segmented_pipeline(
     mkv_sig: str,
     temp_dir: Path,
     output_srt_path: Path,
-    progress_callback: Optional[Callable[[str, float], None]] = None,
+    progress_callback: Callable[[str, float], None] | None = None,
     segment_sec: int = 300,
     prebuffer_chunks: int = 3,
     manual_game: str = "",
     extra_context: str = "",
-    norm_output_mkv: Optional[Path] = None,
-    separate_tracks: Optional[bool] = None,
-) -> Dict[str, Any]:
+    norm_output_mkv: Path | None = None,
+    separate_tracks: bool | None = None,
+) -> dict[str, Any]:
     """
     Pipeline Paralelo em Diretório Temporário (preferencialmente SSD separado do disco de gravações):
     1. FFmpeg extrai blocos de 5 min no diretório temporário configurado (~5x mais rápido em SSD!).
@@ -546,7 +547,7 @@ def _run_parallel_segmented_pipeline(
         except Exception:
             reused_seg_extract = False
 
-    extractor: Optional[SegmentedAudioExtractor] = None
+    extractor: SegmentedAudioExtractor | None = None
     model = None
     try:
         if not reused_seg_extract:
@@ -568,7 +569,7 @@ def _run_parallel_segmented_pipeline(
         est_num_chunks = total_saved_chunks if reused_seg_extract else max(1, int(np.ceil(total_duration / float(segment_sec))))
 
         # Retomar checkpoint de blocos Whisper já concluídos, se houver
-        raw_segments: List[Dict[str, Any]] = []
+        raw_segments: list[dict[str, Any]] = []
         host_count = 0
         discord_count = 0
         completed_chunks = 0
@@ -618,11 +619,11 @@ def _run_parallel_segmented_pipeline(
         t_trans_start = time.time()
         last_cb_wall = 0.0
         seg_counter = len(raw_segments)
-        chunk_timeline: List[Tuple[float, float, Path]] = []
+        chunk_timeline: list[tuple[float, float, Path]] = []
         chunk_offset_sec = 0.0
         checked_2track_dup = False
-        carryover_disc: Optional[np.ndarray] = None
-        carryover_mic: Optional[np.ndarray] = None
+        carryover_disc: np.ndarray | None = None
+        carryover_mic: np.ndarray | None = None
         restored_carryover = False
         idx = 0
 

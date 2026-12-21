@@ -21,7 +21,7 @@ import json
 import shutil
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from app import obs_fixer
 
@@ -60,7 +60,7 @@ _GLOBAL_LABELS = {"AuxAudioDevice1": "Microfone (Mic/Aux)", "DesktopAudioDevice1
 
 # ---------------------------------------------------------------- utilidades
 
-def tracks_from_mask(mask: Any) -> List[int]:
+def tracks_from_mask(mask: Any) -> list[int]:
     try:
         m = int(mask)
     except (TypeError, ValueError):
@@ -68,11 +68,11 @@ def tracks_from_mask(mask: Any) -> List[int]:
     return [i + 1 for i in range(6) if m & (1 << i)]
 
 
-def mask_from_tracks(tracks: List[int]) -> int:
+def mask_from_tracks(tracks: list[int]) -> int:
     return sum(1 << (t - 1) for t in tracks)
 
 
-def tracks_text(tracks: List[int]) -> str:
+def tracks_text(tracks: list[int]) -> str:
     if not tracks:
         return "nenhuma"
     nomes = [str(t) for t in tracks]
@@ -85,7 +85,7 @@ def file_hash(path: Path) -> str:
     return hashlib.sha1(path.read_bytes()).hexdigest()
 
 
-def detect_role(key: str, name: str, source: Optional[dict] = None) -> str:
+def detect_role(key: str, name: str, source: dict | None = None) -> str:
     """Mesmas regras do obs_fixer: pelo nome da fonte."""
     if key == "AuxAudioDevice1":
         return ROLE_MIC
@@ -111,9 +111,9 @@ def _is_audio_source(src: dict) -> bool:
 
 # ---------------------------------------------------------------- leitura
 
-def list_audio_sources(data: Dict[str, Any]) -> List[Dict[str, Any]]:
+def list_audio_sources(data: dict[str, Any]) -> list[dict[str, Any]]:
     """Fontes de áudio do arquivo de cenas, com a função detectada e as faixas atuais."""
-    out: List[Dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     for key in sorted(k for k in data if k.startswith(("AuxAudioDevice", "DesktopAudioDevice"))):
         src = data[key]
         if not isinstance(src, dict):
@@ -135,7 +135,7 @@ def list_audio_sources(data: Dict[str, Any]) -> List[Dict[str, Any]]:
     return out
 
 
-def _target(data: Dict[str, Any], key: str) -> Optional[dict]:
+def _target(data: dict[str, Any], key: str) -> dict | None:
     if key.startswith("s") and key[1:].isdigit():
         idx = int(key[1:])
         srcs = data.get("sources", []) or []
@@ -144,7 +144,7 @@ def _target(data: Dict[str, Any], key: str) -> Optional[dict]:
     return val if isinstance(val, dict) else None
 
 
-def _filters_for(role: str) -> List[dict]:
+def _filters_for(role: str) -> list[dict]:
     """Filtros que o obs_fixer acrescenta (mesmos valores)."""
     mk = obs_fixer._make_obs_filter
     if role == ROLE_MIC:
@@ -167,7 +167,7 @@ def _filters_for(role: str) -> List[dict]:
 
 # ---------------------------------------------------------------- plano e diferença
 
-def normalize_choice(layout: Any, roles: Optional[Dict[str, str]]) -> tuple:
+def normalize_choice(layout: Any, roles: dict[str, str] | None) -> tuple:
     layout = str(layout or "6")
     if layout not in _TRACKS:
         raise ValueError("Escolha 6, 2 ou 1 faixa.")
@@ -178,18 +178,18 @@ def normalize_choice(layout: Any, roles: Optional[Dict[str, str]]) -> tuple:
     return layout, roles
 
 
-def build_plan(data: Dict[str, Any], layout: Any = "6", roles: Optional[Dict[str, str]] = None,
-               add_filters: bool = True) -> List[Dict[str, Any]]:
+def build_plan(data: dict[str, Any], layout: Any = "6", roles: dict[str, str] | None = None,
+               add_filters: bool = True) -> list[dict[str, Any]]:
     """Calcula o que mudaria em cada fonte, sem alterar `data`."""
     layout, roles = normalize_choice(layout, roles)
-    plan: List[Dict[str, Any]] = []
+    plan: list[dict[str, Any]] = []
     for s in list_audio_sources(data):
         role = roles.get(s["key"], s["role"])
         src = _target(data, s["key"])
         if role == ROLE_KEEP or src is None:
             continue
         new_tracks = _TRACKS[layout][role]
-        changes: List[str] = []
+        changes: list[str] = []
         if s["tracks_now"] != new_tracks:
             changes.append(f"vai de {tracks_text(s['tracks_now'])} para {tracks_text(new_tracks)}")
         reset_volume = role in (ROLE_MIC, ROLE_DISCORD) and src.get("volume", 1.0) != 1.0
@@ -210,19 +210,19 @@ def build_plan(data: Dict[str, Any], layout: Any = "6", roles: Optional[Dict[str
     return plan
 
 
-def diff_lines(plan: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def diff_lines(plan: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{"key": p["key"], "name": p["name"], "role_label": p["role_label"], "changes": p["changes"]}
             for p in plan if p["changes"]]
 
 
 # ---------------------------------------------------------------- arquivo de cenas
 
-def _scene_file() -> Optional[Path]:
+def _scene_file() -> Path | None:
     path = obs_fixer.get_active_scene_file()
     return path if path and path.exists() else None
 
 
-def read_state() -> Dict[str, Any]:
+def read_state() -> dict[str, Any]:
     scene = _scene_file()
     base = {
         "layouts": LAYOUTS, "roles": ROLES, "obs_running": obs_fixer._is_obs_running(),
@@ -237,7 +237,7 @@ def read_state() -> Dict[str, Any]:
             "sources": list_audio_sources(data), "default_layout": "6", "diff": diff_lines(plan)}
 
 
-def preview(layout: Any, roles: Optional[Dict[str, str]], add_filters: bool) -> Dict[str, Any]:
+def preview(layout: Any, roles: dict[str, str] | None, add_filters: bool) -> dict[str, Any]:
     scene = _scene_file()
     if not scene:
         raise FileNotFoundError("Nenhuma configuração do OBS encontrada.")
@@ -246,7 +246,7 @@ def preview(layout: Any, roles: Optional[Dict[str, str]], add_filters: bool) -> 
     return {"plan": plan, "diff": diff_lines(plan), "base_hash": file_hash(scene)}
 
 
-def _backups(scene: Path) -> List[Path]:
+def _backups(scene: Path) -> list[Path]:
     if not obs_fixer.OBS_BACKUP_DIR.exists():
         return []
     prefix = f"{scene.stem}_"
@@ -254,7 +254,7 @@ def _backups(scene: Path) -> List[Path]:
                   if p.name.startswith(prefix) and not p.stem.endswith("_desfeito"))
 
 
-def _last_backup(scene: Optional[Path]) -> Optional[Path]:
+def _last_backup(scene: Path | None) -> Path | None:
     if not scene:
         return None
     found = _backups(scene)
@@ -268,7 +268,7 @@ class ObsPanelError(Exception):
         self.status = status
 
 
-def apply(layout: Any, roles: Optional[Dict[str, str]], add_filters: bool, base_hash: str, confirm: bool) -> Dict[str, Any]:
+def apply(layout: Any, roles: dict[str, str] | None, add_filters: bool, base_hash: str, confirm: bool) -> dict[str, Any]:
     """Grava o plano no arquivo de cenas. Nada é gravado sem confirm=True."""
     if not confirm:
         raise ObsPanelError("Confirme para aplicar. Nada foi alterado.")
@@ -308,7 +308,7 @@ def apply(layout: Any, roles: Optional[Dict[str, str]], add_filters: bool, base_
             "message": "Pronto. A cópia de segurança foi guardada e dá para desfazer."}
 
 
-def undo(confirm: bool) -> Dict[str, Any]:
+def undo(confirm: bool) -> dict[str, Any]:
     """Restaura a última cópia de segurança. Antes, guarda o estado de agora (para não perder nada)."""
     if not confirm:
         raise ObsPanelError("Confirme para desfazer. Nada foi alterado.")

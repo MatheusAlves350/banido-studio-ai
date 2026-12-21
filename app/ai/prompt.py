@@ -1,5 +1,4 @@
 """Prompt do sistema, formatação da transcrição e prompt manual do Claude Web."""
-from typing import Dict, List, Optional
 from app.config import HOST_SPEAKER_NAME, GROUP_NAME
 from app.ai.youtube import _seconds_to_hhmmss
 
@@ -78,10 +77,10 @@ RETORNE EXCLUSIVAMENTE UM OBJETO JSON VÁLIDO com a seguinte estrutura:
 
 
 def format_transcript_for_ai(
-    segments: List[Dict],
-    hype_scores: List[Dict],
+    segments: list[dict],
+    hype_scores: list[dict],
     manual_game: str = "",
-    known_friends: Optional[List[str]] = None,
+    known_friends: list[str] | None = None,
     extra_context: str = ""
 ) -> str:
     lines = []

@@ -6,7 +6,7 @@ melhores momentos e separa as capas mais nítidas, sem tela de carregamento, men
 import re
 import shutil
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 from PIL import Image, ImageFilter, ImageStat
 
@@ -31,7 +31,7 @@ def is_safe_thumbnail_url(url: Any) -> bool:
     return isinstance(url, str) and bool(THUMBNAIL_URL_RE.fullmatch(url))
 
 
-def sanitize_thumbnails(raw: Any) -> Dict[str, Any]:
+def sanitize_thumbnails(raw: Any) -> dict[str, Any]:
     """Filtra entradas inválidas de thumbnails.frames antes de expor os dados ao cliente."""
     if not isinstance(raw, dict):
         return {"frames": [], "texts": []}
@@ -45,9 +45,9 @@ def sanitize_thumbnails(raw: Any) -> Dict[str, Any]:
     return {"frames": frames, "texts": texts}
 
 
-def candidate_times(ai_data: Dict[str, Any], duration: float, limit: int = CANDIDATES) -> List[float]:
+def candidate_times(ai_data: dict[str, Any], duration: float, limit: int = CANDIDATES) -> list[float]:
     """Instantes dos maiores picos de hype (afastados entre si); sem telemetria, usa os melhores momentos."""
-    picks: List[float] = []
+    picks: list[float] = []
     gap = min(MIN_GAP_SEC, max(5.0, duration / 12.0))  # vídeos curtos aceitam candidatos mais próximos
 
     def _add(t: float) -> None:
@@ -75,7 +75,7 @@ def candidate_times(ai_data: Dict[str, Any], duration: float, limit: int = CANDI
     return sorted(picks)
 
 
-def frame_quality(img: Image.Image) -> Dict[str, float]:
+def frame_quality(img: Image.Image) -> dict[str, float]:
     """Luminosidade média, contraste e nitidez simples (variância das bordas) de um quadro."""
     gray = img.convert("L").resize((320, 180))
     stat = ImageStat.Stat(gray)
@@ -83,7 +83,7 @@ def frame_quality(img: Image.Image) -> Dict[str, float]:
     return {"brightness": stat.mean[0], "contrast": stat.stddev[0], "sharpness": edges.var[0]}
 
 
-def is_usable(q: Dict[str, float]) -> bool:
+def is_usable(q: dict[str, float]) -> bool:
     return (
         MIN_BRIGHTNESS <= q["brightness"] <= MAX_BRIGHTNESS
         and q["contrast"] >= MIN_CONTRAST
@@ -91,7 +91,7 @@ def is_usable(q: Dict[str, float]) -> bool:
     )
 
 
-def pick_best(scored: List[Tuple[float, Dict[str, float]]], n: int = MAX_PICK) -> List[int]:
+def pick_best(scored: list[tuple[float, dict[str, float]]], n: int = MAX_PICK) -> list[int]:
     """Índices dos até `n` melhores quadros utilizáveis (mais nítidos primeiro). Se poucos servirem, completa
     com os mais nítidos entre os demais, até no mínimo MIN_PICK, para nunca devolver lista vazia."""
     order = sorted(range(len(scored)), key=lambda i: scored[i][1]["sharpness"], reverse=True)
@@ -110,7 +110,7 @@ def clean_thumbnail_text(raw: str) -> str:
     return " ".join(words[:MAX_WORDS_TEXT]).rstrip(".!,;:")
 
 
-def suggest_thumbnail_texts(ai_data: Dict[str, Any], generate) -> List[str]:
+def suggest_thumbnail_texts(ai_data: dict[str, Any], generate) -> list[str]:
     """Dois textos curtos de chamada. `generate(system, user, temperatura)` faz a chamada à IA."""
     from app.ai.schema import TEMPERATURE_CREATIVE
     game = str(ai_data.get("main_game") or "").strip()
@@ -124,7 +124,7 @@ def suggest_thumbnail_texts(ai_data: Dict[str, Any], generate) -> List[str]:
         "Escreva 2 textos de chamada diferentes, um por linha, sem numeração e sem explicação."
     )
     lines = [ln for ln in (generate(system, user, TEMPERATURE_CREATIVE) or "").splitlines() if ln.strip()]
-    texts: List[str] = []
+    texts: list[str] = []
     for ln in lines:
         t = clean_thumbnail_text(ln)
         if t and t.lower() not in [x.lower() for x in texts]:
@@ -133,8 +133,8 @@ def suggest_thumbnail_texts(ai_data: Dict[str, Any], generate) -> List[str]:
 
 
 def generate_thumbnails(
-    video_path: Path, out_dir: Path, video_id: int, ai_data: Dict[str, Any], duration: float
-) -> List[Dict[str, Any]]:
+    video_path: Path, out_dir: Path, video_id: int, ai_data: dict[str, Any], duration: float
+) -> list[dict[str, Any]]:
     """Extrai candidatos em 1280x720, descarta os ruins e salva os melhores como {id}_thumb_N.jpg."""
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in out_dir.glob(f"{video_id}_thumb_*.jpg"):
@@ -147,7 +147,7 @@ def generate_thumbnails(
     try:
         work.mkdir(parents=True, exist_ok=True)
         frames, _ = extract_frames(video_path, times, work, THUMB_W, THUMB_H)
-        valid: List[Tuple[float, Path, Dict[str, float]]] = []
+        valid: list[tuple[float, Path, dict[str, float]]] = []
         for t, f in zip(times, frames or []):
             if f is not None and Path(f).exists():
                 with Image.open(f) as im:

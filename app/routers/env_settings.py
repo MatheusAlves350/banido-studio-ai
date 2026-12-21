@@ -1,6 +1,6 @@
 """Rotas da tela "Configurações avançadas" (edição do .env pelo painel, item D2)."""
 import os
-from typing import Any, Dict
+from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
@@ -15,10 +15,10 @@ router = APIRouter()
 
 
 class EnvSettingsModel(BaseModel):
-    values: Dict[str, Any] = {}
+    values: dict[str, Any] = {}
 
 
-def _effective_folders() -> Dict[str, str]:
+def _effective_folders() -> dict[str, str]:
     return {
         "BANIDO_OBS_DIR": str(OBS_RECORDINGS_DIR),
         "BANIDO_CLIPS_DIR": str(CLIPS_DIR),

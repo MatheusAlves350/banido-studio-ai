@@ -18,7 +18,7 @@ import zipfile
 import zlib
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from app import config, security
 from app.database import get_setting, save_setting
@@ -115,7 +115,7 @@ def _copy_db_without_secrets(dest: Path) -> int:
         src.close()
 
 
-def _settings_without_secrets() -> Dict[str, Any]:
+def _settings_without_secrets() -> dict[str, Any]:
     try:
         data = json.loads(config.SETTINGS_JSON_PATH.read_text(encoding="utf-8"))
     except Exception:
@@ -123,14 +123,14 @@ def _settings_without_secrets() -> Dict[str, Any]:
     return {k: v for k, v in data.items() if not is_secret_key(k)}
 
 
-def _voice_files() -> List[Path]:
+def _voice_files() -> list[Path]:
     root = config.VOICE_BANK_DIR
     if not root.exists():
         return []
     return sorted(p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in ALLOWED_VOICE_SUFFIXES)
 
 
-def create_backup(prefix: str = MANUAL_PREFIX, folder: Optional[Path] = None) -> Path:
+def create_backup(prefix: str = MANUAL_PREFIX, folder: Path | None = None) -> Path:
     folder = folder or get_backup_dir()
     folder.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -164,9 +164,9 @@ def create_backup(prefix: str = MANUAL_PREFIX, folder: Optional[Path] = None) ->
 
 # ------------------------------------------------------------------ listar e verificar
 
-def list_backups(folder: Optional[Path] = None) -> List[Dict[str, Any]]:
+def list_backups(folder: Path | None = None) -> list[dict[str, Any]]:
     folder = folder or get_backup_dir()
-    out: List[Dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     for p in folder.glob("banido-backup*.zip"):
         if not _NAME_RE.match(p.name):
             continue
@@ -187,7 +187,7 @@ def list_backups(folder: Optional[Path] = None) -> List[Dict[str, Any]]:
     return out
 
 
-def _safe_member(name: str) -> Optional[str]:
+def _safe_member(name: str) -> str | None:
     """Aceita só os arquivos que o próprio backup cria; recusa qualquer caminho suspeito."""
     if name in (MANIFEST, DB_NAME_IN_ZIP, SETTINGS_NAME_IN_ZIP):
         return name
@@ -211,7 +211,7 @@ MAX_COMPRESSION_RATIO = 100.0
 MIN_RATIO_CHECK_BYTES = 1 * 1024 * 1024
 ZIP_READ_CHUNK_BYTES = 64 * 1024
 
-ALLOWED_TABLE_COLUMNS: Dict[str, Tuple[str, ...]] = {
+ALLOWED_TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
     "videos": (
         "id", "filename", "file_path", "size_gb", "duration_sec", "mtime",
         "status", "progress_msg", "progress_pct", "game_name", "session_context",
@@ -315,13 +315,13 @@ def _sanitize_row_value(table: str, col: str, value: Any) -> Any:
     return value
 
 
-def _extract_allowed_rows(src: sqlite3.Connection) -> Dict[str, Tuple[List[str], List[Tuple[Any, ...]]]]:
+def _extract_allowed_rows(src: sqlite3.Connection) -> dict[str, tuple[list[str], list[tuple[Any, ...]]]]:
     """Extrai somente colunas da allowlist das tabelas conhecidas, sem segredos e com caminhos sanitizados."""
     existing_tables = {
         str(r[0])
         for r in src.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
     }
-    extracted: Dict[str, Tuple[List[str], List[Tuple[Any, ...]]]] = {}
+    extracted: dict[str, tuple[list[str], list[tuple[Any, ...]]]] = {}
     for table, allowed_cols in ALLOWED_TABLE_COLUMNS.items():
         if table not in existing_tables:
             continue
@@ -331,7 +331,7 @@ def _extract_allowed_rows(src: sqlite3.Connection) -> Dict[str, Tuple[List[str],
             continue
         col_sql = ", ".join(f'"{c}"' for c in cols)
         raw_rows = src.execute(f'SELECT {col_sql} FROM "{table}"').fetchall()
-        clean_rows: List[Tuple[Any, ...]] = []
+        clean_rows: list[tuple[Any, ...]] = []
         key_idx = cols.index("key") if table == "settings" and "key" in cols else -1
         for row in raw_rows:
             if key_idx >= 0:
@@ -354,7 +354,7 @@ def _remove_db_files(db_path: Path) -> None:
 class _DecompressionBudget:
     """Rastreia o total de bytes descomprimidos ao longo de um arquivo .zip."""
 
-    def __init__(self, max_total_bytes: Optional[int] = None) -> None:
+    def __init__(self, max_total_bytes: int | None = None) -> None:
         self.max_total_bytes = MAX_TOTAL_UNCOMPRESSED_BYTES if max_total_bytes is None else max_total_bytes
         self.total_bytes = 0
 
@@ -391,7 +391,7 @@ def _check_compression_ratio(uncompressed_bytes: int, compress_size: int, filena
         )
 
 
-def _validate_zip_infolist(zf: zipfile.ZipFile) -> List[zipfile.ZipInfo]:
+def _validate_zip_infolist(zf: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
     """Valida metadados declarados do .zip antes de qualquer leitura ou descompressão."""
     infos = zf.infolist()
     if len(infos) > MAX_ZIP_MEMBERS:
@@ -422,9 +422,9 @@ def _stream_member_checked(
     info: zipfile.ZipInfo,
     max_member_bytes: int,
     budget: _DecompressionBudget,
-    dest: Optional[Path] = None,
+    dest: Path | None = None,
     collect: bool = False,
-) -> Optional[bytes]:
+) -> bytes | None:
     """Lê um membro do .zip em blocos fixos impondo limites reais de bytes e taxa de compressão."""
     if info.file_size < 0 or info.file_size > max_member_bytes:
         raise _member_too_large_error(info.filename)
@@ -473,7 +473,7 @@ def _stream_member_checked(
 def _extract_db_checked(
     zf: zipfile.ZipFile,
     dest: Path,
-    budget: Optional[_DecompressionBudget] = None,
+    budget: _DecompressionBudget | None = None,
 ) -> None:
     """Extrai o SQLite do .zip validando tamanho máximo (evita estourar RAM/disco com zip bomb)."""
     db_info = zf.getinfo(DB_NAME_IN_ZIP)
@@ -481,7 +481,7 @@ def _extract_db_checked(
     _stream_member_checked(zf, db_info, MAX_DB_BYTES, active_budget, dest=dest)
 
 
-def verify_backup(zip_path: Path) -> Dict[str, Any]:
+def verify_backup(zip_path: Path) -> dict[str, Any]:
     """Confere o .zip e o SQLite dentro dele e descreve o que a restauração vai fazer."""
     try:
         zf = zipfile.ZipFile(zip_path)
@@ -497,7 +497,7 @@ def verify_backup(zip_path: Path) -> Dict[str, Any]:
             raise BackupError("O backup contém arquivos inesperados e foi recusado por segurança.")
 
         budget = _DecompressionBudget()
-        manifest_bytes: Optional[bytes] = None
+        manifest_bytes: bytes | None = None
         with tempfile.TemporaryDirectory() as td:
             db_tmp = Path(td) / DB_NAME_IN_ZIP
             for info in infos:
@@ -543,7 +543,7 @@ def verify_backup(zip_path: Path) -> Dict[str, Any]:
 
 # ------------------------------------------------------------------ restaurar
 
-def _current_preserved_settings() -> Dict[str, str]:
+def _current_preserved_settings() -> dict[str, str]:
     conn = sqlite3.connect(str(config.DB_PATH), timeout=30.0)
     try:
         rows = conn.execute("SELECT key, value FROM settings").fetchall()
@@ -574,7 +574,7 @@ def _migrate_restored_db() -> None:
     database.reset_interrupted_tasks()
 
 
-def restore_backup(zip_path: Path) -> Dict[str, Any]:
+def restore_backup(zip_path: Path) -> dict[str, Any]:
     """Verifica, guarda o estado atual e restaura. Devolve o resumo e o nome do backup de segurança."""
     from app import database, queue_manager
 
@@ -650,7 +650,7 @@ def restore_backup(zip_path: Path) -> Dict[str, Any]:
 
 # ------------------------------------------------------------------ automático
 
-def prune_auto_backups(folder: Optional[Path] = None, keep: int = AUTO_KEEP) -> List[str]:
+def prune_auto_backups(folder: Path | None = None, keep: int = AUTO_KEEP) -> list[str]:
     """Mantém só os `keep` backups automáticos mais novos. Manuais e de segurança nunca são apagados."""
     autos = [b for b in list_backups(folder) if b["kind"] == "auto"]
     removed = []
@@ -663,7 +663,7 @@ def prune_auto_backups(folder: Optional[Path] = None, keep: int = AUTO_KEEP) -> 
     return removed
 
 
-def maybe_auto_backup(now: Optional[datetime] = None) -> Optional[Path]:
+def maybe_auto_backup(now: datetime | None = None) -> Path | None:
     """Cria um backup automático se o último tiver mais de 7 dias. Nunca levanta erro."""
     try:
         now = now or datetime.now()

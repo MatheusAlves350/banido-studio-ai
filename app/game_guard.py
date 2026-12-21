@@ -15,7 +15,7 @@ import os
 import subprocess
 import time
 from pathlib import Path
-from typing import Callable, Iterable, Optional
+from collections.abc import Callable, Iterable
 
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 
@@ -37,10 +37,10 @@ def lower_current_process_priority() -> bool:
 
 def detect_active_obs_recording(
     obs_dir: Path,
-    exclude_path: Optional[Path] = None,
+    exclude_path: Path | None = None,
     recent_sec: float = 15.0,
-    now: Optional[float] = None,
-) -> Optional[str]:
+    now: float | None = None,
+) -> str | None:
     """
     Detecta se há um arquivo .mkv sendo gravado pelo OBS neste momento em `obs_dir`
     (modificado nos últimos `recent_sec` segundos, ignorando arquivos ocultos temporários
@@ -104,7 +104,7 @@ def _list_running_process_names() -> set:
         return set()
 
 
-def detect_watched_process(process_names: Iterable[str]) -> Optional[str]:
+def detect_watched_process(process_names: Iterable[str]) -> str | None:
     targets = [str(n or "").strip() for n in process_names if str(n or "").strip()]
     if not targets:
         return None
@@ -140,10 +140,10 @@ def detect_windows_fullscreen_game() -> bool:
 
 def detect_pause_reason(
     obs_dir: Path,
-    exclude_path: Optional[Path] = None,
-    watched_processes: Optional[Iterable[str]] = None,
+    exclude_path: Path | None = None,
+    watched_processes: Iterable[str] | None = None,
     recent_sec: float = 15.0,
-) -> Optional[str]:
+) -> str | None:
     """Retorna motivo legível para pausar (OBS gravando, jogo D3D tela cheia ou processo vigiado), ou None."""
     rec_name = detect_active_obs_recording(obs_dir, exclude_path=exclude_path, recent_sec=recent_sec)
     if rec_name:
@@ -160,9 +160,9 @@ def detect_pause_reason(
 def wait_while_paused(
     obs_dir: Path,
     resume_flag_path: Path,
-    exclude_path: Optional[Path] = None,
-    watched_processes: Optional[Iterable[str]] = None,
-    progress_cb: Optional[Callable[[str], None]] = None,
+    exclude_path: Path | None = None,
+    watched_processes: Iterable[str] | None = None,
+    progress_cb: Callable[[str], None] | None = None,
     poll_sec: float = 5.0,
     recent_sec: float = 15.0,
 ) -> bool:

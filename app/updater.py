@@ -26,7 +26,7 @@ import time
 import urllib.request
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from app import release_updater
 from app.config import PROJECT_ROOT, LOGS_DIR
@@ -39,8 +39,8 @@ RESTART_EXIT_CODE = 3  # os launchers reiniciam o servidor quando recebem este c
 
 _FIELD_SEP = "\x1f"
 _state_lock = threading.Lock()
-_check_cache: Dict[str, Any] = {"ts": 0.0, "result": None}
-_apply_state: Dict[str, Any] = {
+_check_cache: dict[str, Any] = {"ts": 0.0, "result": None}
+_apply_state: dict[str, Any] = {
     "state": "idle",  # idle | running | done | error
     "step": "",
     "started_at": "",
@@ -56,8 +56,8 @@ _apply_state: Dict[str, Any] = {
 # Utilitários de git
 # ------------------------------------------------------------------------------
 
-def _git(args: List[str], timeout: float = 30.0, root: Optional[Path] = None) -> subprocess.CompletedProcess:
-    kwargs: Dict[str, Any] = {
+def _git(args: list[str], timeout: float = 30.0, root: Path | None = None) -> subprocess.CompletedProcess:
+    kwargs: dict[str, Any] = {
         "cwd": str(root or PROJECT_ROOT),
         "capture_output": True,
         "text": True,
@@ -72,24 +72,24 @@ def _git(args: List[str], timeout: float = 30.0, root: Optional[Path] = None) ->
     return subprocess.run(["git", *args], **kwargs)
 
 
-def _git_out(args: List[str], timeout: float = 30.0, root: Optional[Path] = None) -> str:
+def _git_out(args: list[str], timeout: float = 30.0, root: Path | None = None) -> str:
     res = _git(args, timeout=timeout, root=root)
     if res.returncode != 0:
         raise RuntimeError((res.stderr or res.stdout or "").strip() or f"git {' '.join(args)} falhou")
     return (res.stdout or "").strip()
 
 
-def is_git_checkout(root: Optional[Path] = None) -> bool:
+def is_git_checkout(root: Path | None = None) -> bool:
     base = root or PROJECT_ROOT
     return shutil.which("git") is not None and (base / ".git").exists()
 
 
-def is_installer_install(root: Optional[Path] = None) -> bool:
+def is_installer_install(root: Path | None = None) -> bool:
     """Cópia feita pelo BanidoStudio-Setup.exe: sem Git e com arquivo VERSION."""
     return (not is_git_checkout(root)) and bool(release_updater.read_installed_version(root))
 
 
-def _parse_log_lines(raw: str) -> List[Dict[str, str]]:
+def _parse_log_lines(raw: str) -> list[dict[str, str]]:
     commits = []
     for line in raw.splitlines():
         parts = line.split(_FIELD_SEP)
@@ -99,7 +99,7 @@ def _parse_log_lines(raw: str) -> List[Dict[str, str]]:
     return commits
 
 
-def get_local_version(root: Optional[Path] = None) -> Dict[str, Any]:
+def get_local_version(root: Path | None = None) -> dict[str, Any]:
     """Versão instalada: commit atual (sha curto, data e mensagem) e branch, ou a versão do instalador."""
     if not is_git_checkout(root):
         version = release_updater.read_installed_version(root)
@@ -116,7 +116,7 @@ def get_local_version(root: Optional[Path] = None) -> Dict[str, Any]:
         return {"mode": "git", "sha": "", "date": "", "subject": "", "branch": "", "error": str(e)}
 
 
-def _fetch_github_latest_commit() -> Optional[Dict[str, str]]:
+def _fetch_github_latest_commit() -> dict[str, str] | None:
     """Consulta a API pública do GitHub (usada só para instalações via ZIP)."""
     url = f"https://api.github.com/repos/{UPDATE_REPO}/commits/{UPDATE_BRANCH}"
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "banido-studio-updater"})
@@ -134,7 +134,7 @@ def _fetch_github_latest_commit() -> Optional[Dict[str, str]]:
 # Verificação de novidades
 # ------------------------------------------------------------------------------
 
-def check_for_updates(force: bool = False, root: Optional[Path] = None) -> Dict[str, Any]:
+def check_for_updates(force: bool = False, root: Path | None = None) -> dict[str, Any]:
     """
     Retorna um resumo amigável:
       update_available, behind (commits novos), ahead (commits locais não publicados),
@@ -148,7 +148,7 @@ def check_for_updates(force: bool = False, root: Optional[Path] = None) -> Dict[
             if cached and (now - _check_cache.get("ts", 0.0)) < CHECK_CACHE_SEC:
                 return cached
 
-    result: Dict[str, Any] = {
+    result: dict[str, Any] = {
         "repo": UPDATE_REPO,
         "repo_url": f"https://github.com/{UPDATE_REPO}",
         "releases_url": f"https://github.com/{UPDATE_REPO}/releases/latest",
@@ -200,8 +200,8 @@ def check_for_updates(force: bool = False, root: Optional[Path] = None) -> Dict[
             raise RuntimeError((status.stderr or "").strip() or "git status falhou")
         dirty_files = [ln[3:].strip() for ln in (status.stdout or "").splitlines() if len(ln) > 3]
 
-        commits: List[Dict[str, str]] = []
-        changed_files: List[str] = []
+        commits: list[dict[str, str]] = []
+        changed_files: list[str] = []
         if behind > 0:
             commits = _parse_log_lines(_git_out(
                 ["log", "-n", "30", f"--format=%h{_FIELD_SEP}%cI{_FIELD_SEP}%s", f"HEAD..{remote_ref}"],
@@ -241,7 +241,7 @@ def check_for_updates(force: bool = False, root: Optional[Path] = None) -> Dict[
     return result
 
 
-def _store_cache(result: Dict[str, Any], use_cache: bool):
+def _store_cache(result: dict[str, Any], use_cache: bool):
     if not use_cache:
         return
     with _state_lock:
@@ -259,7 +259,7 @@ def invalidate_cache():
 # Aplicação da atualização (em segundo plano)
 # ------------------------------------------------------------------------------
 
-def get_apply_state() -> Dict[str, Any]:
+def get_apply_state() -> dict[str, Any]:
     with _state_lock:
         st = dict(_apply_state)
         st["log"] = list(_apply_state["log"][-200:])
@@ -279,9 +279,9 @@ def _log(msg: str, log_fh=None):
             pass
 
 
-def _build_torch_constraints(py_exe: str, tmp_dir: Path) -> Optional[Path]:
+def _build_torch_constraints(py_exe: str, tmp_dir: Path) -> Path | None:
     """Trava versões já instaladas de torch/torchaudio para o pip não trocar CUDA por CPU."""
-    kwargs: Dict[str, Any] = {
+    kwargs: dict[str, Any] = {
         "capture_output": True,
         "text": True,
         "encoding": "utf-8",
@@ -308,7 +308,7 @@ def _build_torch_constraints(py_exe: str, tmp_dir: Path) -> Optional[Path]:
     return c_path
 
 
-def _run_apply(root: Optional[Path] = None, python_exe: Optional[str] = None):
+def _run_apply(root: Path | None = None, python_exe: str | None = None):
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
     log_path = LOGS_DIR / f"update_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
     with open(log_path, "w", encoding="utf-8") as log_fh:
@@ -336,7 +336,7 @@ def _run_apply(root: Optional[Path] = None, python_exe: Optional[str] = None):
                 if constraints_path is not None:
                     pip_cmd.extend(["-c", str(constraints_path)])
                 pip_cmd.extend(["-r", "requirements.txt"])
-                pip_kwargs: Dict[str, Any] = {
+                pip_kwargs: dict[str, Any] = {
                     "cwd": str(root or PROJECT_ROOT),
                     "stdout": log_fh,
                     "stderr": subprocess.STDOUT,
@@ -382,7 +382,7 @@ def _run_apply(root: Optional[Path] = None, python_exe: Optional[str] = None):
             invalidate_cache()
 
 
-def _run_apply_installer(root: Optional[Path] = None, python_exe: Optional[str] = None):
+def _run_apply_installer(root: Path | None = None, python_exe: str | None = None):
     """Instalação pelo .exe: baixa o novo instalador, abre em modo silencioso e encerra o servidor."""
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
     log_path = LOGS_DIR / f"update_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
@@ -425,7 +425,7 @@ def _run_apply_installer(root: Optional[Path] = None, python_exe: Optional[str] 
             invalidate_cache()
 
 
-def start_apply(root: Optional[Path] = None, python_exe: Optional[str] = None, background: bool = True) -> Dict[str, Any]:
+def start_apply(root: Path | None = None, python_exe: str | None = None, background: bool = True) -> dict[str, Any]:
     with _state_lock:
         if _apply_state["state"] == "running":
             return {"started": False, "message": "Uma atualização já está em andamento."}

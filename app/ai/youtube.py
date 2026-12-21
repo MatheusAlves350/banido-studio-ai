@@ -2,7 +2,7 @@
 import math
 import os
 import re
-from typing import Dict, Any, List, Optional
+from typing import Any
 from app.config import PC_SPECS, OBS_SPECS, AI_SPECS, HOST_SPEAKER_NAME
 
 
@@ -11,7 +11,7 @@ YT_MAX_TAGS_CHARS = 480
 DEFAULT_FIXED_TAGS = ["Grupo Banido", "Discord", "Gameplay", "Melhores Momentos"]
 
 
-def get_fixed_tags() -> List[str]:
+def get_fixed_tags() -> list[str]:
     """Tags fixas do canal. BANIDO_FIXED_TAGS no .env (separadas por vírgula) substitui a lista padrão."""
     raw = os.getenv("BANIDO_FIXED_TAGS")
     if raw is None:
@@ -43,7 +43,7 @@ def sanitize_video_title(title: str) -> str:
     return txt
 
 
-def _parse_ts_to_seconds_raw(value: Any) -> Optional[float]:
+def _parse_ts_to_seconds_raw(value: Any) -> float | None:
     if isinstance(value, (int, float)):
         return float(value)
     if not isinstance(value, str):
@@ -66,7 +66,7 @@ def _parse_ts_to_seconds_raw(value: Any) -> Optional[float]:
     return None
 
 
-def _parse_ts_to_seconds(value: Any) -> Optional[float]:
+def _parse_ts_to_seconds(value: Any) -> float | None:
     """Como _parse_ts_to_seconds_raw, mas recusa 'Infinity'/'NaN' vindos da IA (viravam erro adiante)."""
     sec = _parse_ts_to_seconds_raw(value)
     if sec is None or not math.isfinite(sec):
@@ -82,12 +82,12 @@ def _seconds_to_hhmmss(seconds: float) -> str:
     return f"{hrs:02d}:{mins:02d}:{rem:02d}"
 
 
-def extract_video_participants(ai_data: Dict[str, Any]) -> List[str]:
+def extract_video_participants(ai_data: dict[str, Any]) -> list[str]:
     """
     Extrai a lista de integrantes do vídeo presumidos pela detecção de áudio
     (segmentos + mapeamento confirmado/deduzido), sempre colocando o anfitrião primeiro.
     """
-    found: List[str] = []
+    found: list[str] = []
     seen_lower = set()
 
     def _add(name: str):
@@ -130,12 +130,12 @@ def extract_video_participants(ai_data: Dict[str, Any]) -> List[str]:
     return found
 
 
-def build_youtube_tags_csv(ai_data: Dict[str, Any], max_chars: int = YT_MAX_TAGS_CHARS) -> str:
+def build_youtube_tags_csv(ai_data: dict[str, Any], max_chars: int = YT_MAX_TAGS_CHARS) -> str:
     """
     Gera lista contínua de tags separadas por vírgula (sem '#'), pronta para colar
     direto no campo de Tags do YouTube Studio (respeitando limite de ~500 chars).
     """
-    raw_tags: List[str] = []
+    raw_tags: list[str] = []
     main_game = str(ai_data.get("main_game") or "").strip()
     if main_game and main_game.lower() not in ("gameplay", "videogame"):
         raw_tags.append(main_game)
@@ -155,7 +155,7 @@ def build_youtube_tags_csv(ai_data: Dict[str, Any], max_chars: int = YT_MAX_TAGS
     if int(info.get("width") or 0) >= 3840 and float(info.get("fps") or 0) >= 59.0:
         raw_tags.append("4K 60fps")  # só entra se o ffprobe confirmou (B4)
 
-    cleaned_tags: List[str] = []
+    cleaned_tags: list[str] = []
     seen = set()
     for tag in raw_tags:
         clean = re.sub(r"^[#]+", "", str(tag or "").strip())
@@ -168,7 +168,7 @@ def build_youtube_tags_csv(ai_data: Dict[str, Any], max_chars: int = YT_MAX_TAGS
             cleaned_tags.append(clean)
 
     # Montar texto contínuo separado por ", " respeitando max_chars
-    selected: List[str] = []
+    selected: list[str] = []
     cur_len = 0
     for tag in cleaned_tags:
         add_len = len(tag) + (2 if selected else 0)
@@ -182,8 +182,8 @@ def build_youtube_tags_csv(ai_data: Dict[str, Any], max_chars: int = YT_MAX_TAGS
 
 def normalize_youtube_chapters(
     raw_chapters: Any,
-    duration_sec: Optional[float] = None
-) -> List[Dict[str, str]]:
+    duration_sec: float | None = None
+) -> list[dict[str, str]]:
     """
     Normaliza capítulos segundo as regras obrigatórias do YouTube:
     - Ordenação estritamente cronológica;
@@ -191,7 +191,7 @@ def normalize_youtube_chapters(
     - Espaçamento mínimo de 10s entre capítulos (exigência do YouTube);
     - Primeiro capítulo obrigatoriamente em 00:00:00 (sem isso o YouTube desativa todos os capítulos!).
     """
-    parsed: List[tuple] = []
+    parsed: list[tuple] = []
     for c in raw_chapters or []:
         if not isinstance(c, dict):
             continue
@@ -207,7 +207,7 @@ def normalize_youtube_chapters(
     parsed.sort(key=lambda x: x[0])
 
     # Filtrar duplicados e garantir >= 10s entre capítulos consecutivos
-    clean_entries: List[tuple] = []
+    clean_entries: list[tuple] = []
     for sec_val, title in parsed:
         if not clean_entries:
             clean_entries.append((sec_val, title))
@@ -231,7 +231,7 @@ def normalize_youtube_chapters(
     ]
 
 
-def build_chapters_text(raw_chapters: Any, duration_sec: Optional[float] = None) -> str:
+def build_chapters_text(raw_chapters: Any, duration_sec: float | None = None) -> str:
     """C5: só os capítulos, uma linha por capítulo (`00:00:00 - Título`), prontos para colar na descrição.
 
     Usa a mesma normalização da descrição completa (primeiro em 00:00:00, mínimo de 10 s entre eles).
@@ -254,11 +254,11 @@ ALLOWED_AI_KEYS = (
 )
 
 
-def normalize_ai_data(data: Dict[str, Any], duration_sec: Optional[float] = None) -> Dict[str, Any]:
+def normalize_ai_data(data: dict[str, Any], duration_sec: float | None = None) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError("A resposta JSON da IA não é um objeto válido.")
 
-    normalized: Dict[str, Any] = {}
+    normalized: dict[str, Any] = {}
     if "main_game" in data:
         normalized["main_game"] = str(data.get("main_game") or "").strip()
     if "session_summary" in data:
@@ -267,11 +267,11 @@ def normalize_ai_data(data: Dict[str, Any], duration_sec: Optional[float] = None
     # A IA às vezes devolve número, texto ou true onde deveria vir uma lista: trata como lista vazia
     # (antes isso derrubava a análise inteira com TypeError). Texto em "topics" continua aceito.
     raw_chapters_val = data.get("chapters")
-    raw_chapters: List[Any] = raw_chapters_val if isinstance(raw_chapters_val, list) else []
+    raw_chapters: list[Any] = raw_chapters_val if isinstance(raw_chapters_val, list) else []
     raw_highlights_val = data.get("highlights")
-    raw_highlights: List[Any] = raw_highlights_val if isinstance(raw_highlights_val, list) else []
+    raw_highlights: list[Any] = raw_highlights_val if isinstance(raw_highlights_val, list) else []
     raw_topics_val = data.get("topics")
-    raw_topics: List[Any]
+    raw_topics: list[Any]
     if isinstance(raw_topics_val, list):
         raw_topics = raw_topics_val
     elif isinstance(raw_topics_val, str):
@@ -326,7 +326,7 @@ def normalize_ai_data(data: Dict[str, Any], duration_sec: Optional[float] = None
     normalized["topics"] = [t for t in norm_topics if t["topic"]]
 
     # Normalizar highlights (garantir start/end dentro da duração real e ordem cronológica)
-    norm_highlights: List[Dict[str, Any]] = []
+    norm_highlights: list[dict[str, Any]] = []
     for h in raw_highlights:
         if not isinstance(h, dict):
             continue
@@ -377,7 +377,7 @@ def normalize_ai_data(data: Dict[str, Any], duration_sec: Optional[float] = None
     return {k: normalized[k] for k in ALLOWED_AI_KEYS if k in normalized}
 
 
-def build_youtube_description(ai_data: Dict[str, Any], max_chars: int = YT_MAX_DESC_CHARS) -> str:
+def build_youtube_description(ai_data: dict[str, Any], max_chars: int = YT_MAX_DESC_CHARS) -> str:
     summary = str(ai_data.get("session_summary") or "").strip()
     main_game = str(ai_data.get("main_game") or "Videogame").strip()
     raw_other_games = ai_data.get("other_games") or []
@@ -414,7 +414,7 @@ def build_youtube_description(ai_data: Dict[str, Any], max_chars: int = YT_MAX_D
     ai_data["youtube_tags_csv"] = tags_csv
     other_games_line = f"\n• Outros Jogos na Sessão: {', '.join(other_games)}" if other_games else ""
 
-    def _assemble(ch_list: List[str], tp_list: List[str], hl_list: List[str]) -> str:
+    def _assemble(ch_list: list[str], tp_list: list[str], hl_list: list[str]) -> str:
         chapters_text = "\n".join(ch_list) if ch_list else "00:00:00 - Início da Sessão"
         topics_block = ("\n💬 ASSUNTOS DA CALL:\n" + "\n".join(tp_list) + "\n") if tp_list else ""
         highlights_text = "\n".join(hl_list) if hl_list else "Confira os melhores momentos no vídeo!"

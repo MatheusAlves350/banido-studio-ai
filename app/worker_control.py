@@ -9,7 +9,7 @@ import tempfile
 import threading
 import subprocess
 from pathlib import Path
-from typing import Dict, Any, Optional, List
+from typing import Any
 from fastapi import HTTPException
 
 from app import config, security
@@ -30,7 +30,7 @@ from app.model_catalog import (
 
 # Mapa em memória dos processos worker ativos:
 # video_id -> {"proc": Popen, "job_id": int, "mode": str, "boot_log": Path, "boot_fh": file}
-ACTIVE_PROCESSES: Dict[int, Dict[str, Any]] = {}
+ACTIVE_PROCESSES: dict[int, dict[str, Any]] = {}
 SPEAKER_CONFIRM_LOCK = threading.Lock()
 # Protege o "confere se está livre -> inicia -> registra" de ACTIVE_PROCESSES (#130). É RLock porque
 # launch_worker_subprocess chama reconcile_worker_processes por dentro.
@@ -38,7 +38,7 @@ PROCESS_LOCK = threading.RLock()
 # Modos que carregam Whisper/SpeechBrain na placa de vídeo: só um por vez (8 GB não aguentam dois).
 GPU_MODES = ("full",)
 # Cache em memória para evitar rodar ffprobe a cada clique em vídeos não normalizados (video_id -> (mtime, is_norm))
-AUDIO_NORM_CHECK_CACHE: Dict[int, tuple] = {}
+AUDIO_NORM_CHECK_CACHE: dict[int, tuple] = {}
 
 
 # Token de sessão gerado a cada inicialização para proteção contra CSRF em chamadas locais
@@ -54,16 +54,16 @@ def _mask_secret(val: str) -> str:
     return f"{s[:4]}...{s[-4:]}"
 
 
-def _build_worker_env() -> Dict[str, str]:
+def _build_worker_env() -> dict[str, str]:
     worker_env = os.environ.copy()
     existing_pp = worker_env.get("PYTHONPATH", "")
     worker_env["PYTHONPATH"] = f"{PROJECT_ROOT}{os.pathsep}{existing_pp}" if existing_pp else str(PROJECT_ROOT)
     return worker_env
 
 
-def _spawn_worker(cmd: List[str], boot_log: Path):
+def _spawn_worker(cmd: list[str], boot_log: Path):
     boot_fh = open(boot_log, "w", encoding="utf-8", errors="replace")
-    kwargs: Dict[str, Any] = {
+    kwargs: dict[str, Any] = {
         "cwd": str(PROJECT_ROOT),
         "env": _build_worker_env(),
         "stdout": subprocess.DEVNULL,
@@ -80,11 +80,11 @@ def _spawn_worker(cmd: List[str], boot_log: Path):
 def _run_voice_harvest_subprocess(
     mode: str,
     mkv_path: Path,
-    segments: List[Dict[str, Any]],
+    segments: list[dict[str, Any]],
     speaker_tag: str = "",
     friend_name: str = "",
     max_samples: int = 3
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Executa a extração de embeddings SpeechBrain em um subprocesso isolado de vida curta,
     evitando carregar PyTorch/CUDA na memória do servidor FastAPI.
@@ -106,7 +106,7 @@ def _run_voice_harvest_subprocess(
         if friend_name:
             cmd.extend(["--friend-name", friend_name])
 
-        run_kwargs: Dict[str, Any] = {
+        run_kwargs: dict[str, Any] = {
             "cwd": str(PROJECT_ROOT),
             "env": _build_worker_env(),
             "capture_output": True,
@@ -132,9 +132,9 @@ def _run_voice_harvest_subprocess(
 
 
 def _run_voice_rebuild_subprocess(
-    friend_name: Optional[str] = None,
+    friend_name: str | None = None,
     timeout: int = 360,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Executa o recálculo completo dos embeddings a partir dos arquivos .wav em vozes_amigos/
     em um subprocesso isolado, liberando memória PyTorch/CUDA ao finalizar.
@@ -144,7 +144,7 @@ def _run_voice_rebuild_subprocess(
     if friend_name:
         cmd.extend(["--friend-name", friend_name])
 
-    run_kwargs: Dict[str, Any] = {
+    run_kwargs: dict[str, Any] = {
         "cwd": str(PROJECT_ROOT),
         "env": _build_worker_env(),
         "capture_output": True,
@@ -167,7 +167,7 @@ def _run_voice_rebuild_subprocess(
     return {"rebuilt_friends": [], "skipped_friends": [], "details": []}
 
 
-def _ensure_not_busy(video_id: Optional[int], action_desc: str):
+def _ensure_not_busy(video_id: int | None, action_desc: str):
     with PROCESS_LOCK:
         reconcile_worker_processes()
         if 0 in ACTIVE_PROCESSES:
@@ -205,14 +205,14 @@ def kill_process_tree(pid: int):
         pass
 
 
-def _cleanup_boot_log(info: Dict[str, Any], append_to_job_log: bool = False):
+def _cleanup_boot_log(info: dict[str, Any], append_to_job_log: bool = False):
     boot_fh = info.get("boot_fh")
     if boot_fh:
         try:
             boot_fh.close()
         except Exception:
             pass
-    boot_log: Optional[Path] = info.get("boot_log")
+    boot_log: Path | None = info.get("boot_log")
     if boot_log and boot_log.exists():
         if append_to_job_log:
             try:
@@ -230,7 +230,7 @@ def _cleanup_boot_log(info: Dict[str, Any], append_to_job_log: bool = False):
             pass
 
 
-def _cleanup_orphan_audio_norm_temps(mkv_path: Optional[Path] = None):
+def _cleanup_orphan_audio_norm_temps(mkv_path: Path | None = None):
     """Remove arquivos temporários .audio_norm_tmp.mkv caso um job seja cancelado."""
     targets = []
     if mkv_path is not None:
@@ -247,7 +247,7 @@ def _cleanup_orphan_audio_norm_temps(mkv_path: Optional[Path] = None):
             pass
 
 
-def _record_worker_crash(info: Dict[str, Any], ret: int) -> str:
+def _record_worker_crash(info: dict[str, Any], ret: int) -> str:
     """F1: junta pilha, versões, RAM/VRAM e módulo que falhou; anexa ao log do job e devolve um resumo curto."""
     try:
         job_id = info["job_id"]
@@ -358,9 +358,9 @@ def launch_worker_subprocess(
     custom_model: str,
     extra_context: str = "",
     normalize_audio: bool = False,
-    separate_tracks: Optional[bool] = None,
+    separate_tracks: bool | None = None,
     notify_end: bool = True,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     # Tudo dentro da trava: dois cliques (ou a fila + um clique) não podem iniciar dois workers juntos.
     with PROCESS_LOCK:
         return _launch_worker_locked(
@@ -377,9 +377,9 @@ def _launch_worker_locked(
     custom_model: str,
     extra_context: str,
     normalize_audio: bool,
-    separate_tracks: Optional[bool],
+    separate_tracks: bool | None,
     notify_end: bool,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     reconcile_worker_processes()
     if 0 in ACTIVE_PROCESSES:
         raise HTTPException(

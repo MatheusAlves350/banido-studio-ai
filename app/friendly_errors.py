@@ -9,7 +9,7 @@ que combinar). Erro que nenhuma regra reconhece cai na mensagem genérica, que s
 """
 import re
 import shutil
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from app.config import SERVER_PORT, TEMP_DIR
 
@@ -22,7 +22,7 @@ _PREFIXOS = (
 
 # (código, padrões em regex, o que aconteceu, o que fazer agora, sugerir relatório?)
 # Nos textos, {pasta}, {livre} e {porta} são preenchidos na hora.
-REGRAS: List[Tuple[str, List[str], str, str, bool]] = [
+REGRAS: list[tuple[str, list[str], str, str, bool]] = [
     ("sem_memoria_gpu",
      [r"CUDA out of memory", r"CUBLAS_STATUS_ALLOC_FAILED", r"cudaErrorMemoryAllocation",
       r"CUDA failed with error out of memory", r"OutOfMemoryError", r"CUDNN_STATUS_(ALLOC|INTERNAL)"],
@@ -157,7 +157,7 @@ def _formatar_gb(bytes_livres: int) -> str:
     return f"{gb:.1f} GB".replace(".", ",")
 
 
-def _dados_disco() -> Dict[str, str]:
+def _dados_disco() -> dict[str, str]:
     pasta = str(TEMP_DIR)
     try:
         livre = _formatar_gb(shutil.disk_usage(TEMP_DIR).free)
@@ -166,7 +166,7 @@ def _dados_disco() -> Dict[str, str]:
     return {"pasta": pasta, "livre": livre, "porta": str(SERVER_PORT)}
 
 
-def explain(raw: Optional[str]) -> Dict[str, Any]:
+def explain(raw: str | None) -> dict[str, Any]:
     """Traduz o texto de um erro. Sempre devolve o texto original em "technical"."""
     tecnico = _limpar(raw or "")
     dados = _dados_disco()
@@ -184,7 +184,7 @@ def explain(raw: Optional[str]) -> Dict[str, Any]:
     }
 
 
-def friendly_text(raw: Optional[str]) -> str:
+def friendly_text(raw: str | None) -> str:
     """Versão em uma linha (o que aconteceu + o que fazer), para listas e histórico."""
     info = explain(raw)
     return f"{info['what']} {info['todo']}"

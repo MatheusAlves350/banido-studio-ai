@@ -10,7 +10,6 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Dict, Optional, Tuple
 
 from app.config import PROJECT_ROOT
 
@@ -25,14 +24,14 @@ def _has_forbidden_env_chars(text: str) -> bool:
     return any(ch in text for ch in _FORBIDDEN_ENV_CHARS)
 
 
-def clean_name(raw: Optional[str], default: str) -> str:
+def clean_name(raw: str | None, default: str) -> str:
     """Nome curto e seguro para o .env: sem quebras de linha, aspas ou '#'."""
     text = re.sub(r"[\r\n\t\"'#]", " ", raw or "")
     text = re.sub(r"\s+", " ", text).strip()[:MAX_NAME_LEN].strip()
     return text or default
 
 
-def validate_folder(raw: Optional[str]) -> Tuple[Optional[Path], str]:
+def validate_folder(raw: str | None) -> tuple[Path | None, str]:
     """Aceita só caminho completo. Cria a pasta se não existir. Devolve (pasta, mensagem de erro)."""
     if raw and _has_forbidden_env_chars(raw):
         return None, "O caminho da pasta não pode conter quebras de linha ou caracteres de controle."
@@ -57,9 +56,9 @@ def _format_value(value: str) -> str:
     return '"' + value.replace("\\", "/").replace('"', "") + '"'
 
 
-def upsert_env(updates: Dict[str, str], path: Optional[Path] = None) -> None:
+def upsert_env(updates: dict[str, str], path: Path | None = None) -> None:
     """Atualiza (ou acrescenta) chaves no .env sem mexer em comentários e nas outras linhas."""
-    pending: Dict[str, str] = {}
+    pending: dict[str, str] = {}
     for key, value in updates.items():
         if not isinstance(key, str) or not _ENV_KEY_RE.fullmatch(key):
             raise ValueError(f"Chave do .env inválida: {key!r}")

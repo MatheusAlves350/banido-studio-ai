@@ -7,7 +7,6 @@ import shutil
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import List
 from app.config import BASE_DIR
 
 
@@ -81,7 +80,7 @@ def _make_obs_filter(name: str, fid: str, settings: dict) -> dict:
     }
 
 
-def _merge_obs_filters(existing_filters: List[dict], desired_filters: List[dict]) -> List[dict]:
+def _merge_obs_filters(existing_filters: list[dict], desired_filters: list[dict]) -> list[dict]:
     """Preserva filtros já configurados pelo usuário (ex: RNNoise, Noise Gate) e adiciona apenas os ausentes."""
     merged = list(existing_filters or [])
     existing_names = {str(f.get("name", "")).strip().lower() for f in merged if isinstance(f, dict)}

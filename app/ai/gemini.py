@@ -2,7 +2,8 @@
 import time
 import threading
 from pathlib import Path
-from typing import Dict, Any, List, Optional, Callable
+from typing import Any
+from collections.abc import Callable
 
 from app.model_catalog import DEFAULT_GOOGLE_MODEL, get_fallback_models
 from app.ai.base import _start_ai_heartbeat, _is_non_retryable_ai_error
@@ -30,10 +31,10 @@ def analyze_with_google_gemini_single(
     contents,
     safety_settings,
     model_name: str,
-    duration_sec: Optional[float] = None,
-    progress_callback: Optional[Callable[[str, float], None]] = None,
-    correction_note: Optional[str] = None
-) -> Dict[str, Any]:
+    duration_sec: float | None = None,
+    progress_callback: Callable[[str, float], None] | None = None,
+    correction_note: str | None = None
+) -> dict[str, Any]:
     from google.genai import types
 
     t0 = time.time()
@@ -46,14 +47,14 @@ def analyze_with_google_gemini_single(
         temperature=get_structure_temperature()
     )
 
-    state: Dict[str, Any] = {"json_chars": 0, "think_chars": 0, "last_chunk_t": 0.0}
+    state: dict[str, Any] = {"json_chars": 0, "think_chars": 0, "last_chunk_t": 0.0}
     stop_event = threading.Event()
     hb_thread = _start_ai_heartbeat(
         "IA GEMINI", model_name, t0, state, stop_event,
         progress_callback=progress_callback, interval_sec=15.0
     )
 
-    text_parts: List[str] = []
+    text_parts: list[str] = []
     usage_meta = None
     first_packet_logged = False
     last_progress_log = 0.0
@@ -172,12 +173,12 @@ def analyze_with_google_gemini_single(
 def analyze_with_google_gemini(
     api_key: str,
     transcript_text: str,
-    mosaic_jpg_path: Optional[Path] = None,
+    mosaic_jpg_path: Path | None = None,
     model_name: str = DEFAULT_GOOGLE_MODEL,
-    duration_sec: Optional[float] = None,
-    progress_callback: Optional[Callable[[str, float], None]] = None,
-    extra_mosaic_paths: Optional[List[Path]] = None
-) -> Dict[str, Any]:
+    duration_sec: float | None = None,
+    progress_callback: Callable[[str, float], None] | None = None,
+    extra_mosaic_paths: list[Path] | None = None
+) -> dict[str, Any]:
     from google.genai import types
     from PIL import Image
 

@@ -2,7 +2,6 @@
 from fastapi import APIRouter
 import os
 from pathlib import Path
-from typing import Optional
 from fastapi import HTTPException
 from pydantic import BaseModel
 from app import security
@@ -25,10 +24,10 @@ router = APIRouter()
 # ==============================================================================
 
 class SetupModel(BaseModel):
-    obs_dir: Optional[str] = None
-    host_name: Optional[str] = None
-    group_name: Optional[str] = None
-    google_api_key: Optional[str] = None
+    obs_dir: str | None = None
+    host_name: str | None = None
+    group_name: str | None = None
+    google_api_key: str | None = None
     skip: bool = False
 
 

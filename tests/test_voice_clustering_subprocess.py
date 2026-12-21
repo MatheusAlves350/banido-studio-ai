@@ -3,7 +3,7 @@ import io
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import numpy as np
 import pytest
@@ -96,7 +96,7 @@ os.replace(str(tmp_p), str(out_p))
     monkeypatch.setattr(voice_ipc, "PROJECT_ROOT", fake_root)
     monkeypatch.setattr(voice_ipc, "VENV_PYTHON", Path(sys.executable))
 
-    progress_events: List[Tuple[str, float]] = []
+    progress_events: list[tuple[str, float]] = []
     raw_segments = [
         {"start": 0.0, "end": 2.5, "speaker": "Discord", "text": "salve"},
         {"start": 3.0, "end": 4.5, "speaker": "Host", "text": "fala"},
@@ -239,7 +239,7 @@ Path(args.output_json).write_text("{json quebrado", encoding="utf-8")
 
 
 def test_pipeline_solo_skips_subprocess_and_flag_zero_runs_in_process(tmp_path, monkeypatch, capsys):
-    calls: List[str] = []
+    calls: list[str] = []
 
     def _fake_subprocess(audio_path, raw_segments, exclude_host, **kwargs):
         calls.append("subprocess")
@@ -300,7 +300,7 @@ def test_voice_bank_cli_cluster_mode_converts_timeline_and_writes_atomically(
         encoding="utf-8",
     )
 
-    seen: Dict[str, Any] = {}
+    seen: dict[str, Any] = {}
 
     def _fake_load(exclude_host=False):
         seen["exclude_host"] = exclude_host
@@ -308,10 +308,10 @@ def test_voice_bank_cli_cluster_mode_converts_timeline_and_writes_atomically(
 
     def _fake_cluster(
         audio_path: Path,
-        segments: List[Dict[str, Any]],
-        known_profiles: Dict[str, np.ndarray],
+        segments: list[dict[str, Any]],
+        known_profiles: dict[str, np.ndarray],
         progress_callback=None,
-        chunk_timeline: Optional[List[Tuple[float, float, Path]]] = None,
+        chunk_timeline: list[tuple[float, float, Path]] | None = None,
         hype_scores=None,
     ):
         seen["audio_path"] = audio_path
@@ -404,7 +404,7 @@ def test_pipeline_both_paths_delegate_to_identify_discord_speakers(tmp_path, mon
         lambda *a, **k: {"duration": 1.0, "has_isolated_mic": True, "hype_scores": [{"start": 0.0, "score": 10}]},
     )
 
-    seen_calls: List[Dict[str, Any]] = []
+    seen_calls: list[dict[str, Any]] = []
 
     def _spy_identify(audio_path, raw_segments, exclude_host, progress_callback=None, chunk_timeline=None, hype_scores=None):
         seen_calls.append({

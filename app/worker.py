@@ -6,7 +6,6 @@ import argparse
 import traceback
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 # Garantir UTF-8 no Windows
 os.environ["PYTHONIOENCODING"] = "utf-8"
@@ -100,7 +99,7 @@ def run_worker(
     custom_model: str,
     extra_context: str = "",
     normalize_audio: bool = False,
-    separate_tracks: Optional[bool] = None,
+    separate_tracks: bool | None = None,
 ):
     job = get_job_by_id(job_id)
     log_path = Path(job["log_file"]) if job and job.get("log_file") else (DATABASE_DIR / "logs" / f"job_{job_id}.log")

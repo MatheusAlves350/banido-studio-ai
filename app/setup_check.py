@@ -8,7 +8,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any
 
 from app.config import (
     OBS_RECORDINGS_DIR, TEMP_DIR, MODELS_DIR, VOICE_BANK_DIR, PC_SPECS, WHISPER_MODEL_SIZE
@@ -17,7 +17,7 @@ from app.config import (
 OK, WARN, ERROR = "ok", "warn", "error"
 
 
-def _item(key: str, status: str, title: str, detail: str, fix: str = "", action: str = "") -> Dict[str, str]:
+def _item(key: str, status: str, title: str, detail: str, fix: str = "", action: str = "") -> dict[str, str]:
     return {"key": key, "status": status, "title": title, "detail": detail, "fix": fix, "action": action}
 
 
@@ -29,7 +29,7 @@ def _install_hint(winget_id: str, apt_pkg: str, brew_pkg: str) -> str:
     return f"No terminal, rode: sudo apt install {apt_pkg}"
 
 
-def _check_ffmpeg() -> Dict[str, str]:
+def _check_ffmpeg() -> dict[str, str]:
     missing = [b for b in ("ffmpeg", "ffprobe") if not shutil.which(b)]
     if missing:
         return _item(
@@ -40,7 +40,7 @@ def _check_ffmpeg() -> Dict[str, str]:
     return _item("ffmpeg", OK, "FFmpeg instalado", "Leitura de áudio e cortes de vídeo funcionando.")
 
 
-def _check_mkvpropedit() -> Dict[str, str]:
+def _check_mkvpropedit() -> dict[str, str]:
     try:
         from app.lossless_media import find_mkvpropedit
         found = find_mkvpropedit()
@@ -55,7 +55,7 @@ def _check_mkvpropedit() -> Dict[str, str]:
     return _item("mkvtoolnix", OK, "MKVToolNix instalado", "Capítulos são gravados no arquivo em menos de 1 segundo.")
 
 
-def _check_gpu() -> Dict[str, str]:
+def _check_gpu() -> dict[str, str]:
     has_nvidia = False
     if shutil.which("nvidia-smi"):
         try:
@@ -73,7 +73,7 @@ def _check_gpu() -> Dict[str, str]:
     )
 
 
-def _check_whisper_model() -> Dict[str, str]:
+def _check_whisper_model() -> dict[str, str]:
     model_dir = MODELS_DIR / "whisper"
     has_files = model_dir.exists() and any(p.is_file() and p.stat().st_size > 1_000_000 for p in model_dir.rglob("*"))
     if has_files:
@@ -85,7 +85,7 @@ def _check_whisper_model() -> Dict[str, str]:
     )
 
 
-def _check_ai_key() -> Dict[str, str]:
+def _check_ai_key() -> dict[str, str]:
     from app.database import get_setting
     has_google = bool(get_setting("google_api_key", ""))
     has_nvidia = bool(get_setting("nvidia_api_key", ""))
@@ -100,7 +100,7 @@ def _check_ai_key() -> Dict[str, str]:
     )
 
 
-def _check_obs_folder() -> Dict[str, str]:
+def _check_obs_folder() -> dict[str, str]:
     if not OBS_RECORDINGS_DIR.exists():
         return _item(
             "obs_folder", ERROR, "Pasta de gravações não existe",
@@ -125,7 +125,7 @@ def _free_gb(path: Path) -> float:
         return -1.0
 
 
-def _check_disk() -> Dict[str, str]:
+def _check_disk() -> dict[str, str]:
     rec_free = _free_gb(OBS_RECORDINGS_DIR)
     tmp_free = _free_gb(TEMP_DIR)
     biggest = 0.0
@@ -145,8 +145,8 @@ def _check_disk() -> Dict[str, str]:
     return _item("disk", OK, "Espaço em disco suficiente", detail)
 
 
-def _check_voice_bank() -> Dict[str, str]:
-    names: List[str] = []
+def _check_voice_bank() -> dict[str, str]:
+    names: list[str] = []
     if VOICE_BANK_DIR.exists():
         names = [d.name for d in VOICE_BANK_DIR.iterdir() if d.is_dir()]
     if not names:
@@ -161,7 +161,7 @@ def _check_voice_bank() -> Dict[str, str]:
 CHECKS = [_check_ffmpeg, _check_obs_folder, _check_ai_key, _check_gpu, _check_whisper_model, _check_disk, _check_mkvpropedit, _check_voice_bank]
 
 
-def run_setup_check() -> Dict[str, Any]:
+def run_setup_check() -> dict[str, Any]:
     items = []
     for fn in CHECKS:
         try:

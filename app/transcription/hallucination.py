@@ -1,6 +1,5 @@
 """Filtro de alucinações do Whisper (frases típicas de silêncio e repetição)."""
 import re
-from typing import Optional
 
 
 WHISPER_HALLUCINATION_SUBSTRINGS = (
@@ -67,9 +66,9 @@ def _normalize_for_hallucination(text: str) -> str:
 def _is_whisper_hallucination(
     text: str,
     seg_dur: float,
-    no_speech_prob: Optional[float] = None,
-    avg_logprob: Optional[float] = None,
-    compression_ratio: Optional[float] = None,
+    no_speech_prob: float | None = None,
+    avg_logprob: float | None = None,
+    compression_ratio: float | None = None,
 ) -> bool:
     """
     Decide se um trecho transcrito é "legenda fantasma" do Whisper.

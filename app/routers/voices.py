@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Body, HTTPException
 import re
 from pathlib import Path
-from typing import Dict, Any, Optional, List
+from typing import Any
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from app import config, security
@@ -143,7 +143,7 @@ def confirm_speaker(req: SpeakerConfirmRequest):
             raise HTTPException(status_code=400, detail="Caminho da legenda fora da pasta de gravações permitida.")
         export_srt_file(segments, srt_path)
 
-        harvest_res: Dict[str, Any] = {}
+        harvest_res: dict[str, Any] = {}
         try:
             harvest_res = _run_voice_harvest_subprocess(
                 mode="friend",
@@ -223,11 +223,11 @@ def harvest_host_samples(video_id: int):
 
 
 class VoiceBankRebuildRequest(BaseModel):
-    friend_name: Optional[str] = None
+    friend_name: str | None = None
 
 
 @router.post("/api/speakers/rebuild-bank")
-def rebuild_voice_bank(req: Optional[VoiceBankRebuildRequest] = Body(default=None)):
+def rebuild_voice_bank(req: VoiceBankRebuildRequest | None = Body(default=None)):
     """
     Recalcula embedding.npy e embeddings_bank.npy das pastas em vozes_amigos/
     considerando todos os arquivos .wav válidos salvos em disco.
@@ -256,11 +256,11 @@ def rebuild_voice_bank(req: Optional[VoiceBankRebuildRequest] = Body(default=Non
 
 class VoiceBankCleanupRequest(BaseModel):
     friend_name: str
-    filenames: Optional[List[str]] = None
+    filenames: list[str] | None = None
 
 
 @router.get("/api/speakers/cleanup-preview")
-def preview_voice_bank_cleanup(friend_name: Optional[str] = None):
+def preview_voice_bank_cleanup(friend_name: str | None = None):
     """
     Lista por pasta de amigo quais .wav permanecem e quais estão elegíveis para limpeza
     (curtos < 1s, inválidos ou excedentes além do limite de protótipos).
