@@ -3,6 +3,7 @@
 Analogia: a capa do livro é o que faz a pessoa parar na prateleira. Aqui o programa folheia os
 melhores momentos e separa as capas mais nítidas, sem tela de carregamento, menu ou imagem escura.
 """
+import re
 import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -22,6 +23,26 @@ MIN_CONTRAST = 22.0                              # desvio padrão da luminosidad
 MIN_SHARPNESS = 8.0                              # variância das bordas; abaixo disso o quadro está borrado
 
 MAX_WORDS_TEXT = 4
+THUMBNAIL_URL_RE = re.compile(r"^/mosaics/\d+_thumb_\d+\.jpg$")
+
+
+def is_safe_thumbnail_url(url: Any) -> bool:
+    """Confere se a URL aponta para um arquivo de miniatura gerado sob /mosaics/."""
+    return isinstance(url, str) and bool(THUMBNAIL_URL_RE.fullmatch(url))
+
+
+def sanitize_thumbnails(raw: Any) -> Dict[str, Any]:
+    """Filtra entradas inválidas de thumbnails.frames antes de expor os dados ao cliente."""
+    if not isinstance(raw, dict):
+        return {"frames": [], "texts": []}
+    raw_frames = raw.get("frames")
+    frames = [
+        frame for frame in (raw_frames if isinstance(raw_frames, list) else [])
+        if isinstance(frame, dict) and is_safe_thumbnail_url(frame.get("url"))
+    ]
+    raw_texts = raw.get("texts")
+    texts = [t for t in (raw_texts if isinstance(raw_texts, list) else []) if isinstance(t, str)]
+    return {"frames": frames, "texts": texts}
 
 
 def candidate_times(ai_data: Dict[str, Any], duration: float, limit: int = CANDIDATES) -> List[float]:
