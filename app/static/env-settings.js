@@ -5,33 +5,13 @@
 
     let info = null;
 
-    async function api(path, method = "GET", body) {
-        const opts = { method };
-        if (body !== undefined) {
-            opts.headers = { "Content-Type": "application/json" };
-            opts.body = JSON.stringify(body);
-        }
-        const res = await fetch(path, opts);
-        let data = {};
-        try { data = await res.json(); } catch (_) {}
-        if (!res.ok) {
-            const err = new Error(data.detail || `Erro ${res.status}`);
-            err.errors = data.errors || null;
-            throw err;
-        }
-        return data;
-    }
-
     function $(id) { return document.getElementById(id); }
-    function esc(s) {
-        return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-    }
 
     function controlHtml(f, value) {
-        const key = esc(f.key);
+        const key = escapeHtml(f.key);
         const id = "env-" + key;
         if (f.kind === "choice") {
-            const opts = f.options.map(([v, l]) => `<option value="${esc(v)}"${v === value ? " selected" : ""}>${esc(l)}</option>`).join("");
+            const opts = f.options.map(([v, l]) => `<option value="${escapeHtml(v)}"${v === value ? " selected" : ""}>${escapeHtml(l)}</option>`).join("");
             return `<select id="${id}" data-key="${key}">${opts}</select>`;
         }
         if (f.kind === "bool") {
@@ -41,23 +21,23 @@
         }
         if (f.kind === "number") {
             const step = f.integer ? "1" : "any";
-            return `<input type="number" id="${id}" data-key="${key}" value="${esc(value)}" min="${esc(f.minimum)}" max="${esc(f.maximum)}" step="${esc(step)}" inputmode="${f.integer ? "numeric" : "decimal"}" autocomplete="off">`;
+            return `<input type="number" id="${id}" data-key="${key}" value="${escapeHtml(value)}" min="${escapeHtml(f.minimum)}" max="${escapeHtml(f.maximum)}" step="${escapeHtml(step)}" inputmode="${f.integer ? "numeric" : "decimal"}" autocomplete="off">`;
         }
-        const ph = f.default ? ` placeholder="${esc(f.default)}"` : "";
-        const input = `<input type="text" id="${id}" data-key="${key}" value="${esc(value)}"${ph} autocomplete="off">`;
+        const ph = f.default ? ` placeholder="${escapeHtml(f.default)}"` : "";
+        const input = `<input type="text" id="${id}" data-key="${key}" value="${escapeHtml(value)}"${ph} autocomplete="off">`;
         if (f.kind === "folder") {
             const pick = info.can_pick_folder
-                ? `<button type="button" class="btn-secondary env-pick" data-target="${id}" data-title="${esc(f.label)}">Escolher pasta...</button>` : "";
+                ? `<button type="button" class="btn-secondary env-pick" data-target="${id}" data-title="${escapeHtml(f.label)}">Escolher pasta...</button>` : "";
             return `<div class="setup-row">${input}${pick}</div>`;
         }
         return input;
     }
 
     function fieldHtml(f, value) {
-        const key = esc(f.key);
-        const help = f.help ? `<small>${esc(f.help)}</small>` : "";
+        const key = escapeHtml(f.key);
+        const help = f.help ? `<small>${escapeHtml(f.help)}</small>` : "";
         const opt = f.optional ? ` <span class="setup-optional">(opcional)</span>` : "";
-        return `<div class="form-group env-field"><label for="env-${key}"><strong>${esc(f.label)}</strong>${opt}</label>${controlHtml(f, value)}<small class="env-field-error" data-error-for="${key}" role="alert" hidden></small>${help}</div>`;
+        return `<div class="form-group env-field"><label for="env-${key}"><strong>${escapeHtml(f.label)}</strong>${opt}</label>${controlHtml(f, value)}<small class="env-field-error" data-error-for="${key}" role="alert" hidden></small>${help}</div>`;
     }
 
     function bodyHtml() {
@@ -70,9 +50,9 @@
         return groups.map(g => {
             const inner = g.fields.map(f => fieldHtml(f, info.values[f.key] || "")).join("");
             if (g.advanced) {
-                return `<details class="env-group"><summary>${esc(g.name)}</summary>${inner}</details>`;
+                return `<details class="env-group"><summary>${escapeHtml(g.name)}</summary>${inner}</details>`;
             }
-            return `<section class="env-group"><h4>${esc(g.name)}</h4>${inner}</section>`;
+            return `<section class="env-group"><h4>${escapeHtml(g.name)}</h4>${inner}</section>`;
         }).join("");
     }
 
@@ -165,13 +145,6 @@
         return keys.length;
     }
 
-    function feedback(text, kind) {
-        const el = $("env-feedback");
-        el.hidden = !text;
-        el.textContent = text || "";
-        el.className = "setup-feedback" + (kind ? " is-" + kind : "");
-    }
-
     function close() {
         const modal = $("env-modal");
         if (modal) closeDialog(modal);
@@ -179,7 +152,7 @@
 
     async function open() {
         try {
-            info = await api("/api/env-settings");
+            info = await apiJson("/api/env-settings");
         } catch (e) {
             showToast("Não consegui carregar as configurações: " + e.message, { kind: "error" });
             return;
@@ -188,7 +161,7 @@
         $("env-body").innerHTML = bodyHtml();
         $("env-save").hidden = false;
         $("env-save").disabled = false;
-        feedback("");
+        showInlineFeedback("env-feedback", "");
         openDialogModal($("env-modal"));
     }
 
@@ -197,13 +170,13 @@
         const label = btn.textContent;
         btn.disabled = true;
         btn.textContent = "Aguardando...";
-        feedback("Uma janela de pastas foi aberta. Se não aparecer, procure por ela na barra de tarefas.", "info");
+        showInlineFeedback("env-feedback", "Uma janela de pastas foi aberta. Se não aparecer, procure por ela na barra de tarefas.", "info");
         try {
-            const res = await api("/api/env-settings/pick-folder?title=" + encodeURIComponent(btn.dataset.title || "Escolha a pasta"), "POST");
+            const res = await apiJson("/api/env-settings/pick-folder?title=" + encodeURIComponent(btn.dataset.title || "Escolha a pasta"), "POST");
             if (res.folder) input.value = res.folder;
-            feedback("");
+            showInlineFeedback("env-feedback", "");
         } catch (e) {
-            feedback(e.message, "error");
+            showInlineFeedback("env-feedback", e.message, "error");
         } finally {
             btn.disabled = false;
             btn.textContent = label;
@@ -216,52 +189,34 @@
         return values;
     }
 
-    function waitForServerAndReload(timeoutMs) {
-        let wentDown = false;
-        const started = Date.now();
-        const timer = setInterval(async () => {
-            try {
-                const r = await fetch("/api/status", { cache: "no-store" });
-                if ((r.ok || r.status === 401 || r.status === 403) && (wentDown || Date.now() - started > 6000)) {
-                    clearInterval(timer);
-                    location.reload();
-                }
-            } catch (_) {
-                wentDown = true;
-            }
-            if (Date.now() - started > timeoutMs) {
-                clearInterval(timer);
-                feedback("O programa não voltou a tempo. Abra o Banido Studio de novo pelo atalho.", "error");
-            }
-        }, 1000);
-    }
-
     async function save() {
         const btn = $("env-save");
         btn.disabled = true;
         clearFieldErrors();
-        feedback("Salvando...", "info");
+        showInlineFeedback("env-feedback", "Salvando...", "info");
         try {
-            const res = await api("/api/env-settings", "POST", { values: collect() });
+            const res = await apiJson("/api/env-settings", "POST", { values: collect() });
             if (!res.restart_needed) {
-                feedback("Nada mudou. Nenhuma alteração foi salva.", "ok");
+                showInlineFeedback("env-feedback", "Nada mudou. Nenhuma alteração foi salva.", "ok");
                 btn.disabled = false;
                 return;
             }
             if (res.restart_supported) {
-                feedback("Configurações salvas. Reiniciando o programa para aplicar... (alguns segundos)", "ok");
-                await api("/api/update/restart", "POST");
-                waitForServerAndReload(120000);
+                showInlineFeedback("env-feedback", "Configurações salvas. Reiniciando o programa para aplicar... (alguns segundos)", "ok");
+                await apiJson("/api/update/restart", "POST");
+                waitForServerAndReload(120000, () => {
+                    showInlineFeedback("env-feedback", "O programa não voltou a tempo. Abra o Banido Studio de novo pelo atalho.", "error");
+                });
             } else {
-                feedback("Configurações salvas. Feche a janela do programa e abra o Banido Studio de novo pelo atalho para aplicar.", "ok");
+                showInlineFeedback("env-feedback", "Configurações salvas. Feche a janela do programa e abra o Banido Studio de novo pelo atalho para aplicar.", "ok");
                 btn.hidden = true;
             }
         } catch (e) {
             if (e.errors && Object.keys(e.errors).length > 0) {
                 const n = showFieldErrors(e.errors);
-                feedback(n === 1 ? "Corrija o campo destacado acima." : `Corrija os ${n} campos destacados acima.`, "error");
+                showInlineFeedback("env-feedback", n === 1 ? "Corrija o campo destacado acima." : `Corrija os ${n} campos destacados acima.`, "error");
             } else {
-                feedback(e.message, "error");
+                showInlineFeedback("env-feedback", e.message, "error");
             }
             btn.disabled = false;
         }

@@ -5,19 +5,6 @@
 
     let info = null;
 
-    async function api(path, method = "GET", body) {
-        const opts = { method };
-        if (body !== undefined) {
-            opts.headers = { "Content-Type": "application/json" };
-            opts.body = JSON.stringify(body);
-        }
-        const res = await fetch(path, opts);
-        let data = {};
-        try { data = await res.json(); } catch (_) {}
-        if (!res.ok) throw new Error(data.detail || `Erro ${res.status}`);
-        return data;
-    }
-
     function $(id) { return document.getElementById(id); }
 
     function buildModal() {
@@ -74,13 +61,6 @@
         $("setup-pick").addEventListener("click", pickFolder);
     }
 
-    function feedback(text, kind) {
-        const el = $("setup-feedback");
-        el.hidden = !text;
-        el.textContent = text || "";
-        el.className = "setup-feedback" + (kind ? " is-" + kind : "");
-    }
-
     function open() {
         buildModal();
         $("setup-obs").value = info.obs_dir || "";
@@ -89,7 +69,7 @@
         $("setup-key").value = "";
         $("setup-key").placeholder = info.has_google_api_key ? "Já existe uma chave salva (deixe vazio para manter)" : "AIzaSy...";
         $("setup-pick").hidden = !info.can_pick_folder;
-        feedback("");
+        showInlineFeedback("setup-feedback", "");
         openDialogModal($("setup-modal"));
     }
 
@@ -102,13 +82,13 @@
         const btn = $("setup-pick");
         btn.disabled = true;
         btn.textContent = "Aguardando...";
-        feedback("Uma janela de pastas foi aberta. Se não aparecer, procure por ela na barra de tarefas.", "info");
+        showInlineFeedback("setup-feedback", "Uma janela de pastas foi aberta. Se não aparecer, procure por ela na barra de tarefas.", "info");
         try {
-            const res = await api("/api/setup/pick-folder", "POST");
+            const res = await apiJson("/api/setup/pick-folder", "POST");
             if (res.folder) $("setup-obs").value = res.folder;
-            feedback("");
+            showInlineFeedback("setup-feedback", "");
         } catch (e) {
-            feedback(e.message, "error");
+            showInlineFeedback("setup-feedback", e.message, "error");
         } finally {
             btn.disabled = false;
             btn.textContent = "Escolher pasta...";
@@ -116,63 +96,45 @@
     }
 
     async function skip() {
-        try { await api("/api/setup", "POST", { skip: true }); } catch (_) {}
+        try { await apiJson("/api/setup", "POST", { skip: true }); } catch (_) {}
         close();
     }
 
     async function save() {
         const btn = $("setup-save");
         btn.disabled = true;
-        feedback("Salvando...", "info");
+        showInlineFeedback("setup-feedback", "Salvando...", "info");
         try {
-            const res = await api("/api/setup", "POST", {
+            const res = await apiJson("/api/setup", "POST", {
                 obs_dir: $("setup-obs").value,
                 host_name: $("setup-host").value,
                 group_name: $("setup-group").value,
                 google_api_key: $("setup-key").value,
             });
             if (!res.restart_needed) {
-                feedback("Configuração salva.", "ok");
+                showInlineFeedback("setup-feedback", "Configuração salva.", "ok");
                 setTimeout(() => { close(); location.reload(); }, 700);
                 return;
             }
             if (res.restart_supported) {
-                feedback("Configuração salva. Reiniciando o programa para aplicar... (alguns segundos)", "ok");
-                await api("/api/update/restart", "POST");
-                waitForServerAndReload(120000);
+                showInlineFeedback("setup-feedback", "Configuração salva. Reiniciando o programa para aplicar... (alguns segundos)", "ok");
+                await apiJson("/api/update/restart", "POST");
+                waitForServerAndReload(120000, () => {
+                    showInlineFeedback("setup-feedback", "O programa não voltou a tempo. Abra o Banido Studio de novo pelo atalho.", "error");
+                });
             } else {
-                feedback("Configuração salva. Feche esta janela do programa e abra o Banido Studio de novo pelo atalho para aplicar.", "ok");
+                showInlineFeedback("setup-feedback", "Configuração salva. Feche esta janela do programa e abra o Banido Studio de novo pelo atalho para aplicar.", "ok");
                 btn.hidden = true;
             }
         } catch (e) {
-            feedback(e.message, "error");
+            showInlineFeedback("setup-feedback", e.message, "error");
             btn.disabled = false;
         }
     }
 
-    function waitForServerAndReload(timeoutMs) {
-        let wentDown = false;
-        const started = Date.now();
-        const timer = setInterval(async () => {
-            try {
-                const r = await fetch("/api/status", { cache: "no-store" });
-                if ((r.ok || r.status === 401 || r.status === 403) && (wentDown || Date.now() - started > 6000)) {
-                    clearInterval(timer);
-                    location.reload();
-                }
-            } catch (_) {
-                wentDown = true;
-            }
-            if (Date.now() - started > timeoutMs) {
-                clearInterval(timer);
-                feedback("O programa não voltou a tempo. Abra o Banido Studio de novo pelo atalho.", "error");
-            }
-        }, 1000);
-    }
-
     async function load() {
         try {
-            info = await api("/api/setup");
+            info = await apiJson("/api/setup");
         } catch (_) {
             return null;
         }

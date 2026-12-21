@@ -57,3 +57,18 @@ def test_nenhuma_funcao_global_duplicada_entre_os_arquivos():
         for nome in re.findall(r"^(?:async )?function (\w+)", texto, flags=re.M):
             assert nome not in vistos, f"{nome} em {n}.js e {vistos[nome]}.js"
             vistos[nome] = n
+
+
+def test_scripts_raiz_nao_redefinem_helpers_compartilhados():
+    helpers = ("api", "esc", "feedback", "waitForServerAndReload")
+    padrao = re.compile(
+        r"^\s*(?:(?:async\s+)?function\s+|(?:const|let|var)\s+)(" + "|".join(helpers) + r")\b",
+        flags=re.M,
+    )
+    duplicados = []
+    for arquivo in sorted(ESTATICOS.glob("*.js")):
+        texto = arquivo.read_text(encoding="utf-8")
+        for match in padrao.finditer(texto):
+            linha = texto.count("\n", 0, match.start()) + 1
+            duplicados.append(f"{arquivo.name}:{linha} redefine {match.group(1)}")
+    assert not duplicados, "Helpers compartilhados redefinidos em app/static/*.js:\n" + "\n".join(duplicados)

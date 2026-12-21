@@ -8,30 +8,6 @@
     const STATE_LABEL = { waiting: "Aguardando", running: "Em andamento", done: "Concluído", failed: "Falhou" };
 
     function $(id) { return document.getElementById(id); }
-    function esc(s) {
-        return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-    }
-
-    async function api(path, method, body) {
-        const opts = { method: method || "GET" };
-        if (body !== undefined) {
-            opts.headers = { "Content-Type": "application/json" };
-            opts.body = JSON.stringify(body);
-        }
-        const res = await fetch(path, opts);
-        let data = {};
-        try { data = await res.json(); } catch (_) {}
-        if (!res.ok) throw new Error(data.detail || `Erro ${res.status}`);
-        return data;
-    }
-
-    function feedback(text, kind) {
-        const el = $("fila-feedback");
-        if (!el) return;
-        el.hidden = !text;
-        el.textContent = text || "";
-        el.className = "setup-feedback" + (kind ? " is-" + kind : "");
-    }
 
     function title(filename) {
         return typeof describeRecording === "function" ? describeRecording(filename).title : filename;
@@ -152,9 +128,9 @@
         const labels = { unprocessed: "Não processado", completed: "Pronto", error: "Erro" };
         box.innerHTML = list.map(v => `
             <label class="fila-video">
-                <input type="checkbox" value="${esc(v.id)}"${checked.has(String(v.id)) ? " checked" : ""}>
-                <span class="fila-video-name">${esc(title(v.filename))}<small>${esc(whenText(v))}</small></span>
-                <span class="fila-video-status">${esc(labels[v.status] || v.status)}</span>
+                <input type="checkbox" value="${escapeHtml(v.id)}"${checked.has(String(v.id)) ? " checked" : ""}>
+                <span class="fila-video-name">${escapeHtml(title(v.filename))}<small>${escapeHtml(whenText(v))}</small></span>
+                <span class="fila-video-status">${escapeHtml(labels[v.status] || v.status)}</span>
             </label>`).join("");
     }
 
@@ -165,11 +141,11 @@
         const nextHtml = !items.length
             ? `<p class="fila-empty">A fila está vazia.</p>`
             : items.map(i => {
-                const erro = i.status === "failed" && i.error_friendly ? `<small class="fila-error">${esc(i.error_friendly)}</small>` : "";
-                const tirar = i.status === "waiting" ? `<button type="button" class="btn-link" data-remove="${esc(i.id)}">Tirar</button>` : "";
-                return `<div class="fila-item is-${esc(i.status)}">
-                    <span class="fila-item-name">${esc(title(i.filename || ("Vídeo " + i.video_id)))}${erro}</span>
-                    <span class="fila-item-state">${esc(STATE_LABEL[i.status] || i.status)}</span>${tirar}
+                const erro = i.status === "failed" && i.error_friendly ? `<small class="fila-error">${escapeHtml(i.error_friendly)}</small>` : "";
+                const tirar = i.status === "waiting" ? `<button type="button" class="btn-link" data-remove="${escapeHtml(i.id)}">Tirar</button>` : "";
+                return `<div class="fila-item is-${escapeHtml(i.status)}">
+                    <span class="fila-item-name">${escapeHtml(title(i.filename || ("Vídeo " + i.video_id)))}${erro}</span>
+                    <span class="fila-item-state">${escapeHtml(STATE_LABEL[i.status] || i.status)}</span>${tirar}
                 </div>`;
             }).join("");
         if (nextHtml !== lastQueueHtml) {
@@ -211,7 +187,7 @@
                 inModalEl.hidden = false;
                 if (text !== lastPowerText) {
                     lastPowerText = text;
-                    inModalEl.innerHTML = `<span>${esc(text)}</span><button type="button" class="btn-secondary btn-sm">Cancelar</button>`;
+                    inModalEl.innerHTML = `<span>${escapeHtml(text)}</span><button type="button" class="btn-secondary btn-sm">Cancelar</button>`;
                 }
             }
         }
@@ -249,24 +225,24 @@
 
     async function refresh() {
         try {
-            snap = await api("/api/queue");
+            snap = await apiJson("/api/queue");
             render();
         } catch (_) {}
     }
 
     async function act(path) {
         try {
-            snap = await api(path, "POST");
-            feedback("");
+            snap = await apiJson(path, "POST");
+            showInlineFeedback("fila-feedback", "");
             render();
         } catch (e) {
-            feedback(e.message, "error");
+            showInlineFeedback("fila-feedback", e.message, "error");
         }
     }
 
     async function addToQueue() {
         const ids = Array.from(document.querySelectorAll("#fila-videos input:checked")).map(cb => Number(cb.value));
-        if (!ids.length) { feedback("Marque pelo menos uma gravação.", "error"); return; }
+        if (!ids.length) { showInlineFeedback("fila-feedback", "Marque pelo menos uma gravação.", "error"); return; }
         const at = document.querySelector('input[name="fila-start"]:checked')?.value === "at";
         const after = $("fila-after").value;
         let confirmPower = Boolean(snap?.settings?.power_confirmed);
@@ -293,14 +269,14 @@
         };
         $("fila-add").disabled = true;
         try {
-            const res = await api("/api/queue/add", "POST", body);
+            const res = await apiJson("/api/queue/add", "POST", body);
             snap = res;
             const pulados = (res.skipped || []).length;
-            feedback(`${res.added.length} gravação(ões) na fila.` + (pulados ? ` ${pulados} ficou(aram) de fora (já estavam na fila ou em processamento).` : ""), "ok");
+            showInlineFeedback("fila-feedback", `${res.added.length} gravação(ões) na fila.` + (pulados ? ` ${pulados} ficou(aram) de fora (já estavam na fila ou em processamento).` : ""), "ok");
             if (typeof loadVideos === "function") loadVideos(false);
             render();
         } catch (e) {
-            feedback(e.message, "error");
+            showInlineFeedback("fila-feedback", e.message, "error");
         } finally {
             $("fila-add").disabled = false;
         }

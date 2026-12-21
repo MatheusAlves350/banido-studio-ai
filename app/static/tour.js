@@ -33,9 +33,6 @@
     const K_DICAS = "banido_dicas_vistas";
 
     function $(id) { return document.getElementById(id); }
-    function esc(s) {
-        return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-    }
 
     // O navegador pode bloquear o armazenamento: nesse caso o tour só não "lembra", e tudo continua funcionando.
     function lerLS(chave, padrao) {
@@ -150,14 +147,14 @@
         const ultimo = passo === total - 1;
         const hideAttrs = supportsPop() ? ' popovertarget="tour-card" popovertargetaction="hide"' : "";
         card.innerHTML = `
-            <div class="tour-topo"><strong>${esc(TEXTOS.tourTitulo)}</strong><span>${esc(TEXTOS.contador(passo + 1, total))}</span></div>
-            <h4 id="tour-step-title">${esc(p.titulo)}</h4>
-            <p>${esc(p.texto)}</p>
+            <div class="tour-topo"><strong>${escapeHtml(TEXTOS.tourTitulo)}</strong><span>${escapeHtml(TEXTOS.contador(passo + 1, total))}</span></div>
+            <h4 id="tour-step-title">${escapeHtml(p.titulo)}</h4>
+            <p>${escapeHtml(p.texto)}</p>
             <div class="tour-acoes">
-                <button type="button" class="btn-link" data-tour="pular"${hideAttrs}>${esc(TEXTOS.botoes.pular)}</button>
+                <button type="button" class="btn-link" data-tour="pular"${hideAttrs}>${escapeHtml(TEXTOS.botoes.pular)}</button>
                 <span>
-                    ${passo > 0 ? `<button type="button" class="btn-secondary btn-sm" data-tour="voltar">${esc(TEXTOS.botoes.voltar)}</button>` : ""}
-                    <button type="button" class="btn-primary btn-sm" data-tour="${ultimo ? "fim" : "proximo"}"${ultimo ? hideAttrs : ""}>${esc(ultimo ? TEXTOS.botoes.fim : TEXTOS.botoes.proximo)}</button>
+                    ${passo > 0 ? `<button type="button" class="btn-secondary btn-sm" data-tour="voltar">${escapeHtml(TEXTOS.botoes.voltar)}</button>` : ""}
+                    <button type="button" class="btn-primary btn-sm" data-tour="${ultimo ? "fim" : "proximo"}"${ultimo ? hideAttrs : ""}>${escapeHtml(ultimo ? TEXTOS.botoes.fim : TEXTOS.botoes.proximo)}</button>
                 </span>
             </div>`;
         if (supportsPop() && !card.matches(":popover-open")) {
@@ -208,8 +205,8 @@
         card.id = "dica-card";
         card.className = "tour-card tour-dica";
         card.setAttribute("role", "status");
-        card.innerHTML = `<p>${esc(DICAS[tela])}</p>
-            <div class="tour-acoes"><span></span><button type="button" class="btn-secondary btn-sm">${esc(TEXTOS.botoes.dica)}</button></div>`;
+        card.innerHTML = `<p>${escapeHtml(DICAS[tela])}</p>
+            <div class="tour-acoes"><span></span><button type="button" class="btn-secondary btn-sm">${escapeHtml(TEXTOS.botoes.dica)}</button></div>`;
         card.querySelector("button").addEventListener("click", () => {
             const vistas = dicasVistas();
             if (!vistas.includes(tela)) vistas.push(tela);

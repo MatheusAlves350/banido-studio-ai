@@ -5,12 +5,6 @@
 
     const $ = (id) => document.getElementById(id);
 
-    function esc(str) {
-        return String(str == null ? "" : str)
-            .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-            .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-    }
-
     // ------------------------------------------------------------------
     // Primeiros passos
     // ------------------------------------------------------------------
@@ -56,12 +50,12 @@
         }
 
         list.innerHTML = sorted.map(i => `
-            <li class="setup-item is-${esc(i.status)}">
+            <li class="setup-item is-${escapeHtml(i.status)}">
                 <span class="setup-dot" aria-hidden="true"></span>
                 <div class="setup-body">
-                    <div class="setup-title"><span class="sr-only">${esc(STATUS_TEXT[i.status] || "")}: </span>${esc(i.title)}</div>
-                    ${i.detail ? `<div class="setup-detail">${esc(i.detail)}</div>` : ""}
-                    ${i.status !== "ok" && i.fix ? `<div class="setup-fix">${esc(i.fix)}</div>` : ""}
+                    <div class="setup-title"><span class="sr-only">${escapeHtml(STATUS_TEXT[i.status] || "")}: </span>${escapeHtml(i.title)}</div>
+                    ${i.detail ? `<div class="setup-detail">${escapeHtml(i.detail)}</div>` : ""}
+                    ${i.status !== "ok" && i.fix ? `<div class="setup-fix">${escapeHtml(i.fix)}</div>` : ""}
                     ${i.status !== "ok" && i.action === "open-settings" ? `<button type="button" class="btn-secondary btn-sm setup-action" data-action="open-settings">Abrir configurações</button>` : ""}
                 </div>
             </li>`).join("");
