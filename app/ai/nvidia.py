@@ -1,11 +1,15 @@
 """Provedor NVIDIA NIM."""
 import time
-import threading
 from typing import Dict, Any, List, Optional, Callable
 
 from app.model_catalog import DEFAULT_NVIDIA_MODEL, get_fallback_models
-from app.ai.base import _start_ai_heartbeat, _is_non_retryable_ai_error
-from app.ai.parsing import parse_ai_json_response, call_with_schema_retry
+from app.ai.base import (
+    _ai_heartbeat_session,
+    _is_non_retryable_ai_error,
+    _log_analysis_summary,
+    _run_with_model_fallbacks,
+)
+from app.ai.parsing import parse_ai_json_response
 from app.ai.schema import get_structure_temperature, TEMPERATURE_REASONING
 from app.ai.prompt import SYSTEM_PROMPT
 
@@ -17,18 +21,10 @@ def _call_nvidia_single(
     progress_callback: Optional[Callable[[str, float], None]] = None,
     correction_note: Optional[str] = None
 ) -> Dict[str, Any]:
-    t0 = time.time()
     if correction_note:
         messages = list(messages) + [{"role": "user", "content": correction_note}]
     low = model_name.lower()
     is_reasoning_model = any(k in low for k in ("reasoning", "deepseek-r1", "kimi", "step-5", "nemotron"))
-
-    state: Dict[str, Any] = {"json_chars": 0, "think_chars": 0, "last_chunk_t": 0.0}
-    stop_event = threading.Event()
-    hb_thread = _start_ai_heartbeat(
-        "IA NVIDIA", model_name, t0, state, stop_event,
-        progress_callback=progress_callback, interval_sec=15.0
-    )
 
     def _invoke(use_json_format: bool, use_stream: bool):
         kwargs: Dict[str, Any] = {
@@ -43,7 +39,9 @@ def _call_nvidia_single(
         return client.chat.completions.create(**kwargs)
 
     text = ""
-    try:
+    with _ai_heartbeat_session(
+        "IA NVIDIA", model_name, progress_callback=progress_callback, provider_label="IA NVIDIA"
+    ) as session:
         try:
             if is_reasoning_model:
                 stream = _invoke(use_json_format=False, use_stream=True)
@@ -55,11 +53,7 @@ def _call_nvidia_single(
                     stream = _invoke(use_json_format=False, use_stream=True)
 
             text_parts: List[str] = []
-            first_packet_logged = False
-            last_progress_log = 0.0
-
             for chunk in stream:
-                now_t = time.time()
                 choices = getattr(chunk, "choices", None) or []
                 if not choices:
                     continue
@@ -70,62 +64,28 @@ def _call_nvidia_single(
                 c_txt = getattr(delta, "content", None) or ""
                 if not r_txt and not c_txt:
                     continue
-
-                if r_txt:
-                    state["think_chars"] += len(r_txt)
                 if c_txt:
                     text_parts.append(c_txt)
-                    state["json_chars"] += len(c_txt)
-                state["last_chunk_t"] = now_t
-
-                if not first_packet_logged:
-                    first_packet_logged = True
-                    phase_lbl = "raciocínio" if (r_txt and not c_txt) else "resposta JSON"
-                    print(
-                        f"[IA NVIDIA] ⚡ Primeiro pacote ({phase_lbl}) recebido de '{model_name}' em {now_t - t0:.1f}s! "
-                        f"Recebendo em tempo real...",
-                        flush=True
-                    )
-                    last_progress_log = now_t
-                    if progress_callback:
-                        progress_callback(f"IA NVIDIA ({model_name}) respondendo em tempo real...", 0.94)
-                elif (now_t - last_progress_log) >= 5.0:
-                    last_progress_log = now_t
-                    extra_think = f" + {state['think_chars']:,} chars raciocínio" if state["think_chars"] > 0 else ""
-                    print(
-                        f"[IA NVIDIA] 📥 Recebendo de '{model_name}': "
-                        f"{state['json_chars']:,} chars JSON{extra_think} ({now_t - t0:.0f}s)",
-                        flush=True
-                    )
-                    if progress_callback:
-                        pct = min(0.98, 0.94 + min(0.04, state["json_chars"] / 20000.0))
-                        progress_callback(
-                            f"Recebendo JSON da IA NVIDIA ({model_name}): {state['json_chars']:,} chars...",
-                            pct
-                        )
+                session.record_chunk(json_chars=len(c_txt), think_chars=len(r_txt))
 
             text = "".join(text_parts).strip()
         except Exception as stream_err:
-            if state["json_chars"] > 0 or state["think_chars"] > 0 or _is_non_retryable_ai_error(stream_err):
+            if (
+                session.state["json_chars"] > 0
+                or session.state["think_chars"] > 0
+                or _is_non_retryable_ai_error(stream_err)
+            ):
                 raise stream_err
             print(f"[IA NVIDIA] Aviso ao abrir streaming ({stream_err}); tentando chamada padrão...", flush=True)
             response = _invoke(use_json_format=False, use_stream=False)
             text = (response.choices[0].message.content or "").strip()
-    finally:
-        stop_event.set()
-        hb_thread.join(timeout=1.0)
 
     print(
-        f"[IA NVIDIA] ✅ Stream finalizado de '{model_name}' em {time.time() - t0:.1f}s ({len(text):,} chars). Validando JSON...",
+        f"[IA NVIDIA] ✅ Stream finalizado de '{model_name}' em {time.time() - session.t0:.1f}s ({len(text):,} chars). Validando JSON...",
         flush=True
     )
     data = parse_ai_json_response(text, duration_sec=duration_sec, strict=True)
-    print(
-        f"[IA NVIDIA] ✅ Análise concluída! "
-        f"Jogo: {data.get('main_game')} | Capítulos: {len(data.get('chapters', []))} | "
-        f"Assuntos: {len(data.get('topics', []))} | Highlights: {len(data.get('highlights', []))}",
-        flush=True
-    )
+    _log_analysis_summary("IA NVIDIA", data)
     return data
 
 
@@ -158,39 +118,18 @@ def analyze_with_nvidia_nim(
         {"role": "user", "content": transcript_text}
     ]
 
-    try:
-        return call_with_schema_retry(
-            lambda note: _call_nvidia_single(
-                client, messages, model_name,
-                duration_sec=duration_sec, progress_callback=progress_callback,
-                correction_note=note
-            ),
-            tag="IA NVIDIA"
-        )
-    except Exception as e:
-        print(f"[IA NVIDIA] ❌ Falha no modelo '{model_name}': {e}", flush=True)
-        if _is_non_retryable_ai_error(e):
-            print("[IA NVIDIA] ⛔ Erro definitivo de autenticação/permissão; fallback cancelado imediatamente.", flush=True)
-            raise e
-        for fb in get_fallback_models("nvidia"):
-            if fb != model_name:
-                print(f"[IA NVIDIA] 🔄 Tentando fallback automático para '{fb}'...", flush=True)
-                if progress_callback:
-                    progress_callback(f"Tentando fallback automático NVIDIA: {fb}...", 0.92)
-                try:
-                    return call_with_schema_retry(
-                        lambda note, fb=fb: _call_nvidia_single(
-                            client, messages, fb,
-                            duration_sec=duration_sec, progress_callback=progress_callback,
-                            correction_note=note
-                        ),
-                        tag="IA NVIDIA"
-                    )
-                except Exception as fb_err:
-                    print(f"[IA NVIDIA] ❌ Fallback '{fb}' também falhou: {fb_err}", flush=True)
-                    if _is_non_retryable_ai_error(fb_err):
-                        raise fb_err
-        raise e
+    return _run_with_model_fallbacks(
+        tag="IA NVIDIA",
+        provider_name="NVIDIA",
+        primary_model=model_name,
+        fallback_models=get_fallback_models("nvidia"),
+        invoke_model=lambda m, note: _call_nvidia_single(
+            client, messages, m,
+            duration_sec=duration_sec, progress_callback=progress_callback,
+            correction_note=note,
+        ),
+        progress_callback=progress_callback,
+    )
 
 
 class NvidiaProvider:
