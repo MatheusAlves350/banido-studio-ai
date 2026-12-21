@@ -356,3 +356,107 @@ def test_restore_sanitiza_caminhos_e_ignora_segredos_do_backup(ambiente, tmp_pat
     assert db.get_setting("google_model") == "gemini-pro-restaurado"
     assert "nvapi-do-atacante" not in (ambiente["base"] / "database" / "settings.json").read_text(encoding="utf-8")
 
+
+def _clonar_backup_com_extras(base_zip, destino, extras, compresslevel=9):
+    with zipfile.ZipFile(base_zip, "r") as src, zipfile.ZipFile(
+        destino, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=compresslevel
+    ) as dst:
+        for item in src.infolist():
+            dst.writestr(item.filename, src.read(item.filename))
+        for nome, conteudo in extras:
+            dst.writestr(nome, conteudo)
+    return destino
+
+
+def test_recusa_alta_razao_de_compressao_na_verificacao_e_importacao(ambiente, tmp_path):
+    from fastapi.testclient import TestClient
+    import app.main as m
+
+    base_zip = bk.create_backup()
+    bomba = _clonar_backup_com_extras(
+        base_zip,
+        tmp_path / "banido-backup-bomba.zip",
+        [("vozes_amigos/test/pad.txt", b"\x00" * (50 * 1024 * 1024))],
+    )
+
+    with pytest.raises(bk.BackupError, match="compressão"):
+        bk.verify_backup(bomba)
+
+    client = TestClient(m.app)
+    token = re.search(r'<meta name="banido-token" content="([^"]+)">', client.get("/").text).group(1)
+    resp = client.post(
+        "/api/backup/import",
+        content=bomba.read_bytes(),
+        headers={"X-Banido-Token": token},
+    )
+    assert resp.status_code in (400, 413)
+    assert not list(bk.get_backup_dir().glob("*.parcial"))
+    assert not list(bk.get_backup_dir().glob(f"{bk.IMPORT_PREFIX}*"))
+
+
+def test_recusa_backup_que_excede_limite_total_descomprimido(ambiente, tmp_path, monkeypatch):
+    base_zip = bk.create_backup()
+    cheio = _clonar_backup_com_extras(
+        base_zip,
+        tmp_path / "banido-backup-total.zip",
+        [
+            ("vozes_amigos/Ana/a.txt", b"A" * 4096),
+            ("vozes_amigos/Ana/b.txt", b"B" * 4096),
+        ],
+    )
+    monkeypatch.setattr(bk, "MAX_TOTAL_UNCOMPRESSED_BYTES", 4096)
+
+    with pytest.raises(bk.BackupError, match="limite total"):
+        bk.verify_backup(cheio)
+    with pytest.raises(bk.BackupError, match="limite total"):
+        bk.restore_backup(cheio)
+
+
+def test_recusa_backup_que_excede_contagem_de_membros(ambiente, tmp_path, monkeypatch):
+    base_zip = bk.create_backup()
+    muitos = _clonar_backup_com_extras(
+        base_zip,
+        tmp_path / "banido-backup-muitos.zip",
+        [(f"vozes_amigos/Ana/amostra_{i}.txt", b"ok") for i in range(15)],
+    )
+    monkeypatch.setattr(bk, "MAX_ZIP_MEMBERS", 10)
+
+    with pytest.raises(bk.BackupError, match="arquivos demais"):
+        bk.verify_backup(muitos)
+
+
+def test_streaming_bloqueia_estouro_no_meio_da_extracao_e_nao_deixa_arquivo_truncado(ambiente, tmp_path, monkeypatch):
+    base_zip = bk.create_backup()
+    grande = _clonar_backup_com_extras(
+        base_zip,
+        tmp_path / "banido-backup-streaming.zip",
+        [("vozes_amigos/Novo/pad.txt", b"X" * (200 * 1024))],
+    )
+
+    # Pula apenas a pré-validação para exercitar o corte no meio do streaming em restore_backup
+    monkeypatch.setattr(bk, "verify_backup", lambda _p: {"vozes": ["Ana", "Bruno"]})
+    monkeypatch.setattr(bk, "_validate_zip_infolist", lambda zf: zf.infolist())
+    monkeypatch.setattr(bk, "MAX_TOTAL_UNCOMPRESSED_BYTES", 150 * 1024)
+
+    with pytest.raises(bk.BackupError, match="limite total"):
+        bk.restore_backup(grande)
+
+    assert not (ambiente["voices"] / "Novo" / "pad.txt").exists()
+    assert not list((ambiente["voices"] / "Novo").glob("*.parcial"))
+
+
+def test_casos_de_borda_arquivo_pequeno_compressivel_e_compress_size_zero(ambiente, tmp_path):
+    # Arquivo pequeno altamente compressível (< MIN_RATIO_CHECK_BYTES) continua válido
+    base_zip = bk.create_backup()
+    pequeno = _clonar_backup_com_extras(
+        base_zip,
+        tmp_path / "banido-backup-pequeno-zeros.zip",
+        [("vozes_amigos/Ana/notas.txt", b"\x00" * (8 * 1024))],
+    )
+    info = bk.verify_backup(pequeno)
+    assert info["banco_sera_substituido"] is True
+
+    # compress_size == 0 com tamanho acima do limiar é recusado sem ZeroDivisionError
+    with pytest.raises(bk.BackupError, match="compressão"):
+        bk._check_compression_ratio(bk.MIN_RATIO_CHECK_BYTES, 0, "vozes_amigos/Ana/forjado.txt")
+
