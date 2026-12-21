@@ -6,8 +6,11 @@ só "erros" bloqueiam (título com mais de 100 caracteres e descrição com mais
 import json
 import re
 import subprocess
+import threading
+import time
+from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.ai.youtube import YT_MAX_DESC_CHARS, YT_MAX_TAGS_CHARS, _parse_ts_to_seconds
 
@@ -19,21 +22,80 @@ YT_MIN_CHAPTERS = 3
 # Tag que só vale se a gravação for mesmo 4K a 60 quadros por segundo.
 TAG_4K60 = "4K 60fps"
 
+_PROBE_CACHE_MAX_SIZE = 256
+_PROBE_MISSING_TTL_SEC = 60.0
+_PROBE_CACHE_LOCK = threading.Lock()
+_PROBE_CACHE: "OrderedDict[Tuple[str, int, int], Dict[str, Any]]" = OrderedDict()
+_PROBE_MISSING_CACHE: "OrderedDict[str, float]" = OrderedDict()
+
+
+def clear_probe_cache() -> None:
+    """Limpa o cache em memória de resultados do ffprobe (útil em testes)."""
+    with _PROBE_CACHE_LOCK:
+        _PROBE_CACHE.clear()
+        _PROBE_MISSING_CACHE.clear()
+
+
+def _resolve_probe_path(video_path: Path) -> str:
+    try:
+        return str(video_path.resolve())
+    except OSError:
+        return str(video_path)
+
 
 def probe_video_format(video_path: Path) -> Dict[str, Any]:
     """Lê resolução e quadros por segundo com o ffprobe. Devolve {} se não conseguir."""
+    path = Path(video_path)
+    resolved = _resolve_probe_path(path)
+    now = time.monotonic()
+
+    with _PROBE_CACHE_LOCK:
+        missing_until = _PROBE_MISSING_CACHE.get(resolved)
+        if missing_until is not None:
+            if now < missing_until:
+                _PROBE_MISSING_CACHE.move_to_end(resolved)
+                return {}
+            del _PROBE_MISSING_CACHE[resolved]
+
+    try:
+        st_file = path.stat()
+    except OSError:
+        with _PROBE_CACHE_LOCK:
+            _PROBE_MISSING_CACHE[resolved] = time.monotonic() + _PROBE_MISSING_TTL_SEC
+            _PROBE_MISSING_CACHE.move_to_end(resolved)
+            while len(_PROBE_MISSING_CACHE) > _PROBE_CACHE_MAX_SIZE:
+                _PROBE_MISSING_CACHE.popitem(last=False)
+        return {}
+
+    cache_key = (resolved, st_file.st_mtime_ns, st_file.st_size)
+    with _PROBE_CACHE_LOCK:
+        cached = _PROBE_CACHE.get(cache_key)
+        if cached is not None:
+            _PROBE_CACHE.move_to_end(cache_key)
+            return dict(cached)
+
+    result: Dict[str, Any] = {}
     try:
         res = subprocess.run(
             ["ffprobe", "-v", "error", "-select_streams", "v:0", "-print_format", "json",
-             "-show_entries", "stream=width,height,avg_frame_rate", str(video_path)],
+             "-show_entries", "stream=width,height,avg_frame_rate", str(path)],
             capture_output=True, text=True, encoding="utf-8", errors="replace", check=True, timeout=30,
         )
         st = (json.loads(res.stdout or "{}").get("streams") or [{}])[0]
         num, _, den = str(st.get("avg_frame_rate") or "0/1").partition("/")
         fps = float(num) / float(den or 1) if float(den or 1) else 0.0
-        return {"width": int(st.get("width") or 0), "height": int(st.get("height") or 0), "fps": round(fps, 2)}
+        result = {"width": int(st.get("width") or 0), "height": int(st.get("height") or 0), "fps": round(fps, 2)}
     except Exception:
-        return {}
+        result = {}
+
+    with _PROBE_CACHE_LOCK:
+        _PROBE_MISSING_CACHE.pop(resolved, None)
+        _PROBE_CACHE[cache_key] = dict(result)
+        _PROBE_CACHE.move_to_end(cache_key)
+        while len(_PROBE_CACHE) > _PROBE_CACHE_MAX_SIZE:
+            _PROBE_CACHE.popitem(last=False)
+
+    return dict(result)
 
 
 def is_4k60(video_info: Optional[Dict[str, Any]]) -> bool:
