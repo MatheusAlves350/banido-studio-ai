@@ -145,3 +145,85 @@ def test_falas_com_carimbo_de_hora_sao_omitidas(ambiente):
     assert "2 fala(s) transcrita(s) omitida(s)" in limpo
     assert pr.scan_for_leaks({"logs/job_1.log": log_txt}) != []
     assert pr.scan_for_leaks({"logs/job_1.log": limpo}) == []
+
+
+def test_clean_e_scan_cobrem_senha_token_webhook_e_backup_dir(ambiente, tmp_path, monkeypatch):
+    import app.worker_control as wc
+
+    senha = "SenhaSuperSecretaDoPainel_987"
+    token_api = "TokenApiRuntimeSecreto_123456"
+    webhook_custom = "https://proxy.exemplo.local/hooks/segredo-discord-xyz987"
+    backup_custom = tmp_path / "BackupsForaDaBase"
+    backup_custom.mkdir()
+
+    monkeypatch.setattr(pr.config, "ACCESS_PASSWORD", senha)
+    monkeypatch.setattr(wc, "API_AUTH_TOKEN", token_api)
+    db.save_setting("discord_webhook_url", webhook_custom)
+    db.save_setting("backup_dir", str(backup_custom))
+
+    bruto = (
+        f"Falha autenticando com {senha} e sessao {token_api}\n"
+        f"Notificando {webhook_custom}\n"
+        f"Gravando copia em {backup_custom}/banido-backup-2026.zip\n"
+    )
+    limpo = pr.clean(bruto)
+    assert senha not in limpo
+    assert token_api not in limpo
+    assert webhook_custom not in limpo
+    assert str(backup_custom) not in limpo
+    assert "<BACKUP_DIR>" in limpo
+    assert pr.scan_for_leaks({"logs/job_1.log": limpo}) == []
+
+    # Varredura final detecta cada vazamento isoladamente caso a limpeza falhe
+    for rotulo, texto in (
+        ("senha", f"valor solto {senha} aqui"),
+        ("token", f"valor solto {token_api} aqui"),
+        ("webhook", f"destino {webhook_custom} falhou"),
+        ("backup_dir", f"pasta {backup_custom}/copia.zip"),
+    ):
+        achados = pr.scan_for_leaks({"logs/job_1.log": texto})
+        assert achados, f"scan_for_leaks deveria detectar vazamento de {rotulo}"
+
+
+def test_endpoint_zip_oculta_segredos_sem_prefixo_e_backup_dir(ambiente, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    import app.main as m
+    import app.worker_control as wc
+
+    senha = "PassMarkerSemPrefixo_456789"
+    webhook_custom = "https://meu-webhook.interno/canal/segredo-998877"
+    backup_custom = tmp_path / "PastaBackupExterna"
+    backup_custom.mkdir()
+
+    monkeypatch.setattr(pr.config, "ACCESS_PASSWORD", senha)
+    db.save_setting("discord_webhook_url", webhook_custom)
+    db.save_setting("backup_dir", str(backup_custom))
+
+    token_atual = wc.API_AUTH_TOKEN
+    (ambiente["logs"] / "job_1.log").write_text(
+        f"linha com senha solta: {senha}\n"
+        f"linha com token solto: {token_atual}\n"
+        f"linha com webhook solto: {webhook_custom}\n"
+        f"linha com backup customizado: {backup_custom}/copia.zip\n",
+        encoding="utf-8",
+    )
+
+    client = TestClient(m.app)
+    r = client.get("/api/diagnostics/package", headers={"X-Banido-Token": token_atual})
+    assert r.status_code == 200
+    arquivos = _conteudo(r.content)
+    log_txt = arquivos["logs/job_1.log"]
+    assert senha not in log_txt
+    assert token_atual not in log_txt
+    assert webhook_custom not in log_txt
+    assert str(backup_custom) not in log_txt
+    assert "<BACKUP_DIR>" in log_txt
+    assert '"discord_webhook_url_configurada": true' in arquivos["configuracoes.json"]
+
+
+def test_segredos_muito_curtos_nao_corrompem_logs(ambiente, monkeypatch):
+    monkeypatch.setattr(pr.config, "ACCESS_PASSWORD", "erro")
+    texto = "ocorreu um erro inesperado no processamento"
+    limpo = pr.clean(texto)
+    assert limpo == texto
+    assert pr.scan_for_leaks({"logs/job_1.log": limpo}) == []
