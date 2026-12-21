@@ -207,7 +207,6 @@ O botão **Versão** no painel avisa quando há novidade no GitHub:
 │   ├── mosaic_generator.py      # Folha de contato 4x4 (chamada única FFmpeg + fallback)
 │   ├── extra_mosaics.py         # Mosaicos adicionais por hora e por mudança de cena
 │   ├── thumbnails.py            # Extração e seleção de quadros nítidos para miniatura
-│   ├── ai_director.py           # Fachada de IA e geração de metadados
 │   ├── ai/                      # base, prompt, parsing, gemini, nvidia, ollama, schema, tokens, titles, validator, highlight_check, ranking, youtube
 │   ├── model_catalog.py         # Catálogo, consulta e ordem de fallback dos modelos de IA
 │   ├── lossless_media.py        # Normalização YouTube Gold, cortes, capítulos MKV e renomeação

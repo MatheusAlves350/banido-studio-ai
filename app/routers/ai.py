@@ -6,10 +6,9 @@ from pydantic import BaseModel
 from app.database import (
     get_video_by_id, save_video_result
 )
-from app.ai_director import (
-    generate_claude_web_prompt, parse_claude_web_response,
-    build_youtube_description
-)
+from app.ai.prompt import generate_claude_web_prompt
+from app.ai.parsing import parse_claude_web_response
+from app.ai.youtube import build_youtube_description
 from app.worker_control import (
     _ensure_not_busy,
 )

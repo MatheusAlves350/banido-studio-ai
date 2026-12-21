@@ -20,7 +20,7 @@ O estado compartilhado de processos em execução (`ACTIVE_PROCESSES`) é proteg
    - `app/transcription/`: `pipeline.py` (orquestração), `runtime.py` (DLLs CUDA/memória/carregamento do Whisper), `audio_tracks.py`, `chunking.py`, `hallucination.py`, `glossary.py`, `edits.py`, `prompt.py` e `srt.py`.
    - Whisper `large-v3` com `word_timestamps=True`, checkpoints incrementais em JSON após cada bloco e liberação explícita de VRAM antes do SpeechBrain.
    - Banco de vozes modularizado (SpeechBrain ECAPA-TDNN): `voice_bank.py` (classificador, embeddings e pesos), `voice_bank_clustering.py` (extração de timbres, calibração de sessão e orquestração), `voice_bank_refinement.py` (agrupamento, sobreposições e resgate de falas curtas), `voice_bank_samples.py` (coleta e reconstrução do banco) e `voice_bank_cleanup.py` (limpeza).
-4. **Visão Multimodal, Miniaturas & Direção Criativa (`app/mosaic_generator.py`, `app/extra_mosaics.py`, `app/thumbnails.py`, `app/ai_director.py`, `app/ai/`)**:
+4. **Visão Multimodal, Miniaturas & Direção Criativa (`app/mosaic_generator.py`, `app/extra_mosaics.py`, `app/thumbnails.py`, `app/ai/`)**:
    - `mosaic_generator.py`: folha de contato 4x4 (`2240x1260`) em chamada única do FFmpeg (com fallback CPU).
    - `extra_mosaics.py`: mosaicos adicionais por hora (>1 h) e por mudança de cena.
    - `thumbnails.py`: extração e seleção de quadros nítidos (`1280x720`) nos picos de hype.

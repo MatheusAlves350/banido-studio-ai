@@ -5,7 +5,8 @@ from typing import Any, Dict
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from app.ai_director import build_youtube_description, format_transcript_for_ai
+from app.ai.prompt import format_transcript_for_ai
+from app.ai.youtube import build_youtube_description
 from app.database import get_video_by_id, now_str, save_video_result
 from app.transcriber_v3 import export_srt_file
 from app.transcription.edits import (

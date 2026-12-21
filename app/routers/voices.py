@@ -14,9 +14,8 @@ from app.database import (
     get_video_by_id, save_video_result
 )
 from app.transcriber_v3 import export_srt_file
-from app.ai_director import (
-    format_transcript_for_ai, build_youtube_description
-)
+from app.ai.prompt import format_transcript_for_ai
+from app.ai.youtube import build_youtube_description
 from app.voice_bank import (
     list_known_voice_names, resolve_canonical_friend_name,
     extract_speaker_preview_wav,

@@ -14,7 +14,7 @@ from app.database import (
     now_str, set_video_audio_normalized, get_game_history, record_game_history,
     delete_game_from_history, update_video_game_and_context
 )
-from app.ai_director import (
+from app.ai.youtube import (
     build_youtube_description, build_youtube_tags_csv,
     sanitize_video_title, normalize_youtube_chapters
 )
