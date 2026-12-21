@@ -83,7 +83,7 @@
     function setMsg(text, isError) {
         const el = $("backup-msg");
         el.textContent = text || "";
-        el.style.color = isError ? "#f87171" : "";
+        el.classList.toggle("is-error", Boolean(isError));
     }
 
     function openModal() {
