@@ -12,10 +12,11 @@ Proteção de desempenho durante partidas/gravações (D4).
 import csv
 import io
 import os
-import subprocess
 import time
 from pathlib import Path
 from typing import Callable, Iterable, Optional
+
+from app.win_subproc import run_silent
 
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 
@@ -81,10 +82,10 @@ def detect_active_obs_recording(
 def _list_running_process_names() -> set:
     try:
         if os.name == "nt":
-            res = subprocess.run(
+            res = run_silent(
                 ["tasklist", "/FO", "CSV", "/NH"],
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
-                timeout=3, creationflags=subprocess.CREATE_NO_WINDOW,
+                timeout=3,
             )
             if res.returncode != 0:
                 return set()
@@ -93,7 +94,7 @@ def _list_running_process_names() -> set:
                 if row and row[0].strip():
                     names.add(row[0].strip().lower())
             return names
-        res = subprocess.run(
+        res = run_silent(
             ["ps", "-eo", "comm="],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3,
         )

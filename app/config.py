@@ -2,10 +2,11 @@ import os
 import sys
 import shutil
 import platform
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Optional
+
+from app.win_subproc import run_silent
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -134,7 +135,7 @@ def _detect_gpu_name() -> str:
         return env_gpu
     if shutil.which("nvidia-smi"):
         try:
-            res = subprocess.run(
+            res = run_silent(
                 ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2
             )

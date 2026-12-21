@@ -1,7 +1,6 @@
 """Tratamento das faixas de áudio: mix balanceado, detecção de fala e remoção de eco do microfone."""
 import difflib
 import shutil
-import subprocess
 import numpy as np
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -11,6 +10,7 @@ from app.config import (
 from app.transcription.hallucination import (
     _normalize_for_hallucination,
 )
+from app.win_subproc import run_silent
 
 
 def create_balanced_mix_audio(mic_wav: Path, discord_wav: Path, output_mix_wav: Path, has_isolated_mic: bool = True):
@@ -31,7 +31,7 @@ def create_balanced_mix_audio(mic_wav: Path, discord_wav: Path, output_mix_wav: 
         "-ac", "1", "-ar", "16000",
         str(output_mix_wav)
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    res = run_silent(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if res.returncode != 0:
         raise RuntimeError(f"Erro ao criar mix para Whisper: {(res.stderr or '')[-300:]}")
 

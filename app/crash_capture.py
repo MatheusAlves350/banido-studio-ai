@@ -20,7 +20,6 @@ import os
 import platform
 import re
 import shutil
-import subprocess
 import sys
 import threading
 from collections import deque
@@ -28,6 +27,8 @@ from datetime import datetime
 from importlib import metadata
 from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional
+
+from app.win_subproc import run_silent
 
 SAMPLE_INTERVAL_SEC = 5
 KEEP_SAMPLES = 24  # 24 x 5 s = 2 minutos
@@ -71,10 +72,14 @@ def _version(pkg: str) -> str:
 
 def _run_quiet(cmd: List[str], timeout: int = 5) -> str:
     try:
-        kwargs: Dict[str, Any] = {"capture_output": True, "text": True, "encoding": "utf-8", "timeout": timeout, "errors": "replace"}
-        if os.name == "nt":
-            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        res = subprocess.run(cmd, **kwargs)
+        res = run_silent(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=timeout,
+            errors="replace",
+        )
         return (res.stdout or "").strip() if res.returncode == 0 else ""
     except Exception:
         return ""

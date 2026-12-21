@@ -7,12 +7,13 @@ respostas e grava os valores no .env (preservando comentários e as demais linha
 """
 import os
 import re
-import subprocess
+import subprocess  # noqa: F401 - mantido para compatibilidade com monkeypatch em testes
 import tempfile
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
 from app.config import PROJECT_ROOT
+from app.win_subproc import run_silent
 
 ENV_PATH = PROJECT_ROOT / ".env"
 SETUP_DONE_KEY = "setup_done"
@@ -108,9 +109,9 @@ def pick_folder_windows(title: str = "Escolha a pasta") -> str:
         "$d.ShowNewFolderButton = $true;"
         "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }"
     )
-    res = subprocess.run(
+    res = run_silent(
         ["powershell.exe", "-NoProfile", "-STA", "-Command", script],
         env=env,
-        capture_output=True, timeout=600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        capture_output=True, timeout=600,
     )
     return (res.stdout or b"").decode("utf-8", errors="replace").strip()

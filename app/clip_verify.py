@@ -17,6 +17,8 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from app.win_subproc import run_silent
+
 # Corte sem recodificar começa no quadro-chave anterior, então algum excesso é normal.
 DURATION_WARN_SEC = 1.0      # acima disso: amarelo
 DURATION_BAD_SEC = 10.0      # acima disso (ou abaixo de metade do pedido): vermelho
@@ -26,7 +28,7 @@ SYNC_BAD_SEC = 3.0           # vermelho
 
 def probe_media(path: Path) -> Dict[str, Any]:
     """Roda o ffprobe e devolve um resumo simples (levanta exceção se o arquivo for ilegível)."""
-    res = subprocess.run(
+    res = run_silent(
         ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True, timeout=60,
     )
@@ -57,7 +59,7 @@ def read_whole_file(path: Path) -> Dict[str, Any]:
     menor que a duração escrita no cabeçalho quando o arquivo foi cortado ao meio).
     """
     try:
-        res = subprocess.run(
+        res = run_silent(
             ["ffmpeg", "-v", "error", "-xerror", "-nostats", "-progress", "pipe:1",
              "-i", str(path), "-map", "0", "-c", "copy", "-f", "null", "-"],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,

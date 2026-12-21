@@ -6,13 +6,13 @@ Não importa PyTorch nem Whisper (resposta rápida, < 1 s na maioria das máquin
 """
 import os
 import shutil
-import subprocess
 from pathlib import Path
 from typing import Any, Dict, List
 
 from app.config import (
     OBS_RECORDINGS_DIR, TEMP_DIR, MODELS_DIR, VOICE_BANK_DIR, PC_SPECS, WHISPER_MODEL_SIZE
 )
+from app.win_subproc import run_silent
 
 OK, WARN, ERROR = "ok", "warn", "error"
 
@@ -59,7 +59,7 @@ def _check_gpu() -> Dict[str, str]:
     has_nvidia = False
     if shutil.which("nvidia-smi"):
         try:
-            res = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3)
+            res = run_silent(["nvidia-smi", "-L"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3)
             has_nvidia = res.returncode == 0 and "GPU" in (res.stdout or "")
         except Exception:
             has_nvidia = False

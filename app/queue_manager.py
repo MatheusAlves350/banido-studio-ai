@@ -15,7 +15,6 @@ Tudo que toca o Windows ou o worker entra por parâmetro, para os testes rodarem
 """
 import ctypes
 import os
-import subprocess
 import threading
 import time
 from datetime import datetime, timedelta
@@ -28,6 +27,7 @@ from app.database import (
     get_connection, get_job_by_id, get_setting, get_video_by_id, now_str, save_setting,
 )
 from app.friendly_errors import friendly_text
+from app.win_subproc import popen_silent
 
 WAITING, RUNNING, DONE, FAILED = "waiting", "running", "done", "failed"
 POWER_ACTIONS = ("none", "sleep", "shutdown")
@@ -255,7 +255,7 @@ def run_power_action(action: str) -> bool:
     try:
         if action == "shutdown":
             cmd = ["shutdown", "/s", "/t", "0"]
-            subprocess.Popen(cmd, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            popen_silent(cmd)
             return True
         if action == "sleep":
             set_suspend = ctypes.windll.powrprof.SetSuspendState

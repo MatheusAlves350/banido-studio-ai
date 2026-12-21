@@ -8,6 +8,8 @@ import soundfile as sf
 from pathlib import Path
 from typing import List, Dict, Tuple, Any, Callable, Optional, Iterable
 
+from app.win_subproc import popen_silent, run_silent
+
 DISCORD_NORM_FILTER = "dynaudnorm=f=150:g=15:p=0.90:m=20"
 # Reamostra para 16 kHz mono ANTES do dynaudnorm (~6x menos amostras no filtro, mesma qualidade vocal!)
 DISCORD_NORM_FILTER_16K = f"aresample=16000,aformat=channel_layouts=mono,{DISCORD_NORM_FILTER}"
@@ -79,7 +81,7 @@ def run_ffmpeg_with_progress(
     on_progress: Optional[Callable[[str, float, str], None]] = None, max_err_lines: int = 15,
 ) -> Tuple[int, str]:
     with open(stderr_log, "w", encoding="utf-8", errors="replace") as err_file:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err_file, text=True, encoding="utf-8", errors="replace", bufsize=1)
+        proc = popen_silent(cmd, stdout=subprocess.PIPE, stderr=err_file, text=True, encoding="utf-8", errors="replace", bufsize=1)
         consume_ffmpeg_progress(proc.stdout, on_progress)
         returncode = proc.wait()
     err_tail = read_stderr_tail(stderr_log, max_lines=max_err_lines) if returncode != 0 else ""
@@ -93,7 +95,7 @@ def get_audio_stream_count_and_duration(video_path: Path) -> Tuple[int, float]:
         "-show_format", "-show_streams",
         str(video_path)
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
+    res = run_silent(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
     data = json.loads(res.stdout or "{}")
     audio_count = len([s for s in data.get("streams", []) if s.get("codec_type") == "audio"])
     dur = float(data.get("format", {}).get("duration", 0.0))
@@ -603,7 +605,7 @@ class SegmentedAudioExtractor:
         cmd.extend(["-progress", "pipe:1", "-nostats"])
         self.t_start = time.time()
         err_fh = open(self.stderr_log, "w", encoding="utf-8", errors="replace")
-        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err_fh, text=True, encoding="utf-8", errors="replace", bufsize=1)
+        self.proc = popen_silent(cmd, stdout=subprocess.PIPE, stderr=err_fh, text=True, encoding="utf-8", errors="replace", bufsize=1)
 
         def _monitor():
             last_log_t = 0.0

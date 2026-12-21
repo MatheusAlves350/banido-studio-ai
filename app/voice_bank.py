@@ -6,7 +6,6 @@ warnings.filterwarnings("ignore", category=UserWarning, module="speechbrain")
 warnings.filterwarnings("ignore", category=UserWarning, module="torchaudio")
 
 import re
-import subprocess
 import unicodedata
 import numpy as np
 import soundfile as sf
@@ -14,6 +13,7 @@ from pathlib import Path
 from typing import List, Dict, Tuple, Optional, Any
 from app.config import VOICE_BANK_DIR, MODELS_DIR, HOST_SPEAKER_NAME
 from app.audio_pipeline import DISCORD_NORM_FILTER, get_audio_stream_count_and_duration
+from app.win_subproc import run_silent
 
 _classifier = None
 
@@ -122,7 +122,7 @@ def extract_speaker_preview_wav(
         cmd.extend(["-af", DISCORD_NORM_FILTER])
     cmd.extend(["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(out_wav)])
 
-    res = subprocess.run(cmd, capture_output=True)
+    res = run_silent(cmd, capture_output=True)
     return res.returncode == 0 and out_wav.exists() and out_wav.stat().st_size > 1000
 
 
@@ -161,7 +161,7 @@ def extract_highlight_preview_wav(
         cmd.extend(["-map", "0:a:0", "-af", "alimiter=limit=0.92"])
 
     cmd.extend(["-vn", "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", str(out_wav)])
-    res = subprocess.run(cmd, capture_output=True)
+    res = run_silent(cmd, capture_output=True)
     return res.returncode == 0 and out_wav.exists() and out_wav.stat().st_size > 1000
 
 
