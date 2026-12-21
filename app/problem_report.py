@@ -42,15 +42,42 @@ PACKAGES = [
     "pillow", "huggingface-hub",
 ]
 SAFE_SETTING_KEYS = ("ai_provider", "google_model", "nvidia_model")
-SECRET_SETTING_KEYS = ("google_api_key", "nvidia_api_key")
+SECRET_SETTING_KEYS = ("google_api_key", "nvidia_api_key", "discord_webhook_url")
+MIN_SECRET_LEN = 6
 
 
 class ReportBlocked(Exception):
     """A varredura final achou algo que não pode sair do computador."""
 
 
+def _configured_secrets() -> List[str]:
+    """Coleta todos os segredos configurados (chaves salvas, webhook, senha de acesso e token da API)."""
+    valores: List[str] = []
+    for k in SECRET_SETTING_KEYS:
+        try:
+            v = str(get_setting(k, "") or "").strip()
+        except Exception:
+            v = ""
+        if len(v) >= MIN_SECRET_LEN:
+            valores.append(v)
+
+    access_password = str(getattr(config, "ACCESS_PASSWORD", "") or "").strip()
+    if len(access_password) >= MIN_SECRET_LEN:
+        valores.append(access_password)
+
+    try:
+        from app import worker_control
+        api_token = str(getattr(worker_control, "API_AUTH_TOKEN", "") or "").strip()
+        if len(api_token) >= MIN_SECRET_LEN:
+            valores.append(api_token)
+    except Exception:
+        pass
+
+    return sorted(set(valores), key=len, reverse=True)
+
+
 def _known_dirs() -> List[tuple]:
-    pares = [
+    pares: List[tuple] = [
         (config.OBS_RECORDINGS_DIR, "<OBS_DIR>"),
         (config.MODELS_DIR, "<MODELS_DIR>"),
         (config.VOICE_BANK_DIR, "<VOICE_BANK_DIR>"),
@@ -59,11 +86,22 @@ def _known_dirs() -> List[tuple]:
         (config.BASE_DIR, "<BASE_DIR>"),
         (config.PROJECT_ROOT, "<PROGRAM_DIR>"),
     ]
+    try:
+        raw_backup = (get_setting("backup_dir", "") or "").strip()
+    except Exception:
+        raw_backup = ""
+    if raw_backup:
+        expanded_backup = Path(raw_backup).expanduser()
+        pares.append((expanded_backup, "<BACKUP_DIR>"))
+        if raw_backup != str(expanded_backup):
+            pares.append((raw_backup, "<BACKUP_DIR>"))
     variantes = []
+    vistos = set()
     for caminho, apelido in pares:
         p = Path(caminho)
         for texto in {str(p), p.as_posix(), str(p).replace("\\", "\\\\")}:
-            if len(texto) > 3:  # evita trocar "C:\" ou "/" sozinhos
+            if len(texto) > 3 and (texto, apelido) not in vistos:  # evita trocar "C:\" ou "/" sozinhos
+                vistos.add((texto, apelido))
                 variantes.append((texto, apelido))
     variantes.sort(key=lambda par: len(par[0]), reverse=True)  # o mais específico primeiro
     return variantes
@@ -77,8 +115,18 @@ def mask_known_paths(text: str) -> str:
 
 
 def clean(text: str) -> str:
-    """Apelidos de pasta + sanitização padrão (sem falas e sem nomes de arquivo de gravação)."""
-    return sanitize_log_text(mask_known_paths(text or ""), strip_transcript_lines=True, redact_filenames=True)
+    """Apelidos de pasta + sanitização padrão (sem falas, nomes de arquivo ou segredos configurados)."""
+    segredos = _configured_secrets()
+    limpo = sanitize_log_text(
+        mask_known_paths(text or ""),
+        strip_transcript_lines=True,
+        redact_filenames=True,
+        literal_secrets=segredos,
+    )
+    for segredo in segredos:
+        if segredo in limpo:
+            limpo = limpo.replace(segredo, "<REDACTED>")
+    return limpo
 
 
 # ------------------------------------------------------------------ conteúdo
@@ -256,7 +304,7 @@ def build_report_files(now: Optional[datetime] = None) -> Dict[str, str]:
 
 def scan_for_leaks(files: Dict[str, str]) -> List[str]:
     """Lista o que ainda parece vazamento (nome do arquivo + motivo; nunca o conteúdo)."""
-    segredos = [v for v in (get_setting(k, "") for k in SECRET_SETTING_KEYS) if v and len(v) >= 8]
+    segredos = _configured_secrets()
     achados: List[str] = []
     dirs = [t for t, _ in _known_dirs()]
     for nome, texto in files.items():
@@ -264,13 +312,18 @@ def scan_for_leaks(files: Dict[str, str]) -> List[str]:
             continue
         # <ARQUIVO.mkv> é o apelido que a própria limpeza escreve; sem isso ela o trocaria de novo.
         neutro = re.sub(r"<ARQUIVO\.\w+>", "<ARQ>", texto).rstrip("\n")
-        if sanitize_log_text(neutro, strip_transcript_lines=True, redact_filenames=True) != neutro:
+        if sanitize_log_text(
+            neutro,
+            strip_transcript_lines=True,
+            redact_filenames=True,
+            literal_secrets=segredos,
+        ) != neutro:
             achados.append(f"{nome}: padrão de chave, caminho de usuário, IP, fala ou nome de arquivo")
         baixo = texto.lower()
         if any(d.lower() in baixo for d in dirs):
             achados.append(f"{nome}: caminho completo de pasta")
         if any(s in texto for s in segredos):
-            achados.append(f"{nome}: chave de API salva")
+            achados.append(f"{nome}: chave de API salva ou segredo configurado")
     return achados
 
 

@@ -12,9 +12,10 @@ import sys
 from datetime import datetime
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlencode
 
+from app import config, updater
 from app.config import (
     ISOLATE_VOICE_SUBPROCESS,
     PC_SPECS,
@@ -23,7 +24,6 @@ from app.config import (
     WHISPER_DEVICE,
     WHISPER_MODEL_SIZE,
 )
-from app import updater
 
 _SECRET_PATTERNS = [
     (re.compile(r"AIza[0-9A-Za-z\-_]{20,}"), "<GOOGLE_API_KEY>"),
@@ -49,6 +49,9 @@ _TRANSCRIPT_LINE_RE = re.compile(r"^(?:\[\d{2}:\d{2}:\d{2}\]\s*)?\[FALA #\d+\].*
 _MEDIA_FILENAME_RE = re.compile(r"[^\\/\r\n\"'<>|:*?]+\.(mkv|mp4|srt|wav)\b", re.IGNORECASE)
 
 
+MIN_LITERAL_SECRET_LEN = 6
+
+
 def _redact_ip(match: re.Match) -> str:
     ip = match.group(1)
     if ip in ("127.0.0.1", "0.0.0.0"):
@@ -56,15 +59,47 @@ def _redact_ip(match: re.Match) -> str:
     return "<IP>"
 
 
+def _runtime_literal_secrets() -> List[str]:
+    """Coleta segredos literais configurados em tempo de execução (senha de acesso e token da API)."""
+    valores: List[str] = []
+    access_password = str(getattr(config, "ACCESS_PASSWORD", "") or "").strip()
+    if len(access_password) >= MIN_LITERAL_SECRET_LEN:
+        valores.append(access_password)
+    try:
+        from app import worker_control
+        api_token = str(getattr(worker_control, "API_AUTH_TOKEN", "") or "").strip()
+        if len(api_token) >= MIN_LITERAL_SECRET_LEN:
+            valores.append(api_token)
+    except Exception:
+        pass
+    return valores
+
+
+def _normalize_literal_secrets(extra_secrets: Optional[Iterable[str]] = None) -> List[str]:
+    vistos = set()
+    for raw in _runtime_literal_secrets():
+        val = str(raw or "").strip()
+        if len(val) >= MIN_LITERAL_SECRET_LEN:
+            vistos.add(val)
+    if extra_secrets:
+        for raw in extra_secrets:
+            val = str(raw or "").strip()
+            if len(val) >= MIN_LITERAL_SECRET_LEN:
+                vistos.add(val)
+    return sorted(vistos, key=len, reverse=True)
+
+
 def sanitize_log_text(
     text: str,
     *,
     strip_transcript_lines: bool = True,
     redact_filenames: bool = False,
+    literal_secrets: Optional[Iterable[str]] = None,
 ) -> str:
     """
     Limpa informações sensíveis de um log antes de compartilhamento externo.
     - Mascara chaves de API, tokens, senhas e IPs não-locais.
+    - Oculta segredos literais configurados em tempo de execução (ou extras informados).
     - Oculta o nome de usuário em caminhos locais (C:\\Users\\... / /home/...).
     - Por padrão, substitui linhas '[FALA #...]' por um resumo numérico para não expor conversas.
     - Opcionalmente oculta nomes de arquivos .mkv/.mp4/.srt/.wav.
@@ -72,6 +107,7 @@ def sanitize_log_text(
     if not text:
         return ""
 
+    segredos_literais = _normalize_literal_secrets(literal_secrets)
     out_lines = []
     omitted_speech = 0
 
@@ -86,6 +122,9 @@ def sanitize_log_text(
         line = raw_line
         for pat, repl in _SECRET_PATTERNS:
             line = pat.sub(repl, line)
+        for segredo in segredos_literais:
+            if segredo in line:
+                line = line.replace(segredo, "<REDACTED>")
         line = _WIN_USER_PATH_RE.sub(r"\1<USER>", line)
         line = _POSIX_USER_PATH_RE.sub(r"\1<USER>", line)
         line = _IPV4_RE.sub(_redact_ip, line)

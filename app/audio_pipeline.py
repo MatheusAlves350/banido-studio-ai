@@ -6,7 +6,7 @@ import threading
 import numpy as np
 import soundfile as sf
 from pathlib import Path
-from typing import List, Dict, Tuple, Any, Callable, Optional
+from typing import List, Dict, Tuple, Any, Callable, Optional, Iterable
 
 DISCORD_NORM_FILTER = "dynaudnorm=f=150:g=15:p=0.90:m=20"
 # Reamostra para 16 kHz mono ANTES do dynaudnorm (~6x menos amostras no filtro, mesma qualidade vocal!)
@@ -49,6 +49,41 @@ def parse_time_to_seconds(time_str: str) -> float:
     except Exception:
         pass
     return 0.0
+
+
+def read_stderr_tail(stderr_log: Path, max_lines: int = 15) -> str:
+    if max_lines <= 0 or not stderr_log.exists():
+        return ""
+    try:
+        return "\n".join(stderr_log.read_text(encoding="utf-8", errors="replace").splitlines()[-max_lines:])
+    except Exception:
+        return ""
+
+
+def consume_ffmpeg_progress(stdout: Optional[Iterable[str]], on_progress: Optional[Callable[[str, float, str], None]] = None) -> None:
+    if not stdout:
+        return
+    current_speed = ""
+    for line in stdout:
+        line = line.strip()
+        if line.startswith("speed="):
+            current_speed = line.split("=", 1)[1].strip()
+        elif line.startswith("out_time="):
+            curr_str = line.split("=", 1)[1][:8]
+            if on_progress:
+                on_progress(curr_str, parse_time_to_seconds(curr_str), current_speed)
+
+
+def run_ffmpeg_with_progress(
+    cmd: List[str], stderr_log: Path,
+    on_progress: Optional[Callable[[str, float, str], None]] = None, max_err_lines: int = 15,
+) -> Tuple[int, str]:
+    with open(stderr_log, "w", encoding="utf-8", errors="replace") as err_file:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err_file, text=True, encoding="utf-8", errors="replace", bufsize=1)
+        consume_ffmpeg_progress(proc.stdout, on_progress)
+        returncode = proc.wait()
+    err_tail = read_stderr_tail(stderr_log, max_lines=max_err_lines) if returncode != 0 else ""
+    return returncode, err_tail
 
 
 def get_audio_stream_count_and_duration(video_path: Path) -> Tuple[int, float]:
@@ -117,43 +152,27 @@ def extract_audio_tracks(
 
     cmd.extend(["-progress", "pipe:1", "-nostats"])
 
-    with open(stderr_log, "w", encoding="utf-8", errors="replace") as err_file:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err_file, text=True, encoding="utf-8", errors="replace", bufsize=1)
+    last_update = -5.0
+    last_log = -15.0
 
-        last_update = -5.0
-        last_log = -15.0
-        current_speed = ""
-        if proc.stdout:
-            for line in proc.stdout:
-                line = line.strip()
-                if line.startswith("speed="):
-                    current_speed = line.split("=", 1)[1].strip()
-                elif line.startswith("out_time="):
-                    curr_str = line.split("=", 1)[1][:8]
-                    curr_sec = parse_time_to_seconds(curr_str)
-                    if total_dur > 0:
-                        pct = 0.06 + min(0.19, (curr_sec / total_dur) * 0.19)
-                        if progress_callback and (curr_sec - last_update) >= 3.0:
-                            last_update = curr_sec
-                            spd_txt = f" ({current_speed})" if current_speed else ""
-                            progress_callback(f"Extraindo e normalizando áudio [{curr_str} / {total_str}]{spd_txt}...", pct)
-                        if (curr_sec - last_log) >= 20.0:
-                            last_log = curr_sec
-                            spd_txt = f" | Velocidade: {current_speed}" if current_speed else ""
-                            print(f"[FFMPEG] Progresso de áudio: {curr_str} / {total_str} ({int((curr_sec/total_dur)*100)}%){spd_txt}", flush=True)
+    def _on_progress(curr_str: str, curr_sec: float, current_speed: str) -> None:
+        nonlocal last_update, last_log
+        if total_dur > 0:
+            pct = 0.06 + min(0.19, (curr_sec / total_dur) * 0.19)
+            if progress_callback and (curr_sec - last_update) >= 3.0:
+                last_update = curr_sec
+                spd_txt = f" ({current_speed})" if current_speed else ""
+                progress_callback(f"Extraindo e normalizando áudio [{curr_str} / {total_str}]{spd_txt}...", pct)
+            if (curr_sec - last_log) >= 20.0:
+                last_log = curr_sec
+                spd_txt = f" | Velocidade: {current_speed}" if current_speed else ""
+                print(f"[FFMPEG] Progresso de áudio: {curr_str} / {total_str} ({int((curr_sec/total_dur)*100)}%){spd_txt}", flush=True)
 
-        proc.wait()
+    returncode, err_tail = run_ffmpeg_with_progress(cmd, stderr_log, on_progress=_on_progress)
 
-    if proc.returncode != 0:
-        err_tail = ""
-        if stderr_log.exists():
-            try:
-                lines = stderr_log.read_text(encoding="utf-8", errors="replace").splitlines()
-                err_tail = "\n".join(lines[-15:])
-            except Exception:
-                pass
-        print(f"[ERRO FFMPEG] Código de saída {proc.returncode}:\n{err_tail}", flush=True)
-        raise RuntimeError(f"FFmpeg falhou ao extrair faixas (código {proc.returncode}): {err_tail[-300:] if err_tail else mkv_path.name}")
+    if returncode != 0:
+        print(f"[ERRO FFMPEG] Código de saída {returncode}:\n{err_tail}", flush=True)
+        raise RuntimeError(f"FFmpeg falhou ao extrair faixas (código {returncode}): {err_tail[-300:] if err_tail else mkv_path.name}")
 
     if not has_isolated_mic and discord_wav.exists() and not mic_wav.exists():
         shutil.copyfile(str(discord_wav), str(mic_wav))
@@ -588,37 +607,29 @@ class SegmentedAudioExtractor:
 
         def _monitor():
             last_log_t = 0.0
+
+            def _on_progress(curr_str: str, curr_sec: float, current_speed: str) -> None:
+                nonlocal last_log_t
+                self.current_speed = current_speed
+                self.current_sec = curr_sec
+                now_t = time.time()
+                if (now_t - last_log_t) >= 15.0 and self.total_dur > 0:
+                    last_log_t = now_t
+                    pct = min(100, int((self.current_sec / self.total_dur) * 100))
+                    spd = f" | Velocidade: {self.current_speed}" if self.current_speed else ""
+                    print(f"[FFMPEG] Progresso de áudio (SSD): {curr_str} / {total_str} ({pct}%){spd}", flush=True)
+
             try:
-                if self.proc and self.proc.stdout:
-                    for line in self.proc.stdout:
-                        line = line.strip()
-                        if line.startswith("speed="):
-                            self.current_speed = line.split("=", 1)[1].strip()
-                        elif line.startswith("out_time="):
-                            curr_str = line.split("=", 1)[1][:8]
-                            self.current_sec = parse_time_to_seconds(curr_str)
-                            now_t = time.time()
-                            if (now_t - last_log_t) >= 15.0 and self.total_dur > 0:
-                                last_log_t = now_t
-                                pct = min(100, int((self.current_sec / self.total_dur) * 100))
-                                spd = f" | Velocidade: {self.current_speed}" if self.current_speed else ""
-                                print(
-                                    f"[FFMPEG] Progresso de áudio (SSD): {curr_str} / {total_str} ({pct}%){spd}",
-                                    flush=True
-                                )
                 if self.proc:
+                    consume_ffmpeg_progress(self.proc.stdout, _on_progress)
                     self.returncode = self.proc.wait()
             finally:
                 try:
                     err_fh.close()
                 except Exception:
                     pass
-                if self.returncode not in (0, None) and self.stderr_log.exists():
-                    try:
-                        lines = self.stderr_log.read_text(encoding="utf-8", errors="replace").splitlines()
-                        self.error_tail = "\n".join(lines[-15:])
-                    except Exception:
-                        pass
+                if self.returncode not in (0, None):
+                    self.error_tail = read_stderr_tail(self.stderr_log)
                 elif self.returncode == 0:
                     elapsed = time.time() - self.t_start
                     spd_real = self.total_dur / max(0.1, elapsed)

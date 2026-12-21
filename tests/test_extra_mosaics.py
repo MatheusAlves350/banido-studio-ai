@@ -79,3 +79,146 @@ def test_diferenca_entre_quadros(tmp_path):
     Image.new("RGB", (64, 36), (0, 0, 0)).save(c)
     assert em._frame_difference(a, b) > 0.9
     assert em._frame_difference(a, c) < 0.01
+
+
+def test_get_mosaic_workers_respeita_env_e_valida_faixa(monkeypatch):
+    monkeypatch.delenv("BANIDO_MOSAIC_WORKERS", raising=False)
+    assert em.get_mosaic_workers() == 2
+    monkeypatch.setenv("BANIDO_MOSAIC_WORKERS", "3")
+    assert em.get_mosaic_workers() == 3
+    for invalido in ("0", "-1", "9", "abc", ""):
+        monkeypatch.setenv("BANIDO_MOSAIC_WORKERS", invalido)
+        assert em.get_mosaic_workers() == 2
+
+
+def test_detect_scene_changes_decodifica_cada_quadro_uma_unica_vez_e_mantem_pontuacao(tmp_path, monkeypatch):
+    duration = 6 * 3600.0
+    step = max(em.SCENE_SAMPLE_STEP, duration / em.SCENE_MAX_SAMPLES)
+    times = []
+    t = step
+    while t < duration:
+        times.append(t)
+        t += step
+    assert len(times) == 47
+
+    src_dir = tmp_path / "src_frames"
+    src_dir.mkdir()
+    frame_paths = []
+    for i in range(len(times)):
+        p = src_dir / f"s_{i:02d}.jpg"
+        val = (i * 37) % 256
+        Image.new("RGB", (64, 36), (val, (val * 2) % 256, (255 - val) % 256)).save(p)
+        frame_paths.append(p)
+
+    expected = [
+        (times[k], em._frame_difference(frame_paths[k - 1], frame_paths[k]))
+        for k in range(1, len(times))
+    ]
+
+    cursor = {"idx": 0}
+
+    def fake_extract(video_path, batch_ts, batch_dir, width, height):
+        start = cursor["idx"]
+        cursor["idx"] += len(batch_ts)
+        return frame_paths[start:start + len(batch_ts)], True
+
+    open_calls = []
+    orig_open = em.Image.open
+
+    def counting_open(fp, *args, **kwargs):
+        open_calls.append(Path(fp))
+        return orig_open(fp, *args, **kwargs)
+
+    monkeypatch.setattr(em, "extract_frames", fake_extract)
+    monkeypatch.setattr(em.Image, "open", counting_open)
+
+    got = em.detect_scene_changes(Path("v.mkv"), duration, tmp_path / "work")
+    assert len(open_calls) == len(times) == 47
+    assert got == expected
+
+
+def test_detect_scene_changes_com_quadro_ausente_no_meio_mantem_pontuacao_exata(tmp_path, monkeypatch):
+    duration = 7 * em.SCENE_SAMPLE_STEP + 1.0  # gera 7 instantes
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    raw_frames = []
+    for i in range(7):
+        if i == 2:
+            raw_frames.append(None)
+            continue
+        p = src_dir / f"f_{i}.jpg"
+        v = 250 if i % 2 else 10
+        Image.new("RGB", (64, 36), (v, v, v)).save(p)
+        raw_frames.append(p)
+
+    times = [em.SCENE_SAMPLE_STEP * (i + 1) for i in range(7)]
+    expected = [
+        (times[k], em._frame_difference(raw_frames[k - 1], raw_frames[k]))
+        for k in range(1, len(times))
+        if raw_frames[k] is not None and raw_frames[k - 1] is not None
+    ]
+
+    monkeypatch.setattr(em, "extract_frames", lambda vp, ts, bd, w, h: (raw_frames[:len(ts)], True))
+    open_calls = []
+    orig_open = em.Image.open
+
+    def counting_open(fp, *args, **kwargs):
+        open_calls.append(Path(fp))
+        return orig_open(fp, *args, **kwargs)
+
+    monkeypatch.setattr(em.Image, "open", counting_open)
+    got = em.detect_scene_changes(Path("v.mkv"), duration, tmp_path / "work")
+    assert len(open_calls) == 6
+    assert got == expected
+
+
+def test_ensure_extra_mosaics_executa_em_paralelo_com_ordem_deterministica(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    barrier = threading.Barrier(2, timeout=5)
+    overlapped = {"ok": False}
+
+    def fake_mosaic(video, out, num_cols=4, num_rows=4, timestamps=None):
+        if out.name in ("10_mosaic_h01.jpg", "10_mosaic_h02.jpg"):
+            barrier.wait()
+            overlapped["ok"] = True
+        if out.name == "10_mosaic_h01.jpg":
+            time.sleep(0.05)  # garante que h02 conclua antes de h01
+        Image.new("RGB", (8, 8)).save(out)
+        return True
+
+    monkeypatch.setenv("BANIDO_MOSAIC_WORKERS", "2")
+    monkeypatch.setattr(em, "generate_video_mosaic", fake_mosaic)
+    monkeypatch.setattr(em, "detect_scene_changes", lambda *a, **k: [(300 * i, 0.5) for i in range(1, 7)])
+
+    out = em.ensure_extra_mosaics(Path("v.mkv"), tmp_path, 10, duration=2.5 * 3600)
+    assert overlapped["ok"] is True
+    assert [p.name for p in out] == [
+        "10_mosaic_h01.jpg",
+        "10_mosaic_h02.jpg",
+        "10_mosaic_h03.jpg",
+        "10_mosaic_scenes.jpg",
+    ]
+    assert not (tmp_path / "temp_scene_10").exists()
+
+
+def test_ensure_extra_mosaics_isola_excecao_em_worker_sem_derrubar_demais(tmp_path, monkeypatch, capsys):
+    def fake_mosaic(video, out, num_cols=4, num_rows=4, timestamps=None):
+        if out.name == "11_mosaic_h02.jpg":
+            raise RuntimeError("falha simulada no worker")
+        Image.new("RGB", (8, 8)).save(out)
+        return True
+
+    monkeypatch.setenv("BANIDO_MOSAIC_WORKERS", "2")
+    monkeypatch.setattr(em, "generate_video_mosaic", fake_mosaic)
+    monkeypatch.setattr(em, "detect_scene_changes", lambda *a, **k: [(300 * i, 0.5) for i in range(1, 7)])
+
+    out = em.ensure_extra_mosaics(Path("v.mkv"), tmp_path, 11, duration=2.5 * 3600)
+    assert [p.name for p in out] == [
+        "11_mosaic_h01.jpg",
+        "11_mosaic_h03.jpg",
+        "11_mosaic_scenes.jpg",
+    ]
+    stdout = capsys.readouterr().out
+    assert "falha ao gerar 11_mosaic_h02.jpg" in stdout

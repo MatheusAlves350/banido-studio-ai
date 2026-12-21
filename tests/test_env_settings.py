@@ -79,6 +79,29 @@ def test_api_get_e_post(tmp_path, monkeypatch):
     assert "BANIDO_WHISPER_MODEL" in ruim.json()["errors"]
 
 
+def test_api_post_rejeita_caminho_multilinha_sem_injetar_env(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    env_file.write_text("# comentario\nBANIDO_PORT=8765\n", encoding="utf-8")
+    monkeypatch.setattr(first_run, "ENV_PATH", env_file)
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+
+    payloads = [
+        f"{tmp_path}/dir_a\nBANIDO_INERT_MARKER=1\n#",
+        f"{tmp_path}/dir_b\rBANIDO_INERT_MARKER=1",
+        f"{tmp_path}/dir_c\r\nBANIDO_INERT_MARKER=1",
+        f"\n{tmp_path}/dir_d",
+        f"{tmp_path}/dir_e\n",
+        f"{tmp_path}/dir_f\x00extra",
+    ]
+    for test_path in payloads:
+        resp = client.post("/api/env-settings", json={"values": {"BANIDO_TEMP_DIR": test_path}})
+        assert resp.status_code == 400
+        assert "BANIDO_TEMP_DIR" in resp.json()["errors"]
+        assert "BANIDO_INERT_MARKER=1" not in env_file.read_text(encoding="utf-8")
+
+    assert [p.name for p in tmp_path.iterdir()] == [".env"]
+
+
 def test_tags_fixas_pode_ficar_vazio(tmp_path, monkeypatch):
     from app.ai import youtube
 

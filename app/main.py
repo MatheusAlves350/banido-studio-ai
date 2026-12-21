@@ -39,6 +39,12 @@ async def lifespan(app: FastAPI):
             print(f"[SEGURANÇA] Servidor aberto na rede ({SERVER_HOST}): acesso protegido por senha.", flush=True)
         else:
             print(f"[SEGURANÇA] {security.NO_PASSWORD_MESSAGE}", flush=True)
+        if ALLOWED_HOSTS == ["*"]:
+            print(
+                "[SEGURANÇA] Aviso: validação do cabeçalho Host está em modo curinga (*). "
+                "Defina BANIDO_ALLOWED_HOSTS no .env (ex.: IP ou hostname da rede) para restringir os hosts aceitos.",
+                flush=True,
+            )
     AUDIO_NORM_CHECK_CACHE.clear()
     sync_obs_videos(OBS_RECORDINGS_DIR)
     # F4: backup automático semanal, em segundo plano para não atrasar a abertura
