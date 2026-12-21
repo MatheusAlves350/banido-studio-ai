@@ -5,6 +5,7 @@ from typing import Any, Dict
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from app import config, security
 from app.ai.prompt import format_transcript_for_ai
 from app.ai.youtube import build_youtube_description
 from app.database import get_video_by_id, now_str, save_video_result
@@ -43,7 +44,13 @@ def _load_segment(video_id: int, index: int, start: float):
 def _persist(video: Dict[str, Any], segments: list) -> str:
     """Regrava o .srt e atualiza texto da IA e descrição do YouTube, como na confirmação de vozes."""
     ai_data = video["data"]
-    srt_path = Path(video["srt_path"]) if video.get("srt_path") else Path(video["file_path"]).with_suffix(".srt")
+    mkv_path = security.resolve_contained_path(video.get("file_path"), config.OBS_RECORDINGS_DIR)
+    if mkv_path is None:
+        raise HTTPException(status_code=400, detail="Caminho do vídeo fora da pasta de gravações permitida.")
+    srt_candidate = Path(video["srt_path"]) if video.get("srt_path") else mkv_path.with_suffix(".srt")
+    srt_path = security.resolve_contained_path(srt_candidate, config.OBS_RECORDINGS_DIR)
+    if srt_path is None:
+        raise HTTPException(status_code=400, detail="Caminho da legenda fora da pasta de gravações permitida.")
     export_srt_file(segments, srt_path)
     ai_data["raw_transcript_prompt"] = format_transcript_for_ai(
         segments,

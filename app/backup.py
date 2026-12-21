@@ -12,15 +12,15 @@ de voz do backup são copiados por cima (os que só existem no PC atual continua
 """
 import json
 import re
-import shutil
 import sqlite3
 import tempfile
 import zipfile
+import zlib
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-from app import config
+from app import config, security
 from app.database import get_setting, save_setting
 
 DB_NAME_IN_ZIP = "banido_studio.db"
@@ -201,24 +201,284 @@ def _safe_member(name: str) -> Optional[str]:
     return name
 
 
+MAX_ZIP_MEMBERS = 5000
+MAX_MANIFEST_BYTES = 1 * 1024 * 1024
+MAX_SETTINGS_BYTES = 1 * 1024 * 1024
 MAX_DB_BYTES = 512 * 1024 * 1024
+MAX_VOICE_FILE_BYTES = 256 * 1024 * 1024
+MAX_TOTAL_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024
+MAX_COMPRESSION_RATIO = 100.0
+MIN_RATIO_CHECK_BYTES = 1 * 1024 * 1024
+ZIP_READ_CHUNK_BYTES = 64 * 1024
+
+ALLOWED_TABLE_COLUMNS: Dict[str, Tuple[str, ...]] = {
+    "videos": (
+        "id", "filename", "file_path", "size_gb", "duration_sec", "mtime",
+        "status", "progress_msg", "progress_pct", "game_name", "session_context",
+        "chosen_title", "mosaic_path", "srt_path", "audio_normalized",
+        "is_missing", "file_size_bytes", "created_at",
+    ),
+    "video_data": ("video_id", "data_json"),
+    "settings": ("key", "value"),
+    "game_history": ("name", "use_count", "last_used_at", "default_context"),
+    "job_history": (
+        "id", "video_id", "filename", "engine", "model", "manual_game",
+        "pid", "status", "last_step", "progress_pct", "started_at",
+        "started_ts", "finished_at", "elapsed_sec", "error_detail", "log_file",
+    ),
+    "process_queue": (
+        "id", "video_id", "position", "status", "engine", "model",
+        "normalize_audio", "separate_tracks", "job_id", "error",
+        "added_at", "finished_at",
+    ),
+}
+_ACCEPTED_SCHEMA_TABLES = frozenset(ALLOWED_TABLE_COLUMNS) | {"processing_queue"}
+_INTERNAL_SCHEMA_TABLES = frozenset({"sqlite_sequence"})
+_VIRTUAL_TABLE_RE = re.compile(r"^\s*CREATE\s+VIRTUAL\s+TABLE\b", re.IGNORECASE)
+_CREATE_TABLE_RE = re.compile(r"^\s*CREATE\s+TABLE\b", re.IGNORECASE)
 
 
-def _extract_db_checked(zf: zipfile.ZipFile, dest: Path) -> None:
+def _open_untrusted_db_readonly(db_path: Path) -> sqlite3.Connection:
+    """Abre um SQLite enviado em modo somente leitura e desativa trusted_schema antes de qualquer consulta."""
+    conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+    conn.execute("PRAGMA trusted_schema = OFF")
+    return conn
+
+
+def _validate_sqlite_schema(conn: sqlite3.Connection) -> None:
+    """Inspeciona sqlite_master e recusa triggers, views, tabelas virtuais ou objetos inesperados."""
+    rows = conn.execute("SELECT type, name, tbl_name, sql FROM sqlite_master").fetchall()
+    seen_tables = set()
+    for obj_type, name, tbl_name, sql in rows:
+        kind = str(obj_type or "").lower()
+        obj_name = str(name or "")
+        table_name = str(tbl_name or "")
+        sql_text = str(sql or "").strip()
+
+        if kind in ("trigger", "view"):
+            raise BackupError(f"O banco de dados do backup contém objeto não permitido ({kind}: {obj_name}).")
+        if kind == "table":
+            if obj_name in _INTERNAL_SCHEMA_TABLES:
+                if _VIRTUAL_TABLE_RE.match(sql_text):
+                    raise BackupError(f"O banco de dados do backup contém tabela virtual não permitida ({obj_name}).")
+                continue
+            if _VIRTUAL_TABLE_RE.match(sql_text):
+                raise BackupError(f"O banco de dados do backup contém tabela virtual não permitida ({obj_name}).")
+            if obj_name not in _ACCEPTED_SCHEMA_TABLES:
+                raise BackupError(f"O banco de dados do backup contém tabela inesperada ({obj_name}).")
+            if not _CREATE_TABLE_RE.match(sql_text):
+                raise BackupError(f"O banco de dados do backup contém definição de tabela inválida ({obj_name}).")
+            seen_tables.add(obj_name)
+        elif kind == "index":
+            # Permite apenas índices automáticos criados pelo próprio SQLite para PRIMARY KEY / UNIQUE
+            if table_name not in _ACCEPTED_SCHEMA_TABLES or sql_text != "" or not obj_name.startswith("sqlite_autoindex_"):
+                raise BackupError(f"O banco de dados do backup contém índice inesperado ({obj_name}).")
+        else:
+            raise BackupError(f"O banco de dados do backup contém objeto de esquema inesperado ({kind}: {obj_name}).")
+
+    if "videos" not in seen_tables:
+        raise BackupError("O banco de dados dentro do backup está incompleto (tabela videos ausente).")
+
+
+def _sanitize_mosaic_path(raw: Any) -> str:
+    if not isinstance(raw, str):
+        return ""
+    val = raw.strip()
+    if not val:
+        return ""
+    mosaics_dir = config.DATABASE_DIR / "mosaics"
+    if val.startswith("/mosaics/"):
+        rel = val[len("/mosaics/"):]
+        if not rel or "\\" in rel:
+            return ""
+        resolved = security.resolve_contained_path(mosaics_dir / rel, mosaics_dir)
+        if resolved is None:
+            return ""
+        return f"/mosaics/{resolved.relative_to(mosaics_dir.resolve()).as_posix()}"
+    resolved = security.resolve_contained_path(val, mosaics_dir)
+    return str(resolved) if resolved is not None else ""
+
+
+def _sanitize_row_value(table: str, col: str, value: Any) -> Any:
+    if table == "job_history" and col == "log_file":
+        if not isinstance(value, str) or not value.strip():
+            return ""
+        resolved = security.resolve_contained_path(value, config.LOGS_DIR)
+        return str(resolved) if resolved is not None else ""
+    if table == "videos" and col in ("file_path", "srt_path"):
+        if not isinstance(value, str) or not value.strip():
+            return ""
+        resolved = security.resolve_contained_path(value, config.OBS_RECORDINGS_DIR)
+        return str(resolved) if resolved is not None else ""
+    if table == "videos" and col == "mosaic_path":
+        return _sanitize_mosaic_path(value)
+    return value
+
+
+def _extract_allowed_rows(src: sqlite3.Connection) -> Dict[str, Tuple[List[str], List[Tuple[Any, ...]]]]:
+    """Extrai somente colunas da allowlist das tabelas conhecidas, sem segredos e com caminhos sanitizados."""
+    existing_tables = {
+        str(r[0])
+        for r in src.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+    }
+    extracted: Dict[str, Tuple[List[str], List[Tuple[Any, ...]]]] = {}
+    for table, allowed_cols in ALLOWED_TABLE_COLUMNS.items():
+        if table not in existing_tables:
+            continue
+        src_cols = {str(r[1]) for r in src.execute(f'PRAGMA table_info("{table}")').fetchall()}
+        cols = [c for c in allowed_cols if c in src_cols]
+        if not cols:
+            continue
+        col_sql = ", ".join(f'"{c}"' for c in cols)
+        raw_rows = src.execute(f'SELECT {col_sql} FROM "{table}"').fetchall()
+        clean_rows: List[Tuple[Any, ...]] = []
+        key_idx = cols.index("key") if table == "settings" and "key" in cols else -1
+        for row in raw_rows:
+            if key_idx >= 0:
+                raw_key = row[key_idx]
+                if raw_key is None or is_secret_key(str(raw_key)):
+                    continue
+            clean_rows.append(
+                tuple(_sanitize_row_value(table, col, val) for col, val in zip(cols, row))
+            )
+        extracted[table] = (cols, clean_rows)
+    return extracted
+
+
+def _remove_db_files(db_path: Path) -> None:
+    """Remove o arquivo principal do SQLite e eventuais sidecars WAL/SHM antes de recriar o esquema limpo."""
+    for candidate in (db_path, Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):
+        candidate.unlink(missing_ok=True)
+
+
+class _DecompressionBudget:
+    """Rastreia o total de bytes descomprimidos ao longo de um arquivo .zip."""
+
+    def __init__(self, max_total_bytes: Optional[int] = None) -> None:
+        self.max_total_bytes = MAX_TOTAL_UNCOMPRESSED_BYTES if max_total_bytes is None else max_total_bytes
+        self.total_bytes = 0
+
+    def consume(self, amount: int) -> None:
+        self.total_bytes += amount
+        if self.total_bytes > self.max_total_bytes:
+            raise BackupError(
+                "O backup excede o limite total de tamanho descomprimido e foi recusado por segurança."
+            )
+
+
+def _member_size_limit(name: str) -> int:
+    if name == MANIFEST:
+        return MAX_MANIFEST_BYTES
+    if name == SETTINGS_NAME_IN_ZIP:
+        return MAX_SETTINGS_BYTES
+    if name == DB_NAME_IN_ZIP:
+        return MAX_DB_BYTES
+    return MAX_VOICE_FILE_BYTES
+
+
+def _member_too_large_error(name: str) -> BackupError:
+    if name == DB_NAME_IN_ZIP:
+        return BackupError("O banco de dados dentro do backup é grande demais (limite de 512 MB).")
+    return BackupError(f"O arquivo '{name}' dentro do backup é grande demais e foi recusado por segurança.")
+
+
+def _check_compression_ratio(uncompressed_bytes: int, compress_size: int, filename: str) -> None:
+    if uncompressed_bytes < MIN_RATIO_CHECK_BYTES:
+        return
+    if compress_size <= 0 or (uncompressed_bytes / compress_size) > MAX_COMPRESSION_RATIO:
+        raise BackupError(
+            f"O backup tem taxa de compressão suspeita em '{filename}' e foi recusado por segurança."
+        )
+
+
+def _validate_zip_infolist(zf: zipfile.ZipFile) -> List[zipfile.ZipInfo]:
+    """Valida metadados declarados do .zip antes de qualquer leitura ou descompressão."""
+    infos = zf.infolist()
+    if len(infos) > MAX_ZIP_MEMBERS:
+        raise BackupError(
+            f"O backup contém arquivos demais (limite de {MAX_ZIP_MEMBERS} entradas) e foi recusado por segurança."
+        )
+    seen_files: set[str] = set()
+    total_declared = 0
+    for info in infos:
+        if info.is_dir() or info.filename.endswith("/"):
+            continue
+        if info.filename in seen_files:
+            raise BackupError(f"O backup contém entradas duplicadas ('{info.filename}') e foi recusado por segurança.")
+        seen_files.add(info.filename)
+        if info.file_size < 0 or info.file_size > _member_size_limit(info.filename):
+            raise _member_too_large_error(info.filename)
+        total_declared += info.file_size
+        if total_declared > MAX_TOTAL_UNCOMPRESSED_BYTES:
+            raise BackupError(
+                "O backup excede o limite total de tamanho descomprimido e foi recusado por segurança."
+            )
+        _check_compression_ratio(info.file_size, info.compress_size, info.filename)
+    return infos
+
+
+def _stream_member_checked(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    max_member_bytes: int,
+    budget: _DecompressionBudget,
+    dest: Optional[Path] = None,
+    collect: bool = False,
+) -> Optional[bytes]:
+    """Lê um membro do .zip em blocos fixos impondo limites reais de bytes e taxa de compressão."""
+    if info.file_size < 0 or info.file_size > max_member_bytes:
+        raise _member_too_large_error(info.filename)
+    _check_compression_ratio(info.file_size, info.compress_size, info.filename)
+
+    written = 0
+    collected = bytearray() if collect else None
+    dst_fh = open(dest, "wb") if dest is not None else None
+    try:
+        with zf.open(info, "r") as src:
+            while True:
+                chunk = src.read(ZIP_READ_CHUNK_BYTES)
+                if not chunk:
+                    break
+                n = len(chunk)
+                written += n
+                if written > max_member_bytes:
+                    raise _member_too_large_error(info.filename)
+                budget.consume(n)
+                _check_compression_ratio(written, info.compress_size, info.filename)
+                if dst_fh is not None:
+                    dst_fh.write(chunk)
+                if collected is not None:
+                    collected.extend(chunk)
+    except (zipfile.BadZipFile, zlib.error, EOFError):
+        if dst_fh is not None:
+            dst_fh.close()
+            dst_fh = None
+        if dest is not None:
+            dest.unlink(missing_ok=True)
+        raise BackupError(f"O backup está corrompido (arquivo com defeito: {info.filename}).")
+    except BaseException:
+        if dst_fh is not None:
+            dst_fh.close()
+            dst_fh = None
+        if dest is not None:
+            dest.unlink(missing_ok=True)
+        raise
+    finally:
+        if dst_fh is not None:
+            dst_fh.close()
+
+    return bytes(collected) if collected is not None else None
+
+
+def _extract_db_checked(
+    zf: zipfile.ZipFile,
+    dest: Path,
+    budget: Optional[_DecompressionBudget] = None,
+) -> None:
     """Extrai o SQLite do .zip validando tamanho máximo (evita estourar RAM/disco com zip bomb)."""
     db_info = zf.getinfo(DB_NAME_IN_ZIP)
-    if db_info.file_size > MAX_DB_BYTES:
-        raise BackupError("O banco de dados dentro do backup é grande demais (limite de 512 MB).")
-    written = 0
-    with zf.open(DB_NAME_IN_ZIP, "r") as src, open(dest, "wb") as dst:
-        while True:
-            chunk = src.read(1024 * 1024)
-            if not chunk:
-                break
-            written += len(chunk)
-            if written > MAX_DB_BYTES:
-                raise BackupError("O banco de dados dentro do backup é grande demais (limite de 512 MB).")
-            dst.write(chunk)
+    active_budget = budget if budget is not None else _DecompressionBudget()
+    _stream_member_checked(zf, db_info, MAX_DB_BYTES, active_budget, dest=dest)
 
 
 def verify_backup(zip_path: Path) -> Dict[str, Any]:
@@ -228,26 +488,37 @@ def verify_backup(zip_path: Path) -> Dict[str, Any]:
     except zipfile.BadZipFile:
         raise BackupError("Este arquivo não é um .zip válido.")
     with zf:
-        bad = zf.testzip()
-        if bad:
-            raise BackupError(f"O backup está corrompido (arquivo com defeito: {bad}).")
-        names = zf.namelist()
+        infos = _validate_zip_infolist(zf)
+        names = [info.filename for info in infos]
         if MANIFEST not in names or DB_NAME_IN_ZIP not in names:
             raise BackupError("Este .zip não parece ser um backup do Banido Studio.")
-        try:
-            manifest = json.loads(zf.read(MANIFEST).decode("utf-8"))
-        except Exception:
-            raise BackupError("O backup está sem o registro de conteúdo (manifest) legível.")
-        if manifest.get("formato", 0) > FORMAT_VERSION:
-            raise BackupError("Este backup foi feito por uma versão mais nova do programa. Atualize antes de restaurar.")
         strange = [n for n in names if not n.endswith("/") and _safe_member(n) is None]
         if strange:
             raise BackupError("O backup contém arquivos inesperados e foi recusado por segurança.")
+
+        budget = _DecompressionBudget()
+        manifest_bytes: Optional[bytes] = None
         with tempfile.TemporaryDirectory() as td:
             db_tmp = Path(td) / DB_NAME_IN_ZIP
-            _extract_db_checked(zf, db_tmp)
-            conn = sqlite3.connect(f"{db_tmp.resolve().as_uri()}?mode=ro", uri=True)
+            for info in infos:
+                if info.is_dir() or info.filename.endswith("/"):
+                    continue
+                limit = _member_size_limit(info.filename)
+                if info.filename == MANIFEST:
+                    manifest_bytes = _stream_member_checked(zf, info, limit, budget, collect=True)
+                elif info.filename == DB_NAME_IN_ZIP:
+                    _stream_member_checked(zf, info, limit, budget, dest=db_tmp)
+                else:
+                    _stream_member_checked(zf, info, limit, budget)
             try:
+                manifest = json.loads((manifest_bytes or b"").decode("utf-8"))
+            except Exception:
+                raise BackupError("O backup está sem o registro de conteúdo (manifest) legível.")
+            if manifest.get("formato", 0) > FORMAT_VERSION:
+                raise BackupError("Este backup foi feito por uma versão mais nova do programa. Atualize antes de restaurar.")
+            conn = _open_untrusted_db_readonly(db_tmp)
+            try:
+                _validate_sqlite_schema(conn)
                 if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                     raise BackupError("O banco de dados dentro do backup está corrompido.")
                 videos = int(conn.execute("SELECT COUNT(*) FROM videos").fetchone()[0])
@@ -305,35 +576,70 @@ def _migrate_restored_db() -> None:
 
 def restore_backup(zip_path: Path) -> Dict[str, Any]:
     """Verifica, guarda o estado atual e restaura. Devolve o resumo e o nome do backup de segurança."""
+    from app import database, queue_manager
+
     info = verify_backup(zip_path)
     safety = create_backup(prefix=PRE_RESTORE_PREFIX)
     preserved = _current_preserved_settings()
     copied = 0
     with zipfile.ZipFile(zip_path) as zf, tempfile.TemporaryDirectory() as td:
+        infos = _validate_zip_infolist(zf)
+        budget = _DecompressionBudget()
         db_tmp = Path(td) / DB_NAME_IN_ZIP
-        _extract_db_checked(zf, db_tmp)
-        src = sqlite3.connect(str(db_tmp))
+        _extract_db_checked(zf, db_tmp, budget=budget)
+        src = _open_untrusted_db_readonly(db_tmp)
+        try:
+            _validate_sqlite_schema(src)
+            extracted = _extract_allowed_rows(src)
+        except sqlite3.DatabaseError:
+            raise BackupError("O banco de dados dentro do backup não pôde ser lido.")
+        finally:
+            src.close()
+
+        # Recria o banco do zero com o esquema limpo da aplicação antes de importar apenas os dados permitidos
+        _remove_db_files(config.DB_PATH)
+        database.init_db()
+        queue_manager.ensure_table()
+
         dst = sqlite3.connect(str(config.DB_PATH), timeout=30.0)
         try:
-            src.backup(dst)
+            for table in ALLOWED_TABLE_COLUMNS:
+                if table not in extracted:
+                    continue
+                cols, rows = extracted[table]
+                if not rows:
+                    continue
+                col_sql = ", ".join(f'"{c}"' for c in cols)
+                placeholders = ", ".join("?" for _ in cols)
+                dst.executemany(
+                    f'INSERT OR REPLACE INTO "{table}" ({col_sql}) VALUES ({placeholders})',
+                    rows,
+                )
             for k, v in preserved.items():
                 dst.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, v))
             dst.commit()
         finally:
             dst.close()
-            src.close()
+        database.reset_interrupted_tasks()
         _rewrite_settings_json()
-        _migrate_restored_db()
-        root = config.VOICE_BANK_DIR.resolve()
-        for name in zf.namelist():
-            if not name.startswith(VOICES_PREFIX) or name.endswith("/") or _safe_member(name) is None:
+        for member in infos:
+            name = member.filename
+            if not name.startswith(VOICES_PREFIX) or member.is_dir() or name.endswith("/") or _safe_member(name) is None:
                 continue
-            target = (config.VOICE_BANK_DIR / name[len(VOICES_PREFIX):]).resolve()
-            if root not in target.parents:
+            target = security.resolve_contained_path(
+                config.VOICE_BANK_DIR / name[len(VOICES_PREFIX):],
+                config.VOICE_BANK_DIR,
+            )
+            if target is None:
                 continue  # proteção extra contra caminhos fora da pasta de vozes
             target.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(name) as fsrc, open(target, "wb") as fdst:
-                shutil.copyfileobj(fsrc, fdst)
+            tmp_target = target.with_name(f".{target.name}.parcial")
+            try:
+                _stream_member_checked(zf, member, MAX_VOICE_FILE_BYTES, budget, dest=tmp_target)
+                tmp_target.replace(target)
+            except BaseException:
+                tmp_target.unlink(missing_ok=True)
+                raise
             copied += 1
     info["arquivos_de_voz_restaurados"] = copied
     info["backup_de_seguranca"] = safety.name

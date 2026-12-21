@@ -32,12 +32,14 @@ def test_sanitize_log_text_redacts_secrets_paths_ips_and_transcripts():
 
 def test_diagnostics_endpoint_requires_token_and_returns_sanitized_report(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
+    import app.config as config
     import app.database as db
     import app.main as m
 
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "diag.db")
     monkeypatch.setattr(db, "SETTINGS_JSON_PATH", tmp_path / "diag.json")
     monkeypatch.setattr(db, "LOGS_DIR", tmp_path / "logs")
+    monkeypatch.setattr(config, "LOGS_DIR", tmp_path / "logs")
     (tmp_path / "logs").mkdir(parents=True, exist_ok=True)
     db.init_db()
 
@@ -73,3 +75,51 @@ def test_diagnostics_endpoint_requires_token_and_returns_sanitized_report(tmp_pa
     assert "sessao_teste.mkv" not in md
     assert data["github_issue_url"].startswith("https://github.com/")
     assert "privacy_notice" in data
+
+
+def test_sanitize_log_text_e_report_ocultam_segredos_runtime_sem_prefixo(tmp_path, monkeypatch):
+    from pathlib import Path
+    from fastapi.testclient import TestClient
+    import app.config as cfg
+    import app.database as db
+    import app.main as m
+    import app.worker_control as wc
+    from app.diagnostics import sanitize_log_text
+
+    senha = "SenhaDeAcessoSemPrefixo_777"
+    token = wc.API_AUTH_TOKEN
+    monkeypatch.setattr(cfg, "ACCESS_PASSWORD", senha)
+
+    raw = f"falha ao validar {senha} usando {token} sem prefixo"
+    clean = sanitize_log_text(raw)
+    assert senha not in clean
+    assert token not in clean
+    assert "<REDACTED>" in clean
+
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "diag_runtime.db")
+    monkeypatch.setattr(db, "SETTINGS_JSON_PATH", tmp_path / "diag_runtime.json")
+    monkeypatch.setattr(db, "LOGS_DIR", tmp_path / "logs")
+    (tmp_path / "logs").mkdir(parents=True, exist_ok=True)
+    db.init_db()
+
+    job = db.create_job_record(video_id=1, filename="teste.mkv", engine="gemini", model="gemini-2.5-flash")
+    Path(job["log_file"]).write_text(
+        f"Log com senha solta {senha} e token solto {token}\n",
+        encoding="utf-8",
+    )
+    db.finish_job_record(
+        job["job_id"],
+        status="error",
+        last_step=f"Etapa com {senha}",
+        error_detail=f"Detalhe com {token}",
+    )
+
+    client = TestClient(m.app)
+    r = client.get(
+        f"/api/diagnostics/report?job_id={job['job_id']}",
+        headers={"X-Banido-Token": token},
+    )
+    assert r.status_code == 200
+    md = r.json()["report_markdown"]
+    assert senha not in md
+    assert token not in md

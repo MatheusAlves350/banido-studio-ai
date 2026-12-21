@@ -39,10 +39,14 @@ def test_palavras_corrigidas_e_sugestoes():
 
 
 def test_rotas_editar_e_desfazer(tmp_path, monkeypatch):
+    from app import config
     from app import database as db
     from app import main as m
     from app.transcription import glossary
 
+    obs = tmp_path / "obs"
+    obs.mkdir()
+    monkeypatch.setattr(config, "OBS_RECORDINGS_DIR", obs)
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
     monkeypatch.setattr(db, "SETTINGS_JSON_PATH", tmp_path / "settings.json")
     monkeypatch.setattr(ed, "EDITS_DIR", tmp_path / "edicoes")
@@ -50,8 +54,6 @@ def test_rotas_editar_e_desfazer(tmp_path, monkeypatch):
     monkeypatch.setattr("app.routers.transcript.list_known_voice_names", lambda exclude_host=False: [])
     db.init_db()
 
-    obs = tmp_path / "obs"
-    obs.mkdir()
     mkv = obs / "sessao.mkv"
     mkv.write_bytes(b"x")
     os.utime(mkv, (time.time() - 3600, time.time() - 3600))  # arquivo "estável" para o sincronizador
