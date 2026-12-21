@@ -130,8 +130,9 @@ async def login_submit(request: Request):
 
 
 @app.api_route("/logout", methods=["GET", "POST"])
-def logout():
+def logout(request: Request):
     from fastapi.responses import RedirectResponse
+    security.revoke_session(request.cookies.get(security.SESSION_COOKIE))
     resp = RedirectResponse(url="/login", status_code=303)
     resp.delete_cookie(security.SESSION_COOKIE, path="/")
     return resp
