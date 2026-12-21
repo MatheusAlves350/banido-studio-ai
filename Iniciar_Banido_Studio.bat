@@ -101,12 +101,19 @@ echo =======================================================
 echo.
 
 rem Codigo de saida 3 = o painel pediu reinicio (ex.: apos atualizar pelo GitHub).
+rem Codigo de saida 4 = o instalador silencioso vai atualizar e reabrir o programa; fechar sem pause.
 rem O laco inteiro fica num bloco ( ... ): o cmd le o bloco todo antes de executar,
 rem entao uma atualizacao que reescreva este .bat nao quebra a execucao em andamento.
 set "BANIDO_LAUNCHER=1"
 for /l %%N in (0,0,1) do (
     "%PYTHON_EXE%" -m uvicorn app.main:app --host %HOST% --port %PORT%
-    if !errorlevel! neq 3 (
+    set "EXIT_CODE=!errorlevel!"
+    if !EXIT_CODE! equ 4 (
+        echo.
+        echo [ATUALIZACAO] Encerrando servidor para concluir a atualizacao...
+        exit /b 0
+    )
+    if !EXIT_CODE! neq 3 (
         echo.
         echo Servidor encerrado.
         pause

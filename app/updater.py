@@ -36,6 +36,7 @@ UPDATE_BRANCH = (os.getenv("BANIDO_UPDATE_BRANCH") or "main").strip()
 UPDATE_REMOTE = (os.getenv("BANIDO_UPDATE_REMOTE") or "origin").strip()
 CHECK_CACHE_SEC = 600  # evita ir à rede a cada recarga da página
 RESTART_EXIT_CODE = 3  # os launchers reiniciam o servidor quando recebem este código
+UPDATE_EXIT_CODE = 4  # o launcher fecha a janela sem pause para o instalador concluir a atualização
 
 _FIELD_SEP = "\x1f"
 _state_lock = threading.Lock()
@@ -411,7 +412,7 @@ def _run_apply_installer(root: Optional[Path] = None, python_exe: Optional[str] 
                     "log_file": str(log_path),
                 })
             # O servidor precisa fechar para liberar os arquivos; o instalador reabre o painel ao terminar.
-            schedule_restart(delay_sec=2.5, code=0)
+            schedule_restart(delay_sec=2.5, code=UPDATE_EXIT_CODE)
         except Exception as e:
             with _state_lock:
                 _apply_state.update({

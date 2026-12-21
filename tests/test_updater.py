@@ -139,3 +139,35 @@ def test_update_endpoints_require_token_and_idle(monkeypatch):
     r = client.post("/api/update/restart", headers=headers)
     assert r.status_code == 200
     assert r.json()["restart_supported"] is False
+
+
+def test_run_apply_installer_usa_codigo_de_saida_de_atualizacao(tmp_path, monkeypatch):
+    from app import updater
+
+    fake_exe = tmp_path / "BanidoStudio-Setup.exe"
+    fake_exe.write_bytes(b"MZ")
+    launched = []
+    scheduled = []
+
+    monkeypatch.setattr(updater, "LOGS_DIR", tmp_path)
+    monkeypatch.setattr(
+        updater,
+        "check_for_updates",
+        lambda force=False, root=None: {
+            "can_apply": True,
+            "latest_version": "0.2.0",
+            "asset_url": "https://github.com/o/r/releases/download/v0.2.0/BanidoStudio-Setup.exe",
+            "asset_size": 2,
+            "sha256_url": "https://github.com/o/r/releases/download/v0.2.0/BanidoStudio-Setup.exe.sha256",
+        },
+    )
+    monkeypatch.setattr(updater.release_updater, "download_installer", lambda *a, **kw: fake_exe)
+    monkeypatch.setattr(updater.release_updater, "launch_installer", lambda exe: launched.append(exe))
+    monkeypatch.setattr(updater, "schedule_restart", lambda delay_sec=0.8, code=0: scheduled.append((delay_sec, code)))
+
+    updater._run_apply_installer(root=tmp_path)
+
+    assert updater.UPDATE_EXIT_CODE == 4
+    assert launched == [fake_exe]
+    assert scheduled == [(2.5, updater.UPDATE_EXIT_CODE)]
+    assert updater.get_apply_state()["state"] == "done"
