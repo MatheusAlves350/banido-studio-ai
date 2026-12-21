@@ -240,19 +240,44 @@ def build_chapters_text(raw_chapters: Any, duration_sec: Optional[float] = None)
     return "\n".join(f"{c['timestamp']} - {c['title']}" for c in chapters)
 
 
+ALLOWED_AI_KEYS = (
+    "main_game",
+    "other_games",
+    "session_summary",
+    "title_options",
+    "chapters",
+    "topics",
+    "highlights",
+    "speaker_mapping",
+    "youtube_tags_csv",
+    "youtube_description",
+)
+
+
 def normalize_ai_data(data: Dict[str, Any], duration_sec: Optional[float] = None) -> Dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError("A resposta JSON da IA não é um objeto válido.")
 
+    normalized: Dict[str, Any] = {}
+    if "main_game" in data:
+        normalized["main_game"] = str(data.get("main_game") or "").strip()
+    if "session_summary" in data:
+        normalized["session_summary"] = str(data.get("session_summary") or "").strip()
+
     # A IA às vezes devolve número, texto ou true onde deveria vir uma lista: trata como lista vazia
     # (antes isso derrubava a análise inteira com TypeError). Texto em "topics" continua aceito.
-    for key in ("chapters", "highlights"):
-        if not isinstance(data.get(key), list):
-            data[key] = []
-    if not isinstance(data.get("topics"), (list, str)):
-        data["topics"] = []
-    elif isinstance(data.get("topics"), str):
-        data["topics"] = [data["topics"]]
+    raw_chapters_val = data.get("chapters")
+    raw_chapters: List[Any] = raw_chapters_val if isinstance(raw_chapters_val, list) else []
+    raw_highlights_val = data.get("highlights")
+    raw_highlights: List[Any] = raw_highlights_val if isinstance(raw_highlights_val, list) else []
+    raw_topics_val = data.get("topics")
+    raw_topics: List[Any]
+    if isinstance(raw_topics_val, list):
+        raw_topics = raw_topics_val
+    elif isinstance(raw_topics_val, str):
+        raw_topics = [raw_topics_val]
+    else:
+        raw_topics = []
 
     main_game_low = str(data.get("main_game") or "").strip().lower()
 
@@ -272,21 +297,21 @@ def normalize_ai_data(data: Dict[str, Any], duration_sec: Optional[float] = None
         if gl and gl != main_game_low and gl not in ("nenhum", "none", "n/a", "gameplay", "videogame") and gl not in seen_og:
             seen_og.add(gl)
             clean_other_games.append(g)
-    data["other_games"] = clean_other_games
+    normalized["other_games"] = clean_other_games
 
     # Normalizar title_options (trocando [] por -)
     raw_titles = data.get("title_options")
     if isinstance(raw_titles, list):
-        data["title_options"] = [sanitize_video_title(t) for t in raw_titles if str(t or "").strip()]
+        normalized["title_options"] = [sanitize_video_title(t) for t in raw_titles if str(t or "").strip()]
     else:
-        data["title_options"] = []
+        normalized["title_options"] = []
 
     # Normalizar chapters seguindo regras estritas do YouTube (ordem cronológica + 00:00:00 obrigatório)
-    data["chapters"] = normalize_youtube_chapters(data.get("chapters") or [], duration_sec=duration_sec)
+    normalized["chapters"] = normalize_youtube_chapters(raw_chapters, duration_sec=duration_sec)
 
     # Normalizar topics
     norm_topics = []
-    for t in data.get("topics") or []:
+    for t in raw_topics:
         if isinstance(t, dict):
             tags = t.get("tags") or []
             if isinstance(tags, str):
@@ -298,11 +323,11 @@ def normalize_ai_data(data: Dict[str, Any], duration_sec: Optional[float] = None
             })
         elif isinstance(t, str) and t.strip():
             norm_topics.append({"topic": t.strip(), "timestamp": "", "tags": []})
-    data["topics"] = [t for t in norm_topics if t["topic"]]
+    normalized["topics"] = [t for t in norm_topics if t["topic"]]
 
     # Normalizar highlights (garantir start/end dentro da duração real e ordem cronológica)
     norm_highlights: List[Dict[str, Any]] = []
-    for h in data.get("highlights") or []:
+    for h in raw_highlights:
         if not isinstance(h, dict):
             continue
         start_val = _parse_ts_to_seconds(h.get("start"))
@@ -342,14 +367,14 @@ def normalize_ai_data(data: Dict[str, Any], duration_sec: Optional[float] = None
         })
 
     norm_highlights.sort(key=lambda x: x["start"])
-    data["highlights"] = norm_highlights
+    normalized["highlights"] = norm_highlights
 
-    if not isinstance(data.get("speaker_mapping"), dict):
-        data["speaker_mapping"] = {}
+    raw_mapping = data.get("speaker_mapping")
+    normalized["speaker_mapping"] = raw_mapping if isinstance(raw_mapping, dict) else {}
 
-    data["youtube_tags_csv"] = build_youtube_tags_csv(data)
-    data["youtube_description"] = build_youtube_description(data)
-    return data
+    normalized["youtube_tags_csv"] = build_youtube_tags_csv(normalized)
+    normalized["youtube_description"] = build_youtube_description(normalized)
+    return {k: normalized[k] for k in ALLOWED_AI_KEYS if k in normalized}
 
 
 def build_youtube_description(ai_data: Dict[str, Any], max_chars: int = YT_MAX_DESC_CHARS) -> str:
