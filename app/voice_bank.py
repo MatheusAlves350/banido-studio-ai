@@ -165,7 +165,24 @@ def extract_highlight_preview_wav(
     return res.returncode == 0 and out_wav.exists() and out_wav.stat().st_size > 1000
 
 
+def _ensure_cuda_dll_dirs() -> None:
+    from app.transcription.runtime import _register_cuda_dll_dirs
+    _register_cuda_dll_dirs()
+
+
+def _configure_utf8_stdio() -> None:
+    import sys
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
 def _get_device_str() -> str:
+    _ensure_cuda_dll_dirs()
     import torch
     return "cuda:0" if torch.cuda.is_available() else "cpu"
 
@@ -173,6 +190,7 @@ def _get_device_str() -> str:
 def get_classifier():
     global _classifier
     if _classifier is None:
+        _ensure_cuda_dll_dirs()
         from speechbrain.inference.speaker import EncoderClassifier
         from speechbrain.utils.fetching import LocalStrategy
         model_dir = MODELS_DIR / "spkrec"
@@ -552,6 +570,8 @@ def __getattr__(name: str) -> Any:
 
 
 def _cli_main():
+    _configure_utf8_stdio()
+    _ensure_cuda_dll_dirs()
     import argparse
     import json
 

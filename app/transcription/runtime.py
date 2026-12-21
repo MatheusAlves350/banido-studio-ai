@@ -2,7 +2,7 @@
 import os
 import time
 from pathlib import Path
-from typing import List, Any
+from typing import List, Any, Set
 from app.config import (
     MODELS_DIR, WHISPER_MODEL_SIZE,
     WHISPER_DEVICE, WHISPER_COMPUTE_TYPE
@@ -13,6 +13,7 @@ _whisper_model = None
 
 
 _DLL_DIR_HANDLES: List[Any] = []
+_REGISTERED_DLL_DIRS: Set[str] = set()
 
 
 def _register_cuda_dll_dirs():
@@ -38,9 +39,11 @@ def _register_cuda_dll_dirs():
     for d in candidate_dirs:
         if d.exists():
             d_str = str(d)
+            d_key = os.path.normcase(os.path.abspath(d_str))
             try:
-                if hasattr(os, "add_dll_directory"):
+                if hasattr(os, "add_dll_directory") and d_key not in _REGISTERED_DLL_DIRS:
                     _DLL_DIR_HANDLES.append(os.add_dll_directory(d_str))
+                    _REGISTERED_DLL_DIRS.add(d_key)
             except Exception:
                 pass
             if d_str.lower() not in cur_path.lower():
