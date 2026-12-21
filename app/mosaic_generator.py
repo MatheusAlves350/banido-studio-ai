@@ -2,8 +2,24 @@ import subprocess
 import json
 import os
 import shutil
+import threading
 from pathlib import Path
+from typing import List, Optional
 from PIL import Image, ImageDraw, ImageFont
+
+DEFAULT_CUDA_BATCH_SIZE = 4
+MAX_CUDA_BATCH_SIZE = 16
+_CUDA_BATCH_SEMAPHORE = threading.Semaphore(2)
+
+
+def get_cuda_batch_size() -> int:
+    try:
+        value = int(os.getenv("BANIDO_MOSAIC_CUDA_BATCH", "").strip())
+        if 1 <= value <= MAX_CUDA_BATCH_SIZE:
+            return value
+    except ValueError:
+        pass
+    return DEFAULT_CUDA_BATCH_SIZE
 
 
 def get_video_duration(video_path: Path) -> float:
@@ -109,7 +125,7 @@ def _summarize_ffmpeg_stderr(stderr) -> str:
 
 def extract_frames(video_path: Path, timestamps, temp_dir: Path, width: int, height: int):
     """
-    Extrai os quadros em uma única chamada do FFmpeg (CUDA, depois CPU).
+    Extrai os quadros em lotes do FFmpeg (sublotes CUDA seguros para NVDEC, depois lote CPU).
     Em falha parcial, preserva os quadros já extraídos e reprocessa apenas os faltantes.
     Se o lote falhar, usa o método antigo quadro a quadro para os quadros restantes.
     Retorna (lista de caminhos válidos ou None, usou_cuda).
@@ -121,40 +137,61 @@ def extract_frames(video_path: Path, timestamps, temp_dir: Path, width: int, hei
     for f in frames:
         f.unlink(missing_ok=True)
 
-    result = [None] * len(timestamps)
+    result: List[Optional[Path]] = [None] * len(timestamps)
     used_cpu = False
+    cuda_batch_size = get_cuda_batch_size()
 
     for use_cuda in (True, False):
         missing = [i for i, path in enumerate(result) if path is None]
         if not missing:
             break
 
-        batch_ts = [timestamps[i] for i in missing]
-        batch_frames = [frames[i] for i in missing]
-        for f in batch_frames:
-            f.unlink(missing_ok=True)
+        if use_cuda:
+            chunks = [missing[i:i + cuda_batch_size] for i in range(0, len(missing), cuda_batch_size)]
+        else:
+            chunks = [missing]
 
-        cmd = build_batch_command(video_path, batch_ts, batch_frames, width, height, use_cuda=use_cuda)
-        res = subprocess.run(cmd, capture_output=True, check=False)
+        last_rc = 0
+        last_stderr: object = b""
+        for chunk in chunks:
+            batch_ts = [timestamps[i] for i in chunk]
+            batch_frames = [frames[i] for i in chunk]
+            for f in batch_frames:
+                f.unlink(missing_ok=True)
 
-        for i in missing:
-            if _frame_ok(frames[i]):
-                result[i] = frames[i]
-                if not use_cuda:
-                    used_cpu = True
+            cmd = build_batch_command(video_path, batch_ts, batch_frames, width, height, use_cuda=use_cuda)
+            if use_cuda:
+                with _CUDA_BATCH_SEMAPHORE:
+                    res = subprocess.run(cmd, capture_output=True, check=False)
             else:
-                frames[i].unlink(missing_ok=True)
+                res = subprocess.run(cmd, capture_output=True, check=False)
+
+            extracted_in_chunk = 0
+            for i in chunk:
+                if _frame_ok(frames[i]):
+                    result[i] = frames[i]
+                    extracted_in_chunk += 1
+                    if not use_cuda:
+                        used_cpu = True
+                else:
+                    frames[i].unlink(missing_ok=True)
+
+            if extracted_in_chunk < len(chunk):
+                last_rc = res.returncode
+                last_stderr = res.stderr
+                if use_cuda and extracted_in_chunk == 0 and res.returncode != 0:
+                    break
 
         if all(path is not None for path in result):
             return result, not used_cpu
 
-        reason = _summarize_ffmpeg_stderr(res.stderr)
+        reason = _summarize_ffmpeg_stderr(last_stderr)
         mode_lbl = "CUDA" if use_cuda else "CPU"
         next_lbl = "lote CPU" if use_cuda else "extração quadro a quadro"
         missing_count = sum(1 for path in result if path is None)
         print(
             f"[MOSAICO] Aviso: lote {mode_lbl} incompleto/falhou "
-            f"(rc={res.returncode}, faltam {missing_count}/{len(timestamps)}; {reason}). "
+            f"(rc={last_rc}, faltam {missing_count}/{len(timestamps)}; {reason}). "
             f"Tentando {next_lbl}...",
             flush=True,
         )
