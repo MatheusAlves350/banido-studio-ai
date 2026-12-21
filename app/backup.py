@@ -622,6 +622,7 @@ def restore_backup(zip_path: Path) -> Dict[str, Any]:
             dst.close()
         database.reset_interrupted_tasks()
         _rewrite_settings_json()
+        _migrate_restored_db()
         for member in infos:
             name = member.filename
             if not name.startswith(VOICES_PREFIX) or member.is_dir() or name.endswith("/") or _safe_member(name) is None:

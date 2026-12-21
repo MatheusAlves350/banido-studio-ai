@@ -8,7 +8,7 @@ ROTAS_ESPERADAS = [
     ("GET,HEAD", "/redoc", "redoc_html"),
     ("GET", "/login", "login_page"),
     ("POST", "/login", "login_submit"),
-    ("GET,POST", "/logout", "logout"),
+    ("POST", "/logout", "logout"),
     ("", "/static", "static"),
     ("", "/mosaics", "mosaics"),
     ("", "/vozes_amigos", "vozes_amigos"),
