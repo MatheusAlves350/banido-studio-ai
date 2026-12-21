@@ -29,6 +29,8 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional
 
+from app.system_memory import get_system_memory
+
 SAMPLE_INTERVAL_SEC = 5
 KEEP_SAMPLES = 24  # 24 x 5 s = 2 minutos
 
@@ -96,18 +98,13 @@ def ram_mb() -> Dict[str, Optional[int]]:
     """RAM do PC livre e RAM usada por este processo, em MB (None quando não dá para medir)."""
     free = proc = None
     try:
+        snapshot = get_system_memory()
+        if snapshot is not None and snapshot.avail_phys_bytes is not None:
+            free = int(snapshot.avail_phys_bytes // (1024 * 1024))
+    except Exception:
+        pass
+    try:
         if os.name == "nt":
-            class MEMORYSTATUSEX(ctypes.Structure):
-                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
-                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
-                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
-                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
-                            ("sullAvailExtendedVirtual", ctypes.c_ulonglong)]
-            st = MEMORYSTATUSEX()
-            st.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
-            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
-                free = int(st.ullAvailPhys // (1024 * 1024))
-
             class PMC(ctypes.Structure):
                 _fields_ = [("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong),
                             ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
@@ -125,10 +122,7 @@ def ram_mb() -> Dict[str, Optional[int]]:
             if get_mem(handle, ctypes.byref(pmc), pmc.cb):
                 proc = int(pmc.WorkingSetSize // (1024 * 1024))
         else:
-            for line in Path("/proc/meminfo").read_text().splitlines():
-                if line.startswith("MemAvailable:"):
-                    free = int(line.split()[1]) // 1024
-            for line in Path("/proc/self/status").read_text().splitlines():
+            for line in Path("/proc/self/status").read_text(encoding="utf-8").splitlines():
                 if line.startswith("VmRSS:"):
                     proc = int(line.split()[1]) // 1024
     except Exception:

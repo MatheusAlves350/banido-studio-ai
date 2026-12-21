@@ -7,6 +7,8 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
+from app.system_memory import get_system_memory
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -151,32 +153,10 @@ def _detect_ram_label() -> str:
     if env_ram:
         return env_ram
     try:
-        if os.name == "nt":
-            import ctypes
-
-            class MEMORYSTATUSEX(ctypes.Structure):
-                _fields_ = [
-                    ("dwLength", ctypes.c_ulong),
-                    ("dwMemoryLoad", ctypes.c_ulong),
-                    ("ullTotalPhys", ctypes.c_ulonglong),
-                    ("ullAvailPhys", ctypes.c_ulonglong),
-                    ("ullTotalPageFile", ctypes.c_ulonglong),
-                    ("ullAvailPageFile", ctypes.c_ulonglong),
-                    ("ullTotalVirtual", ctypes.c_ulonglong),
-                    ("ullAvailVirtual", ctypes.c_ulonglong),
-                    ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
-                ]
-
-            stat = MEMORYSTATUSEX()
-            stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
-            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
-                gb = round(stat.ullTotalPhys / (1024 ** 3))
-                return f"{gb} GB"
-        elif Path("/proc/meminfo").is_file():
-            for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
-                if line.startswith("MemTotal:"):
-                    kb = int(line.split()[1])
-                    return f"{round(kb / (1024 ** 2))} GB"
+        snapshot = get_system_memory()
+        if snapshot is not None and snapshot.total_phys_bytes > 0:
+            gb = round(snapshot.total_phys_bytes / (1024 ** 3))
+            return f"{gb} GB"
     except Exception:
         pass
     return "Auto-detectado"
