@@ -427,8 +427,10 @@ def test_network_mode_requires_password_and_login(tmp_path, monkeypatch):
     set_cookie = ok.headers["set-cookie"].lower()
     assert "httponly" in set_cookie and "samesite=strict" in set_cookie
 
+    import app.main as m
     assert c.get("/").status_code == 200  # cookie guardado pelo cliente
-    assert c.get("/api/status").status_code == 200
+    assert c.get("/api/status").status_code == 403
+    assert c.get("/api/status", headers={"X-Banido-Token": m.API_AUTH_TOKEN}).status_code == 200
 
 
 def test_network_mode_without_password_blocks_everything(tmp_path, monkeypatch):
@@ -480,14 +482,69 @@ def test_model_catalog_disk_cache_preserves_other_provider(tmp_path, monkeypatch
 
 
 def test_network_mode_logout_clears_session(tmp_path, monkeypatch):
+    import app.main as m
     c = _client_rede(tmp_path, monkeypatch)
     ok = c.post("/login", content="password=segredo-forte",
                 headers={"content-type": "application/x-www-form-urlencoded"})
     assert ok.status_code == 303
     assert c.get("/").status_code == 200
-    out = c.post("/logout")
+
+    # GET /logout não é aceito (405) e não limpa a sessão
+    r_get = c.get("/logout")
+    assert r_get.status_code == 405
+    assert "banido_session=" not in r_get.headers.get("set-cookie", "")
+    assert c.get("/").status_code == 200
+
+    # POST /logout sem X-Banido-Token é bloqueado (403) e não limpa a sessão
+    r_no_tok = c.post("/logout")
+    assert r_no_tok.status_code == 403
+    assert "banido_session=" not in r_no_tok.headers.get("set-cookie", "")
+    assert c.get("/").status_code == 200
+
+    # POST /logout com X-Banido-Token limpa a sessão e redireciona para /login
+    out = c.post("/logout", headers={"X-Banido-Token": m.API_AUTH_TOKEN})
     assert out.status_code == 303 and out.headers["location"] == "/login"
     assert c.get("/").status_code == 303
+
+
+def test_api_gets_and_logout_csrf_protection(tmp_path, monkeypatch):
+    import app.main as m
+    import app.routers.videos as videos_router
+    import app.ai.validator as ai_validator
+    import app.ai.ollama as ai_ollama
+
+    c = _client_rede(tmp_path, monkeypatch, host="127.0.0.1", password="")
+
+    side_effects = []
+    monkeypatch.setattr(videos_router, "sync_obs_videos", lambda *a, **k: side_effects.append("sync_obs_videos"))
+    monkeypatch.setattr(videos_router, "inspect_mkv_audio_norm", lambda *a, **k: side_effects.append("inspect_mkv_audio_norm") or {})
+    monkeypatch.setattr(ai_validator, "probe_video_format", lambda *a, **k: side_effects.append("probe_video_format") or {})
+    monkeypatch.setattr(ai_ollama, "ollama_status", lambda *a, **k: side_effects.append("ollama_status") or {"running": False, "models": []})
+
+    for path in (
+        "/api/status",
+        "/api/videos?sync=1",
+        "/api/video/1",
+        "/api/validate-metadata/1",
+        "/api/ollama/status",
+        "/api/logs/job/1",
+        "/api/logs/video/1",
+    ):
+        assert c.get(path).status_code == 403, f"Esperado 403 sem token em GET {path}"
+
+    assert side_effects == []
+
+    r_logout = c.get("/logout")
+    assert r_logout.status_code == 405
+    assert "banido_session=" not in r_logout.headers.get("set-cookie", "")
+
+    # Com token válido, as rotas de API respondem normalmente
+    headers = {"X-Banido-Token": m.API_AUTH_TOKEN}
+    assert c.get("/api/status", headers=headers).status_code == 200
+    assert c.get("/api/videos?sync=0", headers=headers).status_code == 200
+    assert c.get("/api/logs/video/1", headers=headers).status_code == 200
+    assert c.get("/api/ollama/status", headers=headers).status_code == 200
+    assert side_effects == ["ollama_status"]
 
 
 def test_separate_tracks_preserve_short_simultaneous_reactions():

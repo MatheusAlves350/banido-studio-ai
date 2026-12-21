@@ -63,13 +63,7 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
 async def csrf_and_token_guard(request: Request, call_next):
     path = request.url.path
     method = request.method.upper()
-    needs_token = (
-        (path.startswith("/api/") and method in ("POST", "PUT", "PATCH", "DELETE"))
-        or (path in ("/api/settings", "/api/setup/check") and method == "GET")
-        or (path.startswith("/api/models/") and method == "GET")
-        # GETs que executam FFmpeg/rede ou gravam/expõem logs locais: também exigem o token
-        or (path.startswith(("/api/audio/preview/", "/api/video/preview/", "/api/speakers/preview/", "/api/speakers/cleanup-preview", "/api/update/", "/api/diagnostics/", "/api/backup/")) and method == "GET")
-    )
+    needs_token = path.startswith("/api/") or (path == "/logout" and method == "POST")
     if needs_token:
         provided = request.headers.get("X-Banido-Token", "")
         if not provided or not secrets.compare_digest(provided.encode("utf-8"), API_AUTH_TOKEN.encode("utf-8")):
@@ -129,7 +123,7 @@ async def login_submit(request: Request):
     return resp
 
 
-@app.api_route("/logout", methods=["GET", "POST"])
+@app.post("/logout")
 def logout():
     from fastapi.responses import RedirectResponse
     resp = RedirectResponse(url="/login", status_code=303)
