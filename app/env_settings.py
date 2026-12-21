@@ -49,6 +49,9 @@ FIELDS: List[Dict[str, Any]] = [
     _field("BANIDO_TEMP_DIR", "Arquivos temporários", FOLDER, "Pastas",
            "Opcional. Um SSD rápido deixa o processamento mais ágil. Vazio usa a pasta temporária do Windows.",
            optional=True),
+    _field("BANIDO_OBS_CONFIG_DIR", "Configuração do OBS Studio", FOLDER, "Pastas",
+           "Opcional. Só preencha se usar OBS portátil ou pasta personalizada de configuração (aceita a raiz portátil com config/obs-studio).",
+           optional=True, advanced=True),
 
     _field("BANIDO_WHISPER_MODEL", "Modelo de transcrição", CHOICE, "Transcrição",
            "O large-v3 é o mais preciso e usa mais memória da placa de vídeo. Em computadores mais fracos, use medium.",

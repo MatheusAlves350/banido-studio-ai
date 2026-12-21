@@ -1,30 +1,103 @@
 import configparser
 import json
 import os
+import shutil
 import subprocess
 import sys
-import shutil
+import tempfile
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import List
+from typing import List, Optional, Tuple
 from app.config import BASE_DIR
 
 
+def _resolve_portable_obs_dir(candidate: Path) -> Path:
+    """Resolve uma pasta de configuração do OBS, aceitando também raiz portátil com config/obs-studio."""
+    if (candidate / "basic" / "scenes").is_dir() or (candidate / "user.ini").is_file():
+        return candidate
+    portable = candidate / "config" / "obs-studio"
+    if portable.is_dir():
+        return portable
+    return candidate
+
+
 def _resolve_obs_config_dir() -> Path:
+    env_dir = (os.environ.get("BANIDO_OBS_CONFIG_DIR") or "").strip()
+    if env_dir:
+        return _resolve_portable_obs_dir(Path(env_dir).expanduser())
+
     if os.name == "nt":
         base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
     elif sys.platform == "darwin":
         base = Path.home() / "Library" / "Application Support"
     else:
         base = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
-    return base / "obs-studio"
+    default_dir = base / "obs-studio"
+    if (default_dir / "basic" / "scenes").is_dir() or (default_dir / "user.ini").is_file():
+        return default_dir
+
+    # Fallback para instalação portátil do OBS presente no PATH (ex.: <obs_root>/bin/64bit/obs64.exe)
+    for exe_name in ("obs64", "obs32", "obs"):
+        found = shutil.which(exe_name)
+        if not found:
+            continue
+        resolved = Path(found).resolve()
+        for parent in resolved.parents[:3]:
+            portable = parent / "config" / "obs-studio"
+            if portable.is_dir():
+                return portable
+
+    return default_dir
 
 
 OBS_BASE_DIR = _resolve_obs_config_dir()
 OBS_SCENES_DIR = OBS_BASE_DIR / "basic" / "scenes"
 OBS_USER_INI = OBS_BASE_DIR / "user.ini"
 OBS_BACKUP_DIR = BASE_DIR / "obs_backups"
+_INITIAL_OBS_SCENES_DIR = OBS_SCENES_DIR
+_INITIAL_OBS_USER_INI = OBS_USER_INI
+
+
+def _effective_obs_paths() -> Tuple[Path, Path]:
+    """Retorna (user_ini, scenes_dir) respeitando overrides de módulo e BANIDO_OBS_CONFIG_DIR."""
+    if OBS_SCENES_DIR != _INITIAL_OBS_SCENES_DIR or OBS_USER_INI != _INITIAL_OBS_USER_INI:
+        return OBS_USER_INI, OBS_SCENES_DIR
+    if (os.environ.get("BANIDO_OBS_CONFIG_DIR") or "").strip():
+        base = _resolve_obs_config_dir()
+        return base / "user.ini", base / "basic" / "scenes"
+    return OBS_USER_INI, OBS_SCENES_DIR
+
+
+def atomic_write_bytes(target: Path, content: bytes) -> None:
+    """Grava bytes em arquivo temporário na pasta do destino e substitui atomicamente com os.replace."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    closed = False
+    try:
+        with os.fdopen(fd, "wb") as f:
+            closed = True
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, target)
+    except BaseException:
+        if not closed:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def atomic_write_text(target: Path, text: str, encoding: str = "utf-8") -> None:
+    """Grava texto de forma atômica no arquivo de destino."""
+    atomic_write_bytes(target, text.encode(encoding))
 
 # Bitmasks padrão de 6 faixas do OBS Studio (bits 0..5 -> faixas 1..6)
 MIXER_TRACK_1_2 = 1 | 2    # 3  (Mix Geral + Microfone)
@@ -91,21 +164,26 @@ def _merge_obs_filters(existing_filters: List[dict], desired_filters: List[dict]
     return merged
 
 
-def get_active_scene_file():
-    if OBS_USER_INI.exists():
+def get_active_scene_file() -> Optional[Path]:
+    user_ini, scenes_dir = _effective_obs_paths()
+    if user_ini.exists():
         cfg = configparser.ConfigParser(interpolation=None)
         try:
-            cfg.read(OBS_USER_INI, encoding="utf-8")
+            cfg.read(user_ini, encoding="utf-8-sig")
             sc_file = cfg.get("Basic", "SceneCollectionFile", fallback="").strip()
             if sc_file:
-                cand = OBS_SCENES_DIR / sc_file
-                if cand.exists():
-                    return cand
+                candidates = [sc_file]
+                if not sc_file.lower().endswith(".json"):
+                    candidates.append(f"{sc_file}.json")
+                for name in candidates:
+                    cand = scenes_dir / name
+                    if cand.is_file():
+                        return cand
         except Exception:
             pass
-    if not OBS_SCENES_DIR.exists():
+    if not scenes_dir.exists():
         return None
-    cands = sorted(OBS_SCENES_DIR.glob("Cenas_*.json")) or sorted(OBS_SCENES_DIR.glob("*.json"))
+    cands = sorted(scenes_dir.glob("Cenas_*.json")) or sorted(scenes_dir.glob("*.json"))
     return cands[0] if cands else None
 
 
@@ -120,13 +198,22 @@ def apply_obs_audio_routing():
     if not scene_file or not scene_file.exists():
         return {"success": False, "message": "Nenhum arquivo de cenas ativo do OBS encontrado."}
 
-    OBS_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup_file = OBS_BACKUP_DIR / f"{scene_file.stem}_{ts}.json"
-    shutil.copy2(scene_file, backup_file)
+    try:
+        OBS_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        backup_file = OBS_BACKUP_DIR / f"{scene_file.stem}_{ts}.json"
+        shutil.copy2(scene_file, backup_file)
 
-    with open(scene_file, "r", encoding="utf-8") as f:
-        data = json.load(f)
+        with open(scene_file, "r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except PermissionError:
+        return {
+            "success": False,
+            "message": (
+                "Não foi possível acessar o arquivo de cenas do OBS porque ele está bloqueado por outro programa. "
+                "Feche o OBS Studio e outros programas que possam estar travando o arquivo e tente novamente."
+            ),
+        }
 
     modified = False
 
@@ -191,8 +278,16 @@ def apply_obs_audio_routing():
                 modified = True
 
     if modified:
-        with open(scene_file, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=4, ensure_ascii=False)
+        try:
+            atomic_write_text(scene_file, json.dumps(data, indent=4, ensure_ascii=False))
+        except PermissionError:
+            return {
+                "success": False,
+                "message": (
+                    "Não foi possível salvar o arquivo de cenas do OBS porque ele está bloqueado por outro programa. "
+                    "Feche o OBS Studio e outros programas que possam estar travando o arquivo e tente novamente."
+                ),
+            }
         return {"success": True, "scene": scene_file.name, "backup": str(backup_file)}
 
     return {"success": True, "scene": scene_file.name, "message": "Nenhuma alteração necessária."}
