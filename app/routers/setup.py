@@ -89,6 +89,8 @@ def post_setup(req: SetupModel):
             "BANIDO_HOST_NAME": host_name,
             "BANIDO_GROUP_NAME": group_name,
         })
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Não consegui gravar o arquivo .env: {e}")
 

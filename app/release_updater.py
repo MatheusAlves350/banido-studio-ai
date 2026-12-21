@@ -135,7 +135,7 @@ def check(repo: str, installed: str, fetch: Optional[Callable[[str], Dict[str, A
         "changes": summarize_release_notes(rel.get("body", "")),
         "asset_url": rel.get("asset_url", ""),
         "asset_size": int(rel.get("asset_size") or 0),
-        "sha256_url": rel.get("sha256_url", ""),
+        "sha256_url": (rel.get("sha256_url") or "").strip(),
         "commits": [{
             "sha": rel.get("tag", ""),
             "date": rel.get("published_at", ""),
@@ -149,15 +149,24 @@ def check(repo: str, installed: str, fetch: Optional[Callable[[str], Dict[str, A
             f"A versão {out['latest_version']} ainda não tem o {ASSET_NAME} anexado. "
             "Tente de novo em alguns minutos ou baixe na página de versões."
         )
+    elif not out["sha256_url"]:
+        out["reason"] = (
+            f"A versão {out['latest_version']} não traz o arquivo de conferência {SHA256_ASSET_NAME}. "
+            "Atualização automática bloqueada por segurança; baixe manualmente na página de versões."
+        )
     else:
         out["can_apply"] = True
     return out
 
 
 def _fetch_expected_sha256(sha256_url: str, prefix: str) -> str:
-    """Lê o arquivo .sha256 publicado no release ('<64 hex>  BanidoStudio-Setup.exe'). Vazio se não houver."""
+    """Lê o arquivo .sha256 publicado no release ('<64 hex>  BanidoStudio-Setup.exe')."""
+    sha256_url = (sha256_url or "").strip()
     if not sha256_url:
-        return ""
+        raise RuntimeError(
+            f"O release não traz o arquivo de conferência SHA-256 ({SHA256_ASSET_NAME}). "
+            "Atualização automática cancelada por segurança."
+        )
     if not sha256_url.startswith(prefix):
         raise ValueError("Endereço do hash fora das releases do repositório; atualização bloqueada.")
     req = urllib.request.Request(sha256_url, headers={"User-Agent": _UA["User-Agent"]})
@@ -178,14 +187,19 @@ def download_installer(
 ) -> Path:
     """Baixa o instalador para a pasta temporária e confere antes de liberar para execução.
 
-    Só aceita arquivos das releases do repositório configurado. Confere o tamanho informado pelo GitHub
-    (download cortado no meio é recusado) e, quando o release traz o BanidoStudio-Setup.exe.sha256,
-    o hash SHA-256 do arquivo inteiro.
+    Só aceita arquivos das releases do repositório configurado. Exige o arquivo
+    BanidoStudio-Setup.exe.sha256 para conferir o hash SHA-256 do arquivo inteiro, além de
+    conferir o tamanho informado pelo GitHub (download cortado no meio é recusado).
     """
     prefix = f"https://github.com/{repo}/releases/download/"
     if not url.startswith(prefix):
         raise ValueError("Endereço de download fora das releases do repositório; atualização bloqueada.")
     expected_sha = _fetch_expected_sha256(sha256_url, prefix)
+    if not expected_sha:
+        raise RuntimeError(
+            f"Não foi possível obter o hash SHA-256 esperado ({SHA256_ASSET_NAME}). "
+            "Atualização cancelada por segurança."
+        )
     dest_dir = Path(tempfile.gettempdir()) / "BanidoStudio-Update"
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / ASSET_NAME
@@ -219,17 +233,14 @@ def download_installer(
         raise RuntimeError(
             f"O download do instalador veio incompleto ({done} de {expected_size} bytes). Tente novamente."
         )
-    if expected_sha:
-        if digest.hexdigest() != expected_sha:
-            part.unlink(missing_ok=True)
-            raise RuntimeError(
-                "O instalador baixado não confere com o publicado (SHA-256 diferente). "
-                "Atualização cancelada por segurança; tente de novo mais tarde."
-            )
-        if progress:
-            progress("Instalador conferido (SHA-256 igual ao publicado).")
-    elif progress:
-        progress("Este release não traz o arquivo de conferência SHA-256; conferido só o tamanho.")
+    if digest.hexdigest() != expected_sha:
+        part.unlink(missing_ok=True)
+        raise RuntimeError(
+            "O instalador baixado não confere com o publicado (SHA-256 diferente). "
+            "Atualização cancelada por segurança; tente de novo mais tarde."
+        )
+    if progress:
+        progress("Instalador conferido (SHA-256 igual ao publicado).")
     os.replace(part, dest)
     return dest
 

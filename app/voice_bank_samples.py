@@ -150,63 +150,6 @@ def _save_embeddings_to_bank(friend_dir: Path, clean_name: str, collected_embs: 
     )
 
 
-def harvest_friend_voice_samples(
-    discord_wav_path: Path,
-    segments: List[Dict],
-    speaker_tag: str,
-    friend_name: str,
-    max_samples: int = 3
-) -> Dict[str, Any]:
-    """
-    Recorta e salva trechos limpos em .wav a partir do track3_discord.wav já extraído
-    e gera/atualiza o embedding.npy do amigo!
-    """
-    clean_name = resolve_canonical_friend_name(friend_name)
-    if not clean_name:
-        return {"friend": "", "samples_saved": [], "profile_path": ""}
-    friend_dir = vb.VOICE_BANK_DIR / clean_name
-    friend_dir.mkdir(parents=True, exist_ok=True)
-
-    selected = _select_candidate_segments(segments, speaker_tag, friend_name, max_samples=max_samples)
-    if not selected:
-        return {
-            "friend": clean_name,
-            "samples_saved": [],
-            "profile_path": str(friend_dir / "embedding.npy")
-        }
-
-    classifier = vb.get_classifier()
-    audio_data, sr = sf.read(str(discord_wav_path), dtype="float32")
-
-    saved_files = []
-    collected_embs = []
-    batch_ts = int(time.time())
-
-    for seg in selected:
-        s_sample = max(0, int(seg["start"] * sr))
-        e_sample = min(len(audio_data), int(seg["end"] * sr))
-        chunk = audio_data[s_sample:e_sample]
-        if len(chunk) < sr * 1.0:
-            continue
-
-        ts_tag = int(seg["start"])
-        out_wav = friend_dir / f"amostra_{batch_ts}_{ts_tag}s.wav"
-        sf.write(str(out_wav), chunk, sr)
-        saved_files.append(str(out_wav.name))
-
-        emb = extract_embedding_for_segment(classifier, chunk, sr)
-        if emb is not None:
-            collected_embs.append(emb)
-
-    _save_embeddings_to_bank(friend_dir, clean_name, collected_embs, saved_files)
-
-    return {
-        "friend": clean_name,
-        "samples_saved": saved_files,
-        "profile_path": str(friend_dir / "embedding.npy")
-    }
-
-
 def harvest_friend_voice_samples_from_mkv(
     mkv_path: Path,
     segments: List[Dict],
@@ -283,24 +226,6 @@ def harvest_friend_voice_samples_from_mkv(
         "samples_saved": saved_files,
         "profile_path": str(friend_dir / "embedding.npy")
     }
-
-
-def harvest_host_voice_samples(
-    mic_wav_path: Path,
-    segments: List[Dict],
-    max_samples: int = 3
-) -> Dict[str, Any]:
-    """
-    Salva amostras limpas da voz do anfitrião a partir da Faixa 2 (microfone isolado)
-    em vozes_amigos/<Host>/ e atualiza o embedding.npy para uso futuro.
-    """
-    return harvest_friend_voice_samples(
-        discord_wav_path=mic_wav_path,
-        segments=segments,
-        speaker_tag=HOST_SPEAKER_NAME,
-        friend_name=HOST_SPEAKER_NAME,
-        max_samples=max_samples
-    )
 
 
 def harvest_host_voice_samples_from_mkv(

@@ -359,7 +359,7 @@
         const timer = setInterval(async () => {
             try {
                 const r = await fetch("/api/status", { cache: "no-store" });
-                if (r.ok && (wentDown || Date.now() - started > 6000)) {
+                if ((r.ok || r.status === 401 || r.status === 403) && (wentDown || Date.now() - started > 6000)) {
                     clearInterval(timer);
                     location.reload();
                 }

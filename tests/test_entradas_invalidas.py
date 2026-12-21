@@ -25,7 +25,13 @@ def test_cookie_de_sessao_com_acento_e_invalido_sem_erro():
     assert security.is_valid_session("é") is False
     assert security.is_valid_session("") is False
     assert security.is_valid_session(None) is False
-    assert security.is_valid_session(security.make_session_value()) is True
+    tok = security.make_session_value()
+    assert security.is_valid_session(tok) is True
+    security.revoke_session(tok)
+    assert security.is_valid_session(tok) is False
+    assert security.is_valid_session("token-com-ação-inválido") is False
+    expired = security.make_session_value(now=1.0)
+    assert security.is_valid_session(expired, now=1.0 + security.SESSION_MAX_AGE_SEC + 1) is False
 
 
 def _video_com_arquivo(tmp_path):

@@ -113,3 +113,112 @@ def test_sem_modelo_e_ollama_fechado(monkeypatch):
 def test_url_invalida_cai_no_padrao(monkeypatch):
     monkeypatch.setenv("BANIDO_OLLAMA_URL", "ftp://x")
     assert ol.get_base_url() == ol.DEFAULT_URL
+
+
+def test_get_base_url_rejeita_ssrf_e_normaliza_origens_validas(monkeypatch):
+    for invalida in (
+        "http://169.254.169.254/latest/meta-data",
+        "http://8.8.8.8:11434",
+        "http://example.com:11434",
+        "http://127.0.0.1:11434/api/tags",
+        "http://127.0.0.1:11434?x=1",
+        "http://user:pass@127.0.0.1:11434",
+    ):
+        monkeypatch.setenv("BANIDO_OLLAMA_URL", invalida)
+        assert ol.get_base_url() == ol.DEFAULT_URL
+
+    monkeypatch.setenv("BANIDO_OLLAMA_URL", "http://192.168.0.5:11434/")
+    assert ol.get_base_url() == "http://192.168.0.5:11434"
+
+    monkeypatch.setenv("BANIDO_OLLAMA_URL", "http://localhost:11434/")
+    assert ol.get_base_url() == "http://localhost:11434"
+
+
+def test_redirect_302_bloqueado_em_status_e_chat(monkeypatch):
+    target_hits = []
+
+    class RedirectHandler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            if self.path.startswith("/internal-target/"):
+                target_hits.append(self.path)
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"models": [{"name": "segredo"}]}')
+                return
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/internal-target/secret-probe")
+            self.end_headers()
+
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length", 0))
+            if n:
+                self.rfile.read(n)
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/internal-target/secret-probe")
+            self.end_headers()
+
+    server = HTTPServer(("127.0.0.1", 0), RedirectHandler)
+    url = f"http://127.0.0.1:{server.server_port}"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setenv("BANIDO_OLLAMA_URL", url)
+        st = ol.ollama_status(timeout=1.0)
+        assert st["running"] is False
+        assert st["models"] == []
+        assert target_hits == []
+
+        with pytest.raises(RuntimeError, match="redirecionar"):
+            ol._chat(url, {"model": "m", "messages": []})
+        assert target_hits == []
+    finally:
+        server.shutdown()
+
+
+def test_chat_nao_expoe_corpo_bruto_de_erro_http(fake):
+    fake(["SEGREDO_INTERNO_NAO_VAZAR"], chat_status=500)
+    with pytest.raises(RuntimeError) as exc:
+        ol._chat(ol.get_base_url(), {"model": "m", "messages": []})
+    assert "500" in str(exc.value)
+    assert "SEGREDO_INTERNO_NAO_VAZAR" not in str(exc.value)
+
+
+def test_api_ollama_status_exige_token_e_bloqueia_redirect(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app, API_AUTH_TOKEN
+
+    target_hits = []
+
+    class RedirectHandler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            if self.path.startswith("/internal-target/"):
+                target_hits.append(self.path)
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"models": []}')
+                return
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/internal-target/secret-probe")
+            self.end_headers()
+
+    server = HTTPServer(("127.0.0.1", 0), RedirectHandler)
+    url = f"http://127.0.0.1:{server.server_port}"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setenv("BANIDO_OLLAMA_URL", url)
+        client = TestClient(app)
+
+        sem_token = client.get("/api/ollama/status")
+        assert sem_token.status_code == 403
+
+        com_token = client.get("/api/ollama/status", headers={"X-Banido-Token": API_AUTH_TOKEN})
+        assert com_token.status_code == 200
+        assert com_token.json()["running"] is False
+        assert target_hits == []
+    finally:
+        server.shutdown()

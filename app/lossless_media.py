@@ -15,7 +15,8 @@ from app.audio_pipeline import (
     YOUTUBE_GOLD_FILTER_MULTI,
     YOUTUBE_GOLD_FILTER_SINGLE,
     get_audio_stream_count_and_duration,
-    parse_time_to_seconds,
+    read_stderr_tail,
+    run_ffmpeg_with_progress,
 )
 
 
@@ -867,51 +868,35 @@ def normalize_mkv_audio_lossless(
     t0 = time.time()
     replaced = False
     try:
-        with open(stderr_log, "w", encoding="utf-8", errors="replace") as err_fh:
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err_fh, text=True, encoding="utf-8", errors="replace", bufsize=1)
-            last_cb = 0.0
-            last_log = 0.0
-            current_speed = ""
+        last_cb = 0.0
+        last_log = 0.0
 
-            if proc.stdout:
-                for line in proc.stdout:
-                    line = line.strip()
-                    if line.startswith("speed="):
-                        current_speed = line.split("=", 1)[1].strip()
-                    elif line.startswith("out_time="):
-                        curr_str = line.split("=", 1)[1][:8]
-                        curr_sec = parse_time_to_seconds(curr_str)
-                        now_t = time.time()
-                        if total_dur > 0:
-                            pct = 0.05 + min(0.87, (curr_sec / total_dur) * 0.87)
-                            if progress_callback and (now_t - last_cb) >= 2.0:
-                                last_cb = now_t
-                                spd_txt = f" ({current_speed})" if current_speed else ""
-                                progress_callback(
-                                    f"Normalizando Faixa 1 (Vídeo Lossless) [{curr_str} / {total_str}]{spd_txt}...",
-                                    pct
-                                )
-                            if (now_t - last_log) >= 12.0:
-                                last_log = now_t
-                                spd_txt = f" | Velocidade: {current_speed}" if current_speed else ""
-                                print(
-                                    f"[AUDIO NORM] Progresso: {curr_str} / {total_str} "
-                                    f"({int(min(100, (curr_sec / total_dur) * 100))}%){spd_txt}",
-                                    flush=True
-                                )
-            proc.wait()
+        def _on_progress(curr_str: str, curr_sec: float, current_speed: str) -> None:
+            nonlocal last_cb, last_log
+            now_t = time.time()
+            if total_dur > 0:
+                pct = 0.05 + min(0.87, (curr_sec / total_dur) * 0.87)
+                if progress_callback and (now_t - last_cb) >= 2.0:
+                    last_cb = now_t
+                    spd_txt = f" ({current_speed})" if current_speed else ""
+                    progress_callback(
+                        f"Normalizando Faixa 1 (Vídeo Lossless) [{curr_str} / {total_str}]{spd_txt}...",
+                        pct
+                    )
+                if (now_t - last_log) >= 12.0:
+                    last_log = now_t
+                    spd_txt = f" | Velocidade: {current_speed}" if current_speed else ""
+                    print(
+                        f"[AUDIO NORM] Progresso: {curr_str} / {total_str} "
+                        f"({int(min(100, (curr_sec / total_dur) * 100))}%){spd_txt}",
+                        flush=True
+                    )
 
-        if proc.returncode != 0 or not temp_mkv.exists():
-            err_tail = ""
-            if stderr_log.exists():
-                try:
-                    err_tail = "\n".join(stderr_log.read_text(encoding="utf-8", errors="replace").splitlines()[-15:])
-                except Exception:
-                    pass
-            return {
-                "success": False,
-                "error": f"FFmpeg falhou (código {proc.returncode}): {err_tail[-400:]}"
-            }
+        returncode, err_tail = run_ffmpeg_with_progress(cmd, stderr_log, on_progress=_on_progress)
+
+        if returncode != 0 or not temp_mkv.exists():
+            err_tail = err_tail or read_stderr_tail(stderr_log)
+            return {"success": False, "error": f"FFmpeg falhou (código {returncode}): {err_tail[-400:]}"}
 
         # 3. Validação rigorosa de integridade e substituição atômica
         fin_res = finalize_normalized_mkv(
