@@ -5,10 +5,12 @@ Na primeira abertura do painel, o usuário informa o essencial (pasta das grava�
 apresentador e do canal, chave do Gemini) sem editar o arquivo .env à mão. Este módulo valida as
 respostas e grava os valores no .env (preservando comentários e as demais linhas).
 """
+import ntpath
 import os
 import re
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
@@ -17,12 +19,22 @@ from app.config import PROJECT_ROOT
 ENV_PATH = PROJECT_ROOT / ".env"
 SETUP_DONE_KEY = "setup_done"
 MAX_NAME_LEN = 60
+FOLDER_MISSING_ERROR_PREFIX = "A pasta informada não existe:"
 _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _FORBIDDEN_ENV_CHARS = ("\r", "\n", "\x00")
+_FOLDER_PICKER_LOCK = threading.Lock()
+
+
+class FolderPickerBusyError(RuntimeError):
+    """Levantado quando já existe uma janela de seleção de pasta aberta."""
 
 
 def _has_forbidden_env_chars(text: str) -> bool:
     return any(ch in text for ch in _FORBIDDEN_ENV_CHARS)
+
+
+def is_missing_folder_error(error: str) -> bool:
+    return FOLDER_MISSING_ERROR_PREFIX in (error or "")
 
 
 def clean_name(raw: Optional[str], default: str) -> str:
@@ -32,8 +44,8 @@ def clean_name(raw: Optional[str], default: str) -> str:
     return text or default
 
 
-def validate_folder(raw: Optional[str]) -> Tuple[Optional[Path], str]:
-    """Aceita só caminho completo. Cria a pasta se não existir. Devolve (pasta, mensagem de erro)."""
+def validate_folder(raw: Optional[str], create_if_missing: bool = False) -> Tuple[Optional[Path], str]:
+    """Aceita só caminho completo. Só cria a pasta se create_if_missing=True. Devolve (pasta, mensagem de erro)."""
     if raw and _has_forbidden_env_chars(raw):
         return None, "O caminho da pasta não pode conter quebras de linha ou caracteres de controle."
     text = (raw or "").strip().strip('"').strip("'")
@@ -43,9 +55,16 @@ def validate_folder(raw: Optional[str]) -> Tuple[Optional[Path], str]:
     if not path.is_absolute():
         return None, "Informe o caminho completo da pasta, por exemplo E:\\Videos\\OBS."
     try:
-        path.mkdir(parents=True, exist_ok=True)
-    except Exception as e:
-        return None, f"Não consegui acessar ou criar essa pasta: {e}"
+        exists = path.exists()
+    except OSError as e:
+        return None, f"Não consegui acessar essa pasta: {e}"
+    if not exists:
+        if not create_if_missing:
+            return None, f"{FOLDER_MISSING_ERROR_PREFIX} {path}"
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+        except Exception as e:
+            return None, f"Não consegui acessar ou criar essa pasta: {e}"
     if not path.is_dir():
         return None, "O caminho informado não é uma pasta."
     return path.resolve(), ""
@@ -54,7 +73,8 @@ def validate_folder(raw: Optional[str]) -> Tuple[Optional[Path], str]:
 def _format_value(value: str) -> str:
     if _has_forbidden_env_chars(value):
         raise ValueError("Valor do .env não pode conter quebras de linha ou caractere NUL.")
-    return '"' + value.replace("\\", "/").replace('"', "") + '"'
+    normalized = value if value.startswith("\\\\") else value.replace("\\", "/")
+    return '"' + normalized.replace('"', "") + '"'
 
 
 def upsert_env(updates: Dict[str, str], path: Optional[Path] = None) -> None:
@@ -94,23 +114,65 @@ def upsert_env(updates: Dict[str, str], path: Optional[Path] = None) -> None:
         raise
 
 
+def _resolve_powershell_exe() -> str:
+    system_root = (os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT") or r"C:\Windows").strip() or r"C:\Windows"
+    return ntpath.join(system_root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+
+
 def pick_folder_windows(title: str = "Escolha a pasta") -> str:
-    """Abre a janela de pastas do Windows (no próprio computador do servidor). Vazio se cancelar."""
+    """Abre a janela nativa moderna de pastas do Windows em primeiro plano. Vazio se cancelar."""
     if os.name != "nt":
         return ""
-    env = os.environ.copy()
-    env["BANIDO_DIALOG_TITLE"] = str(title or "Escolha a pasta")
-    script = (
-        "[Console]::OutputEncoding = [Text.Encoding]::UTF8;"
-        "Add-Type -AssemblyName System.Windows.Forms;"
-        "$d = New-Object System.Windows.Forms.FolderBrowserDialog;"
-        "$d.Description = $env:BANIDO_DIALOG_TITLE;"
-        "$d.ShowNewFolderButton = $true;"
-        "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }"
-    )
-    res = subprocess.run(
-        ["powershell.exe", "-NoProfile", "-STA", "-Command", script],
-        env=env,
-        capture_output=True, timeout=600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
-    return (res.stdout or b"").decode("utf-8", errors="replace").strip()
+    if not _FOLDER_PICKER_LOCK.acquire(blocking=False):
+        raise FolderPickerBusyError(
+            "Já existe uma janela de seleção de pasta aberta. Feche ou conclua a janela atual."
+        )
+    try:
+        env = os.environ.copy()
+        env["BANIDO_DIALOG_TITLE"] = str(title or "Escolha a pasta")
+        script = (
+            "$ErrorActionPreference = 'Stop';"
+            "[Console]::OutputEncoding = [Text.Encoding]::UTF8;"
+            "Add-Type -AssemblyName System.Windows.Forms;"
+            "Add-Type -AssemblyName System.Drawing;"
+            "$owner = New-Object System.Windows.Forms.Form;"
+            "$owner.TopMost = $true;"
+            "$owner.ShowInTaskbar = $false;"
+            "$owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None;"
+            "$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen;"
+            "$owner.Size = New-Object System.Drawing.Size(1, 1);"
+            "$owner.Opacity = 0;"
+            "$d = New-Object System.Windows.Forms.OpenFileDialog;"
+            "$d.Title = $env:BANIDO_DIALOG_TITLE;"
+            "$d.ValidateNames = $false;"
+            "$d.CheckFileExists = $false;"
+            "$d.CheckPathExists = $true;"
+            "$d.FileName = 'Selecionar pasta';"
+            "try {"
+            "  $owner.Show();"
+            "  $owner.Activate();"
+            "  $owner.BringToFront();"
+            "  if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {"
+            "    $chosen = [System.IO.Path]::GetDirectoryName($d.FileName);"
+            "    if ($chosen) { Write-Output $chosen }"
+            "  }"
+            "} finally {"
+            "  $d.Dispose();"
+            "  $owner.Close();"
+            "  $owner.Dispose();"
+            "}"
+        )
+        res = subprocess.run(
+            [_resolve_powershell_exe(), "-NoProfile", "-STA", "-Command", script],
+            env=env,
+            capture_output=True,
+            timeout=600,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        returncode = getattr(res, "returncode", 0)
+        if returncode != 0:
+            stderr = (getattr(res, "stderr", None) or b"").decode("utf-8", errors="replace").strip()
+            raise RuntimeError(stderr or f"PowerShell retornou código {returncode}.")
+        return (res.stdout or b"").decode("utf-8", errors="replace").strip()
+    finally:
+        _FOLDER_PICKER_LOCK.release()

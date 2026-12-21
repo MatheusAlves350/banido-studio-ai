@@ -4,6 +4,7 @@
     "use strict";
 
     let info = null;
+    let pickingFolder = false;
 
     async function api(path, method = "GET", body) {
         const opts = { method };
@@ -16,7 +17,9 @@
         try { data = await res.json(); } catch (_) {}
         if (!res.ok) {
             const err = new Error(data.detail || `Erro ${res.status}`);
+            err.status = res.status;
             err.errors = data.errors || null;
+            err.data = data;
             throw err;
         }
         return data;
@@ -193,19 +196,29 @@
     }
 
     async function pickFolder(btn) {
+        if (pickingFolder) {
+            feedback("Já existe uma janela de seleção de pasta aberta. Feche ou conclua a janela atual.", "error");
+            return;
+        }
         const input = $(btn.dataset.target);
         const label = btn.textContent;
-        btn.disabled = true;
+        const allPickButtons = Array.from(document.querySelectorAll("#env-body .env-pick"));
+        pickingFolder = true;
+        allPickButtons.forEach(el => { el.disabled = true; });
         btn.textContent = "Aguardando...";
         feedback("Uma janela de pastas foi aberta. Se não aparecer, procure por ela na barra de tarefas.", "info");
         try {
             const res = await api("/api/env-settings/pick-folder?title=" + encodeURIComponent(btn.dataset.title || "Escolha a pasta"), "POST");
-            if (res.folder) input.value = res.folder;
+            if (res.folder) {
+                input.value = res.folder;
+                if (input.dataset.key) clearFieldError(input.dataset.key);
+            }
             feedback("");
         } catch (e) {
             feedback(e.message, "error");
         } finally {
-            btn.disabled = false;
+            pickingFolder = false;
+            allPickButtons.forEach(el => { el.disabled = false; });
             btn.textContent = label;
         }
     }
@@ -236,13 +249,17 @@
         }, 1000);
     }
 
-    async function save() {
+    async function save(createMissingFolders = false) {
+        const allowCreate = createMissingFolders === true;
         const btn = $("env-save");
         btn.disabled = true;
         clearFieldErrors();
         feedback("Salvando...", "info");
         try {
-            const res = await api("/api/env-settings", "POST", { values: collect() });
+            const res = await api("/api/env-settings", "POST", {
+                values: collect(),
+                create_missing_folders: allowCreate,
+            });
             if (!res.restart_needed) {
                 feedback("Nada mudou. Nenhuma alteração foi salva.", "ok");
                 btn.disabled = false;
@@ -257,6 +274,19 @@
                 btn.hidden = true;
             }
         } catch (e) {
+            if (!allowCreate && e.data && e.data.can_create_missing_folders) {
+                const list = e.data.missing_folders || [];
+                const plural = list.length > 1;
+                const confirmed = await confirmDialog({
+                    title: plural ? "Criar pastas inexistentes?" : "Criar pasta inexistente?",
+                    message: `${plural ? "As pastas abaixo ainda não existem" : "A pasta abaixo ainda não existe"}:\n\n${list.join("\n")}\n\nVerifique se o caminho foi digitado corretamente. Deseja criar ${plural ? "essas pastas" : "essa pasta"} agora?`,
+                    confirmLabel: plural ? "Criar pastas e salvar" : "Criar pasta e salvar",
+                    cancelLabel: "Corrigir caminho",
+                });
+                if (confirmed) {
+                    return save(true);
+                }
+            }
             if (e.errors && Object.keys(e.errors).length > 0) {
                 const n = showFieldErrors(e.errors);
                 feedback(n === 1 ? "Corrija o campo destacado acima." : `Corrija os ${n} campos destacados acima.`, "error");
