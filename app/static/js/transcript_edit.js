@@ -63,6 +63,9 @@ function startTranscriptEdit(row, seg, idx) {
             transcriptEdits = data.edits || {};
             const e = getSegmentEdit(seg, idx);
             seg.text = typeof data.text === "string" ? data.text : (e ? e.text : (edit ? edit.original : area.value));
+            if (typeof updateTranscriptSegmentIndex === "function") {
+                updateTranscriptSegmentIndex(idx);
+            }
             if (typeof data.youtube_description === "string") {
                 const ytDesc = data.youtube_description;
                 const ytBox = document.getElementById("yt-description-box");
