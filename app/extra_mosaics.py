@@ -8,8 +8,9 @@ O mosaico principal ({id}_mosaic.jpg, 16 quadros na sessão inteira) continua ig
 """
 import os
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageChops, ImageStat
 
@@ -23,6 +24,18 @@ SCENE_MAX_SAMPLES = 48
 SCENE_MIN_FRAMES = 4             # menos que isso não vale um mosaico
 SCENE_DEFAULT_THRESHOLD = 0.25   # diferença média (0 a 1) entre amostras vizinhas; NÃO validado com gravações reais
 DEFAULT_MAX_MOSAICS = 12
+DEFAULT_MOSAIC_WORKERS = 2
+MAX_MOSAIC_WORKERS = 4
+
+
+def get_mosaic_workers() -> int:
+    try:
+        value = int(os.getenv("BANIDO_MOSAIC_WORKERS", "").strip())
+        if 1 <= value <= MAX_MOSAIC_WORKERS:
+            return value
+    except ValueError:
+        pass
+    return DEFAULT_MOSAIC_WORKERS
 
 
 def get_max_mosaics() -> int:
@@ -75,10 +88,17 @@ def pick_scene_times(samples: List[Tuple[float, float]], threshold: float, limit
     return sorted(t for t, _ in strong[:limit])
 
 
+def _load_grayscale(path: Path) -> Image.Image:
+    with Image.open(path) as img:
+        return img.convert("L")
+
+
+def _grayscale_difference(ga: Image.Image, gb: Image.Image) -> float:
+    return ImageStat.Stat(ImageChops.difference(ga, gb)).mean[0] / 255.0
+
+
 def _frame_difference(a: Path, b: Path) -> float:
-    with Image.open(a) as ia, Image.open(b) as ib:
-        ga, gb = ia.convert("L"), ib.convert("L")
-        return ImageStat.Stat(ImageChops.difference(ga, gb)).mean[0] / 255.0
+    return _grayscale_difference(_load_grayscale(a), _load_grayscale(b))
 
 
 def detect_scene_changes(video_path: Path, duration: float, work_dir: Path) -> List[Tuple[float, float]]:
@@ -104,10 +124,31 @@ def detect_scene_changes(video_path: Path, duration: float, work_dir: Path) -> L
         frames.extend(got or [None] * len(times[i:i + FRAMES_PER_MOSAIC]))
 
     samples = []
+    prev_gray: Optional[Image.Image] = None
+    if frames and frames[0] and frames[0].exists():
+        prev_gray = _load_grayscale(frames[0])
+
     for k in range(1, len(times)):
-        if frames[k] and frames[k - 1] and frames[k].exists() and frames[k - 1].exists():
-            samples.append((times[k], _frame_difference(frames[k - 1], frames[k])))
+        curr_path = frames[k]
+        if curr_path and curr_path.exists():
+            curr_gray = _load_grayscale(curr_path)
+            if prev_gray is not None:
+                samples.append((times[k], _grayscale_difference(prev_gray, curr_gray)))
+            prev_gray = curr_gray
+        else:
+            prev_gray = None
     return samples
+
+
+def _run_scene_mosaic(video_path: Path, mosaics_dir: Path, video_id: int, duration: float, scenes_path: Path) -> None:
+    work = mosaics_dir / f"temp_scene_{video_id}"
+    try:
+        samples = detect_scene_changes(video_path, duration, work)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    times = pick_scene_times(samples, get_scene_threshold())
+    if len(times) >= SCENE_MIN_FRAMES:
+        generate_video_mosaic(video_path, scenes_path, timestamps=times)
 
 
 def ensure_extra_mosaics(video_path: Path, mosaics_dir: Path, video_id: int, duration: Optional[float] = None) -> List[Path]:
@@ -118,28 +159,49 @@ def ensure_extra_mosaics(video_path: Path, mosaics_dir: Path, video_id: int, dur
     try:
         duration = duration or get_video_duration(video_path)
         budget = get_max_mosaics() - 1  # o principal já conta
-        out: List[Path] = []
+        if budget <= 0:
+            return []
 
-        for n, (start, end) in enumerate(plan_hourly_windows(duration, budget), start=1):
-            path = mosaics_dir / f"{video_id}_mosaic_h{n:02d}.jpg"
+        windows = plan_hourly_windows(duration, budget)
+        hourly_specs = [
+            (mosaics_dir / f"{video_id}_mosaic_h{n:02d}.jpg", window_timestamps(start, end))
+            for n, (start, end) in enumerate(windows, start=1)
+        ]
+        scenes_path = mosaics_dir / f"{video_id}_mosaic_scenes.jpg"
+        can_try_scenes = duration > 2 * SCENE_SAMPLE_STEP
+        schedule_scenes_concurrently = can_try_scenes and len(hourly_specs) < budget
+
+        tasks: List[Tuple[str, Callable[..., Any], Tuple[Any, ...], Dict[str, Any]]] = []
+        for path, ts in hourly_specs:
             if not path.exists():
-                generate_video_mosaic(video_path, path, timestamps=window_timestamps(start, end))
-            if path.exists():
-                out.append(path)
+                tasks.append((path.name, generate_video_mosaic, (video_path, path), {"timestamps": ts}))
+        if schedule_scenes_concurrently and not scenes_path.exists():
+            tasks.append((scenes_path.name, _run_scene_mosaic, (video_path, mosaics_dir, video_id, duration, scenes_path), {}))
 
-        if len(out) < budget and duration > 2 * SCENE_SAMPLE_STEP:
-            scenes = mosaics_dir / f"{video_id}_mosaic_scenes.jpg"
-            if not scenes.exists():
-                work = mosaics_dir / f"temp_scene_{video_id}"
+        if tasks:
+            max_workers = min(get_mosaic_workers(), len(tasks))
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                futures = [
+                    (label, pool.submit(fn, *args, **kwargs))
+                    for label, fn, args, kwargs in tasks
+                ]
+                for label, future in futures:
+                    try:
+                        future.result()
+                    except Exception as e:
+                        print(f"[MOSAICO] Aviso: falha ao gerar {label} ({e}).", flush=True)
+
+        out: List[Path] = [path for path, _ in hourly_specs if path.exists()]
+
+        if len(out) < budget and can_try_scenes:
+            if not schedule_scenes_concurrently and not scenes_path.exists():
                 try:
-                    samples = detect_scene_changes(video_path, duration, work)
-                finally:
-                    shutil.rmtree(work, ignore_errors=True)
-                times = pick_scene_times(samples, get_scene_threshold())
-                if len(times) >= SCENE_MIN_FRAMES:
-                    generate_video_mosaic(video_path, scenes, timestamps=times)
-            if scenes.exists():
-                out.append(scenes)
+                    _run_scene_mosaic(video_path, mosaics_dir, video_id, duration, scenes_path)
+                except Exception as e:
+                    print(f"[MOSAICO] Aviso: falha ao gerar {scenes_path.name} ({e}).", flush=True)
+            if scenes_path.exists():
+                out.append(scenes_path)
+
         return out
     except Exception as e:
         print(f"[MOSAICO] Aviso: mosaicos adicionais não gerados ({e}). Seguindo só com o principal.", flush=True)

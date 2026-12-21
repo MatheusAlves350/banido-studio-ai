@@ -128,6 +128,12 @@ FIELDS: List[Dict[str, Any]] = [
     _field("BANIDO_SCENE_THRESHOLD", "Sensibilidade para detectar troca de cena", NUMBER, "Mosaicos",
            "De 0,02 a 0,9. Valores menores acham mais trocas de cena. O padrão ainda não foi calibrado com gravações reais.",
            "0.25", advanced=True, minimum=0.02, maximum=0.9),
+    _field("BANIDO_MOSAIC_CUDA_BATCH", "Entradas CUDA por lote de mosaico", NUMBER, "Mosaicos",
+           "De 1 a 16. Limita quantos quadros entram de uma vez no FFmpeg com CUDA para evitar erro de memória no NVDEC.",
+           "4", advanced=True, minimum=1, maximum=16, integer=True),
+    _field("BANIDO_MOSAIC_WORKERS", "Mosaicos adicionais em paralelo", NUMBER, "Mosaicos",
+           "De 1 a 4. Quantos mosaicos extras são gerados ao mesmo tempo. Valores altos aumentam o uso de GPU e disco.",
+           "2", advanced=True, minimum=1, maximum=4, integer=True),
 ]
 
 FIELDS_BY_KEY = {f["key"]: f for f in FIELDS}
