@@ -23,7 +23,7 @@ from app.database import (
     update_video_game_and_context
 )
 from app import crash_capture
-from app.ai_director import (
+from app.model_catalog import (
     DEFAULT_GOOGLE_MODEL, DEFAULT_NVIDIA_MODEL
 )
 

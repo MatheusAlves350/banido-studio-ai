@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from app.database import (
     save_setting, get_setting
 )
-from app.ai_director import (
+from app.model_catalog import (
     DEFAULT_GOOGLE_MODEL, DEFAULT_NVIDIA_MODEL
 )
 from app.worker_control import (

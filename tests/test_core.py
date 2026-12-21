@@ -40,12 +40,12 @@ def test_timestamp_and_chapter_entries():
     assert entries[2]["start_ms"] == 300000
 
 
-def test_ai_director_helpers():
-    from app.ai_director import (
-        normalize_youtube_chapters,
-        parse_ai_json_response,
+def test_ai_helpers():
+    from app.ai.base import _is_non_retryable_ai_error
+    from app.ai.parsing import parse_ai_json_response
+    from app.ai.youtube import (
         extract_video_participants,
-        _is_non_retryable_ai_error,
+        normalize_youtube_chapters,
     )
     from app.config import HOST_SPEAKER_NAME
 

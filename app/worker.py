@@ -34,11 +34,11 @@ from app.ai.ollama import OllamaProvider
 from app.ai.tokens import explain_ai_failure, warn_if_over_limit
 from app.transcriber_v3 import run_transcription_pipeline
 from app.voice_bank import list_known_voice_names
-from app.ai_director import (
-    DEFAULT_GOOGLE_MODEL, DEFAULT_NVIDIA_MODEL,
-    format_transcript_for_ai, analyze_with_google_gemini,
-    analyze_with_nvidia_nim, build_youtube_description
-)
+from app.model_catalog import DEFAULT_GOOGLE_MODEL, DEFAULT_NVIDIA_MODEL
+from app.ai.prompt import format_transcript_for_ai
+from app.ai.gemini import analyze_with_google_gemini
+from app.ai.nvidia import analyze_with_nvidia_nim
+from app.ai.youtube import build_youtube_description
 
 
 class TimestampedLogWriter:
