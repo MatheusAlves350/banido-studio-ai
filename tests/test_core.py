@@ -409,6 +409,7 @@ def _client_rede(tmp_path, monkeypatch, host="0.0.0.0", password="segredo-forte"
     monkeypatch.setattr(m, "SERVER_HOST", host)
     monkeypatch.setattr(m, "ACCESS_PASSWORD", password)
     security._FAILURES.clear()
+    security._SESSIONS.clear()
     return TestClient(m.app, follow_redirects=False)
 
 
@@ -545,6 +546,63 @@ def test_api_gets_and_logout_csrf_protection(tmp_path, monkeypatch):
     assert c.get("/api/logs/video/1", headers=headers).status_code == 200
     assert c.get("/api/ollama/status", headers=headers).status_code == 200
     assert side_effects == ["ollama_status"]
+
+
+def test_network_mode_distinct_tokens_and_server_side_revocation(tmp_path, monkeypatch):
+    from app import security
+    c1 = _client_rede(tmp_path, monkeypatch)
+    from fastapi.testclient import TestClient
+    import app.main as m
+    c2 = TestClient(m.app, follow_redirects=False)
+    form = {"content-type": "application/x-www-form-urlencoded"}
+    tok_hdr = {"X-Banido-Token": m.API_AUTH_TOKEN}
+
+    r1 = c1.post("/login", content="password=segredo-forte", headers=form)
+    r2 = c2.post("/login", content="password=segredo-forte", headers=form)
+    assert r1.status_code == 303 and r2.status_code == 303
+    tok1 = r1.cookies.get(security.SESSION_COOKIE)
+    tok2 = r2.cookies.get(security.SESSION_COOKIE)
+    assert tok1 and tok2 and tok1 != tok2
+
+    # Logout da sessão 1 revoga o token no servidor; reenviar tok1 falha com 401
+    out = c1.post("/logout", headers={**tok_hdr, "Cookie": f"{security.SESSION_COOKIE}={tok1}"})
+    assert out.status_code == 303 and out.headers["location"] == "/login"
+    replay = c1.get("/api/status", headers={**tok_hdr, "Cookie": f"{security.SESSION_COOKIE}={tok1}"})
+    assert replay.status_code == 401
+
+    # Sessão 2 permanece válida
+    assert c2.get("/api/status", headers={**tok_hdr, "Cookie": f"{security.SESSION_COOKIE}={tok2}"}).status_code == 200
+
+    # Logout sem cookie ou com cookie desconhecido continua redirecionando para /login
+    assert c1.post("/logout", headers=tok_hdr).status_code == 303
+    assert c1.post("/logout", headers={**tok_hdr, "Cookie": f"{security.SESSION_COOKIE}=desconhecido"}).status_code == 303
+
+
+def test_network_mode_session_expiry_and_cap(tmp_path, monkeypatch):
+    from app import security
+    import app.main as m
+    c = _client_rede(tmp_path, monkeypatch)
+
+    t0 = 1_000_000.0
+    tok = security.make_session_value(now=t0)
+    assert security.is_valid_session(tok, now=t0 + security.SESSION_MAX_AGE_SEC - 1) is True
+    assert security.is_valid_session(tok, now=t0 + security.SESSION_MAX_AGE_SEC) is False
+    assert tok not in security._SESSIONS
+
+    # Sessão expirada também é rejeitada com 401 na rota protegida
+    expired_tok = security.make_session_value(now=1.0)
+    assert c.get(
+        "/api/status",
+        headers={"X-Banido-Token": m.API_AUTH_TOKEN, "Cookie": f"{security.SESSION_COOKIE}={expired_tok}"},
+    ).status_code == 401
+
+    # Limite máximo de sessões descarta as mais antigas
+    monkeypatch.setattr(security, "SESSION_MAX_ACTIVE", 3)
+    security._SESSIONS.clear()
+    tokens = [security.make_session_value(now=t0 + i) for i in range(5)]
+    assert security.is_valid_session(tokens[0], now=t0 + 5) is False
+    assert security.is_valid_session(tokens[1], now=t0 + 5) is False
+    assert all(security.is_valid_session(t, now=t0 + 5) for t in tokens[2:])
 
 
 def test_separate_tracks_preserve_short_simultaneous_reactions():

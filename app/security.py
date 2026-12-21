@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import html
 import secrets
+import threading
 import time
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -20,11 +21,13 @@ from urllib.parse import parse_qs
 LOCAL_BIND_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 SESSION_COOKIE = "banido_session"
 SESSION_MAX_AGE_SEC = 7 * 24 * 3600
+SESSION_MAX_ACTIVE = 256
 LOGIN_MAX_FAILURES = 5
 LOGIN_WINDOW_SEC = 60
 
-# Segredo da sessão: novo a cada inicialização do servidor (reiniciar encerra as sessões).
-_SESSION_SECRET = secrets.token_bytes(32)
+# Sessões ativas em memória (token -> timestamp de expiração). Reiniciar o servidor encerra todas.
+_SESSIONS: Dict[str, float] = {}
+_SESSIONS_LOCK = threading.Lock()
 _FAILURES: Dict[str, List[float]] = {}
 
 
@@ -32,15 +35,39 @@ def is_network_mode(server_host: str) -> bool:
     return str(server_host or "").strip().lower() not in LOCAL_BIND_HOSTS
 
 
-def make_session_value() -> str:
-    return hmac.new(_SESSION_SECRET, b"banido-session-v1", hashlib.sha256).hexdigest()
+def _prune_expired_sessions_locked(now: float) -> None:
+    expired = [tok for tok, exp in _SESSIONS.items() if exp <= now]
+    for tok in expired:
+        _SESSIONS.pop(tok, None)
 
 
-def is_valid_session(cookie_value: Optional[str]) -> bool:
-    if not cookie_value:
+def make_session_value(now: Optional[float] = None) -> str:
+    current = time.time() if now is None else now
+    token = secrets.token_urlsafe(32)
+    with _SESSIONS_LOCK:
+        _prune_expired_sessions_locked(current)
+        _SESSIONS[token] = current + SESSION_MAX_AGE_SEC
+        while len(_SESSIONS) > SESSION_MAX_ACTIVE:
+            oldest = next(iter(_SESSIONS))
+            _SESSIONS.pop(oldest, None)
+    return token
+
+
+def is_valid_session(cookie_value: Optional[str], now: Optional[float] = None) -> bool:
+    if not cookie_value or not isinstance(cookie_value, str) or not cookie_value.isascii():
         return False
-    # Compara em bytes: com texto, um cookie com acento derrubava a página com erro 500.
-    return hmac.compare_digest(cookie_value.encode("utf-8"), make_session_value().encode("utf-8"))
+    current = time.time() if now is None else now
+    with _SESSIONS_LOCK:
+        _prune_expired_sessions_locked(current)
+        exp = _SESSIONS.get(cookie_value)
+        return exp is not None and exp > current
+
+
+def revoke_session(cookie_value: Optional[str]) -> None:
+    if not cookie_value or not isinstance(cookie_value, str):
+        return
+    with _SESSIONS_LOCK:
+        _SESSIONS.pop(cookie_value, None)
 
 
 def check_password(provided: str, expected: str) -> bool:
