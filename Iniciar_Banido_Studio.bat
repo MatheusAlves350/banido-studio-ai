@@ -77,16 +77,7 @@ echo Python:    %PYTHON_EXE%
 echo Endereco:  http://%HOST%:%PORT%
 echo.
 echo [1/2] Verificando porta %PORT% e agendando abertura do navegador...
-for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":%PORT% " ^| findstr "LISTENING"') do (
-    set "IS_PY="
-    for /f "tokens=1" %%p in ('tasklist /FI "PID eq %%a" /NH 2^>nul ^| findstr /I "python uvicorn"') do set "IS_PY=1"
-    if defined IS_PY (
-        echo Encerrando instancia anterior do servidor Python na porta %PORT% ^(PID %%a^)...
-        taskkill /F /T /PID %%a >nul 2>&1
-    ) else (
-        echo [AVISO] A porta %PORT% esta em uso por outro processo ^(PID %%a^). Altere BANIDO_PORT no .env se necessario.
-    )
-)
+powershell -NoProfile -Command "$pids = @(Get-NetTCPConnection -LocalPort %PORT% -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique); foreach ($p in $pids) { if (-not $p -or $p -le 0) { continue }; $proc = Get-Process -Id $p -ErrorAction SilentlyContinue; if ($proc -and $proc.ProcessName -in @('python','pythonw','uvicorn')) { Write-Host ('Encerrando instancia anterior do servidor Python na porta {0} (PID {1})...' -f '%PORT%', $p); try { & taskkill /F /T /PID $p 2>&1 | Out-Null } catch {}; if (Get-Process -Id $p -ErrorAction SilentlyContinue) { Stop-Process -Id $p -Force -ErrorAction SilentlyContinue } } else { Write-Host ('[AVISO] A porta {0} esta em uso por outro processo (PID {1}). Altere BANIDO_PORT no .env se necessario.' -f '%PORT%', $p) } }"
 
 set "OPEN_HOST=%HOST%"
 if "%OPEN_HOST%"=="0.0.0.0" set "OPEN_HOST=localhost"

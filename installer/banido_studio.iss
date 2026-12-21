@@ -64,11 +64,17 @@ begin
   Result := ExpandConstant('{param:ATUALIZACAO|0}') = '1';
 end;
 
-// Letra do disco com mais espaco livre (ignora A: e B:).
+const
+  DRIVE_FIXED = 3;
+
+function GetDriveTypeW(lpRootPathName: String): Cardinal;
+  external 'GetDriveTypeW@kernel32.dll stdcall';
+
+// Letra do disco fixo local com mais espaco livre (ignora A:, B:, removiveis e rede).
 function MelhorDisco(): String;
 var
   I: Integer;
-  Letra: String;
+  Letra, Raiz: String;
   Livre, Total, Melhor: Cardinal;
 begin
   Result := 'C';
@@ -76,12 +82,14 @@ begin
   for I := 3 to 26 do
   begin
     Letra := Chr(Ord('A') + I - 1);
-    if GetSpaceOnDisk(Letra + ':\', True, Livre, Total) then
-      if Livre > Melhor then
-      begin
-        Melhor := Livre;
-        Result := Letra;
-      end;
+    Raiz := Letra + ':\';
+    if GetDriveTypeW(Raiz) = DRIVE_FIXED then
+      if GetSpaceOnDisk(Raiz, True, Livre, Total) then
+        if Livre > Melhor then
+        begin
+          Melhor := Livre;
+          Result := Letra;
+        end;
   end;
 end;
 

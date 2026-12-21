@@ -57,3 +57,45 @@ def test_get_pip_e_7zr_tem_sha256_fixado_e_verificado_antes_da_execucao():
     idx_verify_7z = ps1.index("VerificarSha256 $sevenZip $SevenZipSha256")
     idx_exec_7z = ps1.index("ExecutarQuieto $sevenZip")
     assert idx_verify_7z < idx_exec_7z
+
+
+def test_iniciar_bat_usa_get_nettcpconnection_sem_depender_de_listening():
+    bat = (RAIZ / "Iniciar_Banido_Studio.bat").read_text(encoding="utf-8")
+    assert 'findstr "LISTENING"' not in bat
+    assert "netstat" not in bat
+    assert "Get-NetTCPConnection" in bat
+    assert "-LocalPort %PORT%" in bat
+    assert "-State Listen" in bat
+    assert "Get-Process" in bat
+    for nome_proc in ("'python'", "'pythonw'", "'uvicorn'"):
+        assert nome_proc in bat
+    assert "BANIDO_PORT" in bat
+    # Preserva o laco for /l que protege o reinicio com codigo de saida 3 apos auto-atualizacao.
+    assert "for /l %%N in (0,0,1) do (" in bat
+    assert "if !errorlevel! neq 3 (" in bat
+
+
+def test_desinstalar_bat_detecta_install_dir_em_codigo_com_marcadores():
+    bat = (RAIZ / "Desinstalar_Banido_Studio.bat").read_text(encoding="utf-8")
+    assert 'if /i "%LEAF_NAME%"=="codigo"' in bat
+    assert 'Banido_Studio.bat' in bat
+    assert 'runtime\\' in bat
+    assert '-InstallDir "%INSTALL_DIR%"' in bat
+    # Fallback sem -InstallDir quando executado fora de uma instalacao (clone/ZIP).
+    assert re.search(
+        r'-File "%~dp0installer\\Desinstalar\.ps1"\r?\n',
+        bat,
+    )
+
+
+def test_inno_setup_melhor_disco_filtra_drive_fixed():
+    iss = (RAIZ / "installer" / "banido_studio.iss").read_text(encoding="utf-8")
+    assert "DRIVE_FIXED = 3;" in iss
+    assert "GetDriveTypeW@kernel32.dll stdcall" in iss
+    m_fn = re.search(r"function MelhorDisco\(\): String;.*?end;", iss, re.DOTALL)
+    assert m_fn, "function MelhorDisco nao encontrada"
+    corpo = m_fn.group(0)
+    assert "Result := 'C';" in corpo
+    assert "GetDriveTypeW(Raiz) = DRIVE_FIXED" in corpo
+    assert corpo.index("GetDriveTypeW(Raiz) = DRIVE_FIXED") < corpo.index("GetSpaceOnDisk(")
+
