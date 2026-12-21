@@ -116,6 +116,70 @@ def test_ollama_exige_http():
     assert not erros and limpo["BANIDO_OLLAMA_URL"] == "http://192.168.0.5:11434"
 
 
+def test_ollama_url_valida_origens_e_normaliza_barra_final():
+    casos_validos = {
+        "": "",
+        "http://127.0.0.1:11434": "http://127.0.0.1:11434",
+        "http://127.0.0.1:11434/": "http://127.0.0.1:11434",
+        "http://localhost:11434/": "http://localhost:11434",
+        "https://[::1]:11434/": "https://[::1]:11434",
+        "http://192.168.0.5:11434": "http://192.168.0.5:11434",
+        "http://10.0.0.2:11434/": "http://10.0.0.2:11434",
+        "http://172.16.1.10:11434": "http://172.16.1.10:11434",
+    }
+    for entrada, esperado in casos_validos.items():
+        limpo, erros = env_settings.validate({"BANIDO_OLLAMA_URL": entrada})
+        assert not erros, f"Esperava aceitar {entrada!r}, mas deu erro: {erros}"
+        assert limpo["BANIDO_OLLAMA_URL"] == esperado
+
+
+def test_ollama_url_rejeita_enderecos_nao_permitidos():
+    invalidas = [
+        "http://169.254.169.254/latest/meta-data?probe=1",
+        "http://169.254.169.254",
+        "http://[fe80::1]:11434",
+        "http://[::ffff:169.254.169.254]:11434",
+        "http://0.0.0.0:11434",
+        "http://[::]:11434",
+        "http://224.0.0.1:11434",
+        "http://8.8.8.8:11434",
+        "http://example.com:11434",
+        "http://metadata.google.internal",
+        "http://127.0.0.1:11434/redirect-entry",
+        "http://127.0.0.1:11434?probe=1",
+        "http://127.0.0.1:11434#frag",
+        "http://user:pass@127.0.0.1:11434",
+        "http://127.0.0.1:0",
+        "http://127.0.0.1:99999",
+        "http://127.0.0.1:",
+    ]
+    for url in invalidas:
+        _, erros = env_settings.validate({"BANIDO_OLLAMA_URL": url})
+        assert "BANIDO_OLLAMA_URL" in erros, f"Esperava rejeitar {url!r}"
+
+
+def test_api_env_settings_rejeita_ollama_url_ssrf(tmp_path, monkeypatch):
+    env = tmp_path / ".env"
+    env.write_text("BANIDO_PORT=8765\n", encoding="utf-8")
+    monkeypatch.setattr(first_run, "ENV_PATH", env)
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+
+    r1 = client.post(
+        "/api/env-settings",
+        json={"values": {"BANIDO_OLLAMA_URL": "http://169.254.169.254/latest/meta-data?probe=1"}},
+    )
+    assert r1.status_code == 400
+    assert "BANIDO_OLLAMA_URL" in r1.json()["errors"]
+
+    r2 = client.post(
+        "/api/env-settings",
+        json={"values": {"BANIDO_OLLAMA_URL": "http://127.0.0.1:11434/redirect-entry"}},
+    )
+    assert r2.status_code == 400
+    assert "BANIDO_OLLAMA_URL" in r2.json()["errors"]
+    assert env.read_text(encoding="utf-8") == "BANIDO_PORT=8765\n"
+
+
 def test_padroes_do_editor_batem_com_os_do_codigo():
     from app import extra_mosaics
     from app.ai import ollama, ranking, schema, tokens, youtube
