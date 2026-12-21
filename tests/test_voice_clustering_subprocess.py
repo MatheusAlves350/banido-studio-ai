@@ -255,7 +255,7 @@ def test_pipeline_solo_skips_subprocess_and_flag_zero_runs_in_process(tmp_path, 
 
     monkeypatch.setattr(pipeline, "run_voice_cluster_subprocess", _fake_subprocess)
     monkeypatch.setattr(vb, "load_known_voice_profiles", _fake_load)
-    monkeypatch.setattr(vb, "cluster_and_identify_speakers", _fake_cluster)
+    monkeypatch.setattr(vbc, "cluster_and_identify_speakers", _fake_cluster)
 
     # 1) Gravação solo: não chama subprocesso nem in-process
     solo_segs = [{"start": 0.0, "end": 5.0, "speaker": app_config.HOST_SPEAKER_NAME, "text": "sozinho"}]

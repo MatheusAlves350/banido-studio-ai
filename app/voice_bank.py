@@ -525,32 +525,6 @@ def _segment_sample_quality(seg: Dict[str, Any], sub_consistency: float = 1.0) -
     return (conf * 1.4) + (sub_consistency * 0.6) + dur_score - penalty
 
 
-# Estas funções foram separadas em módulos próprios (issue #14). Continuam acessíveis por aqui,
-# para que quem importa `app.voice_bank` (rotas, testes, `python -m app.voice_bank`) não mude nada.
-# A carga é preguiçosa (PEP 562): os módulos novos importam este e este não precisa importá-los no topo.
-_MOVIDAS = {
-    "app.voice_bank_clustering": ("cluster_and_identify_speakers",),
-    "app.voice_bank_samples": (
-        "_save_embeddings_to_bank", "_select_candidate_segments",
-        "harvest_friend_voice_samples_from_mkv",
-        "harvest_host_voice_samples_from_mkv",
-        "rebuild_voice_bank_from_folders",
-    ),
-    "app.voice_bank_cleanup": ("execute_voice_bank_cleanup", "plan_voice_bank_cleanup"),
-}
-_ONDE_ESTA = {nome: modulo for modulo, nomes in _MOVIDAS.items() for nome in nomes}
-
-
-def __getattr__(name: str) -> Any:
-    modulo = _ONDE_ESTA.get(name)
-    if modulo is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    import importlib
-    valor = getattr(importlib.import_module(modulo), name)
-    globals()[name] = valor
-    return valor
-
-
 def _cli_main():
     import argparse
     import json

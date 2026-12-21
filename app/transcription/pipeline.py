@@ -82,7 +82,8 @@ def _identify_discord_speakers(
             hype_scores=hype_scores,
         )
 
-    from app.voice_bank import cluster_and_identify_speakers, load_known_voice_profiles
+    from app.voice_bank import load_known_voice_profiles
+    from app.voice_bank_clustering import cluster_and_identify_speakers
 
     known_profiles = load_known_voice_profiles(exclude_host=exclude_host)
     print(f"[VOZES] Perfis já conhecidos em vozes_amigos/: {list(known_profiles.keys()) or 'Nenhum ainda'}", flush=True)

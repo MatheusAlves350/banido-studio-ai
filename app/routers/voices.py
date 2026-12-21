@@ -19,6 +19,8 @@ from app.ai.youtube import build_youtube_description
 from app.voice_bank import (
     list_known_voice_names, resolve_canonical_friend_name,
     extract_speaker_preview_wav,
+)
+from app.voice_bank_cleanup import (
     plan_voice_bank_cleanup, execute_voice_bank_cleanup,
 )
 from app.worker_control import (
