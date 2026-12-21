@@ -29,12 +29,16 @@ $ProgressPreference = 'SilentlyContinue'
 $PythonVersion   = '3.11.9'
 $PythonZipUrl    = "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-embed-amd64.zip"
 $PythonZipSha256 = '009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b'
-$GetPipUrl       = 'https://bootstrap.pypa.io/get-pip.py'
+$GetPipCommit    = '9edf34e63c97ae4e17aa160eee12e31269daa4b4'
+$GetPipUrl       = "https://raw.githubusercontent.com/pypa/get-pip/$GetPipCommit/public/get-pip.py"
+$GetPipSha256    = '5e94c07a6edd97b0253953e677990add4f01a9ae5a56ee3ff00fbfa17156985f'
 $TorchIndexUrl   = 'https://download.pytorch.org/whl/cu121'
 $FfmpegAsset     = 'ffmpeg-master-latest-win64-gpl.zip'
 $FfmpegUrl       = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$FfmpegAsset"
 $FfmpegSumsUrl   = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/checksums.sha256'
-$SevenZipUrl     = 'https://www.7-zip.org/a/7zr.exe'
+$SevenZipVersion = '26.06'
+$SevenZipUrl     = "https://github.com/ip7z/7zip/releases/download/$SevenZipVersion/7zr.exe"
+$SevenZipSha256  = 'e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc'
 $MkvListUrl      = 'https://mkvtoolnix.download/windows/releases/'
 $MkvFallback     = '86.0'
 
@@ -73,11 +77,19 @@ function Baixar([string]$url, [string]$destino) {
 }
 
 function VerificarSha256([string]$arquivo, [string]$esperado, [string]$nome) {
-    if ([string]::IsNullOrWhiteSpace($esperado)) { return }
-    $atual = (Get-FileHash -Path $arquivo -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($atual -ne $esperado.Trim().ToLowerInvariant()) {
+    if ([string]::IsNullOrWhiteSpace($esperado)) {
         Remove-Item -LiteralPath $arquivo -Force -ErrorAction SilentlyContinue
-        throw "Falha de integridade (SHA-256) em $nome. Esperado: $esperado | Obtido: $atual"
+        throw "Hash SHA-256 esperado ausente para $nome. Instalacao cancelada por seguranca."
+    }
+    $esperadoNorm = $esperado.Trim().ToLowerInvariant()
+    if ($esperadoNorm -notmatch '^[0-9a-f]{64}$') {
+        Remove-Item -LiteralPath $arquivo -Force -ErrorAction SilentlyContinue
+        throw "Hash SHA-256 esperado invalido para $nome. Instalacao cancelada por seguranca."
+    }
+    $atual = (Get-FileHash -Path $arquivo -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($atual -ne $esperadoNorm) {
+        Remove-Item -LiteralPath $arquivo -Force -ErrorAction SilentlyContinue
+        throw "Falha de integridade (SHA-256) em $nome. Esperado: $esperadoNorm | Obtido: $atual"
     }
     Write-Host "    integridade SHA-256 verificada ($nome)." -ForegroundColor Green
 }
@@ -85,17 +97,17 @@ function VerificarSha256([string]$arquivo, [string]$esperado, [string]$nome) {
 function ObterHashDeManifesto([string]$manifestoUrl, [string]$nomeArquivo) {
     try {
         $conteudo = (Invoke-WebRequest -Uri $manifestoUrl -UseBasicParsing).Content
-        foreach ($linha in ($conteudo -split "`r?`n")) {
-            if ($linha -match '^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$') {
-                $hash = $Matches[1].ToLowerInvariant()
-                $alvo = ($Matches[2].Trim() -split '[\\/]')[-1]
-                if ($alvo -ieq $nomeArquivo) { return $hash }
-            }
-        }
     } catch {
-        Write-Host "    aviso: nao foi possivel consultar manifesto SHA-256 em $manifestoUrl" -ForegroundColor Yellow
+        throw "Nao foi possivel consultar o manifesto SHA-256 em $manifestoUrl : $($_.Exception.Message)"
     }
-    return $null
+    foreach ($linha in ($conteudo -split "`r?`n")) {
+        if ($linha -match '^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$') {
+            $hash = $Matches[1].ToLowerInvariant()
+            $alvo = ($Matches[2].Trim() -split '[\\/]')[-1]
+            if ($alvo -ieq $nomeArquivo) { return $hash }
+        }
+    }
+    throw "Hash SHA-256 de '$nomeArquivo' nao encontrado no manifesto $manifestoUrl."
 }
 
 function ExecutarPython([string[]]$argumentos) {
@@ -414,6 +426,7 @@ try {
         Write-Host '    instalando o pip...'
         $getpip = Join-Path $CacheDir 'get-pip.py'
         Baixar $GetPipUrl $getpip
+        VerificarSha256 $getpip $GetPipSha256 'get-pip.py'
         ExecutarPython @($getpip, '--no-warn-script-location')
     } else { Write-Host '    pip ja instalado.' }
 
@@ -487,6 +500,7 @@ try {
         $mkvAsset = "mkvtoolnix-64-bit-$versao.7z"
         $arq = Join-Path $CacheDir "mkvtoolnix-$versao.7z"
         Baixar $SevenZipUrl $sevenZip
+        VerificarSha256 $sevenZip $SevenZipSha256 "7zr.exe $SevenZipVersion"
         Baixar "https://mkvtoolnix.download/windows/releases/$versao/$mkvAsset" $arq
         $mkvHash = ObterHashDeManifesto "https://mkvtoolnix.download/windows/releases/$versao/sha256sums.txt" $mkvAsset
         VerificarSha256 $arq $mkvHash "MKVToolNix $versao"

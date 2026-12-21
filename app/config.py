@@ -57,12 +57,19 @@ except ValueError:
     SERVER_PORT = 8765
 
 
-def _build_allowed_hosts() -> list:
+_WILDCARD_BIND_HOSTS = {"0.0.0.0", "::"}
+
+
+def _build_allowed_hosts() -> list[str]:
     extra = [h.strip() for h in (os.getenv("BANIDO_ALLOWED_HOSTS") or "").split(",") if h.strip()]
-    if "*" in extra or SERVER_HOST == "0.0.0.0":
+    if "*" in extra:
         return ["*"]
-    hosts = ["localhost", "127.0.0.1", "[::1]", "testserver"]
-    if SERVER_HOST not in hosts:
+    if not extra and SERVER_HOST in _WILDCARD_BIND_HOSTS:
+        return ["*"]
+    hosts = ["localhost", "127.0.0.1", "[::1]"]
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        hosts.append("testserver")
+    if SERVER_HOST not in _WILDCARD_BIND_HOSTS and SERVER_HOST not in hosts:
         hosts.append(SERVER_HOST)
     for h in extra:
         if h not in hosts:
