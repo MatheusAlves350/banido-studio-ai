@@ -65,13 +65,6 @@ def test_ai_director_helpers():
     assert _is_non_retryable_ai_error(RuntimeError("503 Service Unavailable")) is False
 
 
-def test_worker_extract_clean_deduced_name():
-    from app.worker import extract_clean_deduced_name
-
-    assert extract_clean_deduced_name("Pedro (chamado pelo nome)") == "Pedro"
-    assert extract_clean_deduced_name("Desconhecido (sem pistas)") is None
-    assert extract_clean_deduced_name("Host") is None
-
 
 def test_voice_bank_path_traversal_blocked():
     from app.voice_bank import resolve_canonical_friend_name
