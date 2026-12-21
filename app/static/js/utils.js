@@ -277,6 +277,14 @@ function showSummaryDialog({
     });
 }
 
+function scrollIntoViewRespectingMotion(el, options = {}) {
+    if (!el || typeof el.scrollIntoView !== "function") return;
+    const reduced = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+    const opts = options && typeof options === "object" ? { ...options } : {};
+    opts.behavior = reduced ? "auto" : "smooth";
+    el.scrollIntoView(opts);
+}
+
 function showInlineFeedback(target, message = "", kind = "info") {
     const el = typeof target === "string" ? document.getElementById(target) : target;
     if (!el) return;

@@ -56,6 +56,7 @@
     let dicaAtual = null;
     let anchorTargetEl = null;
     let verificarTimer = null;
+    let focoAnterior = null;
 
     function supportsPop() {
         return typeof HTMLElement !== "undefined" && Object.hasOwn(HTMLElement.prototype, "popover");
@@ -71,6 +72,17 @@
 
     function haModalAberto() {
         return Boolean(document.querySelector("dialog:modal"));
+    }
+
+    function haHelpPopoverAberto() {
+        if (supportsPop()) {
+            try {
+                return Boolean(document.querySelector(".help-popover:popover-open"));
+            } catch (_) {
+                return false;
+            }
+        }
+        return Boolean(document.querySelector(".help-popover:not([hidden])"));
     }
 
     function limparDestaque() {
@@ -97,7 +109,12 @@
         const el = resolverAlvo(id);
         if (el) {
             el.classList.add("tour-destaque");
-            el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+            if (typeof scrollIntoViewRespectingMotion === "function") {
+                scrollIntoViewRespectingMotion(el, { block: "nearest" });
+            } else {
+                const reduced = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+                el.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
+            }
         }
         if (card) {
             if (el && supportsAnchorPos()) {
@@ -118,6 +135,9 @@
         tourAberto = false;
         limparDestaque();
         const card = $("tour-card");
+        const focoEstavaNoCard = Boolean(card && card.contains(document.activeElement));
+        const destinoFoco = focoAnterior;
+        focoAnterior = null;
         if (card) {
             if (supportsPop() && card.matches(":popover-open")) {
                 try { card.hidePopover(); } catch (_) {}
@@ -125,6 +145,14 @@
             card.remove();
         }
         if (marcarVisto) gravarLS(K_TOUR, "1");
+        if (focoEstavaNoCard && !haModalAberto()) {
+            const alvoFoco = (destinoFoco && destinoFoco.isConnected && visivel(destinoFoco) && typeof destinoFoco.focus === "function")
+                ? destinoFoco
+                : $("btn-tour-de-novo");
+            if (alvoFoco && alvoFoco.isConnected && visivel(alvoFoco) && typeof alvoFoco.focus === "function") {
+                alvoFoco.focus();
+            }
+        }
         if (typeof layoutToastStack === "function") layoutToastStack();
     }
 
@@ -170,6 +198,10 @@
     }
 
     function abrirTour({ moveFocus = true } = {}) {
+        const ativo = document.activeElement;
+        focoAnterior = ativo && ativo !== document.body && ativo !== document.documentElement && !$("tour-card")?.contains(ativo)
+            ? ativo
+            : null;
         removerDica();
         tourAberto = true;
         passo = 0;
@@ -261,6 +293,12 @@
 
     document.addEventListener("DOMContentLoaded", () => {
         document.addEventListener("click", e => { if ($("tour-card")?.contains(e.target)) onTourClick(e); });
+        document.addEventListener("keydown", (e) => {
+            if (!tourAberto || e.key !== "Escape") return;
+            if (e.defaultPrevented || haModalAberto() || haHelpPopoverAberto()) return;
+            e.preventDefault();
+            fecharTour(true);
+        });
         // Espera os outros botões da barra lateral existirem antes de acrescentar o seu.
         setTimeout(botaoReabrir, 0);
         setTimeout(verificar, 1500);
