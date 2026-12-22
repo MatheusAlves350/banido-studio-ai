@@ -49,6 +49,7 @@ def test_ffprobe_helpers_force_utf8_encoding(tmp_path, monkeypatch):
 
 def test_voice_recognition_session_calibration_overlap_guard_and_separation(tmp_path, monkeypatch):
     import app.voice_bank as vb
+    import app.voice_bank_clustering as vbc
 
     monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
     vb.VOICE_BANK_DIR.mkdir(parents=True, exist_ok=True)
@@ -131,7 +132,7 @@ def test_voice_recognition_session_calibration_overlap_guard_and_separation(tmp_
         {"start": 21.5, "end": 23.5, "text": "Renan fala 2", "speaker": "Discord"},
     ]
 
-    enriched, samples = vb.cluster_and_identify_speakers(
+    enriched, samples = vbc.cluster_and_identify_speakers(
         wav_path,
         segments,
         known_profiles={"Luquinhas": luq_bank},
@@ -162,6 +163,7 @@ def test_voice_recognition_session_calibration_overlap_guard_and_separation(tmp_
 def test_single_expressive_speaker_never_marked_varios(tmp_path, monkeypatch):
     """Regressão: vídeo com 1 única pessoa falando expressivamente (variação de tom) não deve virar 'Vários'."""
     import app.voice_bank as vb
+    import app.voice_bank_clustering as vbc
 
     monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
     vb.VOICE_BANK_DIR.mkdir(parents=True, exist_ok=True)
@@ -207,7 +209,7 @@ def test_single_expressive_speaker_never_marked_varios(tmp_path, monkeypatch):
         {"start": 20.0, "end": 23.0, "text": "Fala 4", "speaker": "Discord"},
     ]
 
-    enriched, samples = vb.cluster_and_identify_speakers(
+    enriched, samples = vbc.cluster_and_identify_speakers(
         wav_path,
         segments,
         known_profiles={"Luquinhas": unrelated_known},
@@ -219,6 +221,7 @@ def test_single_expressive_speaker_never_marked_varios(tmp_path, monkeypatch):
 
 def test_select_candidate_segments_skips_overlaps_and_saves_prototypes(tmp_path, monkeypatch):
     import app.voice_bank as vb
+    import app.voice_bank_samples as vbs
 
     monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
     vb.VOICE_BANK_DIR.mkdir(parents=True, exist_ok=True)
@@ -228,7 +231,7 @@ def test_select_candidate_segments_skips_overlaps_and_saves_prototypes(tmp_path,
         {"start": 10.0, "end": 14.5, "speaker": "Voz_1", "cluster_tag": "Voz_1", "speaker_confidence": 0.85, "text": "limpo 1"},
         {"start": 20.0, "end": 23.0, "speaker": "Voz_1", "cluster_tag": "Voz_1", "speaker_confidence": 0.78, "text": "limpo 2"},
     ]
-    picked = vb._select_candidate_segments(segs, "Voz_1", "Luquinhas", max_samples=2)
+    picked = vbs._select_candidate_segments(segs, "Voz_1", "Luquinhas", max_samples=2)
     assert len(picked) == 2
     assert all(not s.get("multi_speaker") for s in picked)
 
@@ -236,7 +239,7 @@ def test_select_candidate_segments_skips_overlaps_and_saves_prototypes(tmp_path,
     friend_dir.mkdir(parents=True, exist_ok=True)
     e1 = _make_unit(16, {0: 1.0})
     e2 = _make_unit(16, {0: 0.9, 1: 0.436})
-    vb._save_embeddings_to_bank(friend_dir, "Luquinhas", [e1, e2], ["a1.wav", "a2.wav"])
+    vbs._save_embeddings_to_bank(friend_dir, "Luquinhas", [e1, e2], ["a1.wav", "a2.wav"])
 
     assert (friend_dir / "embedding.npy").exists()
     assert (friend_dir / "embeddings_bank.npy").exists()
@@ -324,6 +327,7 @@ def test_trim_silence_for_embedding_removes_padding_and_keeps_fallback():
 
 def test_cluster_logs_similarity_diagnostics_for_unmatched_voices(tmp_path, monkeypatch, capsys):
     import app.voice_bank as vb
+    import app.voice_bank_clustering as vbc
 
     monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
     vb.VOICE_BANK_DIR.mkdir(parents=True, exist_ok=True)
@@ -355,7 +359,7 @@ def test_cluster_logs_similarity_diagnostics_for_unmatched_voices(tmp_path, monk
         },
     )
 
-    enriched, _ = vb.cluster_and_identify_speakers(
+    enriched, _ = vbc.cluster_and_identify_speakers(
         wav_path,
         segs,
         known_profiles={"Luquinhas": prof_luq, "Kaio": prof_kaio},
@@ -375,6 +379,7 @@ def test_cluster_logs_similarity_diagnostics_for_unmatched_voices(tmp_path, monk
 def test_min_cluster_size_2_prevents_singleton_voz_explosion(tmp_path, monkeypatch):
     """Falas isoladas/ruidosas em vídeo curto não devem gerar vários clusters unitários Voz_2..Voz_N."""
     import app.voice_bank as vb
+    import app.voice_bank_clustering as vbc
 
     monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
     vb.VOICE_BANK_DIR.mkdir(parents=True, exist_ok=True)
@@ -419,7 +424,7 @@ def test_min_cluster_size_2_prevents_singleton_voz_explosion(tmp_path, monkeypat
 
     monkeypatch.setattr(vb, "extract_embeddings_batch", fake_extract)
 
-    enriched, samples = vb.cluster_and_identify_speakers(wav_path, segs, known_profiles={})
+    enriched, samples = vbc.cluster_and_identify_speakers(wav_path, segs, known_profiles={})
 
     voz_tags = sorted({s["speaker"] for s in enriched if str(s["speaker"]).startswith("Voz_")})
     assert voz_tags == ["Voz_1", "Voz_2"], enriched
@@ -429,6 +434,7 @@ def test_min_cluster_size_2_prevents_singleton_voz_explosion(tmp_path, monkeypat
 def test_margin_check_uses_2_decimal_places(tmp_path, monkeypatch):
     """Com 2 casas decimais (0.451->0.45 vs 0.394->0.39), margem 0.06 deve aprovar o cluster."""
     import app.voice_bank as vb
+    import app.voice_bank_clustering as vbc
 
     monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
     vb.VOICE_BANK_DIR.mkdir(parents=True, exist_ok=True)
@@ -464,7 +470,7 @@ def test_margin_check_uses_2_decimal_places(tmp_path, monkeypatch):
         },
     )
 
-    enriched, _ = vb.cluster_and_identify_speakers(
+    enriched, _ = vbc.cluster_and_identify_speakers(
         wav_path,
         segs,
         known_profiles={"João": prof_joao, "Gustavo": prof_gustavo},
@@ -475,6 +481,7 @@ def test_margin_check_uses_2_decimal_places(tmp_path, monkeypatch):
 
 def test_rebuild_voice_bank_from_folders_processes_all_valid_wavs_and_skips_mixed_or_outliers(tmp_path, monkeypatch):
     import app.voice_bank as vb
+    import app.voice_bank_samples as vbs
 
     monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
     monkeypatch.setattr(vb, "get_classifier", lambda: object())
@@ -525,7 +532,7 @@ def test_rebuild_voice_bank_from_folders_processes_all_valid_wavs_and_skips_mixe
 
     monkeypatch.setattr(vb, "extract_embeddings_batch", fake_extract)
 
-    res = vb.rebuild_voice_bank_from_folders()
+    res = vbs.rebuild_voice_bank_from_folders()
 
     assert res["rebuilt_friends"] == ["Luquinhas"]
     assert res["skipped_friends"] == ["Vazio"]
@@ -591,6 +598,7 @@ def test_api_rebuild_voice_bank_and_ui_buttons(monkeypatch):
 def test_plan_and_execute_voice_bank_cleanup_per_friend(tmp_path, monkeypatch):
     import os
     import app.voice_bank as vb
+    import app.voice_bank_cleanup as vb_cleanup
 
     monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
     luq_dir = vb.VOICE_BANK_DIR / "Luquinhas"
@@ -618,7 +626,7 @@ def test_plan_and_execute_voice_bank_cleanup_per_friend(tmp_path, monkeypatch):
     sf.write(str(gus_dir / "g1.wav"), np.full(sr * 2, 0.1, dtype=np.float32), sr, subtype="FLOAT")
     sf.write(str(gus_dir / "g2.wav"), np.full(sr * 2, 0.1, dtype=np.float32), sr, subtype="FLOAT")
 
-    plan = vb.plan_voice_bank_cleanup(keep_max=2)
+    plan = vb_cleanup.plan_voice_bank_cleanup(keep_max=2)
     assert plan["keep_max"] == 2
     luq_plan = next(f for f in plan["friends"] if f["friend"] == "Luquinhas")
     assert [x["filename"] for x in luq_plan["keep"]] == ["newest.wav", "middle.wav"]
@@ -629,7 +637,7 @@ def test_plan_and_execute_voice_bank_cleanup_per_friend(tmp_path, monkeypatch):
     assert "inválido" in del_reasons["corrupt.wav"]
 
     # Tentar passar traversal, .npy e arquivo mantido: só deve excluir os elegíveis solicitados de Luquinhas
-    res = vb.execute_voice_bank_cleanup(
+    res = vb_cleanup.execute_voice_bank_cleanup(
         friend_name="Luquinhas",
         filenames=["../Gustavo/g1.wav", "embedding.npy", "newest.wav", "short.wav", "oldest.wav"],
         keep_max=2,
@@ -651,6 +659,7 @@ def test_api_voice_bank_cleanup_preview_and_per_friend_execution(tmp_path, monke
     import app.main as app_main
     import app.routers.voices as voices_router
     import app.voice_bank as vb
+    import app.voice_bank_cleanup as vb_cleanup
 
     static_dir = Path(__file__).resolve().parent.parent / "app" / "static"
     html = (static_dir / "index.html").read_text(encoding="utf-8")
@@ -684,8 +693,8 @@ def test_api_voice_bank_cleanup_preview_and_per_friend_execution(tmp_path, monke
 
     monkeypatch.setattr(voices_router, "reconcile_worker_processes", lambda: None)
     monkeypatch.setattr(voices_router, "ACTIVE_PROCESSES", {})
-    monkeypatch.setattr(voices_router, "plan_voice_bank_cleanup", lambda friend_name=None: vb.plan_voice_bank_cleanup(friend_name=friend_name, keep_max=2))
-    monkeypatch.setattr(voices_router, "execute_voice_bank_cleanup", lambda friend_name, filenames=None: vb.execute_voice_bank_cleanup(friend_name=friend_name, filenames=filenames, keep_max=2))
+    monkeypatch.setattr(voices_router, "plan_voice_bank_cleanup", lambda friend_name=None: vb_cleanup.plan_voice_bank_cleanup(friend_name=friend_name, keep_max=2))
+    monkeypatch.setattr(voices_router, "execute_voice_bank_cleanup", lambda friend_name, filenames=None: vb_cleanup.execute_voice_bank_cleanup(friend_name=friend_name, filenames=filenames, keep_max=2))
 
     client = TestClient(app_main.app, headers={"X-Banido-Token": app_main.API_AUTH_TOKEN})
     prev_res = client.get("/api/speakers/cleanup-preview")
