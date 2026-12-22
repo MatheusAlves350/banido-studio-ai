@@ -4,7 +4,8 @@ Analogia: um cardápio com cinco pratos da mesma receita não dá escolha. Aqui 
 têm sabores diferentes, e dá para pedir "mais curto" ou "outro tom" para um prato só.
 """
 import re
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any
+from collections.abc import Callable
 
 from app.ai.schema import TEMPERATURE_CREATIVE
 from app.ai.youtube import sanitize_video_title
@@ -13,7 +14,7 @@ YT_TITLE_MAX = 100
 SHORT_TARGET = 60
 
 # Ordem fixa dos cinco títulos devolvidos pela IA (o prompt pede nesta ordem).
-TITLE_STYLES: List[str] = ["Engraçado", "Curioso", "Direto", "Livre", "Livre"]
+TITLE_STYLES: list[str] = ["Engraçado", "Curioso", "Direto", "Livre", "Livre"]
 
 MODES = ("shorter", "other_tone")
 
@@ -23,7 +24,7 @@ TITLE_SYSTEM = (
 )
 
 
-def build_title_request(ai_data: Dict[str, Any], current_title: str, mode: str, style: str = "") -> str:
+def build_title_request(ai_data: dict[str, Any], current_title: str, mode: str, style: str = "") -> str:
     game = str(ai_data.get("main_game") or "Jogo").strip()
     summary = str(ai_data.get("session_summary") or "").strip()
     chapters = ", ".join(
@@ -55,7 +56,7 @@ def finalize_title(raw: str, main_game: str) -> str:
 
 
 def regenerate_title(
-    ai_data: Dict[str, Any],
+    ai_data: dict[str, Any],
     index: int,
     mode: str,
     generate: Callable[[str, str, float], str],
@@ -78,7 +79,7 @@ def regenerate_title(
     return new_title
 
 
-def make_generator(engine: str, api_key: str, model: str) -> Optional[Callable[[str, str, float], str]]:
+def make_generator(engine: str, api_key: str, model: str) -> Callable[[str, str, float], str] | None:
     """Gerador de texto do provedor escolhido (None para Claude Web, que é manual)."""
     if engine == "gemini":
         from app.ai.gemini import generate_text_gemini

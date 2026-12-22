@@ -4,7 +4,7 @@ Analogia: escolher o melhor lance juntando a opinião do narrador (a IA) com o b
 (risada, caos de vozes, Soundpad). Um dos dois sozinho engana.
 """
 import os
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 DEFAULT_WEIGHT_AI = 60
 DEFAULT_WEIGHT_TELEMETRY = 40
@@ -24,7 +24,7 @@ def _env_weight(name: str, default: int) -> int:
     return default
 
 
-def get_weights() -> Tuple[float, float]:
+def get_weights() -> tuple[float, float]:
     """Pesos normalizados (somam 1). Se ambos forem 0, volta ao padrão 60/40."""
     w_ai = _env_weight(ENV_WEIGHT_AI, DEFAULT_WEIGHT_AI)
     w_tel = _env_weight(ENV_WEIGHT_TEL, DEFAULT_WEIGHT_TELEMETRY)
@@ -34,7 +34,7 @@ def get_weights() -> Tuple[float, float]:
     return w_ai / total, w_tel / total
 
 
-def telemetry_score(start: float, end: float, hype_scores: List[Dict[str, Any]]) -> int:
+def telemetry_score(start: float, end: float, hype_scores: list[dict[str, Any]]) -> int:
     """Maior nota de hype (0 a 100) entre as janelas de 5 s que tocam o trecho; 0 se não houver."""
     best = 0
     for h in hype_scores:
@@ -43,7 +43,7 @@ def telemetry_score(start: float, end: float, hype_scores: List[Dict[str, Any]])
     return min(100, max(0, best))
 
 
-def rank_highlights(ai_data: Dict[str, Any]) -> List[str]:
+def rank_highlights(ai_data: dict[str, Any]) -> list[str]:
     """
     Calcula a nota final de cada destaque em lugar e guarda as duas notas separadas
     (`score_ai`, `score_hype`). Sem telemetria (hype_scores vazio) não mexe em nada.
@@ -54,7 +54,7 @@ def rank_highlights(ai_data: Dict[str, Any]) -> List[str]:
         return []
 
     w_ai, w_tel = get_weights()
-    log: List[str] = []
+    log: list[str] = []
     for h in highlights:
         ai_score = int(h.get("score_ai", h.get("score", 0)) or 0)
         tel = telemetry_score(float(h["start"]), float(h["end"]), hype)

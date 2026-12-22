@@ -5,12 +5,6 @@
 
     const $ = (id) => document.getElementById(id);
 
-    function esc(str) {
-        return String(str == null ? "" : str)
-            .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-            .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-    }
-
     // ------------------------------------------------------------------
     // Primeiros passos
     // ------------------------------------------------------------------
@@ -56,12 +50,12 @@
         }
 
         list.innerHTML = sorted.map(i => `
-            <li class="setup-item is-${esc(i.status)}">
+            <li class="setup-item is-${escapeHtml(i.status)}">
                 <span class="setup-dot" aria-hidden="true"></span>
                 <div class="setup-body">
-                    <div class="setup-title"><span class="sr-only">${esc(STATUS_TEXT[i.status] || "")}: </span>${esc(i.title)}</div>
-                    ${i.detail ? `<div class="setup-detail">${esc(i.detail)}</div>` : ""}
-                    ${i.status !== "ok" && i.fix ? `<div class="setup-fix">${esc(i.fix)}</div>` : ""}
+                    <div class="setup-title"><span class="sr-only">${escapeHtml(STATUS_TEXT[i.status] || "")}: </span>${escapeHtml(i.title)}</div>
+                    ${i.detail ? `<div class="setup-detail">${escapeHtml(i.detail)}</div>` : ""}
+                    ${i.status !== "ok" && i.fix ? `<div class="setup-fix">${escapeHtml(i.fix)}</div>` : ""}
                     ${i.status !== "ok" && i.action === "open-settings" ? `<button type="button" class="btn-secondary btn-sm setup-action" data-action="open-settings">Abrir configurações</button>` : ""}
                 </div>
             </li>`).join("");
@@ -79,6 +73,7 @@
     }
 
     function selectTab(panelId, focus = false) {
+        let activeTab = null;
         tabs().forEach(t => {
             const on = t.getAttribute("aria-controls") === panelId;
             t.setAttribute("aria-selected", on ? "true" : "false");
@@ -86,10 +81,17 @@
             const panel = $(t.getAttribute("aria-controls"));
             if (panel) panel.hidden = on ? false : "until-found";
             if (on) {
+                activeTab = t;
                 t.scrollIntoView({ block: "nearest", inline: "nearest" });
                 if (focus) t.focus();
             }
         });
+        if (activeTab) {
+            activeTab.dispatchEvent(new CustomEvent("guide:tabchange", {
+                bubbles: true,
+                detail: { panelId, tab: activeTab },
+            }));
+        }
     }
 
     function setupTabs() {
@@ -171,9 +173,9 @@
             btn.addEventListener("click", () => {
                 if (btn.dataset.tab) {
                     selectTab(btn.dataset.tab);
-                    document.querySelector(".tabs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    scrollIntoViewRespectingMotion(document.querySelector(".tabs"), { block: "start" });
                 } else if (btn.dataset.target) {
-                    $(btn.dataset.target)?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    scrollIntoViewRespectingMotion($(btn.dataset.target), { block: "start" });
                     if (btn.dataset.step === "1") $("custom-game-input")?.focus();
                 }
             });
@@ -275,7 +277,10 @@
 
             document.addEventListener("keydown", (e) => {
                 if (e.key !== "Escape") return;
-                document.querySelectorAll(".help-popover:popover-open").forEach((pop) => {
+                const openPops = document.querySelectorAll(".help-popover:popover-open");
+                if (!openPops.length) return;
+                e.preventDefault();
+                openPops.forEach((pop) => {
                     if (pop.id) {
                         const safeId = escId(pop.id);
                         document.querySelectorAll(`[popovertarget="${safeId}"], [interestfor="${safeId}"]`).forEach((trigger) => {
@@ -313,8 +318,15 @@
             btn.setAttribute("aria-expanded", "true");
             openPair = { btn, pop };
         });
-        document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeFallback(); });
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape" && openPair) {
+                e.preventDefault();
+                closeFallback();
+            }
+        });
     }
+
+    window.BanidoGuide = { loadSetupCheck };
 
     document.addEventListener("DOMContentLoaded", () => {
         setupTabs();

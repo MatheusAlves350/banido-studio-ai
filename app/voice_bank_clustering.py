@@ -8,7 +8,8 @@ de amostras ficam em `app/voice_bank_refinement.py`.
 import gc
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any
+from collections.abc import Callable
 
 import numpy as np
 import soundfile as sf
@@ -38,11 +39,11 @@ from app.voice_bank_refinement import (
 
 
 def _build_known_bank(
-    known_profiles: Dict[str, np.ndarray],
+    known_profiles: dict[str, np.ndarray],
     classifier: Any,
-) -> Dict[str, Dict[str, Any]]:
+) -> dict[str, dict[str, Any]]:
     """Enriquece perfis conhecidos com matriz de protótipos individuais (quando existir pasta em vozes_amigos/)."""
-    known_bank: Dict[str, Dict[str, Any]] = {}
+    known_bank: dict[str, dict[str, Any]] = {}
     for name, ref_vec in (known_profiles or {}).items():
         normed = _normalize_vec(ref_vec)
         if normed is None:
@@ -58,19 +59,19 @@ def _build_known_bank(
 
 def _extract_discord_embeddings(
     discord_wav_path: Path,
-    segments: List[Dict[str, Any]],
-    discord_indices: List[int],
+    segments: list[dict[str, Any]],
+    discord_indices: list[int],
     classifier: Any,
-    progress_callback: Optional[Callable[[str, float], None]] = None,
-    chunk_timeline: Optional[List[Tuple[float, float, Path]]] = None,
-) -> Tuple[Dict[int, np.ndarray], Dict[int, List[np.ndarray]], Dict[int, float]]:
+    progress_callback: Callable[[str, float], None] | None = None,
+    chunk_timeline: list[tuple[float, float, Path]] | None = None,
+) -> tuple[dict[int, np.ndarray], dict[int, list[np.ndarray]], dict[int, float]]:
     """Lê o áudio (único ou segmentado em SSD) e extrai embeddings + consistência de sub-janelas."""
     is_segmented = bool(chunk_timeline) or discord_wav_path.is_dir()
 
-    audio_data: Optional[np.ndarray] = None
+    audio_data: np.ndarray | None = None
     sr = 16000
-    timeline: List[Tuple[float, float, Path]] = []
-    chunk_cache: Dict[int, np.ndarray] = {}
+    timeline: list[tuple[float, float, Path]] = []
+    chunk_cache: dict[int, np.ndarray] = {}
 
     if is_segmented:
         if chunk_timeline:
@@ -107,7 +108,7 @@ def _extract_discord_embeddings(
             e_sample = min(len(audio_data), int(end_sec * sr))
             return audio_data[s_sample:e_sample]
 
-        parts: List[np.ndarray] = []
+        parts: list[np.ndarray] = []
         for b_idx, (b_start, b_end, _) in enumerate(timeline):
             if b_end <= start_sec:
                 continue
@@ -125,14 +126,14 @@ def _extract_discord_embeddings(
     total_discord = len(discord_indices)
     print(f"[VOZES] Analisando timbres vocais em {total_discord} falas do Discord (GPU mini-batch, janela ótima 8s)...", flush=True)
 
-    extracted_embs: Dict[int, np.ndarray] = {}
-    sub_embs_raw: Dict[int, np.ndarray] = {}
-    sub_win_counts: Dict[int, int] = {}
+    extracted_embs: dict[int, np.ndarray] = {}
+    sub_embs_raw: dict[int, np.ndarray] = {}
+    sub_win_counts: dict[int, int] = {}
     last_log_t = time.time()
     t_start = time.time()
 
-    pending_items: List[Tuple[int, np.ndarray]] = []
-    pending_sub_items: List[Tuple[int, np.ndarray]] = []
+    pending_items: list[tuple[int, np.ndarray]] = []
+    pending_sub_items: list[tuple[int, np.ndarray]] = []
     processed_count = 0
 
     def _flush_pending(force_log: bool = False) -> None:
@@ -186,8 +187,8 @@ def _extract_discord_embeddings(
     print(f"[VOZES] Extração concluída: {len(extracted_embs)} amostras de voz em {elapsed_extract:.1f}s.", flush=True)
 
     # Mapear sub-janelas e consistência interna de cada trecho >= 2.2s
-    seg_sub_embs: Dict[int, List[np.ndarray]] = {}
-    min_sub_sim: Dict[int, float] = {}
+    seg_sub_embs: dict[int, list[np.ndarray]] = {}
+    min_sub_sim: dict[int, float] = {}
     for idx, cnt in sub_win_counts.items():
         vecs = [sub_embs_raw[idx * 8 + w_i] for w_i in range(cnt) if (idx * 8 + w_i) in sub_embs_raw]
         if len(vecs) >= 2:
@@ -204,19 +205,19 @@ def _extract_discord_embeddings(
 
 
 def _calibrate_session_profiles(
-    segments: List[Dict[str, Any]],
-    discord_indices: List[int],
-    extracted_embs: Dict[int, np.ndarray],
-    min_sub_sim: Dict[int, float],
-    noisy_windows: Set[int],
-    known_bank: Dict[str, Dict[str, Any]],
-) -> Dict[str, np.ndarray]:
+    segments: list[dict[str, Any]],
+    discord_indices: list[int],
+    extracted_embs: dict[int, np.ndarray],
+    min_sub_sim: dict[int, float],
+    noisy_windows: set[int],
+    known_bank: dict[str, dict[str, Any]],
+) -> dict[str, np.ndarray]:
     """Passada 1: descobre falas-âncora limpas nesta gravação para calibrar perfis à sessão atual."""
-    session_profiles: Dict[str, np.ndarray] = {}
+    session_profiles: dict[str, np.ndarray] = {}
     if not known_bank:
         return session_profiles
 
-    seed_embs_by_friend: Dict[str, List[np.ndarray]] = {}
+    seed_embs_by_friend: dict[str, list[np.ndarray]] = {}
     for idx in discord_indices:
         if idx not in extracted_embs:
             continue
@@ -252,12 +253,12 @@ def _calibrate_session_profiles(
 
 
 def _detect_known_multi_speaker(
-    seg_sub_embs: Dict[int, List[np.ndarray]],
-    known_bank: Dict[str, Dict[str, Any]],
-    session_profiles: Dict[str, np.ndarray],
-) -> Set[int]:
+    seg_sub_embs: dict[int, list[np.ndarray]],
+    known_bank: dict[str, dict[str, Any]],
+    session_profiles: dict[str, np.ndarray],
+) -> set[int]:
     """Detecta troca entre >= 2 amigos conhecidos dentro de um mesmo segmento longo."""
-    multi_speaker_indices: Set[int] = set()
+    multi_speaker_indices: set[int] = set()
     if len(known_bank) < 2:
         return multi_speaker_indices
     for idx, sub_vecs in seg_sub_embs.items():
@@ -272,18 +273,18 @@ def _detect_known_multi_speaker(
 
 
 def _classify_against_known_bank(
-    segments: List[Dict[str, Any]],
-    discord_indices: List[int],
-    extracted_embs: Dict[int, np.ndarray],
-    multi_speaker_indices: Set[int],
-    noisy_windows: Set[int],
-    known_bank: Dict[str, Dict[str, Any]],
-    session_profiles: Dict[str, np.ndarray],
-) -> Tuple[List[int], Dict[str, List[int]], Dict[str, float]]:
+    segments: list[dict[str, Any]],
+    discord_indices: list[int],
+    extracted_embs: dict[int, np.ndarray],
+    multi_speaker_indices: set[int],
+    noisy_windows: set[int],
+    known_bank: dict[str, dict[str, Any]],
+    session_profiles: dict[str, np.ndarray],
+) -> tuple[list[int], dict[str, list[int]], dict[str, float]]:
     """Passada 2: classifica todas as falas limpas contra o Banco de Vozes calibrado."""
-    unmatched_indices: List[int] = []
-    matched_by_name: Dict[str, List[int]] = {}
-    max_sim_by_friend: Dict[str, float] = {name: -1.0 for name in known_bank}
+    unmatched_indices: list[int] = []
+    matched_by_name: dict[str, list[int]] = {}
+    max_sim_by_friend: dict[str, float] = {name: -1.0 for name in known_bank}
 
     for idx in discord_indices:
         if idx in multi_speaker_indices:
@@ -335,12 +336,12 @@ def _classify_against_known_bank(
 
 def cluster_and_identify_speakers(
     discord_wav_path: Path,
-    segments: List[Dict],
-    known_profiles: Dict[str, np.ndarray],
-    progress_callback: Optional[Callable[[str, float], None]] = None,
-    chunk_timeline: Optional[List[Tuple[float, float, Path]]] = None,
-    hype_scores: Optional[List[Dict[str, Any]]] = None,
-) -> Tuple[List[Dict], Dict[str, Dict[str, Any]]]:
+    segments: list[dict],
+    known_profiles: dict[str, np.ndarray],
+    progress_callback: Callable[[str, float], None] | None = None,
+    chunk_timeline: list[tuple[float, float, Path]] | None = None,
+    hype_scores: list[dict[str, Any]] | None = None,
+) -> tuple[list[dict], dict[str, dict[str, Any]]]:
     """
     segments: lista de dicts com 'start', 'end', 'text', etc.
     Suporta tanto um único arquivo WAV quanto blocos segmentados em SSD (chunk_timeline / diretório),

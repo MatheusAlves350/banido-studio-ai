@@ -14,10 +14,11 @@ import re
 import subprocess
 import threading
 import urllib.request
-from typing import Any, Dict, Optional
+from typing import Any
 
 from app.database import get_job_by_id, get_setting
 from app.friendly_errors import friendly_text
+from app.win_subproc import popen_silent
 
 WEBHOOK_SETTING = "discord_webhook_url"
 _WEBHOOK_RE = re.compile(r"^https://(?:(?:canary|ptb)\.)?(?:discord|discordapp)\.com/api/webhooks/\d+/[\w-]+/?$")
@@ -49,7 +50,7 @@ def _fmt_duration(sec: Any) -> str:
     return f"{sc}s"
 
 
-def describe_job_end(job: Optional[Dict[str, Any]]) -> Optional[Dict[str, str]]:
+def describe_job_end(job: dict[str, Any] | None) -> dict[str, str] | None:
     """Título e texto do aviso, em linguagem simples. None quando não há o que avisar (cancelado)."""
     if not job:
         return None
@@ -72,10 +73,9 @@ def send_windows_toast(title: str, text: str) -> bool:
         env = os.environ.copy()
         env["BANIDO_TOAST_TITLE"] = title[:60]
         env["BANIDO_TOAST_TEXT"] = text[:250]
-        subprocess.Popen(
+        popen_silent(
             ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", _TOAST_SCRIPT],
             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         return True
     except Exception:
@@ -99,7 +99,7 @@ def send_discord(webhook_url: str, text: str) -> bool:
         return False
 
 
-def notify(title: str, text: str) -> Dict[str, bool]:
+def notify(title: str, text: str) -> dict[str, bool]:
     """Envia pelos dois canais. Devolve o que funcionou."""
     result = {"windows": send_windows_toast(title, text), "discord": False}
     hook = get_setting(WEBHOOK_SETTING, "")

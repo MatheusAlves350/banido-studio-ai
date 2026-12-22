@@ -1,16 +1,16 @@
 """Tratamento das faixas de áudio: mix balanceado, detecção de fala e remoção de eco do microfone."""
 import difflib
 import shutil
-import subprocess
 import numpy as np
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import Any
 from app.config import (
     HOST_SPEAKER_NAME
 )
 from app.transcription.hallucination import (
     _normalize_for_hallucination,
 )
+from app.win_subproc import run_silent
 
 
 def create_balanced_mix_audio(mic_wav: Path, discord_wav: Path, output_mix_wav: Path, has_isolated_mic: bool = True):
@@ -31,7 +31,7 @@ def create_balanced_mix_audio(mic_wav: Path, discord_wav: Path, output_mix_wav: 
         "-ac", "1", "-ar", "16000",
         str(output_mix_wav)
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    res = run_silent(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if res.returncode != 0:
         raise RuntimeError(f"Erro ao criar mix para Whisper: {(res.stderr or '')[-300:]}")
 
@@ -50,20 +50,20 @@ def _mic_segment_is_real(mic_rms: np.ndarray, start_sec: float, end_sec: float) 
     return float(np.mean(sl > -48.0)) >= 0.20 and float(np.percentile(sl, 75)) > -46.0
 
 
-def _track_has_speech(rms: Optional[np.ndarray], min_active_frac: float = 0.02) -> bool:
+def _track_has_speech(rms: np.ndarray | None, min_active_frac: float = 0.02) -> bool:
     """Evita rodar o Whisper numa faixa praticamente muda (economiza GPU)."""
     if rms is None or len(rms) == 0:
         return False
     return float(np.mean(rms > -48.0)) >= min_active_frac
 
 
-def _time_overlap(a: Dict[str, Any], b: Dict[str, Any]) -> float:
+def _time_overlap(a: dict[str, Any], b: dict[str, Any]) -> float:
     inter = min(a["end"], b["end"]) - max(a["start"], b["start"])
     shorter = max(0.05, min(a["end"] - a["start"], b["end"] - b["start"]))
     return max(0.0, inter) / shorter
 
 
-def _drop_mic_bleed(host_segs: List[Dict[str, Any]], discord_segs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _drop_mic_bleed(host_segs: list[dict[str, Any]], discord_segs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
     Remove falas do microfone que são só o eco do Discord saindo pelas caixas de som:
     mesmo trecho de tempo e texto praticamente igual ao da faixa Discord.
@@ -90,7 +90,7 @@ def _drop_mic_bleed(host_segs: List[Dict[str, Any]], discord_segs: List[Dict[str
     return kept
 
 
-def merge_track_segments(host_segs: List[Dict[str, Any]], discord_segs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def merge_track_segments(host_segs: list[dict[str, Any]], discord_segs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Junta as falas das duas faixas em ordem cronológica, preservando as que se sobrepõem."""
     discord_sorted = sorted(discord_segs, key=lambda x: (x["start"], x["end"]))
     host_clean = _drop_mic_bleed(sorted(host_segs, key=lambda x: (x["start"], x["end"])), discord_sorted)

@@ -38,15 +38,15 @@ async function pollServerStatus() {
                 const bj = st.batch_job;
                 const bpct = Math.round((bj.progress_pct || 0) * 100);
                 btnBatch.innerText = `Cancelar ajuste em lote (${bpct}%)`;
-                btnBatch.style.borderColor = "rgba(239, 68, 68, 0.55)";
-                btnBatch.style.color = "#f87171";
+                btnBatch.classList.add("is-error");
+                btnBatch.classList.remove("is-ok");
                 batchStatusEl.style.display = "block";
                 batchStatusEl.innerText = `${bj.last_step || "Processando lote..."} (${formatDuration(bj.elapsed_sec)})`;
                 loadVideos(false);
             } else {
                 btnBatch.innerText = "Ajustar volume de todas";
-                btnBatch.style.borderColor = "rgba(16, 185, 129, 0.45)";
-                btnBatch.style.color = "#34d399";
+                btnBatch.classList.add("is-ok");
+                btnBatch.classList.remove("is-error");
                 batchStatusEl.style.display = "none";
                 if (wasBatchAudioRunning) {
                     loadVideos(true);

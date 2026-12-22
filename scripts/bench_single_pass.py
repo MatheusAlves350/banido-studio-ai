@@ -22,7 +22,8 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Sequence, Tuple
+from typing import Any
+from collections.abc import Callable, Sequence
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -59,7 +60,7 @@ class ModeResult:
     mb_per_s: float
 
 
-def parse_modes(raw: str) -> List[str]:
+def parse_modes(raw: str) -> list[str]:
     """Valida e normaliza a lista de modos separada por virgula."""
     modes = [item.strip() for item in (raw or "").split(",") if item.strip()]
     if not modes:
@@ -68,14 +69,14 @@ def parse_modes(raw: str) -> List[str]:
     if invalid:
         valid_str = ", ".join(VALID_MODES)
         raise ValueError(f"Modo(s) invalido(s): {', '.join(invalid)}. Use: {valid_str}.")
-    deduped: List[str] = []
+    deduped: list[str] = []
     for mode in modes:
         if mode not in deduped:
             deduped.append(mode)
     return deduped
 
 
-def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Mede o custo da passada unica de normalizacao (issue #12) sem usar GPU."
     )
@@ -145,7 +146,7 @@ def _default_extractor_factory(
     mkv_path: Path,
     seg_dir: Path,
     segment_sec: int,
-    norm_output_mkv: Optional[Path],
+    norm_output_mkv: Path | None,
 ) -> Any:
     from app.audio_pipeline import SegmentedAudioExtractor
 
@@ -193,10 +194,10 @@ def run_mode_benchmark(
     prebuffer_chunks: int = 3,
     keep_outputs: bool = False,
     poll_interval: float = 0.1,
-    extractor_factory: Optional[Callable[..., Any]] = None,
+    extractor_factory: Callable[..., Any] | None = None,
     clock: Callable[[], float] = time.perf_counter,
     sleeper: Callable[[float], None] = time.sleep,
-) -> Tuple[ModeResult, int, float]:
+) -> tuple[ModeResult, int, float]:
     """Executa um unico modo e devolve ``(ModeResult, stream_count, total_dur)``."""
     if mode not in VALID_MODES:
         raise ValueError(f"Modo invalido: {mode}")
@@ -205,7 +206,7 @@ def run_mode_benchmark(
     run_id = uuid.uuid4().hex[:8]
     run_dir = temp_dir / f"bench_{mode}_{run_id}"
     seg_dir = run_dir / "segments"
-    norm_mkv: Optional[Path] = None
+    norm_mkv: Path | None = None
     if mode == "single_pass":
         norm_dir.mkdir(parents=True, exist_ok=True)
         norm_mkv = norm_dir / f".{mkv_path.stem}.bench_{mode}_{run_id}.audio_norm_tmp.mkv"
@@ -276,23 +277,23 @@ def run_mode_benchmark(
 def run_benchmark(
     mkv_path: Path,
     temp_dir: Path,
-    norm_dir: Optional[Path] = None,
+    norm_dir: Path | None = None,
     disk_label: str = "",
     segment_sec: int = 300,
     prebuffer_chunks: int = 3,
     modes: Sequence[str] = VALID_MODES,
     keep_outputs: bool = False,
     poll_interval: float = 0.1,
-    extractor_factory: Optional[Callable[..., Any]] = None,
+    extractor_factory: Callable[..., Any] | None = None,
     clock: Callable[[], float] = time.perf_counter,
     sleeper: Callable[[float], None] = time.sleep,
-) -> Tuple[BenchMeta, List[ModeResult]]:
+) -> tuple[BenchMeta, list[ModeResult]]:
     """Executa todos os modos configurados e coleta metadados para o relatorio."""
     if not mkv_path.is_file():
         raise FileNotFoundError(f"Arquivo MKV nao encontrado: {mkv_path}")
 
     resolved_norm_dir = norm_dir if norm_dir is not None else mkv_path.parent
-    results: List[ModeResult] = []
+    results: list[ModeResult] = []
     stream_count = 0
     total_dur = 0.0
 
@@ -361,7 +362,7 @@ def format_markdown_report(meta: BenchMeta, results: Sequence[ModeResult]) -> st
     return "\n".join(lines)
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     meta, results = run_benchmark(
         mkv_path=args.mkv,

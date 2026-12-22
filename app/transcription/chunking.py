@@ -2,7 +2,7 @@
 import numpy as np
 import soundfile as sf
 from pathlib import Path
-from typing import List, Dict, Any, Optional, Tuple
+from typing import Any
 from app.config import (
     HOST_SPEAKER_NAME
 )
@@ -18,7 +18,7 @@ def _find_chunk_boundaries(
     wav_path: Path,
     target_chunk_sec: float = 300.0,
     search_window_sec: float = 20.0
-) -> Tuple[List[Tuple[int, int]], int]:
+) -> tuple[list[tuple[int, int]], int]:
     """
     Divide áudios longos em blocos de ~5 minutos escolhendo o ponto mais silencioso
     próximo à fronteira (janela de 400ms com menor RMS), evitando cortar falas no meio
@@ -34,7 +34,7 @@ def _find_chunk_boundaries(
 
     win_frames = int(search_window_sec * sr)
     step_frames = max(1, int(0.4 * sr))
-    boundaries: List[Tuple[int, int]] = []
+    boundaries: list[tuple[int, int]] = []
     cur = 0
 
     with sf.SoundFile(str(wav_path)) as f:
@@ -102,12 +102,12 @@ def _find_tail_silence_split(
 def _refine_whisper_segment(
     seg_obj: Any,
     chunk_offset_sec: float,
-    dynamics: Dict[str, Any],
+    dynamics: dict[str, Any],
     use_local_dynamics: bool = True,
     max_chars: int = 92,
     max_dur_sec: float = 8.5,
-    forced_speaker: Optional[str] = None
-) -> List[Dict[str, Any]]:
+    forced_speaker: str | None = None
+) -> list[dict[str, Any]]:
     """
     Usa `word_timestamps` do Whisper large-v3 para:
     1. Quebrar falas muito longas (> 8.5s ou > 92 chars) em pausas naturais ou pontuação,
@@ -148,7 +148,7 @@ def _refine_whisper_segment(
         }]
 
     # Classificar cada palavra quando temos microfone isolado para detectar troca de locutor no meio da frase
-    word_entries: List[Tuple[float, float, str, Optional[str]]] = []
+    word_entries: list[tuple[float, float, str, str | None]] = []
     for w in words:
         wt = str(getattr(w, "word", "") or "")
         if not wt.strip():
@@ -180,8 +180,8 @@ def _refine_whisper_segment(
         }]
 
     # Agrupar palavras em sub-segmentos naturais (pontuação, pausa >= 0.45s, limite de tamanho ou troca consistente de locutor)
-    sub_groups: List[List[Tuple[float, float, str, Optional[str]]]] = []
-    cur_group: List[Tuple[float, float, str, Optional[str]]] = []
+    sub_groups: list[list[tuple[float, float, str, str | None]]] = []
+    cur_group: list[tuple[float, float, str, str | None]] = []
     cur_chars = 0
 
     for idx_w, entry in enumerate(word_entries):
@@ -233,7 +233,7 @@ def _refine_whisper_segment(
         if _eval_speaker(last_s, last_e) == _eval_speaker(prev_s, prev_e) and (last_e - prev_s) <= max_dur_sec + 2.0:
             sub_groups[-2].extend(sub_groups.pop())
 
-    refined: List[Dict[str, Any]] = []
+    refined: list[dict[str, Any]] = []
     for grp in sub_groups:
         g_start = grp[0][0]
         g_end = max(g_start + 0.05, grp[-1][1])

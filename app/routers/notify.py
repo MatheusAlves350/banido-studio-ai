@@ -1,5 +1,4 @@
 """Rotas dos avisos de fim de processamento (item E4): link do Discord e aviso de teste."""
-from typing import Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -12,7 +11,7 @@ router = APIRouter()
 
 
 class WebhookModel(BaseModel):
-    url: Optional[str] = ""
+    url: str | None = ""
     clear: bool = False
 
 

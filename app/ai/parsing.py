@@ -1,16 +1,17 @@
 """Leitura e validação do JSON devolvido pela IA."""
 import json
 import re
-from typing import Dict, Any, Callable, Optional
+from typing import Any
+from collections.abc import Callable
 from app.ai.schema import AISchemaError, build_correction_note, validate_ai_schema
 from app.ai.youtube import normalize_ai_data
 
 
 def parse_ai_json_response(
     response_text: str,
-    duration_sec: Optional[float] = None,
+    duration_sec: float | None = None,
     strict: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Lê o JSON da IA. Com strict=True, estrutura fora do esquema levanta AISchemaError (B7)."""
     if not response_text or not response_text.strip():
         raise ValueError("Resposta vazia recebida da IA.")
@@ -43,11 +44,11 @@ def parse_ai_json_response(
     return normalize_ai_data(parsed, duration_sec=duration_sec)
 
 
-def parse_claude_web_response(claude_response_text: str, duration_sec: Optional[float] = None) -> Dict[str, Any]:
+def parse_claude_web_response(claude_response_text: str, duration_sec: float | None = None) -> dict[str, Any]:
     return parse_ai_json_response(claude_response_text, duration_sec=duration_sec)
 
 
-def call_with_schema_retry(call: Callable[[Optional[str]], Dict[str, Any]], tag: str = "IA") -> Dict[str, Any]:
+def call_with_schema_retry(call: Callable[[str | None], dict[str, Any]], tag: str = "IA") -> dict[str, Any]:
     """
     Executa `call(nota_de_correcao)`. Se a resposta vier fora do esquema, pede correção UMA vez
     (a nota descreve os problemas). Se continuar fora, aceita a leitura tolerante de sempre,

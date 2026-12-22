@@ -1,6 +1,6 @@
 """Rotas de configurações de IA, modelos e teste de chaves."""
 from fastapi import APIRouter
-from typing import Dict, Any, Optional
+from typing import Any
 from fastapi import HTTPException
 from pydantic import BaseModel
 
@@ -18,16 +18,16 @@ router = APIRouter()
 
 
 class SettingsModel(BaseModel):
-    google_api_key: Optional[str] = None
-    nvidia_api_key: Optional[str] = None
+    google_api_key: str | None = None
+    nvidia_api_key: str | None = None
     clear_google_key: bool = False
     clear_nvidia_key: bool = False
-    ai_provider: Optional[str] = "gemini"
-    google_model: Optional[str] = DEFAULT_GOOGLE_MODEL
-    nvidia_model: Optional[str] = DEFAULT_NVIDIA_MODEL
+    ai_provider: str | None = "gemini"
+    google_model: str | None = DEFAULT_GOOGLE_MODEL
+    nvidia_model: str | None = DEFAULT_NVIDIA_MODEL
 
 
-def _build_safe_settings_response() -> Dict[str, Any]:
+def _build_safe_settings_response() -> dict[str, Any]:
     g_raw = get_setting("google_api_key", "")
     n_raw = get_setting("nvidia_api_key", "")
     return {
@@ -82,8 +82,8 @@ def get_models(provider: str, refresh: bool = False):
 
 
 class TestKeyModel(BaseModel):
-    key: Optional[str] = ""
-    model: Optional[str] = ""
+    key: str | None = ""
+    model: str | None = ""
 
 
 @router.post("/api/test-google-key")

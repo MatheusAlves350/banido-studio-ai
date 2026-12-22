@@ -19,9 +19,14 @@ def test_validate_folder_exige_caminho_completo(tmp_path):
     assert pasta is None and erro
 
 
-def test_validate_folder_cria_pasta(tmp_path):
+def test_validate_folder_bloqueia_criacao_silenciosa_e_cria_com_flag(tmp_path):
     alvo = tmp_path / "OBS" / "gravacoes"
     pasta, erro = first_run.validate_folder(f'"{alvo}"')
+    assert pasta is None
+    assert first_run.is_missing_folder_error(erro)
+    assert not alvo.exists()
+
+    pasta, erro = first_run.validate_folder(f'"{alvo}"', create_if_missing=True)
     assert erro == ""
     assert pasta == alvo.resolve()
     assert alvo.is_dir()
@@ -82,10 +87,20 @@ def test_validate_folder_rejeita_quebras_nas_bordas_antes_do_strip(tmp_path, wra
 
 def test_validate_folder_aceita_espacos_e_aspas(tmp_path):
     alvo = tmp_path / "Minhas Gravacoes" / "OBS Studio"
+    alvo.mkdir(parents=True)
     pasta, erro = first_run.validate_folder(f'  "{alvo}"  ')
     assert erro == ""
     assert pasta == alvo.resolve()
     assert alvo.is_dir()
+
+
+def test_format_value_preserva_unc_e_normaliza_caminho_local(tmp_path):
+    assert first_run._format_value(r"\\servidor\gravacoes\OBS") == r'"\\servidor\gravacoes\OBS"'
+    assert first_run._format_value(r"E:\Videos\OBS") == '"E:/Videos/OBS"'
+
+    env = tmp_path / ".env"
+    first_run.upsert_env({"BANIDO_OBS_DIR": r"\\nas01\videos\OBS"}, path=env)
+    assert env.read_text(encoding="utf-8") == 'BANIDO_OBS_DIR="\\\\nas01\\videos\\OBS"\n'
 
 
 @pytest.mark.parametrize("valor", ["a\nb", "a\rb", "a\r\nb", "a\x00b", "\nval", "val\r"])
@@ -133,3 +148,39 @@ def test_api_setup_rejeita_pasta_multilinha_sem_gravar_env(tmp_path, monkeypatch
         assert "BANIDO_INERT_MARKER=1" not in env_file.read_text(encoding="utf-8")
 
     assert [p.name for p in tmp_path.iterdir()] == [".env"]
+
+
+def test_api_setup_bloqueia_criacao_silenciosa_e_aceita_com_confirmacao(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    env_file.write_text("# inicio\nBANIDO_PORT=8765\n", encoding="utf-8")
+    monkeypatch.setattr(first_run, "ENV_PATH", env_file)
+    alvo = tmp_path / "nova_pasta_obs"
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+
+    resp = client.post("/api/setup", json={"obs_dir": str(alvo)})
+    assert resp.status_code == 400
+    body = resp.json()
+    assert body["can_create_missing_folders"] is True
+    assert body["missing_folders"] == [str(alvo)]
+    assert not alvo.exists()
+
+    resp_ok = client.post("/api/setup", json={"obs_dir": str(alvo), "create_missing_folders": True})
+    assert resp_ok.status_code == 200
+    assert resp_ok.json()["success"] is True
+    assert alvo.is_dir()
+
+
+def test_api_setup_pick_folder_retorna_409_quando_ocupado(monkeypatch):
+    from app.routers import setup as rs
+
+    monkeypatch.setattr(rs.os, "name", "nt")
+    monkeypatch.setattr(rs.security, "is_network_mode", lambda _host: False)
+
+    def fake_busy(_title):
+        raise first_run.FolderPickerBusyError("Já existe uma janela de seleção de pasta aberta.")
+
+    monkeypatch.setattr(first_run, "pick_folder_windows", fake_busy)
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+    resp = client.post("/api/setup/pick-folder")
+    assert resp.status_code == 409
+    assert "já existe" in resp.json()["detail"].lower()

@@ -4,7 +4,6 @@ let pollInterval = null;
 let statusHeartbeat = null;
 let activeHistoryJobId = null;
 let lastRawLogText = "";
-let lastYoutubeTagsCsv = "";
 let isBatchAudioRunning = false;
 let wasBatchAudioRunning = false;
 let gameHistory = [];

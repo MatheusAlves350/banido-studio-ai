@@ -1,5 +1,4 @@
 """Rotas da fila de vídeos e do processamento noturno (item E3)."""
-from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -10,12 +9,12 @@ router = APIRouter()
 
 
 class QueueAddRequest(BaseModel):
-    video_ids: List[int]
-    engine: Optional[str] = "gemini"
-    custom_model: Optional[str] = ""
+    video_ids: list[int]
+    engine: str | None = "gemini"
+    custom_model: str | None = ""
     normalize_audio: bool = False
-    separate_tracks: Optional[bool] = None
-    start_time: Optional[str] = None      # "23:00"; vazio = começar agora
+    separate_tracks: bool | None = None
+    start_time: str | None = None      # "23:00"; vazio = começar agora
     after: str = "none"                   # none | sleep | shutdown
     confirm_power: bool = False
 

@@ -125,11 +125,12 @@ function renderSpeakers(videoId, data, knownFriends = []) {
             ? `${confirmedName} ← ${tag}`
             : tag;
 
+        const readableTag = displayTag.replace(/^Voz_(\d+)/, "Voz $1");
         const card = document.createElement("div");
         card.className = "speaker-card";
         card.innerHTML = `
             <div class="speaker-header">
-                <span class="speaker-tag">${escapeHtml(displayTag.replace(/^Voz_(\d+)/, "Voz $1"))}<span class="speaker-count">${escapeHtml(segInfo)}</span></span>
+                <span class="speaker-tag">${escapeHtml(readableTag)}<span class="speaker-count">${escapeHtml(segInfo)}</span></span>
                 ${badgeHtml}
             </div>
             <p class="speaker-quote">“${escapeHtml((info.text || "").slice(0, 90))}${(info.text || "").length > 90 ? "..." : ""}”</p>
@@ -143,6 +144,13 @@ function renderSpeakers(videoId, data, knownFriends = []) {
         input.placeholder = "Escolha ou digite o nome exato do amigo...";
         input.value = suggestedName;
 
+        const nameField = createLabeledField({
+            idPrefix: "speaker-name",
+            label: `Nome do amigo (${readableTag})`,
+            control: input,
+            wrapperClass: "speaker-name-field",
+        });
+
         const btn = document.createElement("button");
         btn.className = "btn-secondary";
         btn.style.width = "100%";
@@ -151,7 +159,7 @@ function renderSpeakers(videoId, data, knownFriends = []) {
             : "Confirmar nome";
         btn.addEventListener("click", () => confirmSpeakerName(videoId, tag, input, btn));
 
-        card.appendChild(input);
+        card.appendChild(nameField.wrapper);
         card.appendChild(btn);
         grid.appendChild(card);
     });

@@ -94,3 +94,68 @@ def test_detalhes_do_video_com_erro_trazem_a_explicacao(tmp_path):
     data = client.get(f"/api/video/{vid}?include_data=false").json()
     assert data["error_info"]["code"] == "sem_memoria_gpu"
     assert data["error_info"]["technical"] == "CUDA out of memory"
+
+
+def test_erro_de_disco_identifica_pasta_e_espaco_do_volume_afetado(monkeypatch, tmp_path):
+    from collections import namedtuple
+    from pathlib import Path
+
+    Uso = namedtuple("Uso", "total used free")
+    obs_dir = tmp_path / "obs"
+    clips_dir = tmp_path / "cortes"
+    temp_dir = tmp_path / "temp"
+    for d in (obs_dir, clips_dir, temp_dir):
+        d.mkdir()
+
+    monkeypatch.setattr(friendly_errors, "OBS_RECORDINGS_DIR", obs_dir)
+    monkeypatch.setattr(friendly_errors, "CLIPS_DIR", clips_dir)
+    monkeypatch.setattr(friendly_errors, "TEMP_DIR", temp_dir)
+
+    free_map = {
+        str(obs_dir): int(1.2 * (1024 ** 3)),
+        str(clips_dir): int(3.4 * (1024 ** 3)),
+        str(temp_dir): int(50.0 * (1024 ** 3)),
+    }
+    monkeypatch.setattr(
+        friendly_errors.shutil,
+        "disk_usage",
+        lambda p: Uso(100 * (1024 ** 3), 0, free_map[str(p)]),
+    )
+
+    info_obs = explain(f"OSError: [Errno 28] No space left on device: '{obs_dir / 'live.mkv'}'")
+    assert info_obs["code"] == "sem_espaco_disco"
+    assert str(obs_dir) in info_obs["todo"]
+    assert "1,2 GB" in info_obs["todo"]
+
+    info_clips = explain(f"No space left on device ao salvar {clips_dir / 'corte1.mp4'}")
+    assert info_clips["code"] == "sem_espaco_disco"
+    assert str(clips_dir) in info_clips["todo"]
+    assert "3,4 GB" in info_clips["todo"]
+
+    # Fallback padrão continua sendo TEMP_DIR quando o erro não cita diretório
+    info_default = explain("OSError: [Errno 28] No space left on device")
+    assert str(temp_dir) in info_default["todo"]
+    assert "50,0 GB" in info_default["todo"]
+
+    # Detecção por letra de unidade Windows
+    win_obs = Path(r"E:\OBS\Gravacoes")
+    win_clips = Path(r"D:\Cortes")
+    win_temp = Path(r"C:\Temp\BanidoStudioTemp")
+    monkeypatch.setattr(friendly_errors, "OBS_RECORDINGS_DIR", win_obs)
+    monkeypatch.setattr(friendly_errors, "CLIPS_DIR", win_clips)
+    monkeypatch.setattr(friendly_errors, "TEMP_DIR", win_temp)
+    win_free = {
+        str(win_obs): int(0.8 * (1024 ** 3)),
+        str(win_clips): int(2.5 * (1024 ** 3)),
+        str(win_temp): int(80.0 * (1024 ** 3)),
+    }
+    monkeypatch.setattr(
+        friendly_errors.shutil,
+        "disk_usage",
+        lambda p: Uso(100 * (1024 ** 3), 0, win_free[str(p)]),
+    )
+
+    info_win = explain(r"[WinError 112] There is not enough space on the disk: 'E:\outro_arquivo.mkv'")
+    assert str(win_obs) in info_win["todo"]
+    assert "0,8 GB" in info_win["todo"]
+

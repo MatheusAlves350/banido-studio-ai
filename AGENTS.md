@@ -1,0 +1,117 @@
+# AGENTS.md
+
+Guia para agentes de código que trabalham no **Banido Studio AI**. Leia antes de alterar qualquer arquivo.
+
+## 1. O produto
+
+Aplicativo **local** (Windows, abre no navegador) que transforma gravações `.mkv` do OBS em legenda, identificação de quem falou, títulos, capítulos, melhores momentos, cortes sem perda e pacote de publicação para o YouTube.
+
+- **Usuários:** pessoas sem formação técnica, algumas com PCs modestos.
+- **Hardware de referência:** GPU NVIDIA com 8 GB de VRAM.
+- **Prioridade:** qualidade acima de velocidade.
+- **Publicação no YouTube é manual** (copiar e colar).
+
+## 2. Regras obrigatórias
+
+1. **Sem coautoria ou atribuição de IA** em commits, PRs, branches, issues e comentários: nada de `Co-Authored-By`, "Generated with …", "Requested by" ou link de sessão.
+2. **Branches** com nome descritivo (`tipo/descricao-curta`, ex.: `fix/capitulo-duracao-zero`). Nunca usar o prefixo `claude/`.
+3. **Não mesclar, não criar tag, não publicar release** sem pedido explícito do mantenedor.
+4. **Nunca pular, desativar ou enfraquecer** teste, lint, tipos ou cobertura para o CI ficar verde.
+5. **Sem dados pessoais ou segredos** no repositório (ele é público): chaves, `.env`, amostras de voz, transcrições reais, caminhos com nome de usuário.
+6. **Não usar `git add -A`.** `Desinstalar_Banido_Studio.bat` pode aparecer como modificado por causa do fim de linha (CRLF). Adicione os arquivos pelo nome.
+
+## 3. Comandos
+
+O programa é suportado somente no Windows. O CI roda lint, tipos e testes em Linux e repete os testes em Windows, com Python 3.11 e Node 20, sem torch, Whisper ou SpeechBrain.
+
+```bash
+pip install -r requirements-dev.txt
+export BANIDO_BASE_DIR=/tmp/banido_data BANIDO_OBS_DIR=/tmp/banido_obs BANIDO_TEMP_DIR=/tmp/banido_tmp
+
+mypy app
+find app/static -name '*.js' -print0 | xargs -0 -n1 node --check
+ruff check app tests
+coverage run -m pytest -q && coverage report   # piso: 55%
+```
+
+- **Rodar o painel:** `python -m app.main` (ou `Iniciar_Banido_Studio.bat`), em `http://127.0.0.1:8765`.
+- **Instalação completa:** `requirements.txt`, com PyTorch CUDA instalado antes. Ver `README.md`.
+- **Release:** `.github/workflows/release.yml` compila o instalador (Inno Setup) em Windows quando uma tag `v*` é enviada.
+
+## 4. Arquitetura
+
+| Parte | Onde | Papel |
+|---|---|---|
+| Painel e API | `app/main.py`, `app/routers/` | FastAPI; precisa continuar respondendo durante o processamento |
+| Processamento pesado | `app/worker.py`, `app/worker_control.py` | Subprocesso com GPU e FFmpeg |
+| Transcrição | `app/transcription/` | faster-whisper `large-v3`, blocos de 5 min, checkpoints em JSON |
+| Vozes | `app/voice_bank*.py` | SpeechBrain ECAPA-TDNN, em subprocesso isolado |
+| IA | `app/ai/` | Gemini, NVIDIA NIM, Ollama (opcional, local); Claude Web por copiar e colar |
+| Visão | `app/mosaic_generator.py`, `app/extra_mosaics.py`, `app/thumbnails.py` | Mosaico 4x4 e miniaturas |
+| Subprocessos | `app/win_subproc.py` | Usar `run_silent`/`popen_silent`, para não abrir janelas de console |
+| Cortes e capítulos | `app/lossless_media.py`, `app/clip_*.py`, `app/cut_batch.py` | `ffmpeg -c:v copy`, `mkvpropedit` |
+| Interface | `app/static/` | HTML, CSS e JavaScript puros |
+| Configuração | `app/config.py`, `app/env_settings.py` | `.env` e editor visual |
+
+Detalhes em `docs/ARCHITECTURE.md`.
+
+**Faixas de áudio do OBS:** 6 faixas (Mix, Host, Discord, Jogo, Desktop, Soundpad), 2 faixas ou 1 faixa. Os três casos precisam continuar funcionando.
+
+## 5. Convenções que o código exige
+
+1. **Fronteiras de importação** (`tests/test_fronteiras_importacao.py`):
+   - o painel não importa bibliotecas de GPU/IA no topo dos arquivos;
+   - só `app.main` importa `app.routers`;
+   - `app.ai` e `app.transcription` não dependem de FastAPI.
+2. **GPU:** um vídeo por vez (`PROCESS_LOCK`). Liberar a VRAM do Whisper antes de carregar outro modelo.
+3. **Vozes em subprocesso** (`BANIDO_ISOLATE_VOICE_SUBPROCESS`): não voltar ao modo no mesmo processo como padrão, por causa da queda `0xC0000409`.
+4. **Segurança:**
+   - rotas `/api/` exigem `X-Banido-Token`;
+   - acesso em rede exige senha; `TrustedHostMiddleware` valida o `Host`;
+   - caminhos vindos do usuário ficam contidos nas pastas permitidas;
+   - chaves sempre mascaradas; o relatório de problema é sanitizado;
+   - atualizador confere tamanho e SHA-256 do instalador. **Não renomear** `BanidoStudio-Setup.exe` nem `BanidoStudio-Setup.exe.sha256`.
+5. **XSS:** todo valor em `innerHTML` passa por `escapeHtml`/`esc` (`tests/test_innerhtml_seguro.py`).
+6. **Nova variável `BANIDO_*`:** incluir no editor de `.env` ou em `FORA_DO_EDITOR`, com o motivo (`tests/test_env_settings.py`).
+7. **Zero chamadores estáticos não prova código morto:** há reexportações e acesso dinâmico. Buscar também pelo nome em texto, inclusive nos testes.
+8. **Windows é o alvo real:** atenção a `cp1252`/UTF-8, caminhos UNC e longos, `subprocess` sem janela. O que depende de Windows ou GPU e não foi testado deve ser declarado como **não verificado**.
+
+## 6. Interface e texto
+
+- Tudo que o usuário vê é **pt-BR simples**, sem jargão.
+- **100% offline:** sem CDN, sem Google Fonts.
+- Manter o **fluxo guiado em 4 etapas:** escolher, processar, conferir vozes, publicar.
+- Tema escuro (padrão), claro e alto contraste. Acessibilidade **WCAG 2.1 AA**.
+- Sem `alert()`/`confirm()`: usar os diálogos e toasts do projeto.
+- **Sem clichês visuais:** gradiente roxo/azul, neon, glassmorphism, faixa colorida em card, ícone colorido em todo indicador, emoji em título.
+- Ninguém precisa digitar caminho ou editar `.env` à mão.
+- Erros explicam **o que aconteceu** e **o que fazer agora** (`app/friendly_errors.py`).
+
+## 7. Decisões já tomadas (não reabrir sem pedido)
+
+| Assunto | Decisão |
+|---|---|
+| Publicação via API do YouTube, Shorts/vertical, monetização | Fora de escopo |
+| Assinatura digital do instalador | Sem interesse por ora |
+| Migração para Rust | Descartada (`docs/referencia-rust/` é só referência) |
+| Dividir arquivos apenas por tamanho | Não fazer (issue #14 encerrada) |
+| Normalização de áudio | Manter passada única |
+| Modo `ai_only` e subpastas do OBS | Manter o comportamento atual |
+| Limite de tokens em vídeo longo (#128) | O aviso atual basta |
+| Versões de `ctranslate2`/`torch` (#127) | Não fixar ainda; observar o subprocesso isolado |
+| `app/obs_fixer.py` | Não alterar sem pedido |
+
+## 8. Armadilhas conhecidas
+
+- O YouTube **ignora capítulos embutidos no MKV**; usa os da descrição, começando em `00:00:00`.
+- `mkvpropedit` pode não estar no `PATH`; o programa procura nos caminhos padrão do Windows.
+- A identificação de voz pode criar grupos falsos com risadas e gritos.
+- A faixa do Discord costuma chegar baixa (cerca de -44 dB RMS).
+- O Gemini é pago por chamada: nunca repetir a chamada automaticamente depois que o streaming começou.
+- `tests/test_crash_capture.py` já falhou de forma intermitente no CI. Reexecutar e investigar; não silenciar.
+
+## 9. Antes de encerrar uma tarefa
+
+1. Rodar os comandos da seção 3 e informar o resultado real.
+2. Atualizar `README.md`, `CHANGELOG.md` ou `docs/` se o comportamento mudou.
+3. Dizer o que **não** foi testado (GPU, Windows, OBS, chamada real de IA).

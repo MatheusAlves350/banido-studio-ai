@@ -84,19 +84,96 @@ def test_pick_folder_windows_uses_env_var_without_interpolation(monkeypatch):
     def fake_run(cmd, **kwargs):
         capturado["cmd"] = cmd
         capturado["env"] = kwargs.get("env") or {}
-        return types.SimpleNamespace(stdout="C:\\Videos\n".encode("utf-8"))
+        return types.SimpleNamespace(returncode=0, stdout="C:\\Videos\n".encode("utf-8"), stderr=b"")
 
     titulo_malicioso = "x'); Write-Host ‘boom’;"
     monkeypatch.setattr(first_run.os, "name", "nt")
+    monkeypatch.setenv("SystemRoot", r"C:\Windows")
     monkeypatch.setattr(first_run.subprocess, "run", fake_run)
 
     out = first_run.pick_folder_windows(titulo_malicioso)
     assert out == "C:\\Videos"
+    assert capturado["cmd"][0] == r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
     script = capturado["cmd"][-1]
     assert "$env:BANIDO_DIALOG_TITLE" in script
+    assert "TopMost = $true" in script
+    assert "OpenFileDialog" in script
+    assert "FolderBrowserDialog" not in script
     assert titulo_malicioso not in script
     assert "boom" not in script
     assert capturado["env"]["BANIDO_DIALOG_TITLE"] == titulo_malicioso
+
+
+def test_pick_folder_windows_trata_erro_returncode_e_cancelamento(monkeypatch):
+    from app import first_run
+
+    monkeypatch.setattr(first_run.os, "name", "nt")
+
+    # Cancelamento normal: returncode 0 e stdout vazio não geram erro
+    monkeypatch.setattr(
+        first_run.subprocess,
+        "run",
+        lambda *a, **k: types.SimpleNamespace(returncode=0, stdout=b"", stderr=b""),
+    )
+    assert first_run.pick_folder_windows("Cancelar") == ""
+
+    # Falha do PowerShell: returncode != 0 levanta RuntimeError com stderr
+    monkeypatch.setattr(
+        first_run.subprocess,
+        "run",
+        lambda *a, **k: types.SimpleNamespace(returncode=1, stdout=b"", stderr="Falha COM no dialogo".encode("utf-8")),
+    )
+    with pytest.raises(RuntimeError, match="Falha COM no dialogo"):
+        first_run.pick_folder_windows("Erro")
+
+
+def test_pick_folder_windows_rejeita_concorrencia_e_libera_trava(monkeypatch):
+    import threading
+    from app import first_run
+
+    # Fora do Windows retorna vazio sem prender a trava
+    monkeypatch.setattr(first_run.os, "name", "posix")
+    assert first_run.pick_folder_windows("Linux") == ""
+    assert not first_run._FOLDER_PICKER_LOCK.locked()
+
+    # No Windows, segunda chamada concorrente falha com FolderPickerBusyError
+    monkeypatch.setattr(first_run.os, "name", "nt")
+    entered = threading.Event()
+    release = threading.Event()
+
+    def slow_run(*args, **kwargs):
+        entered.set()
+        release.wait(timeout=5)
+        return types.SimpleNamespace(returncode=0, stdout=b"D:\\OBS\n", stderr=b"")
+
+    monkeypatch.setattr(first_run.subprocess, "run", slow_run)
+
+    resultados = {}
+
+    def worker():
+        resultados["folder"] = first_run.pick_folder_windows("Primeiro")
+
+    t = threading.Thread(target=worker)
+    t.start()
+    assert entered.wait(timeout=5)
+    try:
+        with pytest.raises(first_run.FolderPickerBusyError):
+            first_run.pick_folder_windows("Segundo")
+    finally:
+        release.set()
+        t.join(timeout=5)
+
+    assert resultados["folder"] == "D:\\OBS"
+    assert not first_run._FOLDER_PICKER_LOCK.locked()
+
+    # Libera trava mesmo em TimeoutExpired
+    def timeout_run(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd="powershell.exe", timeout=600)
+
+    monkeypatch.setattr(first_run.subprocess, "run", timeout_run)
+    with pytest.raises(subprocess.TimeoutExpired):
+        first_run.pick_folder_windows("Timeout")
+    assert not first_run._FOLDER_PICKER_LOCK.locked()
 
 
 def test_cancel_waiting_and_invalid_deadline(tmp_path, monkeypatch):
@@ -203,7 +280,7 @@ def test_backup_verify_uri_special_chars_and_size_limit(tmp_path, monkeypatch):
 
     zpath = bk.create_backup(folder=tmp_path / "backups")
 
-    special_dir = tmp_path / "bk#1%2?3"
+    special_dir = tmp_path / ("bk#1%2" if os.name == "nt" else "bk#1%2?3")
     special_dir.mkdir()
 
     @contextmanager

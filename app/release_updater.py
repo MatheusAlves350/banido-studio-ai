@@ -14,7 +14,8 @@ import sys
 import tempfile
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any
+from collections.abc import Callable
 
 from app.config import PROJECT_ROOT
 from app.win_fs import safe_replace_windows
@@ -24,7 +25,7 @@ SHA256_ASSET_NAME = ASSET_NAME + ".sha256"
 _UA = {"Accept": "application/vnd.github+json", "User-Agent": "banido-studio-updater"}
 
 
-def read_installed_version(root: Optional[Path] = None) -> str:
+def read_installed_version(root: Path | None = None) -> str:
     """Versão gravada em VERSION (ex.: '0.1.1'); vazio se este não for um build do instalador."""
     try:
         return (((root or PROJECT_ROOT) / "VERSION").read_text(encoding="utf-8").strip().lstrip("vV"))
@@ -32,7 +33,7 @@ def read_installed_version(root: Optional[Path] = None) -> str:
         return ""
 
 
-def parse_version(text: str) -> Tuple[int, ...]:
+def parse_version(text: str) -> tuple[int, ...]:
     base = str(text or "").strip().lstrip("vV").split("-")[0]
     nums = [int(n) for n in re.findall(r"\d+", base)][:4]
     return tuple(nums + [0] * (4 - len(nums)))
@@ -46,7 +47,7 @@ MAX_CHANGES = 80
 _HEADINGS_CHANGES = ("what's changed", "o que mudou", "mudanças", "novidades")
 
 
-def summarize_release_notes(body: str) -> List[str]:
+def summarize_release_notes(body: str) -> list[str]:
     """
     Lista de mudanças em texto simples, tirada das notas da release (a lista "What's Changed" que o GitHub gera).
     Tira o " by @usuario in <link>" do fim de cada linha e ignora o texto de instalação e o "Full Changelog".
@@ -57,7 +58,7 @@ def summarize_release_notes(body: str) -> List[str]:
         if line.lstrip("# ").strip().lower() in _HEADINGS_CHANGES and line.lstrip().startswith("#"):
             start = i + 1
             break
-    out: List[str] = []
+    out: list[str] = []
     for line in lines[start:]:
         text = line.strip()
         if not text.startswith(("* ", "- ")):
@@ -71,7 +72,7 @@ def summarize_release_notes(body: str) -> List[str]:
     return out
 
 
-def fetch_latest_release(repo: str) -> Dict[str, Any]:
+def fetch_latest_release(repo: str) -> dict[str, Any]:
     url = f"https://api.github.com/repos/{repo}/releases/latest"
     req = urllib.request.Request(url, headers=_UA)
     with urllib.request.urlopen(req, timeout=10) as resp:
@@ -97,12 +98,12 @@ def fetch_latest_release(repo: str) -> Dict[str, Any]:
     }
 
 
-def check(repo: str, installed: str, fetch: Optional[Callable[[str], Dict[str, Any]]] = None,
-          windows: Optional[bool] = None) -> Dict[str, Any]:
+def check(repo: str, installed: str, fetch: Callable[[str], dict[str, Any]] | None = None,
+          windows: bool | None = None) -> dict[str, Any]:
     """Campos de resultado no mesmo formato do atualizador por Git (para reaproveitar a tela)."""
     fetch = fetch or fetch_latest_release
     windows = (sys.platform == "win32") if windows is None else windows
-    out: Dict[str, Any] = {
+    out: dict[str, Any] = {
         "update_available": False,
         "behind": 0,
         "commits": [],
@@ -182,7 +183,7 @@ def _fetch_expected_sha256(sha256_url: str, prefix: str) -> str:
 def download_installer(
     url: str,
     repo: str,
-    progress: Optional[Callable[[str], None]] = None,
+    progress: Callable[[str], None] | None = None,
     expected_size: int = 0,
     sha256_url: str = "",
 ) -> Path:

@@ -287,7 +287,7 @@ def test_api_models_endpoint_requires_token(tmp_path, monkeypatch):
 
 
 def test_whisper_hallucination_phrases_and_variants():
-    from app.transcriber_v3 import _is_whisper_hallucination as h
+    from app.transcription.hallucination import _is_whisper_hallucination as h
 
     for fantasma in [
         "Inscreva-se no canal, ative o sininho....",
@@ -302,7 +302,7 @@ def test_whisper_hallucination_phrases_and_variants():
 
 
 def test_whisper_hallucination_keeps_real_speech():
-    from app.transcriber_v3 import _is_whisper_hallucination as h
+    from app.transcription.hallucination import _is_whisper_hallucination as h
 
     assert not h("Sim, bora jogar mais uma partida", 2.0)
     assert not h("Não", 0.6)
@@ -311,7 +311,7 @@ def test_whisper_hallucination_keeps_real_speech():
 
 
 def test_whisper_hallucination_confidence_metrics():
-    from app.transcriber_v3 import _is_whisper_hallucination as h
+    from app.transcription.hallucination import _is_whisper_hallucination as h
 
     assert h("hmm tá bom então", 1.5, no_speech_prob=0.9, avg_logprob=-1.4)
     assert not h("hmm tá bom então", 1.5, no_speech_prob=0.9, avg_logprob=-0.3)
@@ -347,7 +347,8 @@ def _dyn(has_iso, mic_active=True):
 
 def test_separate_tracks_keep_overlapping_speech():
     import numpy as np
-    from app import transcriber_v3 as t
+    from app.config import HOST_SPEAKER_NAME
+    from app.transcription.pipeline import _transcribe_block
 
     model = _FakeWhisper({
         1.0: [_fake_seg(1.0, 4.0, "eu acho que vai dar certo")],
@@ -355,16 +356,16 @@ def test_separate_tracks_keep_overlapping_speech():
     })
     mic = np.full(160000, 1.0, dtype=np.float32)
     disc = np.full(160000, 2.0, dtype=np.float32)
-    segs = t._transcribe_block(model, disc, mic, disc, 10.0, _dyn(True), "")
+    segs = _transcribe_block(model, disc, mic, disc, 10.0, _dyn(True), "")
     assert model.calls == 2
-    assert [s["speaker"] for s in segs] == [t.HOST_SPEAKER_NAME, "Discord"]
+    assert [s["speaker"] for s in segs] == [HOST_SPEAKER_NAME, "Discord"]
     assert [s["start"] for s in segs] == [11.0, 13.0]  # offset do bloco aplicado
     assert all(s.get("overlap") for s in segs)  # 13.0-14.0 se sobrepõem
 
 
 def test_separate_tracks_drop_mic_echo_and_silent_mic():
     import numpy as np
-    from app import transcriber_v3 as t
+    from app.transcription.pipeline import _transcribe_block
 
     eco = {
         1.0: [_fake_seg(1.0, 4.0, "Vamos pelo outro lado, pessoal!")],
@@ -372,22 +373,22 @@ def test_separate_tracks_drop_mic_echo_and_silent_mic():
     }
     mic = np.full(160000, 1.0, dtype=np.float32)
     disc = np.full(160000, 2.0, dtype=np.float32)
-    segs = t._transcribe_block(_FakeWhisper(eco), disc, mic, disc, 0.0, _dyn(True), "")
+    segs = _transcribe_block(_FakeWhisper(eco), disc, mic, disc, 0.0, _dyn(True), "")
     assert [s["speaker"] for s in segs] == ["Discord"]  # eco do Discord no mic removido
 
     model = _FakeWhisper(eco)
-    segs = t._transcribe_block(model, disc, mic, disc, 0.0, _dyn(True, mic_active=False), "")
+    segs = _transcribe_block(model, disc, mic, disc, 0.0, _dyn(True, mic_active=False), "")
     assert model.calls == 1  # mic mudo: Whisper roda só na faixa Discord
     assert [s["speaker"] for s in segs] == ["Discord"]
 
 
 def test_single_mix_when_no_isolated_mic():
     import numpy as np
-    from app import transcriber_v3 as t
+    from app.transcription.pipeline import _transcribe_block
 
     model = _FakeWhisper({2.0: [_fake_seg(0.0, 2.0, "fala qualquer")]})
     disc = np.full(160000, 2.0, dtype=np.float32)
-    segs = t._transcribe_block(model, disc, None, disc, 0.0, _dyn(False), "")
+    segs = _transcribe_block(model, disc, None, disc, 0.0, _dyn(False), "")
     assert model.calls == 1 and len(segs) == 1
 
 
@@ -440,6 +441,33 @@ def test_login_rate_limit(tmp_path, monkeypatch):
     for _ in range(5):
         assert c.post("/login", content="password=x", headers=h).status_code == 401
     assert c.post("/login", content="password=segredo-forte", headers=h).status_code == 429
+
+
+def test_login_page_notice_contrast_and_semantic_colors(tmp_path, monkeypatch):
+    from pathlib import Path
+    from app.security import login_page_html
+
+    html_doc = login_page_html()
+    assert ".login-notice{" in html_doc
+    assert "color:#a0a6ae" in html_doc
+    assert '<p class="login-notice">' in html_doc
+    assert "#777" not in html_doc
+    assert "/static/" not in html_doc
+
+    c = _client_rede(tmp_path, monkeypatch)
+    r_static = c.get("/static/style.css")
+    assert r_static.status_code == 303 and r_static.headers["location"] == "/login"
+
+    root = Path(__file__).resolve().parent.parent
+    for rel in (
+        "app/security.py",
+        "app/static/backup.js",
+        "app/static/js/status.js",
+        "app/static/js/videos.js",
+    ):
+        text = (root / rel).read_text(encoding="utf-8")
+        for forbidden in ("#f87171", "#34d399", "#777"):
+            assert forbidden not in text, f"{forbidden} encontrado em {rel}"
 
 
 def test_local_mode_unchanged_and_preview_gets_need_token(tmp_path, monkeypatch):
@@ -599,7 +627,7 @@ def test_network_mode_session_expiry_and_cap(tmp_path, monkeypatch):
 
 
 def test_separate_tracks_preserve_short_simultaneous_reactions():
-    from app.transcriber_v3 import merge_track_segments
+    from app.transcription.audio_tracks import merge_track_segments
     host = [{"start": 10.0, "end": 11.2, "text": "Boa!", "speaker": "Host"}]
     disc = [{"start": 10.1, "end": 11.3, "text": "Boa!", "speaker": "Discord"}]
     merged = merge_track_segments(host, disc)
@@ -608,19 +636,19 @@ def test_separate_tracks_preserve_short_simultaneous_reactions():
 
 
 def test_whisper_hallucination_preserves_high_confidence_laughter():
-    from app.transcriber_v3 import _is_whisper_hallucination as h
+    from app.transcription.hallucination import _is_whisper_hallucination as h
     assert not h("kkkkk corre corre", 1.8, no_speech_prob=0.05, avg_logprob=-0.2, compression_ratio=2.6)
     assert h("kkkkk corre corre", 1.8, no_speech_prob=0.5, avg_logprob=-0.8, compression_ratio=2.6)
 
 
 def test_transcribe_block_respects_separate_tracks_override_and_callback():
     import numpy as np
-    from app import transcriber_v3 as t
+    from app.transcription.pipeline import _transcribe_block
 
     mic = np.full(160000, 1.0, dtype=np.float32)
     disc = np.full(160000, 2.0, dtype=np.float32)
     model_single = _FakeWhisper({2.0: [_fake_seg(1.0, 2.5, "fala mix")]})
-    segs = t._transcribe_block(model_single, disc, mic, disc, 0.0, _dyn(True), "", separate_tracks=False)
+    segs = _transcribe_block(model_single, disc, mic, disc, 0.0, _dyn(True), "", separate_tracks=False)
     assert model_single.calls == 1 and len(segs) == 1
 
     labels = []
@@ -628,7 +656,7 @@ def test_transcribe_block_respects_separate_tracks_override_and_callback():
         1.0: [_fake_seg(1.0, 2.5, "fala host")],
         2.0: [_fake_seg(2.0, 3.5, "fala discord")],
     })
-    segs2 = t._transcribe_block(
+    segs2 = _transcribe_block(
         model_dual, disc, mic, disc, 0.0, _dyn(True), "",
         separate_tracks=True, track_status_cb=labels.append,
     )

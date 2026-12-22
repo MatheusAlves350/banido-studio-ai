@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, TypeVar, Union
+from typing import TypeVar, Union
 
 PathLikeStr = Union[str, os.PathLike[str]]
 _T = TypeVar("_T")
@@ -100,17 +101,15 @@ def safe_replace_windows(
     max_total_wait: float = DEFAULT_MAX_TOTAL_WAIT,
 ) -> Path:
     """Substitui ``dst`` por ``src`` de forma atômica, com retentativa para bloqueios no Windows."""
-    src_str = os.fspath(src)
-    dst_str = os.fspath(dst)
     _retry_windows_fs(
-        lambda: os.replace(src_str, dst_str),
+        lambda: os.replace(src, dst),
         max_attempts=max_attempts,
         initial_delay=initial_delay,
         max_delay=max_delay,
         backoff_factor=backoff_factor,
         max_total_wait=max_total_wait,
     )
-    return Path(dst_str)
+    return Path(dst)
 
 
 def safe_rename_windows(
@@ -124,17 +123,15 @@ def safe_rename_windows(
     max_total_wait: float = DEFAULT_MAX_TOTAL_WAIT,
 ) -> Path:
     """Renomeia ``src`` para ``dst`` com retentativa para bloqueios transitórios no Windows."""
-    src_str = os.fspath(src)
-    dst_str = os.fspath(dst)
     _retry_windows_fs(
-        lambda: os.rename(src_str, dst_str),
+        lambda: os.rename(src, dst),
         max_attempts=max_attempts,
         initial_delay=initial_delay,
         max_delay=max_delay,
         backoff_factor=backoff_factor,
         max_total_wait=max_total_wait,
     )
-    return Path(dst_str)
+    return Path(dst)
 
 
 def safe_unlink_windows(
@@ -151,11 +148,10 @@ def safe_unlink_windows(
 
     Retorna ``True`` se o arquivo foi removido ou ``False`` se não existia (com ``missing_ok=True``).
     """
-    path_str = os.fspath(path)
 
     def _do_unlink() -> bool:
         try:
-            os.unlink(path_str)
+            os.unlink(path)
             return True
         except FileNotFoundError:
             if missing_ok:

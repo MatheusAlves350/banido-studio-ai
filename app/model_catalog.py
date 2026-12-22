@@ -14,7 +14,7 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from app.config import DATABASE_DIR
 from app.win_fs import safe_replace_windows
@@ -26,7 +26,7 @@ CACHE_TTL_SEC = 24 * 3600
 HTTP_TIMEOUT_SEC = 10
 
 # `fallback=True`: entra na cadeia de tentativas automáticas (modelos de cota acessível).
-DEFAULT_GOOGLE_MODELS: List[Dict[str, Any]] = [
+DEFAULT_GOOGLE_MODELS: list[dict[str, Any]] = [
     {"value": "gemini-2.5-flash-lite", "label": "gemini-2.5-flash-lite (Recomendado - Rápido e Cota Alta)", "fallback": True},
     {"value": "gemini-2.5-flash", "label": "gemini-2.5-flash (Gemini 2.5 Flash)", "fallback": True},
     {"value": "gemini-3-flash-preview", "label": "gemini-3-flash-preview (Gemini 3 Flash)", "fallback": True},
@@ -42,7 +42,7 @@ DEFAULT_GOOGLE_MODELS: List[Dict[str, Any]] = [
     {"value": "gemini-pro-latest", "label": "gemini-pro-latest (Plano Pago API)", "fallback": False},
 ]
 
-DEFAULT_NVIDIA_MODELS: List[Dict[str, Any]] = [
+DEFAULT_NVIDIA_MODELS: list[dict[str, Any]] = [
     {"value": "mistralai/mistral-large-4-1t-a52b", "label": "mistralai/mistral-large-4-1t-a52b (Mistral Large 4 - Recomendado)", "fallback": True},
     {"value": "moonshotai/kimi-k3.1-pro", "label": "moonshotai/kimi-k3.1-pro (Kimi K3.1 Pro - Textos Longos)", "fallback": True},
     {"value": "nvidia/nemotron-3-ultra-550b-a55b", "label": "nvidia/nemotron-3-ultra-550b-a55b (Nemotron 3 Ultra 550B)", "fallback": True},
@@ -64,13 +64,13 @@ _GOOGLE_EXCLUDE = ("embedding", "tts", "image", "imagen", "live", "audio", "aqa"
 _NVIDIA_EXCLUDE = ("embed", "rerank", "guard", "reward", "retriev", "parse", "clip", "safety", "nvclip")
 
 # provider -> {"fetched_at": float, "key_hash": str, "ids": [str]}
-_CACHE: Dict[str, Dict[str, Any]] = {}
+_CACHE: dict[str, dict[str, Any]] = {}
 _LOCK = threading.Lock()
 # O worker roda em outro processo: o cache vai também para disco para o fallback dele enxergar.
 CACHE_FILE: Path = DATABASE_DIR / "models_cache.json"
 
 
-def _read_disk_cache() -> Dict[str, Dict[str, Any]]:
+def _read_disk_cache() -> dict[str, dict[str, Any]]:
     try:
         data = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
@@ -90,7 +90,7 @@ def _write_disk_cache() -> None:
         pass  # só otimização: sem disco, o cache em memória continua valendo
 
 
-def normalize_provider(provider: str) -> Optional[str]:
+def normalize_provider(provider: str) -> str | None:
     return _PROVIDER_ALIASES.get(str(provider or "").strip().lower())
 
 
@@ -98,14 +98,14 @@ def _key_hash(api_key: str) -> str:
     return hashlib.sha256((api_key or "").encode("utf-8")).hexdigest()[:16]
 
 
-def _http_get_json(url: str, headers: Dict[str, str]) -> Dict[str, Any]:
+def _http_get_json(url: str, headers: dict[str, str]) -> dict[str, Any]:
     req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SEC) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def _fetch_google_ids(api_key: str) -> List[str]:
-    ids: List[str] = []
+def _fetch_google_ids(api_key: str) -> list[str]:
+    ids: list[str] = []
     page_token = ""
     for _ in range(10):
         url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200"
@@ -126,7 +126,7 @@ def _fetch_google_ids(api_key: str) -> List[str]:
     return ids
 
 
-def _fetch_nvidia_ids(api_key: str) -> List[str]:
+def _fetch_nvidia_ids(api_key: str) -> list[str]:
     data = _http_get_json(
         "https://integrate.api.nvidia.com/v1/models",
         {"Authorization": f"Bearer {api_key}"},
@@ -142,7 +142,7 @@ def _fetch_nvidia_ids(api_key: str) -> List[str]:
 _FETCHERS = {"google": _fetch_google_ids, "nvidia": _fetch_nvidia_ids}
 
 
-def _build_entries(provider: str, ids: List[str]) -> List[Dict[str, Any]]:
+def _build_entries(provider: str, ids: list[str]) -> list[dict[str, Any]]:
     """Modelos confirmados pela API: os conhecidos primeiro (na ordem padrão), depois os novos."""
     known = {m["value"]: m for m in _DEFAULTS[provider]}
     confirmed = set(ids)
@@ -152,7 +152,7 @@ def _build_entries(provider: str, ids: List[str]) -> List[Dict[str, Any]]:
     return entries
 
 
-def list_models(provider: str, api_key: str = "", force_refresh: bool = False) -> Dict[str, Any]:
+def list_models(provider: str, api_key: str = "", force_refresh: bool = False) -> dict[str, Any]:
     prov = normalize_provider(provider)
     if prov is None:
         raise ValueError(f"Provedor desconhecido: {provider}")
@@ -190,7 +190,7 @@ def list_models(provider: str, api_key: str = "", force_refresh: bool = False) -
     return {"provider": prov, "source": "api", "models": entries}
 
 
-def get_fallback_models(provider: str) -> List[str]:
+def get_fallback_models(provider: str) -> list[str]:
     """
     Ordem de tentativa do fallback automático. Se a API já confirmou a lista, só entram modelos
     que existem; sem consulta prévia, usa a lista padrão.
@@ -225,8 +225,8 @@ def clear_cache() -> None:
 # Limite de contexto (tokens de entrada) por provedor. Valores aproximados e conservadores: a
 # estimativa serve de aviso, não de garantia. Quando um modelo tiver limite diferente, entra em
 # _CONTEXT_LIMIT_BY_MODEL (casamento por trecho do nome, o primeiro que combinar vale).
-DEFAULT_CONTEXT_LIMITS: Dict[str, int] = {"google": 1_000_000, "nvidia": 128_000, "manual_claude": 200_000, "ollama": 32_768}
-_CONTEXT_LIMIT_BY_MODEL: List[tuple] = [
+DEFAULT_CONTEXT_LIMITS: dict[str, int] = {"google": 1_000_000, "nvidia": 128_000, "manual_claude": 200_000, "ollama": 32_768}
+_CONTEXT_LIMIT_BY_MODEL: list[tuple] = [
     ("gemma-3", 128_000),
     ("gemma-4", 128_000),
 ]

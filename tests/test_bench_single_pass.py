@@ -6,7 +6,6 @@ import importlib.util
 import sys
 import threading
 from pathlib import Path
-from typing import List, Optional
 
 import pytest
 
@@ -42,7 +41,7 @@ class _FakeExtractor:
         mkv_path: Path,
         seg_dir: Path,
         segment_sec: int,
-        norm_output_mkv: Optional[Path],
+        norm_output_mkv: Path | None,
         clock: _FakeClock,
         wav_bytes: int = 1024 * 1024,
         norm_bytes: int = 2 * 1024 * 1024,
@@ -150,7 +149,7 @@ def test_run_mode_benchmark_metrics_and_cleanup(tmp_path: Path):
     sibling_norm.write_bytes(b"k")
 
     clock = _FakeClock()
-    created: List[_FakeExtractor] = []
+    created: list[_FakeExtractor] = []
 
     def factory(**kwargs):
         ext = _FakeExtractor(clock=clock, wav_bytes=2 * 1024 * 1024, norm_bytes=4 * 1024 * 1024, **kwargs)
@@ -198,7 +197,7 @@ def test_run_mode_benchmark_keep_outputs_and_error_cleanup(tmp_path: Path):
     temp_dir = tmp_path / "temp"
     norm_dir = tmp_path / "norm"
     clock = _FakeClock()
-    created: List[_FakeExtractor] = []
+    created: list[_FakeExtractor] = []
 
     def keep_factory(**kwargs):
         ext = _FakeExtractor(clock=clock, **kwargs)
@@ -247,7 +246,7 @@ def test_run_benchmark_default_norm_dir_and_markdown_format(tmp_path: Path, monk
     mkv.write_bytes(b"z" * 2048)
     temp_dir = tmp_path / "ssd_tmp"
     clock = _FakeClock()
-    seen_norm_paths: List[Optional[Path]] = []
+    seen_norm_paths: list[Path | None] = []
 
     def factory(**kwargs):
         seen_norm_paths.append(kwargs["norm_output_mkv"])

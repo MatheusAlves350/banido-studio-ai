@@ -2,7 +2,6 @@
 import math
 from fastapi import APIRouter
 from pathlib import Path
-from typing import Optional
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -38,7 +37,7 @@ def _tempo_finito(valor: float, nome: str) -> float:
 
 class RenameRequest(BaseModel):
     title: str
-    game_name: Optional[str] = ""
+    game_name: str | None = ""
 
 
 @router.post("/api/rename/{video_id}")
@@ -215,7 +214,7 @@ def cancel_cut_batch(job_id: str):
 
 
 class EmbedChaptersRequest(BaseModel):
-    mode: Optional[str] = "both"  # "both" | "highlights" | "chapters"
+    mode: str | None = "both"  # "both" | "highlights" | "chapters"
 
 
 @router.post("/api/embed-chapters/{video_id}")

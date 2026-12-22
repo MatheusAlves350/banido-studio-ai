@@ -4,7 +4,7 @@ import json
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Any, List, Optional
+from typing import Any
 from app.config import DB_PATH, SETTINGS_JSON_PATH, LOGS_DIR
 
 
@@ -421,7 +421,7 @@ def sync_obs_videos(obs_dir: Path, min_stable_age_sec: float = 60.0):
     conn.close()
 
 
-def record_game_history(game_name: str, default_context: Optional[str] = None, increment: bool = True):
+def record_game_history(game_name: str, default_context: str | None = None, increment: bool = True):
     clean = " ".join(str(game_name or "").strip().split())
     if not clean or clean.lower() in ("gameplay", "videogame", "desconhecido"):
         return
@@ -449,7 +449,7 @@ def record_game_history(game_name: str, default_context: Optional[str] = None, i
     conn.close()
 
 
-def get_game_history(limit: int = 30) -> List[Dict[str, Any]]:
+def get_game_history(limit: int = 30) -> list[dict[str, Any]]:
     conn = get_connection()
     c = conn.cursor()
     c.execute("""
@@ -478,8 +478,8 @@ def delete_game_from_history(game_name: str) -> bool:
 
 def update_video_game_and_context(
     video_id: int,
-    game_name: Optional[str] = None,
-    session_context: Optional[str] = None,
+    game_name: str | None = None,
+    session_context: str | None = None,
     save_default_context: bool = False
 ):
     conn = get_connection()
@@ -511,9 +511,9 @@ def update_video_paths_after_rename(
     video_id: int,
     new_filename: str,
     new_file_path: str,
-    new_srt_path: Optional[str],
+    new_srt_path: str | None,
     chosen_title: str = "",
-    game_name: Optional[str] = None
+    game_name: str | None = None
 ):
     clean_game = " ".join(str(game_name or "").strip().split()) if game_name else ""
     conn = get_connection()
@@ -533,7 +533,7 @@ def update_video_paths_after_rename(
         record_game_history(clean_game, increment=True)
 
 
-def get_all_videos(include_missing: bool = False) -> List[Dict[str, Any]]:
+def get_all_videos(include_missing: bool = False) -> list[dict[str, Any]]:
     conn = get_connection()
     c = conn.cursor()
     if include_missing:
@@ -545,7 +545,7 @@ def get_all_videos(include_missing: bool = False) -> List[Dict[str, Any]]:
     return rows
 
 
-def get_video_by_id(video_id: int, include_data: bool = True) -> Optional[Dict[str, Any]]:
+def get_video_by_id(video_id: int, include_data: bool = True) -> dict[str, Any] | None:
     conn = get_connection()
     c = conn.cursor()
     c.execute("SELECT * FROM videos WHERE id = ?", (video_id,))
@@ -582,6 +582,168 @@ def get_video_by_id(video_id: int, include_data: bool = True) -> Optional[Dict[s
     return res
 
 
+_VALIDATION_METADATA_KEYS = (
+    "video_info",
+    "main_game",
+    "youtube_description",
+    "session_summary",
+    "youtube_tags_csv",
+    "chapters",
+)
+
+
+def get_video_validation_metadata(video_id: int) -> dict[str, Any] | None:
+    """Consulta apenas os metadados necessários para validação do YouTube.
+
+    Usa `json_extract` no SQLite para evitar desserializar arrays grandes de transcrição
+    e omite a consulta a `job_history`. Recorre ao `json.loads` completo se `json_extract`
+    levantar `sqlite3.OperationalError` (ex.: SQLite sem JSON1 ou JSON malformado).
+    """
+    conn = get_connection()
+    c = conn.cursor()
+    try:
+        try:
+            c.execute("""
+            SELECT
+                v.id,
+                v.file_path,
+                vd.video_id IS NOT NULL AS has_video_data,
+                CASE
+                    WHEN vd.data_json IS NOT NULL
+                         AND TRIM(vd.data_json) != ''
+                         AND json_type(vd.data_json) = 'object'
+                    THEN EXISTS (SELECT 1 FROM json_each(vd.data_json))
+                    ELSE 0
+                END AS has_data,
+                json_extract(vd.data_json, '$.video_info') AS video_info_json,
+                json_extract(vd.data_json, '$.main_game') AS main_game,
+                json_extract(vd.data_json, '$.youtube_description') AS youtube_description,
+                json_extract(vd.data_json, '$.session_summary') AS session_summary,
+                json_extract(vd.data_json, '$.youtube_tags_csv') AS youtube_tags_csv,
+                json_extract(vd.data_json, '$.chapters') AS chapters_json
+            FROM videos v
+            LEFT JOIN video_data vd ON vd.video_id = v.id
+            WHERE v.id = ?
+            """, (video_id,))
+            row = c.fetchone()
+            if not row:
+                return None
+
+            ai_data: dict[str, Any] = {}
+            if row["video_info_json"] is not None:
+                try:
+                    parsed_info = (
+                        json.loads(row["video_info_json"])
+                        if isinstance(row["video_info_json"], str)
+                        else row["video_info_json"]
+                    )
+                    if isinstance(parsed_info, dict):
+                        ai_data["video_info"] = parsed_info
+                except (ValueError, TypeError):
+                    pass
+
+            for key in ("main_game", "youtube_description", "session_summary", "youtube_tags_csv"):
+                if row[key] is not None:
+                    ai_data[key] = row[key]
+
+            if row["chapters_json"] is not None:
+                try:
+                    parsed_chapters = (
+                        json.loads(row["chapters_json"])
+                        if isinstance(row["chapters_json"], str)
+                        else row["chapters_json"]
+                    )
+                    if isinstance(parsed_chapters, list):
+                        ai_data["chapters"] = parsed_chapters
+                except (ValueError, TypeError):
+                    pass
+
+            return {
+                "id": row["id"],
+                "file_path": row["file_path"],
+                "has_video_data": bool(row["has_video_data"]),
+                "has_data": bool(row["has_data"]),
+                "data": ai_data,
+            }
+        except sqlite3.OperationalError:
+            c.execute("""
+            SELECT v.id, v.file_path, vd.video_id IS NOT NULL AS has_video_data, vd.data_json
+            FROM videos v
+            LEFT JOIN video_data vd ON vd.video_id = v.id
+            WHERE v.id = ?
+            """, (video_id,))
+            row = c.fetchone()
+            if not row:
+                return None
+
+            full_data: dict[str, Any] = {}
+            raw_json = row["data_json"]
+            if raw_json:
+                try:
+                    loaded = json.loads(raw_json)
+                    if isinstance(loaded, dict):
+                        full_data = loaded
+                except (ValueError, TypeError):
+                    full_data = {}
+
+            ai_data = {
+                k: full_data[k]
+                for k in _VALIDATION_METADATA_KEYS
+                if k in full_data and full_data[k] is not None
+            }
+            return {
+                "id": row["id"],
+                "file_path": row["file_path"],
+                "has_video_data": bool(row["has_video_data"]),
+                "has_data": bool(full_data),
+                "data": ai_data,
+            }
+    finally:
+        conn.close()
+
+
+def update_video_info(video_id: int, video_info: dict[str, Any]) -> bool:
+    """Persiste `video_info` em `video_data.data_json` via `json_set` sem reescrever transcrições em Python."""
+    if not video_info:
+        return False
+
+    conn = get_connection()
+    c = conn.cursor()
+    try:
+        try:
+            c.execute("""
+            UPDATE video_data
+            SET data_json = json_set(data_json, '$.video_info', json(?))
+            WHERE video_id = ?
+              AND data_json IS NOT NULL
+              AND TRIM(data_json) != ''
+            """, (json.dumps(video_info, ensure_ascii=False), video_id))
+            updated = c.rowcount > 0
+            if updated:
+                conn.commit()
+            return updated
+        except sqlite3.OperationalError:
+            c.execute("SELECT data_json FROM video_data WHERE video_id = ?", (video_id,))
+            row = c.fetchone()
+            if not row or not row["data_json"]:
+                return False
+            try:
+                loaded = json.loads(row["data_json"])
+            except (ValueError, TypeError):
+                return False
+            if not isinstance(loaded, dict):
+                return False
+            loaded["video_info"] = dict(video_info)
+            c.execute(
+                "UPDATE video_data SET data_json = ? WHERE video_id = ?",
+                (json.dumps(loaded, ensure_ascii=False), video_id),
+            )
+            conn.commit()
+            return c.rowcount > 0
+    finally:
+        conn.close()
+
+
 def update_video_progress(video_id: int, msg: str, pct: float, status: str = "processing"):
     conn = get_connection()
     c = conn.cursor()
@@ -596,8 +758,8 @@ def update_video_progress(video_id: int, msg: str, pct: float, status: str = "pr
 def set_video_audio_normalized(
     video_id: int,
     normalized: bool = True,
-    size_gb: Optional[float] = None,
-    mtime: Optional[float] = None
+    size_gb: float | None = None,
+    mtime: float | None = None
 ):
     conn = get_connection()
     c = conn.cursor()
@@ -627,7 +789,7 @@ def save_video_transcription_checkpoint(
     duration: float,
     mosaic_path: str,
     srt_path: str,
-    ai_data: Dict[str, Any],
+    ai_data: dict[str, Any],
     progress_msg: str = "Transcrição e vozes salvas! Consultando IA...",
     progress_pct: float = 0.90
 ):
@@ -667,7 +829,7 @@ def save_video_result(
     duration: float,
     mosaic_path: str,
     srt_path: str,
-    ai_data: Dict[str, Any],
+    ai_data: dict[str, Any],
     status_msg: str = "Concluído!"
 ):
     conn = get_connection()
@@ -706,7 +868,7 @@ def create_job_record(
     engine: str,
     model: str,
     manual_game: str = ""
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
     started_at = now_str()
     started_ts = time.time()
@@ -795,7 +957,7 @@ def get_job_count() -> int:
     return int(row["cnt"]) if row else 0
 
 
-def get_job_history(limit: int = 50, video_id: Optional[int] = None) -> List[Dict[str, Any]]:
+def get_job_history(limit: int = 50, video_id: int | None = None) -> list[dict[str, Any]]:
     conn = get_connection()
     c = conn.cursor()
     if video_id is not None:
@@ -812,7 +974,7 @@ def get_job_history(limit: int = 50, video_id: Optional[int] = None) -> List[Dic
     return rows
 
 
-def get_job_by_id(job_id: int) -> Optional[Dict[str, Any]]:
+def get_job_by_id(job_id: int) -> dict[str, Any] | None:
     conn = get_connection()
     c = conn.cursor()
     c.execute("SELECT * FROM job_history WHERE id = ?", (job_id,))
@@ -826,7 +988,7 @@ def get_job_by_id(job_id: int) -> Optional[Dict[str, Any]]:
     return res
 
 
-def get_latest_job_for_video(video_id: int) -> Optional[Dict[str, Any]]:
+def get_latest_job_for_video(video_id: int) -> dict[str, Any] | None:
     conn = get_connection()
     c = conn.cursor()
     c.execute("SELECT * FROM job_history WHERE video_id = ? ORDER BY id DESC LIMIT 1", (video_id,))

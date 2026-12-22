@@ -15,7 +15,6 @@ Regras:
 """
 import ast
 from pathlib import Path
-from typing import Dict, Set
 
 RAIZ = Path(__file__).resolve().parent.parent
 APP = RAIZ / "app"
@@ -25,6 +24,14 @@ BIBLIOTECAS_PESADAS = {
     "speechbrain", "transformers", "onnxruntime",
 }
 SERVIDOR_WEB = {"fastapi", "starlette", "uvicorn"}
+SUBMODULOS_TRANSCRICAO_WORKER = {
+    "app.transcription.audio_tracks",
+    "app.transcription.chunking",
+    "app.transcription.hallucination",
+    "app.transcription.pipeline",
+    "app.transcription.prompt",
+    "app.transcription.runtime",
+}
 
 
 def _nome_modulo(caminho: Path) -> str:
@@ -34,14 +41,14 @@ def _nome_modulo(caminho: Path) -> str:
     return ".".join(partes)
 
 
-MODULOS: Dict[str, Path] = {_nome_modulo(p): p for p in APP.rglob("*.py")}
+MODULOS: dict[str, Path] = {_nome_modulo(p): p for p in APP.rglob("*.py")}
 
 
-def _imports(caminho: Path, so_topo: bool) -> Set[str]:
+def _imports(caminho: Path, so_topo: bool) -> set[str]:
     """Nomes importados. Com so_topo=True ignora imports dentro de funções e classes
     (esses só rodam quando a função é chamada), mas inclui os de if/try no topo."""
     arvore = ast.parse(caminho.read_text(encoding="utf-8"), filename=str(caminho))
-    achados: Set[str] = set()
+    achados: set[str] = set()
 
     def registrar(no: ast.AST) -> None:
         if isinstance(no, ast.Import):
@@ -66,16 +73,16 @@ def _imports(caminho: Path, so_topo: bool) -> Set[str]:
     return achados
 
 
-def _carregados_ao_abrir(inicio: str) -> Dict[str, Set[str]]:
+def _carregados_ao_abrir(inicio: str) -> dict[str, set[str]]:
     """Módulos internos alcançados a partir de `inicio` só por imports de topo,
     com as bibliotecas externas que cada um importa."""
-    vistos: Dict[str, Set[str]] = {}
+    vistos: dict[str, set[str]] = {}
     pilha = [inicio]
     while pilha:
         mod = pilha.pop()
         if mod in vistos or mod not in MODULOS:
             continue
-        externos: Set[str] = set()
+        externos: set[str] = set()
         for nome in _imports(MODULOS[mod], so_topo=True):
             prefixo = nome
             interno = False
@@ -105,6 +112,15 @@ def test_painel_nao_carrega_bibliotecas_pesadas_ao_abrir():
 def test_painel_nao_carrega_o_worker_ao_abrir():
     assert "app.worker" not in _carregados_ao_abrir("app.main"), (
         "app.worker roda em subprocesso separado; o painel não deve importá-lo."
+    )
+
+
+def test_painel_nao_carrega_submodulos_de_transcricao_do_worker():
+    carregados = set(_carregados_ao_abrir("app.main"))
+    indevidos = sorted(carregados & SUBMODULOS_TRANSCRICAO_WORKER)
+    assert not indevidos, (
+        "O painel não deve carregar submódulos de transcrição exclusivos do worker ao abrir:\n"
+        + "\n".join(indevidos)
     )
 
 

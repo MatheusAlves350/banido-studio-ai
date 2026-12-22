@@ -6,15 +6,15 @@ warnings.filterwarnings("ignore", category=UserWarning, module="speechbrain")
 warnings.filterwarnings("ignore", category=UserWarning, module="torchaudio")
 
 import re
-import subprocess
 import unicodedata
 import numpy as np
 import soundfile as sf
 from pathlib import Path
-from typing import List, Dict, Tuple, Optional, Any
+from typing import Any
 from app.config import VOICE_BANK_DIR, MODELS_DIR, HOST_SPEAKER_NAME
 from app.audio_pipeline import DISCORD_NORM_FILTER, get_audio_stream_count_and_duration
 from app.win_fs import safe_replace_windows
+from app.win_subproc import run_silent
 
 _classifier = None
 
@@ -32,7 +32,7 @@ WINDOWS_RESERVED_NAMES = {
 }
 
 
-def list_known_voice_names(exclude_host: bool = False) -> List[str]:
+def list_known_voice_names(exclude_host: bool = False) -> list[str]:
     """
     Retorna os nomes exatos das pastas já existentes em vozes_amigos/
     para manter consistência de grafia (ex: 'João Pedro - JP' em vez de 'Joao').
@@ -123,7 +123,7 @@ def extract_speaker_preview_wav(
         cmd.extend(["-af", DISCORD_NORM_FILTER])
     cmd.extend(["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(out_wav)])
 
-    res = subprocess.run(cmd, capture_output=True)
+    res = run_silent(cmd, capture_output=True)
     return res.returncode == 0 and out_wav.exists() and out_wav.stat().st_size > 1000
 
 
@@ -162,11 +162,28 @@ def extract_highlight_preview_wav(
         cmd.extend(["-map", "0:a:0", "-af", "alimiter=limit=0.92"])
 
     cmd.extend(["-vn", "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", str(out_wav)])
-    res = subprocess.run(cmd, capture_output=True)
+    res = run_silent(cmd, capture_output=True)
     return res.returncode == 0 and out_wav.exists() and out_wav.stat().st_size > 1000
 
 
+def _ensure_cuda_dll_dirs() -> None:
+    from app.transcription.runtime import _register_cuda_dll_dirs
+    _register_cuda_dll_dirs()
+
+
+def _configure_utf8_stdio() -> None:
+    import sys
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
 def _get_device_str() -> str:
+    _ensure_cuda_dll_dirs()
     import torch
     return "cuda:0" if torch.cuda.is_available() else "cpu"
 
@@ -174,6 +191,7 @@ def _get_device_str() -> str:
 def get_classifier():
     global _classifier
     if _classifier is None:
+        _ensure_cuda_dll_dirs()
         from speechbrain.inference.speaker import EncoderClassifier
         from speechbrain.utils.fetching import LocalStrategy
         model_dir = MODELS_DIR / "spkrec"
@@ -209,7 +227,7 @@ MIN_TRAINING_SEC = 1.0
 MAX_PROTOTYPES_PER_FRIEND = 48
 
 
-def _normalize_vec(vec: np.ndarray) -> Optional[np.ndarray]:
+def _normalize_vec(vec: np.ndarray) -> np.ndarray | None:
     arr = np.asarray(vec, dtype=np.float32).reshape(-1)
     norm = float(np.linalg.norm(arr))
     if norm <= 0.0 or not np.isfinite(norm):
@@ -217,7 +235,7 @@ def _normalize_vec(vec: np.ndarray) -> Optional[np.ndarray]:
     return (arr / norm).astype(np.float32)
 
 
-def load_known_voice_profiles(exclude_host: bool = False) -> Dict[str, np.ndarray]:
+def load_known_voice_profiles(exclude_host: bool = False) -> dict[str, np.ndarray]:
     profiles = {}
     if not VOICE_BANK_DIR.exists():
         return profiles
@@ -241,7 +259,7 @@ def _load_friend_prototypes(
     friend_dir: Path,
     base_centroid: np.ndarray,
     classifier: Any = None,
-) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+) -> tuple[np.ndarray, np.ndarray | None]:
     """
     Carrega a matriz de protótipos individuais (embeddings_bank.npy) para lidar melhor com
     variação natural de voz (fala calma vs risada/grito). Se ainda não existir, hidrata a
@@ -270,7 +288,7 @@ def _load_friend_prototypes(
     if not wav_files:
         return centroid, None
 
-    extracted: List[np.ndarray] = []
+    extracted: list[np.ndarray] = []
     for wav_p in wav_files[:MAX_PROTOTYPES_PER_FRIEND]:
         try:
             audio, sr = sf.read(str(wav_p), dtype="float32")
@@ -318,7 +336,7 @@ def _load_friend_prototypes(
 def _score_against_prototypes(
     emb: np.ndarray,
     centroid: np.ndarray,
-    prototypes: Optional[np.ndarray] = None,
+    prototypes: np.ndarray | None = None,
 ) -> float:
     c_sim = float(np.dot(emb, centroid))
     if prototypes is not None and len(prototypes) >= 2:
@@ -387,7 +405,7 @@ def _select_best_voice_window(audio_data: np.ndarray, sample_rate: int = 16000, 
     return audio_data[best_start:best_start + max_samples]
 
 
-def _build_sub_windows(audio_data: np.ndarray, sample_rate: int = 16000) -> List[np.ndarray]:
+def _build_sub_windows(audio_data: np.ndarray, sample_rate: int = 16000) -> list[np.ndarray]:
     """
     Divide trechos >= 3.0s em duas metades limpas (1.5s a 4.0s cada) para detectar
     troca de pessoa ou sobreposição real dentro do mesmo segmento do Whisper,
@@ -407,7 +425,7 @@ def extract_embedding_for_segment(
     audio_data: np.ndarray,
     sample_rate: int = 16000,
     min_sec: float = MIN_TRAINING_SEC,
-) -> Optional[np.ndarray]:
+) -> np.ndarray | None:
     if len(audio_data) < int(sample_rate * min_sec):
         return None
     voiced = _trim_silence_for_embedding(audio_data, sample_rate, min_keep_sec=max(0.45, min_sec))
@@ -426,11 +444,11 @@ def extract_embedding_for_segment(
 
 def extract_embeddings_batch(
     classifier,
-    items: List[Tuple[int, np.ndarray]],
+    items: list[tuple[int, np.ndarray]],
     sample_rate: int = 16000,
     batch_size: int = 12,
     min_sec: float = MIN_TRAINING_SEC,
-) -> Dict[int, np.ndarray]:
+) -> dict[int, np.ndarray]:
     """
     Extrai embeddings em mini-lotes na GPU usando wav_lens relativos do SpeechBrain
     (2x-3x mais rápido em GPU CUDA). Em caso de falha num lote, faz fallback seguro 1 a 1.
@@ -439,11 +457,11 @@ def extract_embeddings_batch(
         return {}
     import torch
     device = next(classifier.parameters()).device
-    results: Dict[int, np.ndarray] = {}
+    results: dict[int, np.ndarray] = {}
     min_samples = int(sample_rate * min_sec)
 
     # Ordenar por tamanho dentro do conjunto para minimizar padding entre itens do mesmo lote
-    prepared: List[Tuple[int, np.ndarray]] = []
+    prepared: list[tuple[int, np.ndarray]] = []
     for idx, arr in items:
         if len(arr) >= min_samples:
             voiced = _trim_silence_for_embedding(arr, sample_rate, min_keep_sec=max(0.45, min_sec))
@@ -491,11 +509,11 @@ def extract_embeddings_batch(
 
 def _score_speaker_dict(
     emb: np.ndarray,
-    vectors: Dict[str, np.ndarray],
-) -> Tuple[Optional[str], float, Optional[str], float]:
-    best_name: Optional[str] = None
+    vectors: dict[str, np.ndarray],
+) -> tuple[str | None, float, str | None, float]:
+    best_name: str | None = None
     best_sim = -1.0
-    second_name: Optional[str] = None
+    second_name: str | None = None
     second_sim = -1.0
     for name, ref_vec in vectors.items():
         sim = float(np.dot(emb, ref_vec))
@@ -510,7 +528,7 @@ def _score_speaker_dict(
     return best_name, best_sim, second_name, second_sim
 
 
-def _segment_sample_quality(seg: Dict[str, Any], sub_consistency: float = 1.0) -> float:
+def _segment_sample_quality(seg: dict[str, Any], sub_consistency: float = 1.0) -> float:
     dur = max(0.0, float(seg.get("end", 0.0)) - float(seg.get("start", 0.0)))
     conf = float(seg.get("speaker_confidence") or 0.5)
     # Faixa ideal de amostra limpa: 2.5s a 7.5s (evita trechos gigantes com risco de sobreposição)
@@ -526,33 +544,9 @@ def _segment_sample_quality(seg: Dict[str, Any], sub_consistency: float = 1.0) -
     return (conf * 1.4) + (sub_consistency * 0.6) + dur_score - penalty
 
 
-# Estas funções foram separadas em módulos próprios (issue #14). Continuam acessíveis por aqui,
-# para que quem importa `app.voice_bank` (rotas, testes, `python -m app.voice_bank`) não mude nada.
-# A carga é preguiçosa (PEP 562): os módulos novos importam este e este não precisa importá-los no topo.
-_MOVIDAS = {
-    "app.voice_bank_clustering": ("cluster_and_identify_speakers",),
-    "app.voice_bank_samples": (
-        "_save_embeddings_to_bank", "_select_candidate_segments",
-        "harvest_friend_voice_samples_from_mkv",
-        "harvest_host_voice_samples_from_mkv",
-        "rebuild_voice_bank_from_folders",
-    ),
-    "app.voice_bank_cleanup": ("execute_voice_bank_cleanup", "plan_voice_bank_cleanup"),
-}
-_ONDE_ESTA = {nome: modulo for modulo, nomes in _MOVIDAS.items() for nome in nomes}
-
-
-def __getattr__(name: str) -> Any:
-    modulo = _ONDE_ESTA.get(name)
-    if modulo is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    import importlib
-    valor = getattr(importlib.import_module(modulo), name)
-    globals()[name] = valor
-    return valor
-
-
 def _cli_main():
+    _configure_utf8_stdio()
+    _ensure_cuda_dll_dirs()
     import argparse
     import json
 

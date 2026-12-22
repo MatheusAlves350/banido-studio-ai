@@ -3,7 +3,7 @@ import io
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import numpy as np
 import pytest
@@ -96,7 +96,7 @@ os.replace(str(tmp_p), str(out_p))
     monkeypatch.setattr(voice_ipc, "PROJECT_ROOT", fake_root)
     monkeypatch.setattr(voice_ipc, "VENV_PYTHON", Path(sys.executable))
 
-    progress_events: List[Tuple[str, float]] = []
+    progress_events: list[tuple[str, float]] = []
     raw_segments = [
         {"start": 0.0, "end": 2.5, "speaker": "Discord", "text": "salve"},
         {"start": 3.0, "end": 4.5, "speaker": "Host", "text": "fala"},
@@ -239,7 +239,7 @@ Path(args.output_json).write_text("{json quebrado", encoding="utf-8")
 
 
 def test_pipeline_solo_skips_subprocess_and_flag_zero_runs_in_process(tmp_path, monkeypatch, capsys):
-    calls: List[str] = []
+    calls: list[str] = []
 
     def _fake_subprocess(audio_path, raw_segments, exclude_host, **kwargs):
         calls.append("subprocess")
@@ -255,7 +255,7 @@ def test_pipeline_solo_skips_subprocess_and_flag_zero_runs_in_process(tmp_path, 
 
     monkeypatch.setattr(pipeline, "run_voice_cluster_subprocess", _fake_subprocess)
     monkeypatch.setattr(vb, "load_known_voice_profiles", _fake_load)
-    monkeypatch.setattr(vb, "cluster_and_identify_speakers", _fake_cluster)
+    monkeypatch.setattr(vbc, "cluster_and_identify_speakers", _fake_cluster)
 
     # 1) Gravação solo: não chama subprocesso nem in-process
     solo_segs = [{"start": 0.0, "end": 5.0, "speaker": app_config.HOST_SPEAKER_NAME, "text": "sozinho"}]
@@ -300,7 +300,7 @@ def test_voice_bank_cli_cluster_mode_converts_timeline_and_writes_atomically(
         encoding="utf-8",
     )
 
-    seen: Dict[str, Any] = {}
+    seen: dict[str, Any] = {}
 
     def _fake_load(exclude_host=False):
         seen["exclude_host"] = exclude_host
@@ -308,10 +308,10 @@ def test_voice_bank_cli_cluster_mode_converts_timeline_and_writes_atomically(
 
     def _fake_cluster(
         audio_path: Path,
-        segments: List[Dict[str, Any]],
-        known_profiles: Dict[str, np.ndarray],
+        segments: list[dict[str, Any]],
+        known_profiles: dict[str, np.ndarray],
         progress_callback=None,
-        chunk_timeline: Optional[List[Tuple[float, float, Path]]] = None,
+        chunk_timeline: list[tuple[float, float, Path]] | None = None,
         hype_scores=None,
     ):
         seen["audio_path"] = audio_path
@@ -404,7 +404,7 @@ def test_pipeline_both_paths_delegate_to_identify_discord_speakers(tmp_path, mon
         lambda *a, **k: {"duration": 1.0, "has_isolated_mic": True, "hype_scores": [{"start": 0.0, "score": 10}]},
     )
 
-    seen_calls: List[Dict[str, Any]] = []
+    seen_calls: list[dict[str, Any]] = []
 
     def _spy_identify(audio_path, raw_segments, exclude_host, progress_callback=None, chunk_timeline=None, hype_scores=None):
         seen_calls.append({
@@ -472,3 +472,148 @@ def test_pipeline_both_paths_delegate_to_identify_discord_speakers(tmp_path, mon
     assert seen_calls[0]["exclude_host"] is True
     assert seen_calls[0]["chunk_timeline"] == [(0.0, 1.0, disc_0)]
     assert seen_calls[0]["hype_scores"] == [{"start": 0.0, "score": 42}]
+
+
+def test_build_worker_env_configura_utf8(monkeypatch):
+    from app import worker_control as wc
+
+    monkeypatch.delenv("PYTHONIOENCODING", raising=False)
+    monkeypatch.delenv("PYTHONUTF8", raising=False)
+
+    env = wc._build_worker_env()
+    assert env["PYTHONIOENCODING"] == "utf-8"
+    assert env["PYTHONUTF8"] == "1"
+    assert str(wc.PROJECT_ROOT) in env["PYTHONPATH"]
+
+
+def test_cli_main_reconfigura_stdout_stderr_utf8_e_preserva_acentos(monkeypatch):
+    from app import voice_bank_samples as vbs
+    from app.transcription import runtime as rt
+
+    cuda_calls: list[str] = []
+    monkeypatch.setattr(rt, "_register_cuda_dll_dirs", lambda: cuda_calls.append("called"))
+    monkeypatch.setattr(
+        vbs,
+        "rebuild_voice_bank_from_folders",
+        lambda friend_name=None: {
+            "rebuilt_friends": [friend_name or "João Pedro", "Ação José"],
+            "skipped_friends": [],
+            "details": [],
+        },
+    )
+
+    class _ReconfigurableStream(io.StringIO):
+        def __init__(self) -> None:
+            super().__init__()
+            self.reconfigure_calls: list[tuple[str | None, str | None]] = []
+
+        def reconfigure(self, *, encoding: str | None = None, errors: str | None = None) -> None:
+            self.reconfigure_calls.append((encoding, errors))
+
+    fake_out = _ReconfigurableStream()
+    fake_err = _ReconfigurableStream()
+    monkeypatch.setattr(sys, "stdout", fake_out)
+    monkeypatch.setattr(sys, "stderr", fake_err)
+    monkeypatch.setattr(sys, "argv", ["voice_bank", "--mode", "rebuild", "--friend-name", "João Pedro"])
+
+    vb._cli_main()
+
+    assert fake_out.reconfigure_calls == [("utf-8", "replace")]
+    assert fake_err.reconfigure_calls == [("utf-8", "replace")]
+    assert cuda_calls == ["called"]
+
+    lines = [line for line in fake_out.getvalue().splitlines() if line.startswith("BANIDO_HARVEST_JSON:")]
+    assert len(lines) == 1
+    payload = json.loads(lines[0].split("BANIDO_HARVEST_JSON:", 1)[1])
+    assert payload["rebuilt_friends"] == ["João Pedro", "Ação José"]
+
+    # Streams sem método reconfigure (como io.StringIO) não devem falhar
+    plain_out = io.StringIO()
+    plain_err = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", plain_out)
+    monkeypatch.setattr(sys, "stderr", plain_err)
+    vb._cli_main()
+    assert "João Pedro" in plain_out.getvalue()
+
+
+def test_voice_bank_registra_cuda_dll_dirs_antes_de_importar_torch_e_speechbrain(tmp_path, monkeypatch):
+    import builtins
+    import types
+    from app.transcription import runtime as rt
+
+    events: list[str] = []
+    monkeypatch.setattr(rt, "_register_cuda_dll_dirs", lambda: events.append("register_cuda"))
+
+    fake_torch = types.ModuleType("torch")
+    fake_torch.cuda = types.SimpleNamespace(is_available=lambda: False)  # type: ignore[attr-defined]
+
+    fake_sb_speaker = types.ModuleType("speechbrain.inference.speaker")
+
+    class _FakeEncoderClassifier:
+        @staticmethod
+        def from_hparams(**kwargs):
+            events.append(f"from_hparams:{kwargs.get('run_opts', {}).get('device')}")
+            return "fake_classifier"
+
+    fake_sb_speaker.EncoderClassifier = _FakeEncoderClassifier  # type: ignore[attr-defined]
+
+    fake_sb_fetching = types.ModuleType("speechbrain.utils.fetching")
+    fake_sb_fetching.LocalStrategy = types.SimpleNamespace(COPY="copy")  # type: ignore[attr-defined]
+
+    real_import = builtins.__import__
+
+    def _spy_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "torch":
+            events.append("import:torch")
+            return fake_torch
+        if name == "speechbrain.inference.speaker":
+            events.append("import:speechbrain.inference.speaker")
+            return fake_sb_speaker
+        if name == "speechbrain.utils.fetching":
+            events.append("import:speechbrain.utils.fetching")
+            return fake_sb_fetching
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", _spy_import)
+
+    assert vb._get_device_str() == "cpu"
+    assert events == ["register_cuda", "import:torch"]
+
+    events.clear()
+    monkeypatch.setattr(vb, "_classifier", None)
+    monkeypatch.setattr(vb, "MODELS_DIR", tmp_path / "models")
+
+    clf = vb.get_classifier()
+    assert clf == "fake_classifier"
+    assert events.index("register_cuda") < events.index("import:speechbrain.inference.speaker")
+    assert events.index("register_cuda") < events.index("import:torch")
+
+
+def test_register_cuda_dll_dirs_evita_duplicacao_de_handles_no_windows(tmp_path, monkeypatch):
+    from app.transcription import runtime as rt
+
+    torch_lib = tmp_path / "Lib" / "site-packages" / "torch" / "lib"
+    nvidia_bin = tmp_path / "Lib" / "site-packages" / "nvidia" / "cudnn" / "bin"
+    torch_lib.mkdir(parents=True)
+    nvidia_bin.mkdir(parents=True)
+
+    added_dirs: list[str] = []
+    monkeypatch.setattr(rt, "Path", type(tmp_path))
+    monkeypatch.setattr(rt.os, "name", "nt")
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    monkeypatch.setattr(rt, "_DLL_DIR_HANDLES", [])
+    monkeypatch.setattr(rt, "_REGISTERED_DLL_DIRS", set())
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(
+        rt.os,
+        "add_dll_directory",
+        lambda path: added_dirs.append(path) or f"handle:{path}",
+        raising=False,
+    )
+
+    rt._register_cuda_dll_dirs()
+    rt._register_cuda_dll_dirs()
+
+    assert added_dirs == [str(torch_lib), str(nvidia_bin)]
+    assert len(rt._DLL_DIR_HANDLES) == 2
+

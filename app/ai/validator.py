@@ -5,11 +5,14 @@ só "erros" bloqueiam (título com mais de 100 caracteres e descrição com mais
 """
 import json
 import re
-import subprocess
+import threading
+import time
+from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from app.ai.youtube import YT_MAX_DESC_CHARS, YT_MAX_TAGS_CHARS, _parse_ts_to_seconds
+from app.win_subproc import run_silent
 
 YT_TITLE_MAX = 100
 YT_TITLE_SOFT = 70
@@ -19,41 +22,100 @@ YT_MIN_CHAPTERS = 3
 # Tag que só vale se a gravação for mesmo 4K a 60 quadros por segundo.
 TAG_4K60 = "4K 60fps"
 
+_PROBE_CACHE_MAX_SIZE = 256
+_PROBE_MISSING_TTL_SEC = 60.0
+_PROBE_CACHE_LOCK = threading.Lock()
+_PROBE_CACHE: "OrderedDict[tuple[str, int, int], dict[str, Any]]" = OrderedDict()
+_PROBE_MISSING_CACHE: "OrderedDict[str, float]" = OrderedDict()
 
-def probe_video_format(video_path: Path) -> Dict[str, Any]:
-    """Lê resolução e quadros por segundo com o ffprobe. Devolve {} se não conseguir."""
+
+def clear_probe_cache() -> None:
+    """Limpa o cache em memória de resultados do ffprobe (útil em testes)."""
+    with _PROBE_CACHE_LOCK:
+        _PROBE_CACHE.clear()
+        _PROBE_MISSING_CACHE.clear()
+
+
+def _resolve_probe_path(video_path: Path) -> str:
     try:
-        res = subprocess.run(
+        return str(video_path.resolve())
+    except OSError:
+        return str(video_path)
+
+
+def probe_video_format(video_path: Path) -> dict[str, Any]:
+    """Lê resolução e quadros por segundo com o ffprobe. Devolve {} se não conseguir."""
+    path = Path(video_path)
+    resolved = _resolve_probe_path(path)
+    now = time.monotonic()
+
+    with _PROBE_CACHE_LOCK:
+        missing_until = _PROBE_MISSING_CACHE.get(resolved)
+        if missing_until is not None:
+            if now < missing_until:
+                _PROBE_MISSING_CACHE.move_to_end(resolved)
+                return {}
+            del _PROBE_MISSING_CACHE[resolved]
+
+    try:
+        st_file = path.stat()
+    except OSError:
+        with _PROBE_CACHE_LOCK:
+            _PROBE_MISSING_CACHE[resolved] = time.monotonic() + _PROBE_MISSING_TTL_SEC
+            _PROBE_MISSING_CACHE.move_to_end(resolved)
+            while len(_PROBE_MISSING_CACHE) > _PROBE_CACHE_MAX_SIZE:
+                _PROBE_MISSING_CACHE.popitem(last=False)
+        return {}
+
+    cache_key = (resolved, st_file.st_mtime_ns, st_file.st_size)
+    with _PROBE_CACHE_LOCK:
+        cached = _PROBE_CACHE.get(cache_key)
+        if cached is not None:
+            _PROBE_CACHE.move_to_end(cache_key)
+            return dict(cached)
+
+    result: dict[str, Any] = {}
+    try:
+        res = run_silent(
             ["ffprobe", "-v", "error", "-select_streams", "v:0", "-print_format", "json",
-             "-show_entries", "stream=width,height,avg_frame_rate", str(video_path)],
+             "-show_entries", "stream=width,height,avg_frame_rate", str(path)],
             capture_output=True, text=True, encoding="utf-8", errors="replace", check=True, timeout=30,
         )
         st = (json.loads(res.stdout or "{}").get("streams") or [{}])[0]
         num, _, den = str(st.get("avg_frame_rate") or "0/1").partition("/")
         fps = float(num) / float(den or 1) if float(den or 1) else 0.0
-        return {"width": int(st.get("width") or 0), "height": int(st.get("height") or 0), "fps": round(fps, 2)}
+        result = {"width": int(st.get("width") or 0), "height": int(st.get("height") or 0), "fps": round(fps, 2)}
     except Exception:
-        return {}
+        result = {}
+
+    with _PROBE_CACHE_LOCK:
+        _PROBE_MISSING_CACHE.pop(resolved, None)
+        _PROBE_CACHE[cache_key] = dict(result)
+        _PROBE_CACHE.move_to_end(cache_key)
+        while len(_PROBE_CACHE) > _PROBE_CACHE_MAX_SIZE:
+            _PROBE_CACHE.popitem(last=False)
+
+    return dict(result)
 
 
-def is_4k60(video_info: Optional[Dict[str, Any]]) -> bool:
+def is_4k60(video_info: dict[str, Any] | None) -> bool:
     """True só quando o ffprobe confirmou pelo menos 3840 de largura e cerca de 60 quadros por segundo."""
     info = video_info or {}
     return int(info.get("width") or 0) >= 3840 and float(info.get("fps") or 0) >= 59.0
 
 
-def _issue(level: str, field: str, message: str) -> Dict[str, str]:
+def _issue(level: str, field: str, message: str) -> dict[str, str]:
     return {"level": level, "field": field, "message": message}
 
 
 def validate_youtube_metadata(
-    ai_data: Dict[str, Any],
+    ai_data: dict[str, Any],
     title: str = "",
-    description: Optional[str] = None,
-    tags_csv: Optional[str] = None,
-) -> Dict[str, Any]:
+    description: str | None = None,
+    tags_csv: str | None = None,
+) -> dict[str, Any]:
     """Devolve {"ok": bool, "issues": [{level: 'erro'|'aviso', field, message}]}. 'ok' é falso se houver erro."""
-    issues: List[Dict[str, str]] = []
+    issues: list[dict[str, str]] = []
     info = ai_data.get("video_info")
 
     title = (title or "").strip()

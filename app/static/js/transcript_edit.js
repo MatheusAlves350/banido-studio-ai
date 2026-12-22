@@ -42,10 +42,28 @@ function startTranscriptEdit(row, seg, idx) {
     row.insertBefore(box, textBox);
     area.focus();
 
+    const rebuildWithFocus = () => {
+        const list = document.getElementById("transcript-results-list");
+        if (typeof rebuildListWithFocus === "function" && list) {
+            rebuildListWithFocus(list, renderTranscriptResults, {
+                key: String(idx),
+                itemSelector: ".transcript-row",
+                getItemKey: (item) => item?.dataset?.segmentIndex ?? null,
+                focusSelector: '[data-act="edit"]',
+                findTarget: (container, key) => key !== null
+                    ? container.querySelector(`[data-segment-index="${key}"] [data-act="edit"]`)
+                    : null,
+                fallbacks: ["#transcript-search-input", "#content-panel"],
+            });
+        } else {
+            renderTranscriptResults();
+        }
+    };
+
     box.addEventListener("click", async (ev) => {
-        const act = ev.target?.dataset?.act;
+        const act = ev.target?.closest?.("[data-act]")?.dataset?.act || ev.target?.dataset?.act;
         if (!act) return;
-        if (act === "cancel") { renderTranscriptResults(); return; }
+        if (act === "cancel") { rebuildWithFocus(); return; }
         const reqVideoId = activeVideoId;
         const url = `/api/video/${reqVideoId}/transcript/${act === "save" ? "edit" : "undo"}`;
         const payload = { index: idx, start: seg.start };
@@ -63,32 +81,21 @@ function startTranscriptEdit(row, seg, idx) {
             transcriptEdits = data.edits || {};
             const e = getSegmentEdit(seg, idx);
             seg.text = typeof data.text === "string" ? data.text : (e ? e.text : (edit ? edit.original : area.value));
+            if (typeof updateTranscriptSegmentIndex === "function") {
+                updateTranscriptSegmentIndex(idx);
+            }
             if (typeof data.youtube_description === "string") {
                 const ytDesc = data.youtube_description;
-                const ytBox = document.getElementById("yt-description-box");
-                if (ytBox) ytBox.value = ytDesc;
-                const charBadge = document.getElementById("yt-desc-char-count");
-                if (charBadge) {
-                    const len = ytDesc.length;
-                    charBadge.textContent = `${len.toLocaleString("pt-BR")} / 5.000 caracteres`;
-                    if (len > 5000) {
-                        charBadge.style.color = "#f87171";
-                        charBadge.style.background = "rgba(239, 68, 68, 0.18)";
-                    } else if (len >= 4500) {
-                        charBadge.style.color = "var(--accent-gold)";
-                        charBadge.style.background = "rgba(255, 183, 3, 0.18)";
-                    } else {
-                        charBadge.style.color = "var(--accent)";
-                        charBadge.style.background = "rgba(0, 229, 255, 0.1)";
-                    }
-                }
                 const cur = allVideos.find(v => v.id === reqVideoId);
                 if (cur && cur.data) cur.data.youtube_description = ytDesc;
                 if (typeof updatePublishPackDescription === "function") {
                     updatePublishPackDescription(ytDesc);
                 }
+                if (typeof refreshMetadataValidation === "function") {
+                    refreshMetadataValidation(reqVideoId);
+                }
             }
-            renderTranscriptResults();
+            rebuildWithFocus();
             showGlossarySuggestions(data.glossary_suggestions || []);
         } catch (err) {
             if (reqVideoId === activeVideoId) msg.textContent = "Erro: " + err.message;
@@ -108,7 +115,9 @@ function showGlossarySuggestions(terms) {
         btn.textContent = `Adicionar "${term}" ao glossário`;
         btn.title = "Você corrigiu esta palavra mais de uma vez. Ela ajuda o Whisper nas próximas transcrições.";
         btn.addEventListener("click", async () => {
-            btn.disabled = true;
+            if (btn.dataset.saving === "1") return;
+            btn.dataset.saving = "1";
+            btn.setAttribute("aria-disabled", "true");
             try {
                 const cur = await (await fetch("/api/glossary")).json();
                 const res = await fetch("/api/glossary", {
@@ -117,10 +126,23 @@ function showGlossarySuggestions(terms) {
                     body: JSON.stringify({ text: [...(cur.terms || []), term].join("\n") })
                 });
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                btn.remove();
-                if (!el.children.length) el.style.display = "none";
+                if (typeof removeOrHideWithFocus === "function") {
+                    removeOrHideWithFocus(btn, {
+                        mode: "remove",
+                        siblingSelector: "button",
+                        afterMutate: () => {
+                            if (!el.children.length) el.style.display = "none";
+                        },
+                        fallbacks: ["#btn-toggle-transcript", "#transcript-search-input", "#content-panel"],
+                        preventScroll: true,
+                    });
+                } else {
+                    btn.remove();
+                    if (!el.children.length) el.style.display = "none";
+                }
             } catch (err) {
-                btn.disabled = false;
+                delete btn.dataset.saving;
+                btn.removeAttribute("aria-disabled");
                 btn.textContent = "Erro ao salvar no glossário";
             }
         });

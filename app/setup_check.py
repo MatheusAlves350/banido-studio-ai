@@ -4,12 +4,11 @@ Banido Studio precisa está instalado e configurado, e explica como resolver cad
 
 Não importa PyTorch nem Whisper (resposta rápida, < 1 s na maioria das máquinas).
 """
-import os
 import shutil
-import subprocess
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any
 
+from app import windows_probe
 from app.config import (
     OBS_RECORDINGS_DIR, TEMP_DIR, MODELS_DIR, VOICE_BANK_DIR, PC_SPECS, WHISPER_MODEL_SIZE
 )
@@ -17,30 +16,26 @@ from app.config import (
 OK, WARN, ERROR = "ok", "warn", "error"
 
 
-def _item(key: str, status: str, title: str, detail: str, fix: str = "", action: str = "") -> Dict[str, str]:
+def _item(key: str, status: str, title: str, detail: str, fix: str = "", action: str = "") -> dict[str, str]:
     return {"key": key, "status": status, "title": title, "detail": detail, "fix": fix, "action": action}
 
 
-def _install_hint(winget_id: str, apt_pkg: str, brew_pkg: str) -> str:
-    if os.name == "nt":
-        return f"Abra o PowerShell e rode: winget install {winget_id} — depois feche e abra o Banido Studio de novo."
-    if shutil.which("brew"):
-        return f"No terminal, rode: brew install {brew_pkg}"
-    return f"No terminal, rode: sudo apt install {apt_pkg}"
+def _install_hint(winget_id: str) -> str:
+    return f"Abra o PowerShell e rode: winget install {winget_id} — depois feche e abra o Banido Studio de novo."
 
 
-def _check_ffmpeg() -> Dict[str, str]:
+def _check_ffmpeg() -> dict[str, str]:
     missing = [b for b in ("ffmpeg", "ffprobe") if not shutil.which(b)]
     if missing:
         return _item(
             "ffmpeg", ERROR, "FFmpeg não encontrado",
             "Sem o FFmpeg não dá para ler o áudio das gravações nem exportar cortes.",
-            _install_hint("Gyan.FFmpeg", "ffmpeg", "ffmpeg"),
+            _install_hint("Gyan.FFmpeg"),
         )
     return _item("ffmpeg", OK, "FFmpeg instalado", "Leitura de áudio e cortes de vídeo funcionando.")
 
 
-def _check_mkvpropedit() -> Dict[str, str]:
+def _check_mkvpropedit() -> dict[str, str]:
     try:
         from app.lossless_media import find_mkvpropedit
         found = find_mkvpropedit()
@@ -50,30 +45,33 @@ def _check_mkvpropedit() -> Dict[str, str]:
         return _item(
             "mkvtoolnix", WARN, "MKVToolNix não instalado (opcional)",
             "Gravar capítulos no arquivo continua funcionando, só que mais devagar (o arquivo é copiado inteiro).",
-            _install_hint("MoritzBunkus.MKVToolNix", "mkvtoolnix", "mkvtoolnix"),
+            _install_hint("MoritzBunkus.MKVToolNix"),
         )
     return _item("mkvtoolnix", OK, "MKVToolNix instalado", "Capítulos são gravados no arquivo em menos de 1 segundo.")
 
 
-def _check_gpu() -> Dict[str, str]:
-    has_nvidia = False
-    if shutil.which("nvidia-smi"):
-        try:
-            res = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3)
-            has_nvidia = res.returncode == 0 and "GPU" in (res.stdout or "")
-        except Exception:
-            has_nvidia = False
-    gpu_label = str(PC_SPECS.get("gpu") or "")
-    if has_nvidia:
-        return _item("gpu", OK, "Placa de vídeo NVIDIA detectada", f"{gpu_label}. A transcrição vai usar a GPU (bem mais rápido).")
-    return _item(
-        "gpu", WARN, "Sem placa de vídeo NVIDIA",
-        "A transcrição vai rodar no processador. Funciona, mas uma sessão de 2 horas pode levar horas.",
-        "Se o PC tem placa NVIDIA, atualize o driver. Sem GPU, use BANIDO_WHISPER_MODEL=medium no arquivo .env para ganhar velocidade.",
-    )
+def _check_gpu() -> dict[str, str]:
+    probe = windows_probe.probe_gpu_readiness()
+    gpu_label = str(probe.get("gpu_label") or PC_SPECS.get("gpu") or "").strip()
+    if not probe.get("has_nvidia"):
+        return _item(
+            "gpu", WARN, "Sem placa de vídeo NVIDIA",
+            "A transcrição vai rodar no processador. Funciona, mas uma sessão de 2 horas pode levar horas.",
+            "Se o PC tem placa NVIDIA, atualize o driver. Sem GPU, use BANIDO_WHISPER_MODEL=medium no arquivo .env para ganhar velocidade.",
+        )
+    if not probe.get("cuda_ready"):
+        issue = str(probe.get("issue") or "Bibliotecas CUDA/cuDNN indisponíveis ou incompatíveis no ambiente Python.")
+        fix = str(probe.get("fix") or "Reinstale as dependências de GPU pelo instalador oficial do Banido Studio.")
+        detail = f"{gpu_label}. {issue}" if gpu_label else issue
+        return _item(
+            "gpu", WARN, "GPU NVIDIA detectada, mas CUDA/cuDNN requer atenção",
+            detail,
+            fix,
+        )
+    return _item("gpu", OK, "Placa de vídeo NVIDIA detectada", f"{gpu_label}. A transcrição vai usar a GPU (bem mais rápido).")
 
 
-def _check_whisper_model() -> Dict[str, str]:
+def _check_whisper_model() -> dict[str, str]:
     model_dir = MODELS_DIR / "whisper"
     has_files = model_dir.exists() and any(p.is_file() and p.stat().st_size > 1_000_000 for p in model_dir.rglob("*"))
     if has_files:
@@ -85,7 +83,7 @@ def _check_whisper_model() -> Dict[str, str]:
     )
 
 
-def _check_ai_key() -> Dict[str, str]:
+def _check_ai_key() -> dict[str, str]:
     from app.database import get_setting
     has_google = bool(get_setting("google_api_key", ""))
     has_nvidia = bool(get_setting("nvidia_api_key", ""))
@@ -100,7 +98,7 @@ def _check_ai_key() -> Dict[str, str]:
     )
 
 
-def _check_obs_folder() -> Dict[str, str]:
+def _check_obs_folder() -> dict[str, str]:
     if not OBS_RECORDINGS_DIR.exists():
         return _item(
             "obs_folder", ERROR, "Pasta de gravações não existe",
@@ -125,7 +123,11 @@ def _free_gb(path: Path) -> float:
         return -1.0
 
 
-def _check_disk() -> Dict[str, str]:
+def _fmt_free_gb(val: float) -> str:
+    return f"{val:.0f} GB" if val >= 0 else "não disponível"
+
+
+def _check_disk() -> dict[str, str]:
     rec_free = _free_gb(OBS_RECORDINGS_DIR)
     tmp_free = _free_gb(TEMP_DIR)
     biggest = 0.0
@@ -133,20 +135,33 @@ def _check_disk() -> Dict[str, str]:
         biggest = max((p.stat().st_size for p in OBS_RECORDINGS_DIR.glob("*.mkv")), default=0) / (1024 ** 3)
     except Exception:
         pass
-    detail = f"Livre no disco das gravações: {rec_free:.0f} GB. No disco temporário: {tmp_free:.0f} GB."
-    if rec_free >= 0 and biggest > 0 and rec_free < biggest + 2:
+    detail = f"Livre no disco das gravações: {_fmt_free_gb(rec_free)}. No disco temporário: {_fmt_free_gb(tmp_free)}."
+
+    inaccessible: list[str] = []
+    if rec_free < 0:
+        inaccessible.append(f"pasta de gravações ({OBS_RECORDINGS_DIR})")
+    if tmp_free < 0:
+        inaccessible.append(f"pasta temporária ({TEMP_DIR})")
+    if inaccessible:
+        return _item(
+            "disk", WARN, "Não foi possível medir o espaço em disco",
+            f"{detail} Não foi possível acessar: {' e '.join(inaccessible)}.",
+            "Verifique se as pastas configuradas existem e se os discos estão conectados (ajuste BANIDO_OBS_DIR ou BANIDO_TEMP_DIR no arquivo .env se necessário).",
+        )
+
+    if biggest > 0 and rec_free < biggest + 2:
         return _item(
             "disk", WARN, "Pouco espaço para ajustar o áudio",
             detail + f" Ajustar o áudio da maior gravação ({biggest:.0f} GB) precisa de espaço igual ao tamanho dela.",
             "Libere espaço no disco das gravações. Transcrever e criar títulos continua funcionando.",
         )
-    if 0 <= tmp_free < 5:
+    if tmp_free < 5:
         return _item("disk", WARN, "Pouco espaço temporário", detail, "Libere espaço ou aponte BANIDO_TEMP_DIR para outro disco no .env.")
     return _item("disk", OK, "Espaço em disco suficiente", detail)
 
 
-def _check_voice_bank() -> Dict[str, str]:
-    names: List[str] = []
+def _check_voice_bank() -> dict[str, str]:
+    names: list[str] = []
     if VOICE_BANK_DIR.exists():
         names = [d.name for d in VOICE_BANK_DIR.iterdir() if d.is_dir()]
     if not names:
@@ -161,7 +176,7 @@ def _check_voice_bank() -> Dict[str, str]:
 CHECKS = [_check_ffmpeg, _check_obs_folder, _check_ai_key, _check_gpu, _check_whisper_model, _check_disk, _check_mkvpropedit, _check_voice_bank]
 
 
-def run_setup_check() -> Dict[str, Any]:
+def run_setup_check() -> dict[str, Any]:
     items = []
     for fn in CHECKS:
         try:

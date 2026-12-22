@@ -4,7 +4,7 @@ O arquivo é um texto simples, um termo por linha, em DATABASE_DIR/glossario.txt
 Quem preferir pode editar o arquivo à mão; a interface usa as mesmas funções.
 """
 from pathlib import Path
-from typing import Iterable, List, Optional
+from collections.abc import Iterable
 
 from app.config import DATABASE_DIR
 from app.win_fs import safe_replace_windows
@@ -14,9 +14,9 @@ MAX_TERMS = 200
 MAX_TERM_LEN = 40
 
 
-def normalize_terms(raw: Iterable[str]) -> List[str]:
+def normalize_terms(raw: Iterable[str]) -> list[str]:
     """Limpa espaços, tira linhas vazias e repetidas (sem diferenciar maiúsculas) e aplica os limites."""
-    terms: List[str] = []
+    terms: list[str] = []
     seen = set()
     for item in raw:
         term = " ".join(str(item or "").replace(",", " ").split())[:MAX_TERM_LEN].strip()
@@ -29,11 +29,11 @@ def normalize_terms(raw: Iterable[str]) -> List[str]:
     return terms
 
 
-def parse_glossary_text(text: str) -> List[str]:
+def parse_glossary_text(text: str) -> list[str]:
     return normalize_terms(str(text or "").splitlines())
 
 
-def load_glossary(path: Optional[Path] = None) -> List[str]:
+def load_glossary(path: Path | None = None) -> list[str]:
     path = path or GLOSSARY_PATH
     try:
         return parse_glossary_text(path.read_text(encoding="utf-8-sig"))
@@ -41,7 +41,7 @@ def load_glossary(path: Optional[Path] = None) -> List[str]:
         return []
 
 
-def save_glossary(terms: Iterable[str], path: Optional[Path] = None) -> List[str]:
+def save_glossary(terms: Iterable[str], path: Path | None = None) -> list[str]:
     path = path or GLOSSARY_PATH
     clean = normalize_terms(terms)
     path.parent.mkdir(parents=True, exist_ok=True)

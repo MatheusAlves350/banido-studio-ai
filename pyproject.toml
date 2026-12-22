@@ -9,7 +9,8 @@ line-length = 120
 # F e E9: erros graves (nome indefinido, import sem uso, erro de sintaxe).
 # B: armadilhas comuns de Python (flake8-bugbear).
 # PLE: erros detectados pelo Pylint.
-select = ["E9", "F", "B", "PLE"]
+# UP006, UP035, UP045: tipagem moderna PEP 585 / PEP 604 e imports de collections.abc.
+select = ["E9", "F", "B", "PLE", "UP006", "UP035", "UP045"]
 ignore = [
     "B008",  # Body()/Depends() como valor padrão é o padrão do FastAPI
     "B904",  # "raise ... from err" em rotas: só muda a mensagem do traceback

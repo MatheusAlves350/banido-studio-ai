@@ -119,3 +119,22 @@ def test_lifespan_avisa_quando_allowed_hosts_curinga_em_modo_rede(monkeypatch, c
     asyncio.run(_run_lifespan())
     out_restricted = capsys.readouterr().out
     assert "BANIDO_ALLOWED_HOSTS" not in out_restricted
+
+
+def test_login_page_html_possui_rotulo_visivel_associado_a_senha():
+    from app.security import login_page_html
+
+    page = login_page_html()
+    assert '<label for="login-password">Senha de acesso</label>' in page
+    assert 'id="login-password"' in page
+    assert 'type="password"' in page
+    assert 'name="password"' in page
+    assert 'autocomplete="current-password"' in page
+    assert "required" in page
+    assert "<style>" in page
+    assert "/static/" not in page
+
+    page_with_err = login_page_html("Senha incorreta.")
+    assert '<p class="err">Senha incorreta.</p>' in page_with_err
+    assert '<label for="login-password">Senha de acesso</label>' in page_with_err
+

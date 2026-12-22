@@ -10,9 +10,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=8">
+    <link rel="stylesheet" href="/static/style.css?v=9">
     <link rel="stylesheet" href="/static/updater.css?v=3">
-    <link rel="stylesheet" href="/static/setup.css?v=3">
+    <link rel="stylesheet" href="/static/setup.css?v=4">
 </head>
 <body>
     <a class="skip-link" href="#content-panel">Pular para o conteúdo</a>
@@ -49,17 +49,17 @@
                     <p>Ajusta o volume de todas as gravações da pasta, uma por vez. Pode levar horas.</p>
                     <div class="btn-with-help">
                         <button type="button" id="btn-normalize-batch" class="btn-settings">Ajustar volume de todas</button>
-                        <button type="button" class="help" popovertarget="help-normalize-batch" popovertargetaction="show" interestfor="help-normalize-batch" aria-label="Mais sobre ajustar volume de todas" aria-expanded="false">?</button>
+                        <button type="button" class="help" popovertarget="help-normalize-batch" popovertargetaction="toggle" interestfor="help-normalize-batch" aria-label="Mais sobre ajustar volume de todas" aria-expanded="false">?</button>
                         <div id="help-normalize-batch" class="help-popover" popover="hint" role="tooltip">Ajusta o volume (Faixa 1) de todos os vídeos pendentes no padrão do YouTube, sem mexer na imagem.</div>
                     </div>
                     <div class="btn-with-help">
                         <button type="button" id="btn-rebuild-voice-bank-sidebar" class="btn-settings">Recalcular banco de vozes</button>
-                        <button type="button" class="help" popovertarget="help-rebuild-voices-sidebar" popovertargetaction="show" interestfor="help-rebuild-voices-sidebar" aria-label="Mais sobre recalcular banco de vozes" aria-expanded="false">?</button>
+                        <button type="button" class="help" popovertarget="help-rebuild-voices-sidebar" popovertargetaction="toggle" interestfor="help-rebuild-voices-sidebar" aria-label="Mais sobre recalcular banco de vozes" aria-expanded="false">?</button>
                         <div id="help-rebuild-voices-sidebar" class="help-popover" popover="hint" role="tooltip">Recalcula os arquivos de voz (embedding.npy e embeddings_bank.npy) de todas as pastas em vozes_amigos/, usando todos os .wav válidos.</div>
                     </div>
                     <div class="btn-with-help">
                         <button type="button" id="btn-open-voice-cleanup-sidebar" class="btn-settings">Limpar amostras antigas</button>
-                        <button type="button" class="help" popovertarget="help-voice-cleanup-sidebar" popovertargetaction="show" interestfor="help-voice-cleanup-sidebar" aria-label="Mais sobre limpar amostras antigas" aria-expanded="false">?</button>
+                        <button type="button" class="help" popovertarget="help-voice-cleanup-sidebar" popovertargetaction="toggle" interestfor="help-voice-cleanup-sidebar" aria-label="Mais sobre limpar amostras antigas" aria-expanded="false">?</button>
                         <div id="help-voice-cleanup-sidebar" class="help-popover" popover="hint" role="tooltip">Mostra e limpa amostras .wav antigas ou curtas, pasta por pasta de cada amigo.</div>
                     </div>
                     <div id="batch-audio-status" class="batch-status" style="display: none;"></div>
@@ -96,9 +96,12 @@
                 <div class="empty-state" id="empty-state">
                     <div class="welcome">
                         <h2>Da gravação do OBS ao vídeo pronto para o YouTube</h2>
-                        <p class="welcome-lead">O Banido Studio escuta a gravação, separa quem falou, escreve a legenda e sugere títulos, capítulos e os melhores momentos para cortar.</p>
+                        <p class="welcome-lead" id="welcome-lead">O Banido Studio escuta a gravação, separa quem falou, escreve a legenda e sugere títulos, capítulos e os melhores momentos para cortar.</p>
+                        <p class="welcome-lead" id="setup-inline-lead" hidden>Responda o essencial para o Banido Studio funcionar do seu jeito.</p>
 
-                        <ol class="how-steps">
+                        <section class="setup-inline-card" id="setup-inline-card" aria-labelledby="setup-inline-title" hidden></section>
+
+                        <ol class="how-steps" id="how-steps">
                             <li><strong>Escolha uma gravação</strong> na lista à esquerda.</li>
                             <li><strong>Diga qual jogo foi</strong> e clique em <em>Processar vídeo</em>. Pode deixar rodando.</li>
                             <li><strong>Confira as vozes</strong>: ouça cada trecho e diga quem é. Na próxima vez ele reconhece sozinho.</li>
@@ -147,7 +150,7 @@
                                 <label for="session-context-input" class="field-label">
                                     Contexto da sessão <span class="optional">(opcional)</span>
                                 </label>
-                                <button type="button" class="help" popovertarget="help-session-context" popovertargetaction="show" interestfor="help-session-context" aria-label="Mais sobre contexto da sessão" aria-expanded="false">?</button>
+                                <button type="button" class="help" popovertarget="help-session-context" popovertargetaction="toggle" interestfor="help-session-context" aria-label="Mais sobre contexto da sessão" aria-expanded="false">?</button>
                                 <div id="help-session-context" class="help-popover" popover="hint" role="tooltip">Escreva nomes, apelidos, mapas ou o assunto da call. Isso ajuda a IA a escrever os nomes certos na legenda e a criar títulos melhores. Ex.: “Kaio e Rafa, ranqueada no mapa Ilios”.</div>
                             </div>
                             <input type="text" id="session-context-input" placeholder="Ex.: Kaio e Rafa, ranqueada no mapa Ilios">
@@ -158,7 +161,7 @@
                                 <input type="checkbox" id="chk-normalize-on-process">
                                 <span>Deixar o volume no padrão do YouTube ao processar</span>
                             </label>
-                            <button type="button" class="help" popovertarget="help-normalize-on-process" popovertargetaction="show" interestfor="help-normalize-on-process" aria-label="Mais sobre volume padrão do YouTube" aria-expanded="false">?</button>
+                            <button type="button" class="help" popovertarget="help-normalize-on-process" popovertargetaction="toggle" interestfor="help-normalize-on-process" aria-label="Mais sobre volume padrão do YouTube" aria-expanded="false">?</button>
                             <div id="help-normalize-on-process" class="help-popover" popover="hint" role="tooltip">Equilibra a sua voz e a do Discord e coloca o volume no nível que o YouTube espera (-15,5 LUFS), para ninguém ficar alto ou baixo demais. A imagem do vídeo não é recodificada, então a qualidade não muda. Precisa de espaço livre igual ao tamanho do arquivo.</div>
                         </div>
                         <p id="normalize-on-process-hint" class="field-hint"></p>
@@ -168,7 +171,7 @@
                                 <input type="checkbox" id="chk-separate-tracks" checked>
                                 <span>Preservar falas simultâneas (transcrever microfone e Discord separadamente)</span>
                             </label>
-                            <button type="button" class="help" popovertarget="help-separate-tracks" popovertargetaction="show" interestfor="help-separate-tracks" aria-label="Mais sobre preservar falas simultâneas" aria-expanded="false">?</button>
+                            <button type="button" class="help" popovertarget="help-separate-tracks" popovertargetaction="toggle" interestfor="help-separate-tracks" aria-label="Mais sobre preservar falas simultâneas" aria-expanded="false">?</button>
                             <div id="help-separate-tracks" class="help-popover" popover="hint" role="tooltip">Transcreve o seu microfone e o Discord em duas passadas, para não perder trechos em que vocês falam ao mesmo tempo. Desmarque para processar em uma passada só, que é mais rápida em computadores mais modestos.</div>
                         </div>
 
@@ -276,38 +279,23 @@
                         </div>
 
                         <div class="tabs" role="tablist" aria-label="Resultados do vídeo">
-                            <button type="button" role="tab" class="tab" id="tab-btn-titulo" aria-controls="tab-titulo" aria-selected="true">Título e resumo</button>
+                            <button type="button" role="tab" class="tab" id="tab-btn-titulo" aria-controls="tab-titulo" aria-selected="true">Resumo</button>
                             <button type="button" role="tab" class="tab" id="tab-btn-vozes" aria-controls="tab-vozes" aria-selected="false">Vozes <span class="tab-count" id="tab-count-vozes"></span></button>
                             <button type="button" role="tab" class="tab" id="tab-btn-momentos" aria-controls="tab-momentos" aria-selected="false">Melhores momentos</button>
-                            <button type="button" role="tab" class="tab" id="tab-btn-publicar" aria-controls="tab-publicar" aria-selected="false">Pacote de publicação</button>
-                            <button type="button" role="tab" class="tab" id="tab-btn-youtube" aria-controls="tab-youtube" aria-selected="false">Descrição do YouTube</button>
+                            <button type="button" role="tab" class="tab" id="tab-btn-publicar" aria-controls="tab-publicar" aria-selected="false">Publicar</button>
                             <button type="button" role="tab" class="tab" id="tab-btn-transcricao" aria-controls="tab-transcricao" aria-selected="false">Legenda</button>
                             <button type="button" role="tab" class="tab" id="tab-btn-avancado" aria-controls="tab-avancado" aria-selected="false">Avançado</button>
                         </div>
 
-                        <!-- ABA: TÍTULO E RESUMO -->
+                        <!-- ABA: RESUMO -->
                         <div class="tab-panel" role="tabpanel" id="tab-titulo" aria-labelledby="tab-btn-titulo">
-                            <div class="grid-2col">
-                                <section class="card">
-                                    <h3>Escolha o título</h3>
-                                    <p class="section-desc">O arquivo do vídeo e a legenda (.srt) são renomeados com o título escolhido. A data da gravação fica no começo do nome.</p>
-                                    <div class="title-options-list" id="title-options-list"></div>
-                                    <p id="title-regen-status" class="field-hint" role="status"></p>
-                                    <div class="rename-action">
-                                        <label class="sr-only" for="custom-title-input">Título personalizado</label>
-                                        <input type="text" id="custom-title-input" placeholder="Ou escreva o seu título">
-                                        <button type="button" id="btn-apply-rename" class="btn-primary">Renomear arquivo</button>
-                                    </div>
-                                    <p id="rename-feedback" class="inline-feedback" role="status" hidden></p>
-                                </section>
-                                <section class="card">
-                                    <h3>Cenas da gravação</h3>
-                                    <p class="section-desc">16 quadros ao longo do vídeo, usados pela IA para reconhecer o jogo.</p>
-                                    <div class="mosaic-preview-wrapper">
-                                        <img id="mosaic-img" src="" alt="Mosaico com 16 cenas da gravação">
-                                    </div>
-                                </section>
-                            </div>
+                            <section class="card">
+                                <h3>Cenas da gravação</h3>
+                                <p class="section-desc">16 quadros ao longo do vídeo, usados pela IA para reconhecer o jogo.</p>
+                                <div class="mosaic-preview-wrapper">
+                                    <img id="mosaic-img" src="" alt="Mosaico com 16 cenas da gravação">
+                                </div>
+                            </section>
                             <div class="grid-2col">
                                 <section class="card">
                                     <h3>Capítulos</h3>
@@ -327,10 +315,10 @@
                                     <h3>Quem é quem</h3>
                                     <div class="yt-actions" style="margin: 0;">
                                         <button type="button" id="btn-rebuild-voice-bank" class="btn-secondary btn-sm">Recalcular banco de vozes</button>
-                                        <button type="button" class="help" popovertarget="help-rebuild-voices" popovertargetaction="show" interestfor="help-rebuild-voices" aria-label="Mais sobre recalcular banco de vozes" aria-expanded="false">?</button>
+                                        <button type="button" class="help" popovertarget="help-rebuild-voices" popovertargetaction="toggle" interestfor="help-rebuild-voices" aria-label="Mais sobre recalcular banco de vozes" aria-expanded="false">?</button>
                                         <div id="help-rebuild-voices" class="help-popover" popover="hint" role="tooltip">Recalcula os arquivos de voz (embedding.npy e embeddings_bank.npy) de todas as pastas em vozes_amigos/, usando todos os .wav válidos.</div>
                                         <button type="button" id="btn-open-voice-cleanup" class="btn-secondary btn-sm">Limpar amostras antigas</button>
-                                        <button type="button" class="help" popovertarget="help-voice-cleanup" popovertargetaction="show" interestfor="help-voice-cleanup" aria-label="Mais sobre limpar amostras antigas" aria-expanded="false">?</button>
+                                        <button type="button" class="help" popovertarget="help-voice-cleanup" popovertargetaction="toggle" interestfor="help-voice-cleanup" aria-label="Mais sobre limpar amostras antigas" aria-expanded="false">?</button>
                                         <div id="help-voice-cleanup" class="help-popover" popover="hint" role="tooltip">Mostra e limpa amostras .wav antigas ou curtas, pasta por pasta de cada amigo.</div>
                                     </div>
                                 </div>
@@ -364,7 +352,7 @@
                                             <input type="checkbox" id="chk-keep-all-tracks">
                                             <span>Manter todas as faixas de áudio nos cortes</span>
                                         </label>
-                                        <button type="button" class="help" popovertarget="help-keep-all-tracks" popovertargetaction="show" interestfor="help-keep-all-tracks" aria-label="Mais sobre manter todas as faixas de áudio" aria-expanded="false">?</button>
+                                        <button type="button" class="help" popovertarget="help-keep-all-tracks" popovertargetaction="toggle" interestfor="help-keep-all-tracks" aria-label="Mais sobre manter todas as faixas de áudio" aria-expanded="false">?</button>
                                         <div id="help-keep-all-tracks" class="help-popover" popover="hint" role="tooltip">Marque se você vai editar o corte depois (ex.: no DaVinci ou Premiere) e quer o microfone, o Discord e o jogo em faixas separadas. Desmarcado, o corte sai com um único áudio já mixado.</div>
                                     </div>
                                     <div class="check-line">
@@ -372,7 +360,7 @@
                                             <input type="checkbox" id="chk-exact-cut">
                                             <span>Corte exato no quadro (início preciso)</span>
                                         </label>
-                                        <button type="button" class="help" popovertarget="help-exact-cut" popovertargetaction="show" interestfor="help-exact-cut" aria-label="Mais sobre corte exato no quadro" aria-expanded="false">?</button>
+                                        <button type="button" class="help" popovertarget="help-exact-cut" popovertargetaction="toggle" interestfor="help-exact-cut" aria-label="Mais sobre corte exato no quadro" aria-expanded="false">?</button>
                                         <div id="help-exact-cut" class="help-popover" popover="hint" role="tooltip">Refaz a imagem do corte para começar exatamente no segundo escolhido. Fica mais lento e usa um pouco mais de espaço. Desmarcado, o corte é feito sem perda de qualidade, mas pode começar 1 ou 2 segundos antes.</div>
                                     </div>
                                     <span class="field-hint">Sem o corte exato, o corte começa no quadro-chave anterior e pode ter 1 ou 2 segundos a mais.</span>
@@ -389,14 +377,15 @@
                             </section>
                         </div>
 
-                        <!-- ABA: PACOTE DE PUBLICAÇÃO -->
+                        <!-- ABA: PUBLICAR -->
                         <div class="tab-panel" role="tabpanel" id="tab-publicar" aria-labelledby="tab-btn-publicar" hidden="until-found">
                             <section class="card pack">
                                 <div class="card-title-group">
                                     <h3>Tudo para publicar no YouTube</h3>
-                                    <button type="button" id="pack-copy-all" class="btn-primary">Copiar tudo</button>
+                                    <div class="copy-anchor"><button type="button" id="pack-copy-all" class="btn-primary">Copiar tudo</button></div>
                                 </div>
                                 <p class="section-desc">Cada bloco tem o seu botão de copiar. A ordem é a do formulário do YouTube Studio: título, descrição e tags. O programa não envia nada para lugar nenhum: a publicação é feita por você.</p>
+                                <div id="yt-validation" class="validation-box" role="status" hidden></div>
                                 <p id="pack-empty" class="section-desc" hidden>Este vídeo ainda não tem título, descrição e capítulos. Processe o vídeo primeiro.</p>
                             </section>
                             <section class="card pack-block">
@@ -404,11 +393,18 @@
                                     <h3>Título</h3>
                                     <span class="tag-badge" id="pack-title-count">0 / 100</span>
                                 </div>
-                                <p class="section-desc">É o título escolhido na aba “Título e resumo”. Para trocar, volte lá.</p>
-                                <div class="pack-row">
-                                    <input type="text" id="pack-title" readonly aria-label="Título">
+                                <p class="section-desc">Escolha uma sugestão ou escreva o seu título. Ao renomear, o arquivo do vídeo e a legenda (.srt) mantêm a data da gravação no começo.</p>
+                                <div class="title-options-list" id="title-options-list"></div>
+                                <p id="title-regen-status" class="field-hint" role="status"></p>
+                                <div class="pack-title-editor">
+                                    <label class="sr-only" for="custom-title-input">Título personalizado</label>
+                                    <input type="text" id="custom-title-input" placeholder="Ou escreva o seu título">
+                                </div>
+                                <div class="yt-actions pack-actions">
+                                    <button type="button" id="btn-apply-rename" class="btn-secondary">Renomear arquivo</button>
                                     <button type="button" class="btn-secondary" data-pack-copy="title">Copiar título</button>
                                 </div>
+                                <p id="rename-feedback" class="inline-feedback" role="status" hidden></p>
                             </section>
                             <section class="card pack-block">
                                 <div class="card-title-group">
@@ -417,7 +413,7 @@
                                 </div>
                                 <p class="section-desc">Já inclui o resumo, a ficha técnica e os capítulos com horário.</p>
                                 <textarea id="pack-desc" rows="8" readonly aria-label="Descrição"></textarea>
-                                <div class="yt-actions"><button type="button" class="btn-secondary" data-pack-copy="desc">Copiar descrição</button></div>
+                                <div class="yt-actions pack-actions"><button type="button" class="btn-secondary" data-pack-copy="desc">Copiar descrição</button></div>
                             </section>
                             <section class="card pack-block">
                                 <div class="card-title-group">
@@ -425,7 +421,7 @@
                                     <span class="tag-badge" id="pack-tags-count">0 / 500</span>
                                 </div>
                                 <textarea id="pack-tags" rows="2" readonly aria-label="Tags"></textarea>
-                                <div class="yt-actions"><button type="button" class="btn-secondary" data-pack-copy="tags">Copiar tags</button></div>
+                                <div class="yt-actions pack-actions"><button type="button" class="btn-secondary" data-pack-copy="tags">Copiar tags</button></div>
                             </section>
                             <section class="card pack-block">
                                 <div class="card-title-group">
@@ -434,35 +430,18 @@
                                 </div>
                                 <p class="section-desc">Só os capítulos, para quem prefere colar separado. O primeiro precisa começar em 00:00:00 e o YouTube exige pelo menos 3.</p>
                                 <textarea id="pack-chapters" rows="6" readonly aria-label="Capítulos"></textarea>
-                                <div class="yt-actions"><button type="button" class="btn-secondary" data-pack-copy="chapters">Copiar capítulos</button></div>
-                            </section>
-                        </div>
-
-                        <!-- ABA: YOUTUBE -->
-                        <div class="tab-panel" role="tabpanel" id="tab-youtube" aria-labelledby="tab-btn-youtube" hidden="until-found">
-                            <section class="card">
-                                <div class="card-title-group">
-                                    <h3>Descrição pronta para colar no YouTube</h3>
-                                    <span class="tag-badge" id="yt-desc-char-count">0 / 5.000 caracteres</span>
-                                </div>
-                                <p class="section-desc">Inclui resumo, participantes e capítulos com horário (o YouTube transforma esses horários em marcadores no vídeo).</p>
-                                <div class="yt-actions">
-                                    <button type="button" id="btn-copy-yt-desc" class="btn-primary">Copiar descrição</button>
-                                    <button type="button" id="btn-copy-yt-tags" class="btn-secondary">Copiar tags</button>
-                                    <button type="button" id="btn-copy-chapters" class="btn-secondary">Copiar capítulos</button>
+                                <div class="yt-actions pack-actions">
+                                    <button type="button" id="btn-copy-chapters" class="btn-secondary" data-pack-copy="chapters">Copiar capítulos</button>
                                     <button type="button" id="btn-save-chapters-txt" class="btn-secondary" title="Salva um arquivo .txt com os capítulos ao lado da gravação">Salvar capítulos em .txt</button>
                                 </div>
-                                <div id="yt-validation" class="validation-box" role="status" hidden></div>
-                                <label class="sr-only" for="yt-description-box">Descrição do YouTube</label>
-                                <textarea id="yt-description-box" rows="14" readonly></textarea>
                             </section>
-                            <section class="card" id="thumbnail-card">
-                                <h3>Sugestão de miniatura</h3>
-                                <p class="section-desc">Separa de 3 a 5 quadros nítidos dos momentos mais agitados (1280x720, prontos para o YouTube) e sugere dois textos curtos de chamada. Escolha, baixe e monte a capa no editor que preferir.</p>
-                                <div class="yt-actions">
+                            <section class="card pack-block" id="thumbnail-card">
+                                <div class="card-title-group">
+                                    <h3>Sugestão de miniatura</h3>
                                     <button type="button" id="btn-suggest-thumbnails" class="btn-secondary">Sugerir miniaturas</button>
-                                    <span id="thumbnail-status" class="field-hint" role="status"></span>
                                 </div>
+                                <p class="section-desc">Separa de 3 a 5 quadros nítidos dos momentos mais agitados (1280x720, prontos para o YouTube) e sugere dois textos curtos de chamada. Escolha, baixe e monte a capa no editor que preferir.</p>
+                                <span id="thumbnail-status" class="field-hint" role="status"></span>
                                 <div id="thumbnail-texts" class="thumbnail-texts"></div>
                                 <div id="thumbnail-grid" class="thumbnail-grid"></div>
                             </section>
@@ -692,13 +671,13 @@
     <div id="toast-live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 
     <script src="/static/js/api.js?v=1"></script>
-    <script src="/static/js/state.js?v=2"></script>
+    <script src="/static/js/state.js?v=3"></script>
     <script src="/static/js/utils.js?v=3"></script>
-    <script src="/static/js/events.js?v=3"></script>
+    <script src="/static/js/events.js?v=4"></script>
     <script src="/static/js/status.js?v=2"></script>
-    <script src="/static/js/videos.js?v=3"></script>
+    <script src="/static/js/videos.js?v=4"></script>
     <script src="/static/js/transcript.js?v=2"></script>
-    <script src="/static/js/transcript_edit.js?v=2"></script>
+    <script src="/static/js/transcript_edit.js?v=3"></script>
     <script src="/static/js/speakers.js?v=2"></script>
     <script src="/static/js/highlights.js?v=2"></script>
     <script src="/static/js/processing.js?v=3"></script>
@@ -712,16 +691,16 @@
     <script src="/static/js/titles.js?v=1"></script>
     <script src="/static/js/mosaics.js?v=2"></script>
     <script src="/static/js/thumbnails.js?v=2"></script>
-    <script src="/static/guide.js?v=2"></script>
+    <script src="/static/guide.js?v=3"></script>
     <script src="/static/updater.js?v=3"></script>
-    <script src="/static/setup.js?v=2"></script>
+    <script src="/static/setup.js?v=3"></script>
     <script src="/static/env-settings.js?v=2"></script>
     <script src="/static/diagnostics.js?v=2"></script>
     <script src="/static/backup.js?v=2"></script>
     <script src="/static/avisos.js?v=2"></script>
     <script src="/static/fila.js?v=2"></script>
-    <script src="/static/pacote.js?v=2"></script>
+    <script src="/static/pacote.js?v=3"></script>
     <script src="/static/obs.js?v=2"></script>
-    <script src="/static/tour.js?v=2"></script>
+    <script src="/static/tour.js?v=3"></script>
 </body>
 </html>

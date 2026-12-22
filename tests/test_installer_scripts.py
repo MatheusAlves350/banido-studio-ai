@@ -57,3 +57,117 @@ def test_get_pip_e_7zr_tem_sha256_fixado_e_verificado_antes_da_execucao():
     idx_verify_7z = ps1.index("VerificarSha256 $sevenZip $SevenZipSha256")
     idx_exec_7z = ps1.index("ExecutarQuieto $sevenZip")
     assert idx_verify_7z < idx_exec_7z
+
+
+def test_chaves_de_espaco_e_atualizacao_sao_aceitas_e_repassadas():
+    ps1 = (RAIZ / "installer" / "Instalar.ps1").read_text(encoding="ascii")
+    sem_perguntas = (RAIZ / "installer" / "InstalarSemPerguntas.ps1").read_text(encoding="ascii")
+    iss = (RAIZ / "installer" / "banido_studio.iss").read_text(encoding="utf-8")
+
+    for chave in ("Atualizacao", "IgnorarEspacoPrograma", "IgnorarEspacoDados"):
+        assert f"[switch]${chave}" in ps1
+        assert f"[switch]${chave}" in sem_perguntas
+        assert f"$args2['{chave}'] = $true" in sem_perguntas
+        assert f"-{chave}" in iss
+
+    assert "if ($Atualizacao -or $IgnorarEspacoPrograma)" in ps1
+    assert "if ($Atualizacao -or $IgnorarEspacoDados)" in ps1
+
+
+def test_robocopy_encerra_python_do_runtime_e_limita_retentativas():
+    ps1 = (RAIZ / "installer" / "Instalar.ps1").read_text(encoding="ascii")
+    m_fn = re.search(r"function EncerrarPythonDaInstalacao\b.*?\n\}", ps1, re.DOTALL)
+    assert m_fn, "function EncerrarPythonDaInstalacao nao encontrada"
+    corpo = m_fn.group(0)
+    assert "Win32_Process" in corpo
+    assert "Name='python.exe'" in corpo
+    assert "$RuntimeDir" in corpo
+    assert "StartsWith($runtimeNorm" in corpo
+    assert "Stop-Process" in corpo
+
+    idx_kill = ps1.index("EncerrarPythonDaInstalacao\r\n") if "\r\n" in ps1 else ps1.index("EncerrarPythonDaInstalacao\n")
+    idx_robo = ps1.index("& robocopy $FonteDir $CodigoDir")
+    assert idx_kill < idx_robo
+    assert re.search(r"& robocopy \$FonteDir \$CodigoDir .*?/R:3\s+/W:2", ps1)
+
+
+def test_inno_setup_verifica_codigo_de_saida_do_powershell_antes_de_reabrir():
+    iss = (RAIZ / "installer" / "banido_studio.iss").read_text(encoding="utf-8")
+    secao_run = re.search(r"\[Run\](.*?)\[UninstallRun\]", iss, re.DOTALL)
+    assert secao_run, "Secao [Run] nao encontrada"
+    run_txt = secao_run.group(1)
+    assert "powershell.exe" not in run_txt
+    assert "Check: InstalacaoConcluidaComSucesso" in run_txt
+    assert "Check: IsAtualizacao" not in run_txt
+
+    assert "procedure CurStepChanged(CurStep: TSetupStep);" in iss
+    assert "Exec('powershell.exe'" in iss
+    assert "ExecOk and (ResultCode = 0)" in iss
+    assert "instalacao.log" in iss
+    assert "ShellExec('', ExpandConstant('{app}\\Banido_Studio.bat')" in iss
+
+
+def test_instalacao_pytorch_nvidia_respeita_teto_menor_que_2_8_0():
+    ps1 = (RAIZ / "installer" / "Instalar.ps1").read_text(encoding="ascii")
+    reqs = (RAIZ / "requirements.txt").read_text(encoding="utf-8")
+    assert "torch>=2.1.0,<2.8.0" in reqs
+    assert "torchaudio>=2.1.0,<2.8.0" in reqs
+
+    chamadas_nvidia = re.findall(r"ExecutarPython\s+@\([^\n]*--index-url[^\n]*\)", ps1)
+    assert len(chamadas_nvidia) == 2
+    for chamada in chamadas_nvidia:
+        assert "'torch>=2.1.0,<2.8.0'" in chamada
+        assert "'torchaudio>=2.1.0,<2.8.0'" in chamada
+        assert "'torch'," not in chamada
+        assert "'torchaudio'," not in chamada
+
+
+def test_launcher_bat_encerra_sem_pause_no_codigo_de_atualizacao():
+    bat = (RAIZ / "Iniciar_Banido_Studio.bat").read_text(encoding="utf-8")
+    m_update = re.search(r"if !EXIT_CODE! equ 4 \((.*?)\)", bat, re.DOTALL)
+    assert m_update, "Bloco de tratamento do codigo 4 nao encontrado em Iniciar_Banido_Studio.bat"
+    bloco = m_update.group(1)
+    assert "pause" not in bloco.lower()
+    assert "exit /b 0" in bloco.lower()
+
+
+def test_iniciar_bat_usa_get_nettcpconnection_sem_depender_de_listening():
+    bat = (RAIZ / "Iniciar_Banido_Studio.bat").read_text(encoding="utf-8")
+    assert 'findstr "LISTENING"' not in bat
+    assert "netstat" not in bat
+    assert "Get-NetTCPConnection" in bat
+    assert "-LocalPort %PORT%" in bat
+    assert "-State Listen" in bat
+    assert "Get-Process" in bat
+    for nome_proc in ("'python'", "'pythonw'", "'uvicorn'"):
+        assert nome_proc in bat
+    assert "BANIDO_PORT" in bat
+    # Preserva o laco for /l que protege o reinicio com codigo de saida 3 apos auto-atualizacao.
+    assert "for /l %%N in (0,0,1) do (" in bat
+    assert "if !EXIT_CODE! neq 3 (" in bat
+
+
+def test_desinstalar_bat_detecta_install_dir_em_codigo_com_marcadores():
+    bat = (RAIZ / "Desinstalar_Banido_Studio.bat").read_text(encoding="utf-8")
+    assert 'if /i "%LEAF_NAME%"=="codigo"' in bat
+    assert 'Banido_Studio.bat' in bat
+    assert 'runtime\\' in bat
+    assert '-InstallDir "%INSTALL_DIR%"' in bat
+    # Fallback sem -InstallDir quando executado fora de uma instalacao (clone/ZIP).
+    assert re.search(
+        r'-File "%~dp0installer\\Desinstalar\.ps1"\r?\n',
+        bat,
+    )
+
+
+def test_inno_setup_melhor_disco_filtra_drive_fixed():
+    iss = (RAIZ / "installer" / "banido_studio.iss").read_text(encoding="utf-8")
+    assert "DRIVE_FIXED = 3;" in iss
+    assert "GetDriveTypeW@kernel32.dll stdcall" in iss
+    m_fn = re.search(r"function MelhorDisco\(\): String;.*?end;", iss, re.DOTALL)
+    assert m_fn, "function MelhorDisco nao encontrada"
+    corpo = m_fn.group(0)
+    assert "Result := 'C';" in corpo
+    assert "GetDriveTypeW(Raiz) = DRIVE_FIXED" in corpo
+    assert corpo.index("GetDriveTypeW(Raiz) = DRIVE_FIXED") < corpo.index("GetSpaceOnDisk(")
+

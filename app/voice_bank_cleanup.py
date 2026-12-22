@@ -5,15 +5,15 @@ trocam (pasta do banco, classificador, extração de embeddings) são lidos semp
 """
 import soundfile as sf
 from pathlib import Path
-from typing import List, Dict, Optional, Any
+from typing import Any
 from app import voice_bank as vb
 from app.voice_bank import MIN_TRAINING_SEC, _normalize_name_key
 
 
 def plan_voice_bank_cleanup(
-    friend_name: Optional[str] = None,
+    friend_name: str | None = None,
     keep_max: int = vb.MAX_PROTOTYPES_PER_FRIEND,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Inspeciona as pastas em vozes_amigos/ e gera um plano transparente por amigo
     mostrando exatamente quais .wav permanecem (até `keep_max` válidos mais recentes)
@@ -29,7 +29,7 @@ def plan_voice_bank_cleanup(
         if d.is_dir() and (not target_key or _normalize_name_key(d.name) == target_key)
     ]
 
-    friends_out: List[Dict[str, Any]] = []
+    friends_out: list[dict[str, Any]] = []
     total_delete_count = 0
     total_delete_bytes = 0
 
@@ -39,8 +39,8 @@ def plan_voice_bank_cleanup(
             key=lambda p: (p.stat().st_mtime if p.exists() else 0.0, p.name),
             reverse=True,
         )
-        keep_items: List[Dict[str, Any]] = []
-        delete_items: List[Dict[str, Any]] = []
+        keep_items: list[dict[str, Any]] = []
+        delete_items: list[dict[str, Any]] = []
         total_bytes = 0
         keep_bytes = 0
         delete_bytes = 0
@@ -114,9 +114,9 @@ def plan_voice_bank_cleanup(
 
 def execute_voice_bank_cleanup(
     friend_name: str,
-    filenames: Optional[List[str]] = None,
+    filenames: list[str] | None = None,
     keep_max: int = vb.MAX_PROTOTYPES_PER_FRIEND,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Exclui somente os .wav selecionados (e elegíveis à limpeza) dentro da pasta do amigo especificado,
     preservando embedding.npy, embeddings_bank.npy, profile_meta.json e os .wav mantidos.
@@ -151,7 +151,7 @@ def execute_voice_bank_cleanup(
                 seen.add(fname)
                 targets.append(fname)
 
-    deleted_files: List[str] = []
+    deleted_files: list[str] = []
     deleted_bytes = 0
     for fname in targets:
         candidate = (friend_dir / fname).resolve()
