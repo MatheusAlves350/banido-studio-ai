@@ -4,7 +4,10 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 
 from app.database import (
-    get_video_by_id, save_video_result
+    get_video_by_id,
+    get_video_validation_metadata,
+    save_video_result,
+    update_video_info,
 )
 from app.ai.prompt import generate_claude_web_prompt
 from app.ai.parsing import parse_claude_web_response
@@ -35,12 +38,15 @@ def validate_metadata(video_id: int, title: str = ""):
     """Avisos sobre título, descrição, tags e capítulos antes de publicar (B4)."""
     from pathlib import Path
     from app.ai.validator import validate_youtube_metadata, probe_video_format
-    video = get_video_by_id(video_id)
-    if not video or not video.get("data"):
+    video = get_video_validation_metadata(video_id)
+    if not video or not video.get("has_data"):
         raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
     ai_data = video["data"]
     if not ai_data.get("video_info") and video.get("file_path"):
-        ai_data["video_info"] = probe_video_format(Path(video["file_path"]))
+        probed = probe_video_format(Path(video["file_path"]))
+        ai_data["video_info"] = probed
+        if probed and video.get("has_video_data"):
+            update_video_info(video_id, probed)
     return validate_youtube_metadata(ai_data, title=title)
 
 
