@@ -2,7 +2,6 @@
 import os
 import sys
 import json
-import signal
 import shutil
 import secrets
 import tempfile
@@ -26,7 +25,12 @@ from app import crash_capture
 from app.model_catalog import (
     DEFAULT_GOOGLE_MODEL, DEFAULT_NVIDIA_MODEL
 )
-from app.win_subproc import popen_silent, run_silent
+from app.win_subproc import (
+    assign_process_to_new_job,
+    popen_silent,
+    run_silent_tree,
+    terminate_process_tree,
+)
 
 
 # Mapa em memória dos processos worker ativos:
@@ -66,16 +70,31 @@ def _build_worker_env() -> dict[str, str]:
 
 def _spawn_worker(cmd: list[str], boot_log: Path):
     boot_fh = open(boot_log, "w", encoding="utf-8", errors="replace")
-    kwargs: dict[str, Any] = {
-        "cwd": str(PROJECT_ROOT),
-        "env": _build_worker_env(),
-        "stdout": subprocess.DEVNULL,
-        "stderr": boot_fh,
-    }
-    if os.name != "nt":
-        kwargs["start_new_session"] = True
-    proc = popen_silent(cmd, **kwargs)
-    return proc, boot_fh
+    try:
+        kwargs: dict[str, Any] = {
+            "cwd": str(PROJECT_ROOT),
+            "env": _build_worker_env(),
+            "stdout": subprocess.DEVNULL,
+            "stderr": boot_fh,
+        }
+        if os.name != "nt":
+            kwargs["start_new_session"] = True
+        proc = popen_silent(cmd, **kwargs)
+    except Exception:
+        try:
+            boot_fh.close()
+        except Exception:
+            pass
+        raise
+    job_obj = assign_process_to_new_job(proc)
+    return proc, boot_fh, job_obj
+
+
+def _unpack_spawn_result(result: tuple[Any, ...]) -> tuple[Any, Any, Any]:
+    """Aceita retorno de 3 itens (proc, boot_fh, job_obj) ou 2 itens em mocks legados."""
+    if len(result) == 3:
+        return result[0], result[1], result[2]
+    return result[0], result[1], None
 
 
 def _run_voice_harvest_subprocess(
@@ -117,7 +136,7 @@ def _run_voice_harvest_subprocess(
             "timeout": 240,
         }
 
-        res = run_silent(cmd, **run_kwargs)
+        res = run_silent_tree(cmd, **run_kwargs)
         if res.returncode != 0:
             err_msg = (res.stderr or res.stdout or "").strip()[-400:]
             raise RuntimeError(f"Subprocesso de voz falhou (código {res.returncode}): {err_msg}")
@@ -153,7 +172,7 @@ def _run_voice_rebuild_subprocess(
         "timeout": timeout,
     }
 
-    res = run_silent(cmd, **run_kwargs)
+    res = run_silent_tree(cmd, **run_kwargs)
     if res.returncode != 0:
         err_msg = (res.stderr or res.stdout or "").strip()[-400:]
         raise RuntimeError(f"Subprocesso de recálculo falhou (código {res.returncode}): {err_msg}")
@@ -179,34 +198,42 @@ def _ensure_not_busy(video_id: int | None, action_desc: str):
             )
 
 
-def kill_process_tree(pid: int):
-    if pid <= 0:
+def kill_process_tree(
+    pid: int,
+    *,
+    job_object: Any = None,
+    proc: Any = None,
+    timeout: float = 10.0,
+    wait_timeout: float = 5.0,
+):
+    if pid <= 0 and job_object is None and proc is None:
         return
-    try:
-        if os.name == "nt":
-            run_silent(
-                ["taskkill", "/F", "/T", "/PID", str(pid)],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace"
-            )
-        else:
-            try:
-                os.killpg(pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            except Exception:
-                os.kill(pid, signal.SIGTERM)
-    except Exception:
-        pass
+    terminate_process_tree(
+        proc=proc,
+        job_object=job_object,
+        pid=pid if pid > 0 else None,
+        wait_timeout=wait_timeout,
+        taskkill_timeout=timeout,
+    )
 
 
 def _cleanup_boot_log(info: dict[str, Any], append_to_job_log: bool = False):
+    job_obj = info.get("job_object")
+    if job_obj is not None:
+        try:
+            job_obj.close()
+        except Exception:
+            pass
     boot_fh = info.get("boot_fh")
     if boot_fh:
         try:
             boot_fh.close()
+        except Exception:
+            pass
+    context_file: Path | None = info.get("context_file")
+    if context_file and context_file.exists():
+        try:
+            context_file.unlink()
         except Exception:
             pass
     boot_log: Path | None = info.get("boot_log")
@@ -452,6 +479,9 @@ def _launch_worker_locked(
     )
     job_id = job_info["job_id"]
 
+    prev_status = str(video.get("status") or "unprocessed")
+    prev_pct = float(video.get("progress_pct") or 0.0)
+
     if mode == "normalize_audio":
         start_msg = "Normalizando áudio YouTube Gold (Vídeo 4K 100% lossless)..."
     elif mode == "ai_only":
@@ -467,10 +497,23 @@ def _launch_worker_locked(
         "--video-id", str(video_id),
         "--mode", mode,
         "--game", manual_game or "",
-        "--context", extra_context or "",
         "--engine", engine or "gemini",
         "--model", effective_model or ""
     ]
+    context_file: Path | None = None
+    if extra_context:
+        TEMP_DIR.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            prefix=f"job_{job_id}_context_",
+            suffix=".txt",
+            dir=str(TEMP_DIR),
+            delete=False,
+        ) as ctx_fh:
+            ctx_fh.write(extra_context)
+            context_file = Path(ctx_fh.name)
+        cmd.extend(["--context-file", str(context_file)])
     if mode == "full" and normalize_audio:
         cmd.append("--normalize-audio")
     if mode == "full" and separate_tracks is not None:
@@ -480,14 +523,43 @@ def _launch_worker_locked(
 
     # Capturar stderr de inicialização (ex: ImportError / DLL CUDA) para nunca falhar silenciosamente
     boot_log = LOGS_DIR / f"job_{job_id}_boot.log"
-    proc, boot_fh = _spawn_worker(cmd, boot_log)
+    try:
+        proc, boot_fh, job_obj = _unpack_spawn_result(_spawn_worker(cmd, boot_log))
+    except Exception as spawn_err:
+        if context_file is not None:
+            try:
+                context_file.unlink(missing_ok=True)
+            except Exception:
+                pass
+        try:
+            boot_log.unlink(missing_ok=True)
+        except Exception:
+            pass
+        err_detail = f"Falha ao iniciar processo worker: {spawn_err}"
+        restore_status = (
+            prev_status
+            if prev_status and prev_status != "processing"
+            else ("completed" if has_video_data(video_id) else "error")
+        )
+        restore_pct = prev_pct if restore_status == prev_status else (1.0 if restore_status == "completed" else 0.0)
+        update_video_progress(video_id, err_detail[:200], restore_pct, restore_status)
+        finish_job_record(
+            job_id,
+            status="error",
+            last_step="Falha ao iniciar processo worker",
+            error_detail=err_detail,
+        )
+        raise
+
     set_job_pid(job_id, proc.pid)
     ACTIVE_PROCESSES[video_id] = {
         "proc": proc,
         "job_id": job_id,
         "mode": mode,
         "boot_log": boot_log,
-        "boot_fh": boot_fh
+        "boot_fh": boot_fh,
+        "job_object": job_obj,
+        "context_file": context_file,
     }
 
     return {

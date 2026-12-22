@@ -19,7 +19,12 @@ from typing import Any
 from collections.abc import Callable
 
 from app.config import PROJECT_ROOT, VENV_PYTHON
-from app.win_subproc import popen_silent
+from app.win_subproc import (
+    WindowsJobObject,
+    assign_process_to_new_job,
+    popen_silent,
+    terminate_process_tree,
+)
 
 PROGRESS_PREFIX = "BANIDO_PROGRESS:"
 DEFAULT_MIN_RECOGNITION_SEC = 0.45
@@ -94,6 +99,7 @@ def run_voice_cluster_subprocess(
     output_json = ipc_dir / "output.json"
 
     proc: subprocess.Popen[str] | None = None
+    job_obj: WindowsJobObject | None = None
     stderr_lines: deque[str] = deque(maxlen=STDERR_TAIL_LINES)
     stderr_thread: threading.Thread | None = None
     timed_out = threading.Event()
@@ -102,10 +108,7 @@ def run_voice_cluster_subprocess(
     def _on_timeout() -> None:
         timed_out.set()
         if proc is not None and proc.poll() is None:
-            try:
-                proc.kill()
-            except Exception:
-                pass
+            terminate_process_tree(proc, job_obj, wait_timeout=2.0, force=True)
 
     try:
         serialized_timeline = (
@@ -144,8 +147,11 @@ def run_voice_cluster_subprocess(
             "errors": "replace",
             "bufsize": 1,
         }
+        if os.name != "nt":
+            popen_kwargs["start_new_session"] = True
 
         proc = popen_silent(cmd, **popen_kwargs)
+        job_obj = assign_process_to_new_job(proc)
 
         def _drain_stderr() -> None:
             if proc is None or proc.stderr is None:
@@ -184,8 +190,8 @@ def run_voice_cluster_subprocess(
             rc = proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             timed_out.set()
-            proc.kill()
-            rc = proc.wait(timeout=5)
+            terminate_process_tree(proc, job_obj, wait_timeout=5.0, force=True)
+            rc = proc.returncode if proc.returncode is not None else -1
 
         if timer is not None:
             timer.cancel()
@@ -249,9 +255,10 @@ def run_voice_cluster_subprocess(
         if timer is not None:
             timer.cancel()
         if proc is not None and proc.poll() is None:
+            terminate_process_tree(proc, job_obj, wait_timeout=5.0, force=True)
+        if job_obj is not None:
             try:
-                proc.kill()
-                proc.wait(timeout=5)
+                job_obj.close()
             except Exception:
                 pass
         if proc is not None:

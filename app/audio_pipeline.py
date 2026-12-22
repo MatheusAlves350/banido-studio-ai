@@ -606,7 +606,22 @@ class SegmentedAudioExtractor:
         cmd.extend(["-progress", "pipe:1", "-nostats"])
         self.t_start = time.time()
         err_fh = open(self.stderr_log, "w", encoding="utf-8", errors="replace")
-        self.proc = popen_silent(cmd, stdout=subprocess.PIPE, stderr=err_fh, text=True, encoding="utf-8", errors="replace", bufsize=1)
+        try:
+            self.proc = popen_silent(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=err_fh,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+            )
+        except Exception:
+            try:
+                err_fh.close()
+            except Exception:
+                pass
+            raise
 
         def _monitor():
             last_log_t = 0.0

@@ -612,6 +612,21 @@ def run_worker(
         logger_stream.close()
 
 
+def _resolve_extra_context(context_text: str = "", context_file: str = "") -> str:
+    """Lê contexto de arquivo temporário UTF-8 (quando informado) e remove o arquivo ao final."""
+    if context_file:
+        ctx_path = Path(context_file)
+        try:
+            if ctx_path.is_file():
+                return ctx_path.read_text(encoding="utf-8", errors="replace")
+        finally:
+            try:
+                ctx_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+    return context_text or ""
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Banido Studio Worker")
     parser.add_argument("--job-id", type=int, required=True)
@@ -619,12 +634,15 @@ if __name__ == "__main__":
     parser.add_argument("--mode", type=str, default="full", choices=["full", "ai_only", "normalize_audio", "normalize_batch"])
     parser.add_argument("--game", type=str, default="")
     parser.add_argument("--context", type=str, default="")
+    parser.add_argument("--context-file", type=str, default="")
     parser.add_argument("--engine", type=str, default="gemini")
     parser.add_argument("--model", type=str, default="")
     parser.add_argument("--normalize-audio", action="store_true", default=False)
     parser.add_argument("--separate-tracks", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--no-notify", action="store_true", default=False)
     args = parser.parse_args()
+
+    extra_context = _resolve_extra_context(args.context, args.context_file)
 
     from app.keep_awake import stay_awake
     from app.notifications import notify_job_end
@@ -639,7 +657,7 @@ if __name__ == "__main__":
                 manual_game=args.game,
                 engine=args.engine,
                 custom_model=args.model,
-                extra_context=args.context,
+                extra_context=extra_context,
                 normalize_audio=args.normalize_audio,
                 separate_tracks=args.separate_tracks,
             )

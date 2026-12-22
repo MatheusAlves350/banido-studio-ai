@@ -30,7 +30,15 @@ def get_video_duration(video_path: Path) -> float:
         "-show_format",
         str(video_path)
     ]
-    res = run_silent(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
+    res = run_silent(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+        timeout=30,
+    )
     data = json.loads(res.stdout or "{}")
     return float(data["format"]["duration"])
 
@@ -72,7 +80,11 @@ def _extract_single_frame(video_path: Path, ts_str: str, temp_frame: Path, width
         "-q:v", "2",
         str(temp_frame)
     ])
-    res = run_silent(base_cmd, capture_output=True, check=False)
+    try:
+        res = run_silent(base_cmd, capture_output=True, check=False, timeout=30)
+    except subprocess.TimeoutExpired:
+        temp_frame.unlink(missing_ok=True)
+        return False
     return res.returncode == 0 and temp_frame.exists() and temp_frame.stat().st_size > 1000
 
 
@@ -151,11 +163,21 @@ def extract_frames(video_path: Path, timestamps, temp_dir: Path, width: int, hei
                 f.unlink(missing_ok=True)
 
             cmd = build_batch_command(video_path, batch_ts, batch_frames, width, height, use_cuda=use_cuda)
-            if use_cuda:
-                with _CUDA_BATCH_SEMAPHORE:
-                    res = run_silent(cmd, capture_output=True, check=False)
-            else:
-                res = run_silent(cmd, capture_output=True, check=False)
+            batch_timeout = max(30, len(chunk) * 15)
+            try:
+                if use_cuda:
+                    with _CUDA_BATCH_SEMAPHORE:
+                        res = run_silent(cmd, capture_output=True, check=False, timeout=batch_timeout)
+                else:
+                    res = run_silent(cmd, capture_output=True, check=False, timeout=batch_timeout)
+            except subprocess.TimeoutExpired:
+                for f in batch_frames:
+                    f.unlink(missing_ok=True)
+                last_rc = -1
+                last_stderr = f"timeout ({batch_timeout}s)".encode("utf-8")
+                if use_cuda:
+                    break
+                continue
 
             extracted_in_chunk = 0
             for i in chunk:

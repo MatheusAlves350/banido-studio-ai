@@ -19,6 +19,7 @@ from app.worker_control import (
     ACTIVE_PROCESSES,
     API_AUTH_TOKEN,
     AUDIO_NORM_CHECK_CACHE,
+    PROCESS_LOCK,
     _cleanup_boot_log,
     kill_process_tree,
 )
@@ -52,12 +53,20 @@ async def lifespan(app: FastAPI):
     queue_manager.start_scheduler()
     yield
     # No encerramento do servidor, mata workers ativos para não deixar processos zumbis
-    for _vid, info in list(ACTIVE_PROCESSES.items()):
+    with PROCESS_LOCK:
+        active_items = list(ACTIVE_PROCESSES.items())
+        ACTIVE_PROCESSES.clear()
+    for _vid, info in active_items:
         proc = info.get("proc")
+        job_obj = info.get("job_object")
         if proc and proc.poll() is None:
-            kill_process_tree(proc.pid)
+            kill_process_tree(proc.pid, job_object=job_obj, proc=proc, wait_timeout=5.0)
+        elif job_obj is not None:
+            try:
+                job_obj.close()
+            except Exception:
+                pass
         _cleanup_boot_log(info, append_to_job_log=False)
-    ACTIVE_PROCESSES.clear()
 
 
 init_db()
