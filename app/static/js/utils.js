@@ -907,3 +907,71 @@ function waitForServerAndReload(timeoutMs, onTimeout) {
     return timer;
 }
 
+
+let _fieldIdSeq = 0;
+
+function createLabeledField({
+    id = "",
+    idPrefix = "field",
+    label = "",
+    control = null,
+    hint = "",
+    hintId = "",
+    wrapperClass = "",
+    labelClass = "",
+    hintClass = "",
+    describedBy = "",
+} = {}) {
+    if (!control || typeof document === "undefined") return null;
+
+    let controlId = id || control.id || "";
+    if (!controlId) {
+        const prefix = String(idPrefix || "field").replace(/[^a-zA-Z0-9_-]+/g, "-") || "field";
+        do {
+            controlId = `${prefix}-${++_fieldIdSeq}`;
+        } while (document.getElementById(controlId));
+    }
+    control.id = controlId;
+
+    const wrapper = document.createElement("div");
+    wrapper.className = wrapperClass ? `field ${wrapperClass}` : "field";
+
+    const labelEl = document.createElement("label");
+    labelEl.className = labelClass ? `field-label ${labelClass}` : "field-label";
+    labelEl.htmlFor = controlId;
+    labelEl.textContent = label;
+
+    wrapper.appendChild(labelEl);
+    wrapper.appendChild(control);
+
+    const describedIds = [];
+    const pushIds = (val) => {
+        if (!val) return;
+        const list = Array.isArray(val) ? val : String(val).split(/\s+/);
+        for (const item of list) {
+            const clean = String(item || "").trim();
+            if (clean && !describedIds.includes(clean)) describedIds.push(clean);
+        }
+    };
+    pushIds(control.getAttribute("aria-describedby"));
+    pushIds(describedBy);
+
+    let hintEl = null;
+    if (hint) {
+        hintEl = document.createElement("small");
+        hintEl.className = hintClass ? `field-hint ${hintClass}` : "field-hint";
+        const resolvedHintId = hintId || `${controlId}-hint`;
+        hintEl.id = resolvedHintId;
+        hintEl.textContent = hint;
+        wrapper.appendChild(hintEl);
+        pushIds(resolvedHintId);
+    }
+
+    if (describedIds.length > 0) {
+        control.setAttribute("aria-describedby", describedIds.join(" "));
+    }
+
+    return { wrapper, label: labelEl, control, hint: hintEl, id: controlId };
+}
+
+
