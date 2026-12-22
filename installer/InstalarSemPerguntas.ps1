@@ -7,7 +7,10 @@ param(
     [Parameter(Mandatory = $true)][string]$InstallDir,
     [Parameter(Mandatory = $true)][string]$FonteDir,
     [string]$DadosDir = '',
-    [switch]$SemAtalho
+    [switch]$SemAtalho,
+    [switch]$Atualizacao,
+    [switch]$IgnorarEspacoPrograma,
+    [switch]$IgnorarEspacoDados
 )
 
 # Uma funcao com este nome tem precedencia sobre o cmdlet; devolve vazio => Instalar.ps1 usa o padrao.
@@ -16,6 +19,9 @@ function Read-Host { param([string]$Prompt) return '' }
 $args2 = @{ InstallDir = $InstallDir; FonteDir = $FonteDir }
 if ($DadosDir) { $args2['DadosDir'] = $DadosDir }
 if ($SemAtalho) { $args2['SemAtalho'] = $true }
+if ($Atualizacao) { $args2['Atualizacao'] = $true }
+if ($IgnorarEspacoPrograma) { $args2['IgnorarEspacoPrograma'] = $true }
+if ($IgnorarEspacoDados) { $args2['IgnorarEspacoDados'] = $true }
 
 & (Join-Path $PSScriptRoot 'Instalar.ps1') @args2
 exit $LASTEXITCODE
