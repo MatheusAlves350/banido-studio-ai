@@ -13,8 +13,8 @@ Regras:
 O "relógio" do agendador é a função tick(), chamada a cada poucos segundos por uma thread (start_scheduler).
 Tudo que toca o Windows ou o worker entra por parâmetro, para os testes rodarem sem nada disso.
 """
-import ctypes
-import os
+import ctypes as ctypes
+import os as os
 import threading
 import time
 from datetime import datetime, timedelta
@@ -28,7 +28,7 @@ from app.database import (
     get_connection, get_job_by_id, get_setting, get_video_by_id, now_str, save_setting,
 )
 from app.friendly_errors import friendly_text
-from app.win_subproc import popen_silent
+from app.win_power import PowerActionResult, WakeHoldController, execute_power_action
 
 WAITING, RUNNING, DONE, FAILED = "waiting", "running", "done", "failed"
 POWER_ACTIONS = ("none", "sleep", "shutdown")
@@ -43,6 +43,7 @@ K_POWER_OK = "queue_power_confirmed"   # "1" depois da primeira confirmação
 K_ACTIVE = "queue_batch_active"        # "1" enquanto há uma rodada em andamento
 K_POWER_DEADLINE = "queue_power_deadline"  # timestamp (segundos) em que a ação será feita
 K_POWER_ACTION = "queue_power_action"
+K_POWER_ERROR = "queue_power_error"
 K_ROUND_START = "queue_round_started_at"  # quando a rodada atual começou (now_str); separa itens de rodadas antigas
 
 _lock = threading.Lock()
@@ -114,6 +115,7 @@ def snapshot() -> dict[str, Any]:
         "items": items,
         "settings": settings_snapshot(),
         "pending_power": pending_power(),
+        "power_error": get_setting(K_POWER_ERROR, ""),
         "active": get_setting(K_ACTIVE, "") == "1",
     }
 
@@ -184,6 +186,7 @@ def add_to_queue(
     if added:
         save_setting(K_START_AT, start_at)
         save_setting(K_AFTER, after)
+        save_setting(K_POWER_ERROR, "")
         if after != "none":
             save_setting(K_POWER_OK, "1")
         if get_setting(K_ACTIVE, "") != "1":
@@ -234,6 +237,7 @@ def cancel_power() -> bool:
     save_setting(K_POWER_ACTION, "")
     save_setting(K_POWER_DEADLINE, "")
     save_setting(K_AFTER, "none")
+    save_setting(K_POWER_ERROR, "")
     return had
 
 
@@ -250,22 +254,39 @@ def recover_on_start() -> int:
 # ---------------------------------------------------------------- ações do Windows
 
 def run_power_action(action: str) -> bool:
-    """Suspende ou desliga o PC pelo comando padrão do Windows. Fora do Windows não faz nada."""
-    if os.name != "nt":
-        return False
+    """Suspende ou desliga o PC pelo módulo dedicado do Windows. Fora do Windows retorna False."""
+    return execute_power_action(action).ok
+
+
+def _invoke_power_action(power_fn: Callable[[str], Any], action: str) -> PowerActionResult:
     try:
-        if action == "shutdown":
-            cmd = ["shutdown", "/s", "/t", "0"]
-            popen_silent(cmd)
-            return True
-        if action == "sleep":
-            set_suspend = ctypes.windll.powrprof.SetSuspendState
-            set_suspend.argtypes = [ctypes.c_ubyte, ctypes.c_ubyte, ctypes.c_ubyte]
-            set_suspend.restype = ctypes.c_ubyte
-            return bool(set_suspend(False, False, False))
-        return False
-    except Exception:
-        return False
+        res = power_fn(action)
+    except Exception as exc:
+        return PowerActionResult(
+            ok=False,
+            action=action,
+            reason=f"Erro inesperado ao executar ação de energia: {exc}.",
+        )
+    if isinstance(res, PowerActionResult):
+        return res
+    if res is False:
+        return PowerActionResult(
+            ok=False,
+            action=action,
+            reason="O Windows recusou a operação.",
+        )
+    return PowerActionResult(ok=True, action=action)
+
+
+def _format_power_error(action: str, result: PowerActionResult) -> str:
+    nome = "suspender" if action == "sleep" else "desligar"
+    base = f"Não foi possível {nome} o computador automaticamente."
+    detalhe = (result.reason or "").strip()
+    if not detalhe:
+        detalhe = "O Windows recusou a operação."
+    if result.error_code is not None and str(result.error_code) not in detalhe:
+        detalhe = f"{detalhe} (código {result.error_code})"
+    return f"{base} {detalhe}"
 
 
 # ---------------------------------------------------------------- agendador
@@ -292,9 +313,10 @@ def _finish_running_items(active_video_ids) -> None:
 def tick(
     now: datetime | None = None,
     launcher: Callable[..., Any] | None = None,
-    power: Callable[[str], bool] = run_power_action,
+    power: Callable[[str], Any] | None = None,
     notifier: Callable[[str, str], Any] = notifications.notify,
     active_video_ids: Callable[[], Any] | None = None,
+    before_power: Callable[[], Any] | None = None,
 ) -> str:
     """Um passo do agendador. Devolve o que fez (útil nos testes): idle, waiting_time, busy, started, finished, power."""
     from app import worker_control
@@ -327,7 +349,17 @@ def tick(
                 save_setting(K_POWER_ACTION, "")
                 save_setting(K_POWER_DEADLINE, "")
                 save_setting(K_AFTER, "none")
-                power(acao)
+                if before_power is not None:
+                    before_power()
+                power_fn = power if power is not None else execute_power_action
+                result = _invoke_power_action(power_fn, acao)
+                if not result.ok:
+                    msg = _format_power_error(acao, result)
+                    save_setting(K_POWER_ERROR, msg)
+                    print(f"[FILA] Falha ao executar ação de energia ({acao}): {msg}", flush=True)
+                    notifier("Banido Studio: falha na ação de energia", msg)
+                else:
+                    save_setting(K_POWER_ERROR, "")
                 return "power"
             return "waiting_power"
 
@@ -400,6 +432,23 @@ def tick(
 _scheduler_started = False
 
 
+def _scheduler_step(
+    wake_hold: WakeHoldController,
+    tick_fn: Callable[..., str] | None = None,
+) -> str | None:
+    try:
+        if tick_fn is None:
+            state = tick(before_power=wake_hold.release)
+        else:
+            state = tick_fn()
+    except Exception as e:  # o agendador nunca pode morrer por um erro isolado
+        wake_hold.release()
+        print(f"[FILA] Erro no agendador: {type(e).__name__}", flush=True)
+        return None
+    wake_hold.sync(state == "waiting_time")
+    return state
+
+
 def start_scheduler() -> None:
     """Liga a thread que chama tick() a cada poucos segundos. Chamada uma vez no início do servidor."""
     global _scheduler_started
@@ -408,12 +457,13 @@ def start_scheduler() -> None:
     _scheduler_started = True
     recover_on_start()
 
-    def _loop():
-        while True:
-            try:
-                tick()
-            except Exception as e:  # o agendador nunca pode morrer por um erro isolado
-                print(f"[FILA] Erro no agendador: {type(e).__name__}", flush=True)
-            time.sleep(TICK_SEC)
+    def _loop() -> None:
+        wake_hold = WakeHoldController()
+        try:
+            while True:
+                _scheduler_step(wake_hold)
+                time.sleep(TICK_SEC)
+        finally:
+            wake_hold.release()
 
     threading.Thread(target=_loop, name="banido-fila", daemon=True).start()
