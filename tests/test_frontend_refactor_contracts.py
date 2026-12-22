@@ -18,7 +18,8 @@ JS_DIR = Path(__file__).resolve().parent.parent / "app" / "static" / "js"
 
 def _run_node(script: str) -> dict:
     proc = subprocess.run(
-        ["node", "-e", script],
+        ["node"],
+        input=script,
         capture_output=True,
         text=True,
         encoding="utf-8",
