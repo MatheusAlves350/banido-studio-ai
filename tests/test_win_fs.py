@@ -402,6 +402,113 @@ def test_remove_original_mix_backup_preserva_retoma_e_descarta_invalido(tmp_path
     assert not temp_bad.exists()
 
 
+def test_remove_original_mix_backup_rejeita_temporario_truncado_por_duracao_na_retomada(tmp_path, monkeypatch):
+    import app.lossless_media as lm
+
+    mkv = tmp_path / "gravacao_60s.mkv"
+    temp = tmp_path / ".gravacao_60s.strip_backup_tmp.mkv"
+    orig_bytes = b"O" * 2_000_000
+    trunc_bytes = b"T" * 1_600_000  # >= 70% para isolar a validação de duração (60s -> 5s)
+    mkv.write_bytes(orig_bytes)
+    temp.write_bytes(trunc_bytes)
+
+    temp_was_discarded_before_ffmpeg = {"ok": False}
+    ffmpeg_calls = {"n": 0}
+
+    def fake_inspect(p):
+        path = Path(p)
+        if path == mkv:
+            return {
+                "audio_streams": 4,
+                "video_streams": 1,
+                "duration": 60.0,
+                "is_normalized": True,
+                "has_original_backup": True,
+                "original_backup_index": 3,
+            }
+        # Primeiro inspect no temp pré-existente devolve 5s (truncado); após FFmpeg devolve 60s
+        dur = 5.0 if ffmpeg_calls["n"] == 0 else 60.0
+        return {
+            "audio_streams": 3,
+            "video_streams": 1,
+            "duration": dur,
+            "is_normalized": True,
+            "has_original_backup": False,
+            "original_backup_index": None,
+        }
+
+    def fake_run(cmd, **kw):
+        temp_was_discarded_before_ffmpeg["ok"] = not temp.exists()
+        assert mkv.read_bytes() == orig_bytes, "Original não pode ter sido substituído pelo temporário truncado"
+        ffmpeg_calls["n"] += 1
+        Path(cmd[-1]).write_bytes(b"V" * 1_800_000)
+        return SimpleNamespace(returncode=0, stderr=b"")
+
+    monkeypatch.setattr(lm, "inspect_mkv_audio_norm", fake_inspect)
+    monkeypatch.setattr(lm.subprocess, "run", fake_run)
+
+    res = lm.remove_original_mix_backup(mkv)
+    assert res["success"] is True
+    assert not res.get("resumed"), "Temporário truncado (5s vs 60s) não pode ser aceito na retomada"
+    assert temp_was_discarded_before_ffmpeg["ok"] is True, "Temporário truncado deve ser descartado antes do FFmpeg"
+    assert ffmpeg_calls["n"] == 1
+    assert not temp.exists()
+    assert mkv.read_bytes() == b"V" * 1_800_000
+
+
+def test_remove_original_mix_backup_rejeita_temporario_truncado_por_tamanho_e_preserva_original(tmp_path, monkeypatch):
+    import app.lossless_media as lm
+
+    mkv = tmp_path / "gravacao_trunc_size.mkv"
+    temp = tmp_path / ".gravacao_trunc_size.strip_backup_tmp.mkv"
+    orig_bytes = b"O" * 2_000_000
+    mkv.write_bytes(orig_bytes)
+    temp.write_bytes(b"T" * 160_000)  # ~8% do original (5s de 60s)
+
+    inspect_calls = {"temp": 0}
+    ffmpeg_calls = {"n": 0}
+
+    def fake_inspect(p):
+        path = Path(p)
+        if path == mkv:
+            return {
+                "audio_streams": 4,
+                "video_streams": 1,
+                "duration": 60.0,
+                "is_normalized": True,
+                "has_original_backup": True,
+                "original_backup_index": 3,
+            }
+        inspect_calls["temp"] += 1
+        return {
+            "audio_streams": 3,
+            "video_streams": 1,
+            "duration": 60.0,
+            "is_normalized": True,
+            "has_original_backup": False,
+            "original_backup_index": None,
+        }
+
+    def fake_run_trunc_output(cmd, **kw):
+        # Antes de rodar o FFmpeg, o temporário pequeno pré-existente já deve ter sido descartado
+        assert not temp.exists()
+        ffmpeg_calls["n"] += 1
+        # Simula FFmpeg gerando saída truncada (5s / 160 KB) mesmo com returncode=0
+        Path(cmd[-1]).write_bytes(b"X" * 160_000)
+        return SimpleNamespace(returncode=0, stderr=b"")
+
+    monkeypatch.setattr(lm, "inspect_mkv_audio_norm", fake_inspect)
+    monkeypatch.setattr(lm.subprocess, "run", fake_run_trunc_output)
+
+    res = lm.remove_original_mix_backup(mkv)
+    assert res["success"] is False
+    assert not res.get("resumable")
+    assert ffmpeg_calls["n"] == 1
+    assert inspect_calls["temp"] == 0, "Temporário abaixo de 70% do tamanho deve ser rejeitado antes do ffprobe"
+    assert not temp.exists(), "Temporário truncado deve ser descartado"
+    assert mkv.read_bytes() == orig_bytes, "Vídeo original deve permanecer intacto"
+
+
 # ------------------------------------------------------------------ 4. MAX_PATH em rename_mkv_and_srt
 
 

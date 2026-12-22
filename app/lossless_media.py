@@ -747,12 +747,13 @@ def finalize_normalized_mkv(
                 )
             }
 
-        dur_tol = max(3.0, total_dur * 0.01)
-        if total_dur > 0 and abs(new_info["duration"] - total_dur) > dur_tol:
+        dur_tol = min(max(3.0, total_dur * 0.01), max(0.5, total_dur * 0.25))
+        new_dur = float(new_info.get("duration") or 0.0)
+        if total_dur > 0 and (new_dur <= 0 or abs(new_dur - total_dur) > dur_tol):
             return {
                 "success": False,
                 "error": (
-                    f"Duração divergiu após remux ({new_info['duration']:.1f}s vs {total_dur:.1f}s). "
+                    f"Duração divergiu após remux ({new_dur:.1f}s vs {total_dur:.1f}s). "
                     f"Original preservado!"
                 )
             }
@@ -1021,15 +1022,30 @@ def _finalize_stripped_backup_mkv(
     temp_mkv: Path,
     orig_audio: int,
     orig_size: int,
+    orig_duration: float,
     orig_atime: float,
     orig_mtime: float,
     *,
     resumed: bool = False,
 ) -> dict[str, Any]:
-    """Valida temp_mkv sem faixa de backup e substitui o original, preservando temp_mkv se bloqueado."""
+    """Valida temp_mkv sem faixa de backup (tamanho, streams e duração) e substitui o original, preservando temp_mkv se bloqueado."""
     replaced = False
     preserve_temp = False
     try:
+        if not temp_mkv.exists():
+            return {"success": False, "error": f"Arquivo temporário sem backup não encontrado: {temp_mkv.name}"}
+
+        new_size = temp_mkv.stat().st_size
+        if new_size <= 0 or (orig_size > 0 and new_size < orig_size * 0.70):
+            return {
+                "success": False,
+                "error": (
+                    f"Verificação de integridade falhou ao remover backup (arquivo resultante "
+                    f"{new_size / (1024**2):.1f} MB menor que 70% do original {orig_size / (1024**2):.1f} MB). "
+                    "Original preservado!"
+                ),
+            }
+
         new_info = inspect_mkv_audio_norm(temp_mkv)
         if new_info["video_streams"] < 1 or new_info["audio_streams"] != orig_audio - 1:
             return {
@@ -1040,7 +1056,18 @@ def _finalize_stripped_backup_mkv(
                 ),
             }
 
-        new_size = temp_mkv.stat().st_size
+        new_duration = float(new_info.get("duration") or 0.0)
+        if orig_duration > 0:
+            dur_tol = min(max(3.0, orig_duration * 0.01), max(0.5, orig_duration * 0.25))
+            if new_duration <= 0 or abs(new_duration - orig_duration) > dur_tol:
+                return {
+                    "success": False,
+                    "error": (
+                        f"Duração divergiu ao remover backup ({new_duration:.1f}s vs {orig_duration:.1f}s). "
+                        "Original preservado!"
+                    ),
+                }
+
         freed_mb = round(max(0, orig_size - new_size) / (1024 ** 2), 1)
         try:
             safe_replace_windows(temp_mkv, mkv_path)
@@ -1113,6 +1140,7 @@ def remove_original_mix_backup(mkv_path: Path) -> dict[str, Any]:
         }
 
     orig_audio = info["audio_streams"]
+    orig_duration = float(info.get("duration") or 0.0)
     if orig_audio <= 1:
         return {"success": False, "error": "Não é possível remover a única faixa de áudio do vídeo."}
 
@@ -1125,6 +1153,7 @@ def remove_original_mix_backup(mkv_path: Path) -> dict[str, Any]:
             temp_mkv=temp_mkv,
             orig_audio=orig_audio,
             orig_size=orig_size,
+            orig_duration=orig_duration,
             orig_atime=orig_atime,
             orig_mtime=orig_mtime,
             resumed=True,
@@ -1157,6 +1186,7 @@ def remove_original_mix_backup(mkv_path: Path) -> dict[str, Any]:
             temp_mkv=temp_mkv,
             orig_audio=orig_audio,
             orig_size=orig_size,
+            orig_duration=orig_duration,
             orig_atime=orig_atime,
             orig_mtime=orig_mtime,
             resumed=False,
