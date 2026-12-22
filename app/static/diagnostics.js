@@ -41,7 +41,6 @@
             b.type = "button";
             b.className = "btn-settings";
             b.style.marginTop = "8px";
-            b.style.borderColor = "rgba(245, 158, 11, 0.35)";
             b.textContent = "Relatar um problema";
             b.addEventListener("click", () => openModal({ videoId: typeof activeVideoId !== "undefined" ? activeVideoId : null }));
             const updBtn = $("upd-version-btn");
