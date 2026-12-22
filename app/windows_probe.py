@@ -10,9 +10,10 @@ import os
 import platform
 import re
 import shutil
-import subprocess
 from importlib import metadata
 from typing import Any, Dict, List, Optional, Tuple
+
+from app.win_subproc import run_silent
 
 # Bibliotecas que carregam CUDA/cuDNN no processo de transcrição (issue #127).
 GPU_PACKAGES = ("ctranslate2", "faster-whisper", "torch", "torchaudio", "speechbrain")
@@ -60,7 +61,7 @@ def detect_gpu_label(nvidia_smi_path: Optional[str] = None) -> Optional[str]:
     if not smi:
         return None
     try:
-        res = subprocess.run(
+        res = run_silent(
             [smi, "--query-gpu=name,memory.total", "--format=csv,noheader"],
             capture_output=True,
             text=True,
@@ -169,7 +170,7 @@ def probe_gpu_readiness() -> Dict[str, Any]:
 
     if smi and not has_nvidia:
         try:
-            res = subprocess.run(
+            res = run_silent(
                 [smi, "-L"],
                 capture_output=True,
                 text=True,

@@ -18,6 +18,7 @@ import threading
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
 from app.config import PROJECT_ROOT, VENV_PYTHON
+from app.win_subproc import popen_silent
 
 PROGRESS_PREFIX = "BANIDO_PROGRESS:"
 DEFAULT_MIN_RECOGNITION_SEC = 0.45
@@ -142,10 +143,8 @@ def run_voice_cluster_subprocess(
             "errors": "replace",
             "bufsize": 1,
         }
-        if os.name == "nt":
-            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
-        proc = subprocess.Popen(cmd, **popen_kwargs)
+        proc = popen_silent(cmd, **popen_kwargs)
 
         def _drain_stderr() -> None:
             if proc is None or proc.stderr is None:

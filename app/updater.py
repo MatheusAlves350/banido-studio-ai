@@ -23,6 +23,8 @@ import subprocess
 import sys
 import threading
 import time
+
+from app.win_subproc import run_silent
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -68,9 +70,7 @@ def _git(args: List[str], timeout: float = 30.0, root: Optional[Path] = None) ->
         # Nunca abrir prompts de senha/credencial (repositório público não precisa)
         "env": {**os.environ, "GIT_TERMINAL_PROMPT": "0"},
     }
-    if os.name == "nt":
-        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
-    return subprocess.run(["git", *args], **kwargs)
+    return run_silent(["git", *args], **kwargs)
 
 
 def _git_out(args: List[str], timeout: float = 30.0, root: Optional[Path] = None) -> str:
@@ -289,10 +289,8 @@ def _build_torch_constraints(py_exe: str, tmp_dir: Path) -> Optional[Path]:
         "errors": "replace",
         "timeout": 30,
     }
-    if os.name == "nt":
-        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
     try:
-        res = subprocess.run([py_exe, "-m", "pip", "freeze", "--all"], **kwargs)
+        res = run_silent([py_exe, "-m", "pip", "freeze", "--all"], **kwargs)
     except Exception:
         return None
     if res.returncode != 0:
@@ -343,10 +341,8 @@ def _run_apply(root: Optional[Path] = None, python_exe: Optional[str] = None):
                     "stderr": subprocess.STDOUT,
                     "timeout": 1800,
                 }
-                if os.name == "nt":
-                    pip_kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
                 try:
-                    pip_res = subprocess.run(pip_cmd, **pip_kwargs)
+                    pip_res = run_silent(pip_cmd, **pip_kwargs)
                 finally:
                     if constraints_path is not None:
                         try:

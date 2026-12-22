@@ -16,6 +16,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
+
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 OBS_RECORDING_EXTENSIONS = frozenset({".mkv", ".mp4", ".ts", ".mov", ".flv"})
 OBS_SCAN_MAX_DEPTH = 3

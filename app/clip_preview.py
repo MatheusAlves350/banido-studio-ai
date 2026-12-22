@@ -7,6 +7,8 @@ limite de espaço da pasta é atingido (``security.prune_directory``).
 import subprocess
 from pathlib import Path
 
+from app.win_subproc import run_silent
+
 MAX_PREVIEW_SEC = 120.0   # trecho máximo por prévia
 MIN_PREVIEW_SEC = 2.0
 PREVIEW_HEIGHT = 360
@@ -39,7 +41,7 @@ def build_preview_proxy(mkv_path: Path, start: float, end: float, out_mp4: Path)
         "-movflags", "+faststart", "-f", "mp4", str(tmp),
     ]
     try:
-        subprocess.run(cmd, capture_output=True, check=True, timeout=600)
+        run_silent(cmd, capture_output=True, check=True, timeout=600)
         tmp.replace(out_mp4)
         return out_mp4.stat().st_size > 1000
     except (OSError, subprocess.SubprocessError):

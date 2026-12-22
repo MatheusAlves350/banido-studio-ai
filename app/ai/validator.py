@@ -5,7 +5,6 @@ só "erros" bloqueiam (título com mais de 100 caracteres e descrição com mais
 """
 import json
 import re
-import subprocess
 import threading
 import time
 from collections import OrderedDict
@@ -13,6 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.ai.youtube import YT_MAX_DESC_CHARS, YT_MAX_TAGS_CHARS, _parse_ts_to_seconds
+from app.win_subproc import run_silent
 
 YT_TITLE_MAX = 100
 YT_TITLE_SOFT = 70
@@ -76,7 +76,7 @@ def probe_video_format(video_path: Path) -> Dict[str, Any]:
 
     result: Dict[str, Any] = {}
     try:
-        res = subprocess.run(
+        res = run_silent(
             ["ffprobe", "-v", "error", "-select_streams", "v:0", "-print_format", "json",
              "-show_entries", "stream=width,height,avg_frame_rate", str(path)],
             capture_output=True, text=True, encoding="utf-8", errors="replace", check=True, timeout=30,

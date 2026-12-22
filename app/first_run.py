@@ -8,11 +8,13 @@ respostas e grava os valores no .env (preservando comentários e as demais linha
 import ntpath
 import os
 import re
-import subprocess
+import subprocess  # noqa: F401 - mantido para compatibilidade com monkeypatch em testes
 import tempfile
 import threading
 from pathlib import Path
 from typing import Dict, Optional, Tuple
+
+from app.win_subproc import run_silent
 
 from app.config import PROJECT_ROOT
 
@@ -162,12 +164,11 @@ def pick_folder_windows(title: str = "Escolha a pasta") -> str:
             "  $owner.Dispose();"
             "}"
         )
-        res = subprocess.run(
+        res = run_silent(
             [_resolve_powershell_exe(), "-NoProfile", "-STA", "-Command", script],
             env=env,
             capture_output=True,
             timeout=600,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         returncode = getattr(res, "returncode", 0)
         if returncode != 0:

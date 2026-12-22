@@ -86,7 +86,7 @@ def test_probe_video_format_cache_positivo_e_copia_isolada(tmp_path, monkeypatch
         calls["n"] += 1
         return types.SimpleNamespace(stdout=_fake_ffprobe_stdout(3840, 2160, "60000/1001"))
 
-    monkeypatch.setattr(val.subprocess, "run", fake_run)
+    monkeypatch.setattr("subprocess.run", fake_run)
 
     first = val.probe_video_format(video)
     assert first == {"width": 3840, "height": 2160, "fps": 59.94}
@@ -119,7 +119,7 @@ def test_probe_video_format_cache_erro_e_invalidacao_por_mtime_e_tamanho(tmp_pat
             raise RuntimeError("ffprobe falhou")
         return types.SimpleNamespace(stdout=_fake_ffprobe_stdout(1920, 1080, "60/1"))
 
-    monkeypatch.setattr(val.subprocess, "run", fake_run)
+    monkeypatch.setattr("subprocess.run", fake_run)
 
     # Erro também é cacheado como {}
     assert val.probe_video_format(video) == {}
@@ -158,7 +158,7 @@ def test_probe_video_format_pula_ffprobe_para_arquivo_ausente_e_recupera_apos_tt
         calls["n"] += 1
         return types.SimpleNamespace(stdout=_fake_ffprobe_stdout(2560, 1440, "60/1"))
 
-    monkeypatch.setattr(val.subprocess, "run", fake_run)
+    monkeypatch.setattr("subprocess.run", fake_run)
 
     assert val.probe_video_format(missing) == {}
     assert val.probe_video_format(missing) == {}
@@ -245,7 +245,7 @@ def test_validate_metadata_endpoint_equivalencia_404_probe_unico_e_sem_parse_de_
         probe_calls["n"] += 1
         return types.SimpleNamespace(stdout=_fake_ffprobe_stdout(3840, 2160, "60/1"))
 
-    monkeypatch.setattr(val.subprocess, "run", fake_run)
+    monkeypatch.setattr("subprocess.run", fake_run)
 
     real_loads = _json.loads
     parsed_inputs = []
@@ -383,7 +383,7 @@ def test_benchmark_latencia_validate_metadata_antes_e_depois(tmp_path, monkeypat
         time.sleep(0.015)
         return types.SimpleNamespace(stdout=_fake_ffprobe_stdout(3840, 2160, "60/1"))
 
-    monkeypatch.setattr(val.subprocess, "run", slow_ffprobe)
+    monkeypatch.setattr("subprocess.run", slow_ffprobe)
 
     # Caminho ANTES: get_video_by_id completo + ffprobe sem cache/persistência a cada requisição
     t0_before = time.perf_counter()

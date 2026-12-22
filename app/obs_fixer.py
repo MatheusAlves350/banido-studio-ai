@@ -2,13 +2,13 @@ import configparser
 import json
 import os
 import shutil
-import subprocess
 import tempfile
 import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional, Tuple
 from app.config import BASE_DIR
+from app.win_subproc import run_silent
 
 
 def _resolve_portable_obs_dir(candidate: Path) -> Path:
@@ -104,13 +104,13 @@ MIXER_TRACK_1_6 = 1 | 32   # 33 (Mix Geral + Soundpad)
 def _is_obs_running() -> bool:
     try:
         if os.name == "nt":
-            res = subprocess.run(
+            res = run_silent(
                 ["tasklist", "/FI", "IMAGENAME eq obs64.exe", "/NH"],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3
             )
             if "obs64.exe" in (res.stdout or "").lower():
                 return True
-            res32 = subprocess.run(
+            res32 = run_silent(
                 ["tasklist", "/FI", "IMAGENAME eq obs32.exe", "/NH"],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3
             )

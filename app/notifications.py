@@ -18,6 +18,7 @@ from typing import Any, Dict, Optional
 
 from app.database import get_job_by_id, get_setting
 from app.friendly_errors import friendly_text
+from app.win_subproc import popen_silent
 
 WEBHOOK_SETTING = "discord_webhook_url"
 _WEBHOOK_RE = re.compile(r"^https://(?:(?:canary|ptb)\.)?(?:discord|discordapp)\.com/api/webhooks/\d+/[\w-]+/?$")
@@ -72,10 +73,9 @@ def send_windows_toast(title: str, text: str) -> bool:
         env = os.environ.copy()
         env["BANIDO_TOAST_TITLE"] = title[:60]
         env["BANIDO_TOAST_TEXT"] = text[:250]
-        subprocess.Popen(
+        popen_silent(
             ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", _TOAST_SCRIPT],
             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         return True
     except Exception:

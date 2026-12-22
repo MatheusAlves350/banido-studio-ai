@@ -111,8 +111,7 @@ def test_check_gpu_valida_prontidao_cuda_e_cudnn_sem_importar_torch(monkeypatch)
 
     monkeypatch.setattr(wp, "find_nvidia_smi", lambda: r"C:\Windows\System32\nvidia-smi.exe")
     monkeypatch.setattr(
-        wp.subprocess,
-        "run",
+        "subprocess.run",
         lambda *a, **k: types.SimpleNamespace(returncode=0, stdout="NVIDIA GeForce RTX 4070, 12282 MiB\n"),
     )
 

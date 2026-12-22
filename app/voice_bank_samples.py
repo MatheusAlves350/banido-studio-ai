@@ -3,7 +3,6 @@
 Separado de app/voice_bank.py (issue #14). O comportamento é o mesmo; os nomes que os testes
 trocam (pasta do banco, classificador, extração de embeddings) são lidos sempre por `vb.`.
 """
-import subprocess
 import tempfile
 import shutil
 import time
@@ -15,6 +14,7 @@ from app.config import HOST_SPEAKER_NAME
 from app.audio_pipeline import DISCORD_NORM_FILTER, get_audio_stream_count_and_duration
 from app import voice_bank as vb
 from app.voice_bank import MIN_TRAINING_SEC, _normalize_name_key, _normalize_vec, _segment_sample_quality, extract_embedding_for_segment, resolve_canonical_friend_name
+from app.win_subproc import run_silent
 
 
 def _select_candidate_segments(
@@ -202,7 +202,7 @@ def harvest_friend_voice_samples_from_mkv(
                 "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
                 str(tmp_wav)
             ]
-            res = subprocess.run(cmd, capture_output=True)
+            res = run_silent(cmd, capture_output=True)
             if res.returncode != 0 or not tmp_wav.exists():
                 continue
 
@@ -273,7 +273,7 @@ def harvest_host_voice_samples_from_mkv(
                 "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
                 str(tmp_wav)
             ]
-            res = subprocess.run(cmd, capture_output=True)
+            res = run_silent(cmd, capture_output=True)
             if res.returncode != 0 or not tmp_wav.exists():
                 continue
 

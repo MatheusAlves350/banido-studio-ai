@@ -26,6 +26,7 @@ from app import crash_capture
 from app.model_catalog import (
     DEFAULT_GOOGLE_MODEL, DEFAULT_NVIDIA_MODEL
 )
+from app.win_subproc import popen_silent, run_silent
 
 
 # Mapa em memória dos processos worker ativos:
@@ -71,11 +72,9 @@ def _spawn_worker(cmd: List[str], boot_log: Path):
         "stdout": subprocess.DEVNULL,
         "stderr": boot_fh,
     }
-    if os.name == "nt":
-        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
-    else:
+    if os.name != "nt":
         kwargs["start_new_session"] = True
-    proc = subprocess.Popen(cmd, **kwargs)
+    proc = popen_silent(cmd, **kwargs)
     return proc, boot_fh
 
 
@@ -117,10 +116,8 @@ def _run_voice_harvest_subprocess(
             "errors": "replace",
             "timeout": 240,
         }
-        if os.name == "nt":
-            run_kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
 
-        res = subprocess.run(cmd, **run_kwargs)
+        res = run_silent(cmd, **run_kwargs)
         if res.returncode != 0:
             err_msg = (res.stderr or res.stdout or "").strip()[-400:]
             raise RuntimeError(f"Subprocesso de voz falhou (código {res.returncode}): {err_msg}")
@@ -155,10 +152,8 @@ def _run_voice_rebuild_subprocess(
         "errors": "replace",
         "timeout": timeout,
     }
-    if os.name == "nt":
-        run_kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
 
-    res = subprocess.run(cmd, **run_kwargs)
+    res = run_silent(cmd, **run_kwargs)
     if res.returncode != 0:
         err_msg = (res.stderr or res.stdout or "").strip()[-400:]
         raise RuntimeError(f"Subprocesso de recálculo falhou (código {res.returncode}): {err_msg}")
@@ -189,7 +184,7 @@ def kill_process_tree(pid: int):
         return
     try:
         if os.name == "nt":
-            subprocess.run(
+            run_silent(
                 ["taskkill", "/F", "/T", "/PID", str(pid)],
                 capture_output=True,
                 text=True,
