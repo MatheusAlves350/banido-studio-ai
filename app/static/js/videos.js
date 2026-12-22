@@ -182,17 +182,193 @@ async function saveVideoGameAndContext(saveDefaultContext = false) {
 }
 
 function filterVideos() {
-    const q = document.getElementById("video-search").value.toLowerCase();
+    const searchInput = document.getElementById("video-search");
+    const q = (searchInput ? searchInput.value : "").toLowerCase();
     const filtered = allVideos.filter(v => v.filename.toLowerCase().includes(q));
     renderVideoList(filtered);
 }
 
+function _getVideoStatusBadgeInfo(v) {
+    if (v.status === "processing") {
+        return {
+            cls: "status-badge status-processing",
+            text: `${Math.round((v.progress_pct || 0) * 100)}%`,
+        };
+    }
+    if (v.status === "completed") {
+        return {
+            cls: "status-badge status-completed",
+            text: STATUS_LABELS.completed,
+        };
+    }
+    if (v.status === "error") {
+        return {
+            cls: "status-badge status-error",
+            text: STATUS_LABELS.error,
+        };
+    }
+    return {
+        cls: "status-badge status-unprocessed",
+        text: STATUS_LABELS.unprocessed,
+    };
+}
+
+function _isVideoActive(videoId) {
+    return activeVideoId !== null && activeVideoId !== undefined && String(activeVideoId) === String(videoId);
+}
+
+function ensureVideoListClickDelegation(list) {
+    if (!list || list.dataset.videoClickBound === "1") return;
+    list.dataset.videoClickBound = "1";
+    list.addEventListener("click", (e) => {
+        const item = e.target && typeof e.target.closest === "function"
+            ? e.target.closest(".video-item[data-video-id]")
+            : null;
+        if (!item || (typeof list.contains === "function" && !list.contains(item))) return;
+        const clickedId = item.dataset.videoId;
+        const matched = allVideos.find(v => String(v.id) === String(clickedId));
+        if (matched) {
+            selectVideo(matched.id);
+        }
+    });
+}
+
+function _createVideoListItem(v) {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.dataset.videoId = String(v.id);
+    const isActive = _isVideoActive(v.id);
+    item.className = `video-item ${isActive ? "active" : ""}`;
+    if (isActive) item.setAttribute("aria-current", "true");
+
+    let statusBadge = `<span class="status-badge status-unprocessed">${STATUS_LABELS.unprocessed}</span>`;
+    if (v.status === "processing") {
+        statusBadge = `<span class="status-badge status-processing">${Math.round((v.progress_pct || 0) * 100)}%</span>`;
+    } else if (v.status === "completed") {
+        statusBadge = `<span class="status-badge status-completed">${STATUS_LABELS.completed}</span>`;
+    } else if (v.status === "error") {
+        statusBadge = `<span class="status-badge status-error">${STATUS_LABELS.error}</span>`;
+    }
+
+    const rec = describeRecording(v.filename);
+    const audioNormTag = v.audio_normalized ? `<span class="meta-flag" title="Volume ajustado para o YouTube">volume ok</span>` : "";
+
+    item.innerHTML = `
+        <span class="video-item-title" title="${escapeHtml(v.filename)}">${escapeHtml(rec.title)}</span>
+        <span class="video-item-meta">
+            <span>${escapeHtml(rec.when || v.filename)}</span>
+            ${statusBadge}
+        </span>
+        <span class="video-item-sub"><span>${Number(v.size_gb) || 0} GB</span>${audioNormTag}</span>
+    `;
+    return item;
+}
+
+function updateVideoListItem(item, v) {
+    if (!item || !v) return;
+
+    const isActive = _isVideoActive(v.id);
+    item.classList.toggle("active", isActive);
+    if (isActive) {
+        if (item.getAttribute("aria-current") !== "true") {
+            item.setAttribute("aria-current", "true");
+        }
+    } else if (item.hasAttribute("aria-current")) {
+        item.removeAttribute("aria-current");
+    }
+
+    const titleEl = item.querySelector(".video-item-title");
+    if (titleEl && titleEl.title !== String(v.filename || "")) {
+        const rec = describeRecording(v.filename);
+        titleEl.title = String(v.filename || "");
+        titleEl.textContent = rec.title;
+        const metaEl = item.querySelector(".video-item-meta");
+        const whenEl = metaEl ? metaEl.firstElementChild : null;
+        if (whenEl) {
+            whenEl.textContent = rec.when || v.filename;
+        }
+    }
+
+    const badge = _getVideoStatusBadgeInfo(v);
+    const badgeEl = item.querySelector(".status-badge");
+    if (badgeEl) {
+        if (badgeEl.className !== badge.cls) {
+            badgeEl.className = badge.cls;
+        }
+        if (badgeEl.textContent !== badge.text) {
+            badgeEl.textContent = badge.text;
+        }
+    }
+
+    const subEl = item.querySelector(".video-item-sub");
+    if (subEl) {
+        const sizeEl = subEl.firstElementChild;
+        const sizeText = `${Number(v.size_gb) || 0} GB`;
+        if (sizeEl && sizeEl.textContent !== sizeText) {
+            sizeEl.textContent = sizeText;
+        }
+        const flagEl = subEl.querySelector(".meta-flag");
+        if (v.audio_normalized) {
+            if (!flagEl) {
+                const newFlag = document.createElement("span");
+                newFlag.className = "meta-flag";
+                newFlag.title = "Volume ajustado para o YouTube";
+                newFlag.textContent = "volume ok";
+                subEl.appendChild(newFlag);
+            }
+        } else if (flagEl) {
+            flagEl.remove();
+        }
+    }
+}
+
+function updateVideoListRowById(videoId) {
+    const list = document.getElementById("video-list");
+    if (!list) return false;
+    const targetId = String(videoId);
+    const video = allVideos.find(v => String(v.id) === targetId);
+    if (!video) return false;
+    const items = list.children;
+    for (let i = 0; i < items.length; i++) {
+        const el = items[i];
+        if (el && el.classList && el.classList.contains("video-item") && el.dataset.videoId === targetId) {
+            updateVideoListItem(el, video);
+            return true;
+        }
+    }
+    return false;
+}
+
+function syncActiveVideoListSelection(prevVideoId, nextVideoId) {
+    const list = document.getElementById("video-list");
+    if (!list) return;
+    const prevIdStr = prevVideoId !== null && prevVideoId !== undefined ? String(prevVideoId) : null;
+    const nextIdStr = nextVideoId !== null && nextVideoId !== undefined ? String(nextVideoId) : null;
+    const items = list.children;
+    for (let i = 0; i < items.length; i++) {
+        const el = items[i];
+        if (!el || !el.classList || !el.classList.contains("video-item")) continue;
+        const rowId = el.dataset.videoId;
+        if (rowId !== prevIdStr && rowId !== nextIdStr && !el.classList.contains("active")) continue;
+        const video = allVideos.find(v => String(v.id) === rowId);
+        if (video) {
+            updateVideoListItem(el, video);
+        } else {
+            const isActive = nextIdStr !== null && rowId === nextIdStr;
+            el.classList.toggle("active", isActive);
+            if (isActive) el.setAttribute("aria-current", "true");
+            else if (el.hasAttribute("aria-current")) el.removeAttribute("aria-current");
+        }
+    }
+}
+
 function renderVideoList(videos) {
     const list = document.getElementById("video-list");
-    const prevScroll = list.scrollTop;
-    list.replaceChildren();
+    if (!list) return;
+    ensureVideoListClickDelegation(list);
 
     if (!videos || videos.length === 0) {
+        list.replaceChildren();
         const obsDir = escapeHtml(studioConfig.obs_dir || "./data/obs_recordings");
         list.innerHTML = `
             <div class="video-list-empty">
@@ -204,37 +380,26 @@ function renderVideoList(videos) {
         return;
     }
 
-    videos.forEach(v => {
-        const item = document.createElement("button");
-        item.type = "button";
-        const isActive = activeVideoId === v.id;
-        item.className = `video-item ${isActive ? "active" : ""}`;
-        if (isActive) item.setAttribute("aria-current", "true");
-
-        let statusBadge = `<span class="status-badge status-unprocessed">${STATUS_LABELS.unprocessed}</span>`;
-        if (v.status === "processing") {
-            statusBadge = `<span class="status-badge status-processing">${Math.round((v.progress_pct || 0) * 100)}%</span>`;
-        } else if (v.status === "completed") {
-            statusBadge = `<span class="status-badge status-completed">${STATUS_LABELS.completed}</span>`;
-        } else if (v.status === "error") {
-            statusBadge = `<span class="status-badge status-error">${STATUS_LABELS.error}</span>`;
+    const existingItems = list.children;
+    if (
+        existingItems.length === videos.length &&
+        videos.every((v, idx) => {
+            const el = existingItems[idx];
+            return el && el.classList && el.classList.contains("video-item") && el.dataset.videoId === String(v.id);
+        })
+    ) {
+        for (let i = 0; i < videos.length; i++) {
+            updateVideoListItem(existingItems[i], videos[i]);
         }
+        return;
+    }
 
-        const rec = describeRecording(v.filename);
-        const audioNormTag = v.audio_normalized ? `<span class="meta-flag" title="Volume ajustado para o YouTube">volume ok</span>` : "";
-
-        item.innerHTML = `
-            <span class="video-item-title" title="${escapeHtml(v.filename)}">${escapeHtml(rec.title)}</span>
-            <span class="video-item-meta">
-                <span>${escapeHtml(rec.when || v.filename)}</span>
-                ${statusBadge}
-            </span>
-            <span class="video-item-sub"><span>${Number(v.size_gb) || 0} GB</span>${audioNormTag}</span>
-        `;
-
-        item.addEventListener("click", () => selectVideo(v.id));
-        list.appendChild(item);
+    const prevScroll = list.scrollTop;
+    const fragment = document.createDocumentFragment();
+    videos.forEach(v => {
+        fragment.appendChild(_createVideoListItem(v));
     });
+    list.replaceChildren(fragment);
     list.scrollTop = prevScroll;
 }
 
@@ -248,11 +413,12 @@ function syncGameSelectorInput(gameName, sessionContext = "") {
 }
 
 async function selectVideo(videoId) {
+    const prevVideoId = activeVideoId;
     activeVideoId = videoId;
     revokeAllPreviewUrls();
-    filterVideos();
+    syncActiveVideoListSelection(prevVideoId, videoId);
 
-    const matched = allVideos.find(v => v.id === videoId);
+    const matched = allVideos.find(v => String(v.id) === String(videoId));
     syncGameSelectorInput(matched ? matched.game_name : "", matched ? matched.session_context : "");
 
     // Recolher busca da transcrição ao trocar de vídeo
@@ -338,10 +504,10 @@ async function fetchVideoDetails(videoId, includeData = true) {
         }
 
         // Sincronizar item na barra lateral sem recarregar tudo
-        const idx = allVideos.findIndex(item => item.id === v.id);
+        const idx = allVideos.findIndex(item => String(item.id) === String(v.id));
         if (idx !== -1) {
             allVideos[idx] = { ...allVideos[idx], ...v };
-            filterVideos();
+            updateVideoListRowById(v.id);
         }
 
         if (includeData) {

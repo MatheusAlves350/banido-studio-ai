@@ -22,7 +22,17 @@ function setupEventListeners() {
     }
 
     document.getElementById("btn-refresh").addEventListener("click", () => loadVideos(true));
-    document.getElementById("video-search").addEventListener("input", filterVideos);
+    const videoSearchInput = document.getElementById("video-search");
+    if (videoSearchInput) {
+        let videoSearchTimer = null;
+        videoSearchInput.addEventListener("input", () => {
+            clearTimeout(videoSearchTimer);
+            videoSearchTimer = setTimeout(() => {
+                videoSearchTimer = null;
+                filterVideos();
+            }, 150);
+        });
+    }
 
     const gameInput = document.getElementById("custom-game-input");
     const ctxInput = document.getElementById("session-context-input");
