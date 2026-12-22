@@ -216,7 +216,7 @@ function renderTranscriptResults() {
             if (titleInp && !titleInp.value.trim()) {
                 titleInp.value = String(safeSeg.text || "").slice(0, 45);
             }
-            document.getElementById("manual-cut-start")?.scrollIntoView({ behavior: "smooth", block: "center" });
+            scrollIntoViewRespectingMotion(document.getElementById("manual-cut-start"), { block: "center" });
         });
 
         const btnSetEnd = document.createElement("button");
@@ -227,7 +227,7 @@ function renderTranscriptResults() {
         btnSetEnd.addEventListener("click", () => {
             const endInp = document.getElementById("manual-cut-end");
             if (endInp) endInp.value = formatSecondsToHHMMSS((safeSeg.end || safeSeg.start || 0) + 2);
-            document.getElementById("manual-cut-end")?.scrollIntoView({ behavior: "smooth", block: "center" });
+            scrollIntoViewRespectingMotion(document.getElementById("manual-cut-end"), { block: "center" });
         });
 
         const edit = getSegmentEdit(safeSeg, idx);

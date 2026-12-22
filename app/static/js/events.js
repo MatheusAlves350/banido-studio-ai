@@ -184,7 +184,7 @@ function setupEventListeners() {
         cc.style.display = "block";
         co.style.display = "block";
         document.getElementById("btn-toggle-console-body")?.setAttribute("aria-expanded", "true");
-        cc.scrollIntoView({ behavior: "smooth" });
+        scrollIntoViewRespectingMotion(cc);
     });
 
     // Console controls

@@ -140,7 +140,7 @@
             el.hidden = false;
         });
         if (firstInput) {
-            firstInput.scrollIntoView({ block: "center", behavior: "smooth" });
+            scrollIntoViewRespectingMotion(firstInput, { block: "center" });
             firstInput.focus({ preventScroll: true });
         }
         return keys.length;

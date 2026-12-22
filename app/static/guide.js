@@ -173,9 +173,9 @@
             btn.addEventListener("click", () => {
                 if (btn.dataset.tab) {
                     selectTab(btn.dataset.tab);
-                    document.querySelector(".tabs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    scrollIntoViewRespectingMotion(document.querySelector(".tabs"), { block: "start" });
                 } else if (btn.dataset.target) {
-                    $(btn.dataset.target)?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    scrollIntoViewRespectingMotion($(btn.dataset.target), { block: "start" });
                     if (btn.dataset.step === "1") $("custom-game-input")?.focus();
                 }
             });
@@ -277,7 +277,10 @@
 
             document.addEventListener("keydown", (e) => {
                 if (e.key !== "Escape") return;
-                document.querySelectorAll(".help-popover:popover-open").forEach((pop) => {
+                const openPops = document.querySelectorAll(".help-popover:popover-open");
+                if (!openPops.length) return;
+                e.preventDefault();
+                openPops.forEach((pop) => {
                     if (pop.id) {
                         const safeId = escId(pop.id);
                         document.querySelectorAll(`[popovertarget="${safeId}"], [interestfor="${safeId}"]`).forEach((trigger) => {
@@ -315,7 +318,12 @@
             btn.setAttribute("aria-expanded", "true");
             openPair = { btn, pop };
         });
-        document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeFallback(); });
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape" && openPair) {
+                e.preventDefault();
+                closeFallback();
+            }
+        });
     }
 
     window.BanidoGuide = { loadSetupCheck };
