@@ -4,6 +4,7 @@ from typing import Any
 from fastapi import HTTPException
 from pydantic import BaseModel
 
+from app import config
 from app.database import (
     save_setting, get_setting
 )
@@ -37,7 +38,8 @@ def _build_safe_settings_response() -> dict[str, Any]:
         "nvidia_api_key_masked": _mask_secret(n_raw),
         "ai_provider": get_setting("ai_provider", "gemini"),
         "google_model": get_setting("google_model", DEFAULT_GOOGLE_MODEL),
-        "nvidia_model": get_setting("nvidia_model", DEFAULT_NVIDIA_MODEL)
+        "nvidia_model": get_setting("nvidia_model", DEFAULT_NVIDIA_MODEL),
+        "separate_tracks_default": bool(config.SEPARATE_TRACK_TRANSCRIPTION),
     }
 
 

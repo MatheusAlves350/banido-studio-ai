@@ -1,3 +1,50 @@
+const SEPARATE_TRACKS_OVERRIDE_KEY = "banido_separate_tracks_override";
+
+function _readSeparateTracksOverride() {
+    if (typeof sessionStorage === "undefined") return null;
+    try {
+        const val = sessionStorage.getItem(SEPARATE_TRACKS_OVERRIDE_KEY);
+        if (val === "1") return true;
+        if (val === "0") return false;
+    } catch (_) {}
+    return null;
+}
+
+function _writeSeparateTracksOverride(value) {
+    if (typeof sessionStorage === "undefined") return;
+    try {
+        if (value === null || value === undefined) {
+            sessionStorage.removeItem(SEPARATE_TRACKS_OVERRIDE_KEY);
+        } else {
+            sessionStorage.setItem(SEPARATE_TRACKS_OVERRIDE_KEY, value ? "1" : "0");
+        }
+    } catch (_) {}
+}
+
+function syncSeparateTracksCheckbox(serverDefault) {
+    const chk = document.getElementById("chk-separate-tracks");
+    if (!chk) return;
+    const override = _readSeparateTracksOverride();
+    if (override !== null) {
+        chk.checked = override;
+        return;
+    }
+    if (typeof serverDefault === "boolean") {
+        chk.checked = serverDefault;
+    }
+}
+
+function getSeparateTracksRequestValue() {
+    const sepEl = document.getElementById("chk-separate-tracks");
+    if (!sepEl) return null;
+    const checked = Boolean(sepEl.checked);
+    const serverDefault = typeof separateTracksServerDefault === "boolean" ? separateTracksServerDefault : null;
+    if (serverDefault !== null) {
+        return checked === serverDefault ? null : checked;
+    }
+    return _readSeparateTracksOverride();
+}
+
 function setupEventListeners() {
     const appLayout = document.getElementById("app-layout");
     const btnToggleSidebar = document.getElementById("btn-toggle-sidebar");
@@ -134,14 +181,14 @@ function setupEventListeners() {
     }
     const chkSeparateTracks = document.getElementById("chk-separate-tracks");
     if (chkSeparateTracks) {
-        try {
-            const savedSep = localStorage.getItem("banido_separate_tracks");
-            if (savedSep !== null) chkSeparateTracks.checked = savedSep === "1";
-        } catch (_) {}
+        syncSeparateTracksCheckbox(typeof separateTracksServerDefault === "boolean" ? separateTracksServerDefault : undefined);
         chkSeparateTracks.addEventListener("change", () => {
-            try {
-                localStorage.setItem("banido_separate_tracks", chkSeparateTracks.checked ? "1" : "0");
-            } catch (_) {}
+            const checked = Boolean(chkSeparateTracks.checked);
+            if (typeof separateTracksServerDefault === "boolean" && checked === separateTracksServerDefault) {
+                _writeSeparateTracksOverride(null);
+            } else {
+                _writeSeparateTracksOverride(checked);
+            }
         });
     }
     const chkKeepTracks = document.getElementById("chk-keep-all-tracks");
@@ -253,13 +300,38 @@ function setupEventListeners() {
     // Settings Modal
     const settingsModal = document.getElementById("settings-modal");
     document.getElementById("btn-open-settings").addEventListener("click", () => {
-        loadSettings(false);
-        openDialogModal(settingsModal);
+        if (typeof openSettingsModal === "function") {
+            openSettingsModal();
+        } else {
+            loadSettings(false);
+            openDialogModal(settingsModal);
+        }
     });
     document.getElementById("btn-close-settings").addEventListener("click", () => {
-        closeDialog(settingsModal);
+        if (typeof requestCloseSettingsModal === "function") {
+            requestCloseSettingsModal();
+        } else {
+            closeDialog(settingsModal);
+        }
+    });
+    document.getElementById("btn-discard-settings")?.addEventListener("click", () => {
+        if (typeof discardSettingsChanges === "function") {
+            discardSettingsChanges();
+        }
     });
     document.getElementById("btn-save-settings").addEventListener("click", saveSettings);
+    if (settingsModal && typeof settingsModal.addEventListener === "function") {
+        settingsModal.addEventListener("cancel", (e) => {
+            if (typeof hasUnsavedSettingsChanges === "function" && hasUnsavedSettingsChanges()) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                requestCloseSettingsModal();
+            }
+        });
+    }
+    if (typeof initSettingsDialog === "function") {
+        initSettingsDialog();
+    }
 
     const bindKeyToggle = (btnId, inputId) => {
         const btn = document.getElementById(btnId);

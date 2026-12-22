@@ -10,9 +10,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=9">
+    <link rel="stylesheet" href="/static/style.css?v=10">
     <link rel="stylesheet" href="/static/updater.css?v=3">
-    <link rel="stylesheet" href="/static/setup.css?v=4">
+    <link rel="stylesheet" href="/static/setup.css?v=5">
 </head>
 <body>
     <a class="skip-link" href="#content-panel">Pular para o conteúdo</a>
@@ -168,7 +168,7 @@
 
                         <div class="check-line">
                             <label class="check-row" for="chk-separate-tracks">
-                                <input type="checkbox" id="chk-separate-tracks" checked>
+                                <input type="checkbox" id="chk-separate-tracks">
                                 <span>Preservar falas simultâneas (transcrever microfone e Discord separadamente)</span>
                             </label>
                             <button type="button" class="help" popovertarget="help-separate-tracks" popovertargetaction="toggle" interestfor="help-separate-tracks" aria-label="Mais sobre preservar falas simultâneas" aria-expanded="false">?</button>
@@ -580,90 +580,147 @@
     </dialog>
 
     <!-- CONFIGURAÇÕES -->
-    <dialog class="app-dialog modal-card" id="settings-modal" closedby="closerequest" aria-labelledby="settings-title">
+    <dialog class="app-dialog modal-card settings-modal" id="settings-modal" closedby="closerequest" aria-labelledby="settings-title">
         <div class="modal-header">
             <h3 id="settings-title">Configurações</h3>
             <button type="button" id="btn-close-settings" class="btn-close" aria-label="Fechar">Fechar</button>
         </div>
-        <div class="modal-body">
-            <div class="form-group">
-                <label for="select-theme">Aparência</label>
-                <select id="select-theme">
-                    <option value="dark">Escura</option>
-                    <option value="light">Clara</option>
-                    <option value="auto">Seguir o Windows</option>
-                </select>
-            </div>
-            <div class="form-group form-group-sep">
-                <div class="form-label-row">
-                    <label for="input-google-key">Chave do Google Gemini</label>
-                    <button type="button" id="btn-toggle-google-key" class="btn-link">Mostrar</button>
-                </div>
-                <div class="key-row">
-                    <input type="password" id="input-google-key" placeholder="Começa com AIza..." autocomplete="off">
-                    <button type="button" id="btn-test-google-key" class="btn-secondary">Testar</button>
-                    <button type="button" id="btn-clear-google-key" class="btn-secondary" style="display: none;" title="Remover a chave salva">Remover</button>
-                </div>
-                <small id="google-key-feedback" role="status">Gratuita: entre em <a href="https://aistudio.google.com" target="_blank" rel="noopener">aistudio.google.com</a>, clique em “Get API key” e cole aqui.</small>
-                <div class="form-sub">
-                    <label for="select-google-default-model">Modelo padrão</label>
-                    <select id="select-google-default-model"></select>
-                </div>
-            </div>
+        <div class="settings-modal-body">
+            <nav class="settings-nav" role="tablist" aria-label="Categorias de configurações" aria-orientation="vertical">
+                <button type="button" role="tab" class="settings-nav-item" id="settings-tab-btn-general" data-settings-tab="general" aria-controls="settings-panel-general" aria-selected="true">
+                    <span class="settings-nav-label">Geral e IA</span>
+                    <span class="settings-nav-dirty" data-dirty-for="general" hidden>• não salvo</span>
+                </button>
+                <button type="button" role="tab" class="settings-nav-item" id="settings-tab-btn-notify" data-settings-tab="notify" aria-controls="settings-panel-notify" aria-selected="false" tabindex="-1">
+                    <span class="settings-nav-label">Avisos e Glossário</span>
+                    <span class="settings-nav-dirty" data-dirty-for="notify" hidden>• não salvo</span>
+                </button>
+                <button type="button" role="tab" class="settings-nav-item" id="settings-tab-btn-env" data-settings-tab="env" aria-controls="settings-panel-env" aria-selected="false" tabindex="-1">
+                    <span class="settings-nav-label">Pastas e Transcrição</span>
+                    <span class="settings-nav-dirty" data-dirty-for="env" hidden>• não salvo</span>
+                </button>
+                <button type="button" role="tab" class="settings-nav-item" id="settings-tab-btn-backup" data-settings-tab="backup" aria-controls="settings-panel-backup" aria-selected="false" tabindex="-1">
+                    <span class="settings-nav-label">Backup</span>
+                    <span class="settings-nav-dirty" data-dirty-for="backup" hidden>• não salvo</span>
+                </button>
+            </nav>
 
-            <div class="form-group form-group-sep">
-                <div class="form-label-row">
-                    <label for="input-nvidia-key">Chave da NVIDIA NIM <span class="optional">(opcional)</span></label>
-                    <button type="button" id="btn-toggle-nvidia-key" class="btn-link">Mostrar</button>
-                </div>
-                <div class="key-row">
-                    <input type="password" id="input-nvidia-key" placeholder="Começa com nvapi-..." autocomplete="off">
-                    <button type="button" id="btn-test-nvidia-key" class="btn-secondary">Testar</button>
-                    <button type="button" id="btn-clear-nvidia-key" class="btn-secondary" style="display: none;" title="Remover a chave salva">Remover</button>
-                </div>
-                <small id="nvidia-key-feedback" role="status">Alternativa ao Gemini, com modelos abertos na nuvem da NVIDIA.</small>
-                <div class="form-sub">
-                    <label for="select-nvidia-default-model">Modelo padrão</label>
-                    <select id="select-nvidia-default-model"></select>
-                </div>
-            </div>
-
-            <div class="form-group form-group-sep" id="notify-settings">
-                <span class="form-label">Avisos ao terminar</span>
-                <small>O Windows mostra um aviso quando o processamento termina ou falha, e o PC não entra em suspensão enquanto processa. Se quiser, o aviso também chega em um canal do Discord.</small>
-                <div class="form-sub">
-                    <label for="input-discord-webhook">Link do webhook do Discord <span class="optional">(opcional)</span></label>
-                    <div class="key-row">
-                        <input type="password" id="input-discord-webhook" placeholder="https://discord.com/api/webhooks/..." autocomplete="off">
-                        <button type="button" id="btn-save-discord-webhook" class="btn-secondary">Guardar</button>
-                        <button type="button" id="btn-clear-discord-webhook" class="btn-secondary" style="display: none;" title="Remover o link salvo">Remover</button>
+            <div class="settings-content-pane" id="settings-content-pane">
+                <!-- ABA 1: GERAL E IA -->
+                <div class="settings-tab-panel" role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-btn-general">
+                    <div class="form-group">
+                        <label for="select-theme">Aparência</label>
+                        <select id="select-theme">
+                            <option value="dark">Escura</option>
+                            <option value="light">Clara</option>
+                            <option value="auto">Seguir o Windows</option>
+                        </select>
                     </div>
-                    <small id="discord-webhook-feedback">No Discord: Editar canal, Integrações, Webhooks, Novo webhook, Copiar URL.</small>
-                </div>
-                <div class="form-sub">
-                    <button type="button" id="btn-test-notify" class="btn-secondary">Enviar aviso de teste</button>
-                    <small id="notify-test-feedback"></small>
-                </div>
-            </div>
+                    <div class="form-group form-group-sep">
+                        <div class="form-label-row">
+                            <label for="input-google-key">Chave do Google Gemini</label>
+                            <button type="button" id="btn-toggle-google-key" class="btn-link">Mostrar</button>
+                        </div>
+                        <div class="key-row">
+                            <input type="password" id="input-google-key" placeholder="AIzaSy..." autocomplete="off">
+                            <button type="button" id="btn-test-google-key" class="btn-secondary">Testar</button>
+                            <button type="button" id="btn-clear-google-key" class="btn-secondary" style="display: none;" title="Remover a chave salva">Remover</button>
+                        </div>
+                        <small id="google-key-feedback" role="status">Gratuita: entre em <a href="https://aistudio.google.com" target="_blank" rel="noopener">aistudio.google.com</a>, clique em “Get API key” e cole aqui.</small>
+                        <div class="form-sub">
+                            <label for="select-google-default-model">Modelo padrão</label>
+                            <select id="select-google-default-model"></select>
+                        </div>
+                    </div>
 
-            <div class="form-group form-group-sep">
-                <label for="input-glossary">Glossário do grupo <span class="optional">(opcional)</span></label>
-                <textarea id="input-glossary" rows="5" placeholder="Um termo por linha, com a grafia certa. Ex.: nome de personagem, apelido, gíria do grupo"></textarea>
-                <div class="key-row">
-                    <small id="glossary-feedback">Ajuda o Whisper a escrever esses nomes certo na próxima transcrição.</small>
-                    <button type="button" id="btn-save-glossary" class="btn-secondary">Salvar glossário</button>
+                    <div class="form-group form-group-sep">
+                        <div class="form-label-row">
+                            <label for="input-nvidia-key">Chave da NVIDIA NIM <span class="optional">(opcional)</span></label>
+                            <button type="button" id="btn-toggle-nvidia-key" class="btn-link">Mostrar</button>
+                        </div>
+                        <div class="key-row">
+                            <input type="password" id="input-nvidia-key" placeholder="nvapi-..." autocomplete="off">
+                            <button type="button" id="btn-test-nvidia-key" class="btn-secondary">Testar</button>
+                            <button type="button" id="btn-clear-nvidia-key" class="btn-secondary" style="display: none;" title="Remover a chave salva">Remover</button>
+                        </div>
+                        <small id="nvidia-key-feedback" role="status">Alternativa ao Gemini, com modelos abertos na nuvem da NVIDIA.</small>
+                        <div class="form-sub">
+                            <label for="select-nvidia-default-model">Modelo padrão</label>
+                            <select id="select-nvidia-default-model"></select>
+                        </div>
+                    </div>
                 </div>
-            </div>
 
-            <div class="form-group form-group-sep">
-                <span class="form-label">Pastas usadas</span>
-                <div id="instance-paths-info" class="paths-info">Carregando...</div>
-                <small>Para trocar pastas, seu nome, o modelo de transcrição e outras opções, use o botão “Configurações avançadas” logo abaixo. Não precisa editar nenhum arquivo.</small>
+                <!-- ABA 2: AVISOS E GLOSSÁRIO -->
+                <div class="settings-tab-panel" role="tabpanel" id="settings-panel-notify" aria-labelledby="settings-tab-btn-notify" hidden>
+                    <div class="form-group" id="notify-settings">
+                        <span class="form-label">Avisos ao terminar</span>
+                        <small>O Windows mostra um aviso quando o processamento termina ou falha, e o PC não entra em suspensão enquanto processa. Se quiser, o aviso também chega em um canal do Discord.</small>
+                        <div class="form-sub">
+                            <label for="input-discord-webhook">Link do webhook do Discord <span class="optional">(opcional)</span></label>
+                            <div class="key-row">
+                                <input type="password" id="input-discord-webhook" placeholder="https://discord.com/api/webhooks/..." autocomplete="off">
+                                <button type="button" id="btn-clear-discord-webhook" class="btn-secondary" style="display: none;" title="Remover o link salvo">Remover</button>
+                            </div>
+                            <small id="discord-webhook-feedback" role="status">No Discord: Editar canal, Integrações, Webhooks, Novo webhook, Copiar URL.</small>
+                        </div>
+                        <div class="form-sub settings-inline-action">
+                            <button type="button" id="btn-test-notify" class="btn-secondary">Enviar aviso de teste</button>
+                            <small id="notify-test-feedback" role="status"></small>
+                        </div>
+                    </div>
+
+                    <div class="form-group form-group-sep">
+                        <label for="input-glossary">Glossário do grupo <span class="optional">(opcional)</span></label>
+                        <textarea id="input-glossary" rows="6" placeholder="Um termo por linha, com a grafia certa. Ex.: nome de personagem, apelido, gíria do grupo"></textarea>
+                        <small id="glossary-feedback" role="status">Ajuda o Whisper a escrever esses nomes certo na próxima transcrição.</small>
+                    </div>
+                </div>
+
+                <!-- ABA 3: PASTAS E TRANSCRIÇÃO (.env) -->
+                <div class="settings-tab-panel" role="tabpanel" id="settings-panel-env" aria-labelledby="settings-tab-btn-env" hidden>
+                    <p class="setup-intro">Aqui você muda pastas, identidade, modelo de transcrição e opções do arquivo <code>.env</code>. Alterações nesta aba exigem reiniciar o programa para entrar em vigor.</p>
+                    <div class="form-group">
+                        <span class="form-label">Pastas em uso</span>
+                        <div id="instance-paths-info" class="paths-info">Carregando...</div>
+                    </div>
+                    <div id="env-body">Carregando...</div>
+                    <p id="env-feedback" class="setup-feedback" role="status" hidden></p>
+                </div>
+
+                <!-- ABA 4: BACKUP -->
+                <div class="settings-tab-panel" role="tabpanel" id="settings-panel-backup" aria-labelledby="settings-tab-btn-backup" hidden>
+                    <p class="ui-text">
+                        O backup guarda o <strong>banco de vozes</strong> dos seus amigos e o <strong>banco de dados</strong> do programa
+                        (histórico, transcrições e configurações). Gravações, cortes e modelos não entram, e as chaves de API também não.
+                        <span id="backup-privacy"></span>
+                    </p>
+                    <p class="ui-text-small">Uma cópia automática é feita a cada 7 dias ao abrir o programa (as 4 últimas são mantidas).</p>
+                    <div class="form-group">
+                        <label for="backup-folder-input">Pasta dos backups (de preferência em outro disco)</label>
+                        <input type="text" id="backup-folder-input" placeholder="Ex.: E:\Backups\BanidoStudio" autocomplete="off">
+                    </div>
+                    <div class="ui-row-wrap settings-backup-actions">
+                        <button type="button" id="backup-create" class="btn-secondary">Fazer backup agora</button>
+                        <button type="button" id="backup-import-btn" class="btn-secondary">Importar backup de um arquivo .zip...</button>
+                        <input type="file" id="backup-import-file" accept=".zip" hidden>
+                    </div>
+                    <div id="backup-msg" class="backup-msg" role="status"></div>
+                    <div id="backup-list">Carregando...</div>
+                    <div id="backup-preview" class="backup-preview"></div>
+                </div>
             </div>
         </div>
-        <div class="modal-footer">
-            <p id="settings-global-feedback" class="inline-feedback" role="status" hidden></p>
-            <button type="button" id="btn-save-settings" class="btn-primary">Salvar configurações</button>
+        <div class="modal-footer settings-modal-footer">
+            <div class="settings-footer-status">
+                <p id="settings-dirty-summary" class="settings-dirty-summary">Nenhuma alteração pendente</p>
+                <p id="settings-restart-notice" class="settings-restart-notice" hidden>Alterações em Pastas e Transcrição exigem reiniciar o programa ao salvar.</p>
+                <p id="settings-global-feedback" class="inline-feedback" role="status" hidden></p>
+            </div>
+            <div class="settings-footer-actions">
+                <button type="button" id="btn-discard-settings" class="btn-secondary" disabled>Descartar</button>
+                <button type="button" id="btn-save-settings" class="btn-primary">Salvar alterações</button>
+            </div>
         </div>
     </dialog>
 
@@ -671,19 +728,19 @@
     <div id="toast-live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 
     <script src="/static/js/api.js?v=1"></script>
-    <script src="/static/js/state.js?v=3"></script>
+    <script src="/static/js/state.js?v=4"></script>
     <script src="/static/js/utils.js?v=3"></script>
-    <script src="/static/js/events.js?v=4"></script>
+    <script src="/static/js/events.js?v=5"></script>
     <script src="/static/js/status.js?v=2"></script>
     <script src="/static/js/videos.js?v=4"></script>
     <script src="/static/js/transcript.js?v=2"></script>
     <script src="/static/js/transcript_edit.js?v=3"></script>
     <script src="/static/js/speakers.js?v=2"></script>
     <script src="/static/js/highlights.js?v=2"></script>
-    <script src="/static/js/processing.js?v=3"></script>
+    <script src="/static/js/processing.js?v=4"></script>
     <script src="/static/js/history.js?v=2"></script>
-    <script src="/static/js/settings.js?v=2"></script>
-    <script src="/static/js/glossary.js?v=1"></script>
+    <script src="/static/js/settings.js?v=3"></script>
+    <script src="/static/js/glossary.js?v=2"></script>
     <script src="/static/js/cut_batch.js?v=2"></script>
     <script src="/static/js/clip_preview.js?v=2"></script>
     <script src="/static/js/tokens.js?v=2"></script>
@@ -693,12 +750,12 @@
     <script src="/static/js/thumbnails.js?v=2"></script>
     <script src="/static/guide.js?v=3"></script>
     <script src="/static/updater.js?v=3"></script>
-    <script src="/static/setup.js?v=3"></script>
-    <script src="/static/env-settings.js?v=2"></script>
+    <script src="/static/setup.js?v=4"></script>
+    <script src="/static/env-settings.js?v=3"></script>
     <script src="/static/diagnostics.js?v=2"></script>
-    <script src="/static/backup.js?v=2"></script>
-    <script src="/static/avisos.js?v=2"></script>
-    <script src="/static/fila.js?v=2"></script>
+    <script src="/static/backup.js?v=3"></script>
+    <script src="/static/avisos.js?v=3"></script>
+    <script src="/static/fila.js?v=3"></script>
     <script src="/static/pacote.js?v=3"></script>
     <script src="/static/obs.js?v=2"></script>
     <script src="/static/tour.js?v=3"></script>

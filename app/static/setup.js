@@ -277,30 +277,7 @@
         return info;
     }
 
-    // Botão para refazer o assistente, dentro do modal de Configurações.
-    function addReopenButton() {
-        const host = document.getElementById("instance-paths-info");
-        if (!host || document.getElementById("setup-reopen")) return;
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.id = "setup-reopen";
-        btn.className = "btn-secondary";
-        btn.style.marginTop = "10px";
-        btn.textContent = "Abrir assistente de configuração";
-        btn.addEventListener("click", async () => {
-            const settings = document.getElementById("settings-modal");
-            if (settings?.open) {
-                if (typeof closeDialog === "function") closeDialog(settings);
-                else settings.close();
-            }
-            await load();
-            if (info) open();
-        });
-        host.parentNode.appendChild(btn);
-    }
-
     document.addEventListener("DOMContentLoaded", async () => {
-        addReopenButton();
         await load();
         if (info && info.needs_setup) showInlineSetup();
     });

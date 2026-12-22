@@ -9,6 +9,7 @@ let wasBatchAudioRunning = false;
 let gameHistory = [];
 let activeSegments = [];
 let activePreviewUrls = [];
+let separateTracksServerDefault = null;
 let studioConfig = {
     host_name: "Host",
     group_name: "Banido Studio",
