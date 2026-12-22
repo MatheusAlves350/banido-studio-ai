@@ -231,7 +231,7 @@ def read_state() -> Dict[str, Any]:
     if not scene:
         return {**base, "found": False,
                 "message": "Não achei nenhuma configuração do OBS neste computador. Abra o OBS uma vez, feche e tente de novo."}
-    data = json.loads(scene.read_text(encoding="utf-8"))
+    data = json.loads(scene.read_text(encoding="utf-8-sig"))
     plan = build_plan(data, "6", None, True)
     return {**base, "found": True, "scene_name": scene.name, "base_hash": file_hash(scene),
             "sources": list_audio_sources(data), "default_layout": "6", "diff": diff_lines(plan)}
@@ -241,7 +241,7 @@ def preview(layout: Any, roles: Optional[Dict[str, str]], add_filters: bool) -> 
     scene = _scene_file()
     if not scene:
         raise FileNotFoundError("Nenhuma configuração do OBS encontrada.")
-    data = json.loads(scene.read_text(encoding="utf-8"))
+    data = json.loads(scene.read_text(encoding="utf-8-sig"))
     plan = build_plan(data, layout, roles, add_filters)
     return {"plan": plan, "diff": diff_lines(plan), "base_hash": file_hash(scene)}
 
@@ -282,14 +282,10 @@ def apply(layout: Any, roles: Optional[Dict[str, str]], add_filters: bool, base_
         raise ObsPanelError("A configuração do OBS mudou desde que você abriu esta tela. "
                             "Feche a tela, abra de novo e confira o que mudou.", 409)
 
-    data = json.loads(scene.read_text(encoding="utf-8"))
+    data = json.loads(scene.read_text(encoding="utf-8-sig"))
     plan = build_plan(data, layout, roles, add_filters)
     if not any(p["changes"] for p in plan):
         return {"success": True, "changed": False, "message": "Nada a alterar: o OBS já está assim."}
-
-    obs_fixer.OBS_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    backup = obs_fixer.OBS_BACKUP_DIR / f"{scene.stem}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
-    shutil.copy2(scene, backup)
 
     for item in plan:
         if not item["changes"]:
@@ -302,7 +298,17 @@ def apply(layout: Any, roles: Optional[Dict[str, str]], add_filters: bool, base_
             wanted = [f for f in _filters_for(item["role"]) if f["name"] in item["new_filters"]]
             src["filters"] = obs_fixer._merge_obs_filters(src.get("filters"), wanted)
 
-    scene.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
+    try:
+        obs_fixer.OBS_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+        backup = obs_fixer.OBS_BACKUP_DIR / f"{scene.stem}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+        shutil.copy2(scene, backup)
+        obs_fixer.atomic_write_text(scene, json.dumps(data, indent=4, ensure_ascii=False))
+    except PermissionError:
+        raise ObsPanelError(
+            "Não foi possível gravar a configuração do OBS porque o arquivo está bloqueado por outro programa. "
+            "Feche o OBS Studio e outros programas que possam estar travando o arquivo e tente novamente.",
+            409,
+        )
     return {"success": True, "changed": True, "scene": scene.name, "backup": backup.name,
             "changes": len([p for p in plan if p["changes"]]),
             "message": "Pronto. A cópia de segurança foi guardada e dá para desfazer."}
@@ -320,6 +326,14 @@ def undo(confirm: bool) -> Dict[str, Any]:
     last = _last_backup(scene)
     if not last:
         raise ObsPanelError("Não há cópia de segurança para restaurar.", 404)
-    shutil.copy2(scene, obs_fixer.OBS_BACKUP_DIR / f"{scene.stem}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_desfeito.json")
-    shutil.copy2(last, scene)
+    try:
+        obs_fixer.OBS_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(scene, obs_fixer.OBS_BACKUP_DIR / f"{scene.stem}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_desfeito.json")
+        obs_fixer.atomic_write_bytes(scene, last.read_bytes())
+    except PermissionError:
+        raise ObsPanelError(
+            "Não foi possível restaurar a configuração do OBS porque o arquivo está bloqueado por outro programa. "
+            "Feche o OBS Studio e outros programas que possam estar travando o arquivo e tente novamente.",
+            409,
+        )
     return {"success": True, "restored": last.name, "message": "A configuração anterior do OBS foi restaurada."}
