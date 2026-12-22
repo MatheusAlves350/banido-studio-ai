@@ -93,13 +93,15 @@ function setupEventListeners() {
             btnToggleTranscript.setAttribute("aria-expanded", opening ? "true" : "false");
             if (opening) {
                 renderTranscriptResults();
+            } else if (typeof cancelScheduledTranscriptSearch === "function") {
+                cancelScheduledTranscriptSearch();
             }
         });
     }
 
     const trSearch = document.getElementById("transcript-search-input");
     if (trSearch) {
-        trSearch.addEventListener("input", renderTranscriptResults);
+        trSearch.addEventListener("input", scheduleTranscriptSearchRender);
     }
     const trSpeaker = document.getElementById("transcript-speaker-filter");
     if (trSpeaker) {

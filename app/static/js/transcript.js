@@ -1,17 +1,96 @@
 let lastTranscriptVideoId = null;
+let indexedSegments = [];
+let transcriptSearchTimer = null;
+const TRANSCRIPT_SEARCH_DEBOUNCE_MS = 150;
 
 function isOverlapSegment(seg) {
     return Boolean(seg && (seg.overlap || seg.multi_speaker || seg.speaker === "Vários"));
 }
 
+function buildTranscriptSegmentIndexEntry(seg, idx) {
+    const speaker = (seg && seg.speaker) || "Discord";
+    return {
+        seg,
+        idx,
+        speaker,
+        textLower: String((seg && seg.text) || "").toLowerCase(),
+        speakerLower: String((seg && seg.speaker) || "").toLowerCase(),
+        isOverlap: isOverlapSegment(seg),
+    };
+}
+
+function ensureTranscriptIndex() {
+    if (!Array.isArray(activeSegments)) {
+        activeSegments = [];
+    }
+    const len = activeSegments.length;
+    if (
+        !Array.isArray(indexedSegments) ||
+        indexedSegments.length !== len ||
+        (len > 0 && (
+            indexedSegments[0]?.seg !== activeSegments[0] ||
+            indexedSegments[len - 1]?.seg !== activeSegments[len - 1]
+        ))
+    ) {
+        indexedSegments = new Array(len);
+        for (let idx = 0; idx < len; idx++) {
+            indexedSegments[idx] = buildTranscriptSegmentIndexEntry(activeSegments[idx], idx);
+        }
+    }
+    return indexedSegments;
+}
+
+function updateTranscriptSegmentIndex(idx) {
+    if (!Array.isArray(activeSegments) || idx < 0 || idx >= activeSegments.length) return;
+    const seg = activeSegments[idx];
+    if (!Array.isArray(indexedSegments) || indexedSegments.length !== activeSegments.length) {
+        ensureTranscriptIndex();
+        return;
+    }
+    const entry = indexedSegments[idx];
+    if (!entry || entry.seg !== seg) {
+        indexedSegments[idx] = buildTranscriptSegmentIndexEntry(seg, idx);
+        return;
+    }
+    entry.speaker = (seg && seg.speaker) || "Discord";
+    entry.textLower = String((seg && seg.text) || "").toLowerCase();
+    entry.speakerLower = String((seg && seg.speaker) || "").toLowerCase();
+    entry.isOverlap = isOverlapSegment(seg);
+}
+
+function cancelScheduledTranscriptSearch() {
+    if (transcriptSearchTimer !== null) {
+        clearTimeout(transcriptSearchTimer);
+        transcriptSearchTimer = null;
+    }
+}
+
+function scheduleTranscriptSearchRender() {
+    cancelScheduledTranscriptSearch();
+    transcriptSearchTimer = setTimeout(() => {
+        transcriptSearchTimer = null;
+        renderTranscriptResults();
+    }, TRANSCRIPT_SEARCH_DEBOUNCE_MS);
+}
+
 function setupTranscriptExplorer(segments) {
+    cancelScheduledTranscriptSearch();
     activeSegments = Array.isArray(segments) ? segments : [];
+    indexedSegments = new Array(activeSegments.length);
+    let overlapCount = 0;
+    const speakerSet = new Set();
+    for (let idx = 0; idx < activeSegments.length; idx++) {
+        const entry = buildTranscriptSegmentIndexEntry(activeSegments[idx], idx);
+        indexedSegments[idx] = entry;
+        if (entry.isOverlap) overlapCount++;
+        speakerSet.add(entry.speaker);
+    }
+
     const badge = document.getElementById("transcript-count-badge");
     if (badge) {
         badge.textContent = `${activeSegments.length.toLocaleString("pt-BR")} falas`;
     }
 
-    const overlapCount = activeSegments.filter(isOverlapSegment).length;
     const overlapBadge = document.getElementById("transcript-overlap-badge");
     if (overlapBadge) {
         if (overlapCount > 0) {
@@ -47,7 +126,7 @@ function setupTranscriptExplorer(segments) {
     const sel = document.getElementById("transcript-speaker-filter");
     if (sel) {
         const prev = sel.value;
-        const speakers = Array.from(new Set(activeSegments.map(s => s.speaker || "Discord"))).sort();
+        const speakers = Array.from(speakerSet).sort();
         sel.innerHTML = `<option value="">Todos os Participantes (${speakers.length})</option>`;
         speakers.forEach(spk => {
             const opt = document.createElement("option");
@@ -64,6 +143,7 @@ function setupTranscriptExplorer(segments) {
 }
 
 function renderTranscriptResults() {
+    cancelScheduledTranscriptSearch();
     const list = document.getElementById("transcript-results-list");
     const countEl = document.getElementById("transcript-match-count");
     if (!list) return;
@@ -72,41 +152,47 @@ function renderTranscriptResults() {
     const spkFilter = document.getElementById("transcript-speaker-filter")?.value || "";
     const overlapOnly = Boolean(document.getElementById("transcript-overlap-only")?.checked);
 
-    const matched = activeSegments.filter(seg => {
-        if (spkFilter && (seg.speaker || "Discord") !== spkFilter) return false;
-        if (overlapOnly && !isOverlapSegment(seg)) return false;
-        if (q) {
-            const txt = String(seg.text || "").toLowerCase();
-            const spk = String(seg.speaker || "").toLowerCase();
-            return txt.includes(q) || spk.includes(q);
-        }
-        return true;
-    });
-
+    const entries = ensureTranscriptIndex();
     const maxRender = 150;
-    const shown = matched.slice(0, maxRender);
-    if (countEl) {
-        countEl.textContent = matched.length > maxRender
-            ? `Mostrando ${maxRender} de ${matched.length} falas (refine a busca)`
-            : `${matched.length} fala(s) encontrada(s)`;
+    const shown = [];
+    let totalMatched = 0;
+
+    for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        if (spkFilter && entry.speaker !== spkFilter) continue;
+        if (overlapOnly && !entry.isOverlap) continue;
+        if (q && !entry.textLower.includes(q) && !entry.speakerLower.includes(q)) continue;
+        totalMatched++;
+        if (shown.length < maxRender) {
+            shown.push(entry);
+        }
     }
 
-    list.replaceChildren();
+    if (countEl) {
+        countEl.textContent = totalMatched > maxRender
+            ? `Mostrando ${maxRender} de ${totalMatched} falas (refine a busca)`
+            : `${totalMatched} fala(s) encontrada(s)`;
+    }
+
     if (shown.length === 0) {
+        list.replaceChildren();
         list.innerHTML = `<p class="ui-empty-note">Nenhuma fala encontrada com esse filtro.</p>`;
         return;
     }
 
-    shown.forEach(seg => {
-        const tsStart = formatSecondsToHHMMSS(seg.start);
-        const tsEnd = formatSecondsToHHMMSS(seg.end);
+    const fragment = document.createDocumentFragment();
+    for (let i = 0; i < shown.length; i++) {
+        const { seg, idx, speaker, isOverlap } = shown[i];
+        const safeSeg = seg || {};
+        const tsStart = formatSecondsToHHMMSS(safeSeg.start);
+        const tsEnd = formatSecondsToHHMMSS(safeSeg.end);
         const row = document.createElement("div");
         row.className = "transcript-row";
         row.innerHTML = `
             <div class="transcript-row-text">
                 <span class="chapter-ts">${escapeHtml(tsStart)}</span>
-                <span class="transcript-row-speaker">[${escapeHtml(seg.speaker || "Discord")}]</span>
-                <span>${escapeHtml(seg.text || "")}</span>
+                <span class="transcript-row-speaker">[${escapeHtml(speaker)}]</span>
+                <span>${escapeHtml(safeSeg.text || "")}</span>
             </div>
         `;
 
@@ -122,12 +208,12 @@ function renderTranscriptResults() {
             const startInp = document.getElementById("manual-cut-start");
             const endInp = document.getElementById("manual-cut-end");
             const titleInp = document.getElementById("manual-cut-title");
-            if (startInp) startInp.value = formatSecondsToHHMMSS(Math.max(0, (seg.start || 0) - 2));
+            if (startInp) startInp.value = formatSecondsToHHMMSS(Math.max(0, (safeSeg.start || 0) - 2));
             if (endInp && !endInp.value.trim()) {
-                endInp.value = formatSecondsToHHMMSS((seg.start || 0) + 45);
+                endInp.value = formatSecondsToHHMMSS((safeSeg.start || 0) + 45);
             }
             if (titleInp && !titleInp.value.trim()) {
-                titleInp.value = String(seg.text || "").slice(0, 45);
+                titleInp.value = String(safeSeg.text || "").slice(0, 45);
             }
             document.getElementById("manual-cut-start")?.scrollIntoView({ behavior: "smooth", block: "center" });
         });
@@ -139,12 +225,11 @@ function renderTranscriptResults() {
         btnSetEnd.title = `Definir ${tsEnd} como fim do Corte Manual`;
         btnSetEnd.addEventListener("click", () => {
             const endInp = document.getElementById("manual-cut-end");
-            if (endInp) endInp.value = formatSecondsToHHMMSS((seg.end || seg.start || 0) + 2);
+            if (endInp) endInp.value = formatSecondsToHHMMSS((safeSeg.end || safeSeg.start || 0) + 2);
             document.getElementById("manual-cut-end")?.scrollIntoView({ behavior: "smooth", block: "center" });
         });
 
-        const idx = activeSegments.indexOf(seg);
-        const edit = getSegmentEdit(seg, idx);
+        const edit = getSegmentEdit(safeSeg, idx);
         const textBox = row.querySelector(".transcript-row-text");
         if (edit && textBox) {
             const mark = document.createElement("span");
@@ -153,12 +238,12 @@ function renderTranscriptResults() {
             mark.title = `Original: ${edit.original}`;
             textBox.appendChild(mark);
         }
-        if (isOverlapSegment(seg)) {
+        if (isOverlap) {
             row.classList.add("is-overlap");
             if (textBox) {
                 const overlapMark = document.createElement("span");
                 overlapMark.className = "tag-badge tag-overlap";
-                const isMulti = Boolean(seg.multi_speaker || seg.speaker === "Vários");
+                const isMulti = Boolean(safeSeg.multi_speaker || safeSeg.speaker === "Vários");
                 overlapMark.textContent = isMulti ? "Várias vozes" : "Sobreposta";
                 overlapMark.title = isMulti
                     ? "Mais de uma pessoa falando ao mesmo tempo no Discord"
@@ -171,13 +256,14 @@ function renderTranscriptResults() {
         btnEdit.className = "btn-tweak";
         btnEdit.textContent = "Editar";
         btnEdit.title = "Corrigir o texto desta fala";
-        btnEdit.addEventListener("click", () => startTranscriptEdit(row, seg, idx));
+        btnEdit.addEventListener("click", () => startTranscriptEdit(row, safeSeg, idx));
         actions.appendChild(btnEdit);
         actions.appendChild(btnSetStart);
         actions.appendChild(btnSetEnd);
         row.appendChild(actions);
-        list.appendChild(row);
-    });
+        fragment.appendChild(row);
+    }
+    list.replaceChildren(fragment);
 }
 
 function renderChapters(chapters) {

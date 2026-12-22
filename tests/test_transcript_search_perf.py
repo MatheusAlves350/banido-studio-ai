@@ -1,0 +1,706 @@
+"""Testes de regressão e benchmark da busca otimizada na transcrição."""
+import json
+import subprocess
+from pathlib import Path
+
+STATIC_JS = Path(__file__).resolve().parent.parent / "app" / "static" / "js"
+
+
+def _run_node(script: str) -> dict:
+    res = subprocess.run(
+        ["node", "-e", script],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, f"Node falhou (exit {res.returncode}):\n{res.stderr}"
+    return json.loads(res.stdout)
+
+
+def _dom_harness_js() -> str:
+    return r"""
+class MockFragment {
+    constructor() {
+        this.isFragment = true;
+        this.children = [];
+    }
+    appendChild(child) {
+        this.children.push(child);
+        return child;
+    }
+}
+
+class MockElement {
+    constructor(tag, id = "") {
+        this.tagName = String(tag || "div").toUpperCase();
+        this.id = id;
+        this.className = "";
+        this.textContent = "";
+        this._innerHTML = "";
+        this.value = "";
+        this.checked = false;
+        this.disabled = false;
+        this.hidden = false;
+        this.type = "";
+        this.title = "";
+        this.dataset = {};
+        this.style = {};
+        this.attributes = {};
+        this.children = [];
+        this.listeners = {};
+        this.appendChildCalls = 0;
+        this.replaceChildrenCalls = 0;
+        this.lastReplaceArgs = [];
+        this._classes = new Set();
+        this.classList = {
+            add: (...cls) => cls.forEach(c => this._classes.add(c)),
+            remove: (...cls) => cls.forEach(c => this._classes.delete(c)),
+            contains: (c) => this._classes.has(c),
+            toggle: (c, force) => {
+                const next = force === undefined ? !this._classes.has(c) : Boolean(force);
+                if (next) this._classes.add(c);
+                else this._classes.delete(c);
+                return next;
+            },
+        };
+    }
+    set innerHTML(val) {
+        this._innerHTML = String(val);
+    }
+    get innerHTML() {
+        return this._innerHTML;
+    }
+    appendChild(child) {
+        this.appendChildCalls++;
+        this.children.push(child);
+        return child;
+    }
+    insertBefore(child) {
+        this.children.unshift(child);
+        return child;
+    }
+    replaceChildren(...args) {
+        this.replaceChildrenCalls++;
+        this.lastReplaceArgs = args;
+        this.children = [];
+        for (const arg of args) {
+            if (arg && arg.isFragment) {
+                this.children.push(...arg.children);
+            } else if (arg) {
+                this.children.push(arg);
+            }
+        }
+    }
+    addEventListener(type, fn) {
+        if (!this.listeners[type]) this.listeners[type] = [];
+        this.listeners[type].push(fn);
+    }
+    dispatch(type, ev = {}) {
+        for (const fn of this.listeners[type] || []) {
+            fn(ev);
+        }
+    }
+    setAttribute(k, v) {
+        this.attributes[k] = String(v);
+    }
+    closest() {
+        return null;
+    }
+    focus() {}
+    scrollIntoView() {}
+    querySelector(sel) {
+        if (sel === ".transcript-row-text") {
+            if (!this._textBox) this._textBox = new MockElement("div");
+            return this._textBox;
+        }
+        if (sel === ".transcript-row-actions") {
+            return this.children.find(c => c.className === "transcript-row-actions") || new MockElement("div");
+        }
+        if (sel === "textarea") {
+            if (!this._textarea) this._textarea = new MockElement("textarea");
+            return this._textarea;
+        }
+        if (sel === "[data-role=msg]") {
+            if (!this._msg) this._msg = new MockElement("small");
+            return this._msg;
+        }
+        return null;
+    }
+}
+
+function createMockDocument(knownIds = []) {
+    const byId = new Map();
+    for (const id of knownIds) {
+        byId.set(id, new MockElement("div", id));
+    }
+    return {
+        byId,
+        getElementById(id) {
+            return byId.get(id) || null;
+        },
+        createElement(tag) {
+            return new MockElement(tag);
+        },
+        createDocumentFragment() {
+            return new MockFragment();
+        },
+    };
+}
+"""
+
+
+def test_debounce_coalescing_e_cancelamento_eventos():
+    utils_js = (STATIC_JS / "utils.js").read_text(encoding="utf-8")
+    transcript_js = (STATIC_JS / "transcript.js").read_text(encoding="utf-8")
+    events_js = (STATIC_JS / "events.js").read_text(encoding="utf-8")
+
+    node_code = (
+        _dom_harness_js()
+        + r"""
+const timers = new Map();
+let nextTimerId = 1;
+let clearedCount = 0;
+global.setTimeout = (fn, delay) => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, delay });
+    return id;
+};
+global.clearTimeout = (id) => {
+    if (timers.delete(id)) clearedCount++;
+};
+
+const requiredEventIds = [
+    "btn-refresh", "video-search", "custom-game-input", "session-context-input",
+    "btn-toggle-transcript", "transcript-explorer-body", "transcript-search-input",
+    "transcript-speaker-filter", "transcript-overlap-only", "transcript-results-list",
+    "transcript-match-count", "transcript-count-badge", "transcript-overlap-badge",
+    "select-engine", "btn-start-process", "btn-normalize-audio", "btn-normalize-batch",
+    "btn-reanalyze-ai", "btn-retry-ai-only", "btn-reset-process", "btn-retry-process",
+    "btn-show-log-from-err", "btn-toggle-console-body", "btn-copy-log",
+    "btn-apply-rename", "btn-embed-chapters", "btn-copy-yt-tags", "btn-copy-yt-desc",
+    "btn-copy-claude-prompt", "btn-import-claude-response", "btn-open-history",
+    "btn-topbar-history", "btn-refresh-history", "btn-close-history", "btn-copy-history-log",
+    "btn-open-settings", "btn-close-settings", "btn-save-settings",
+    "btn-test-google-key", "btn-test-nvidia-key",
+];
+global.document = createMockDocument(requiredEventIds);
+global.document.getElementById("transcript-explorer-body").style.display = "block";
+global.localStorage = { getItem: () => null, setItem: () => {} };
+for (const fnName of [
+    "setupBatchCutBar", "filterVideos", "startProcessing", "normalizeVideoAudio",
+    "toggleBatchAudioNormalize", "reanalyzeAiOnly", "resetProcessing", "applyRename",
+    "embedChaptersIntoMkv", "copyClaudePrompt", "importClaudeResponse",
+    "openHistoryModal", "saveSettings", "getSegmentEdit", "startTranscriptEdit",
+]) {
+    global[fnName] = () => {};
+}
+global.activeSegments = [];
+global.activeVideoId = 1;
+"""
+        + utils_js
+        + "\n"
+        + transcript_js
+        + "\n"
+        + events_js
+        + r"""
+let renderCalls = 0;
+const origRender = renderTranscriptResults;
+renderTranscriptResults = function wrappedRender() {
+    renderCalls++;
+    return origRender();
+};
+
+setupEventListeners();
+setupTranscriptExplorer([
+    { start: 1, end: 2, speaker: "Ana", text: "alpha primeiro" },
+    { start: 3, end: 4, speaker: "Beto", text: "beta segundo", overlap: true },
+    { start: 5, end: 6, speaker: "Ana", text: "gama final" },
+]);
+
+const initialRenders = renderCalls;
+const searchInp = document.getElementById("transcript-search-input");
+const speakerSel = document.getElementById("transcript-speaker-filter");
+const overlapChk = document.getElementById("transcript-overlap-only");
+const btnToggle = document.getElementById("btn-toggle-transcript");
+const body = document.getElementById("transcript-explorer-body");
+
+// 1. Coalescência de 4 teclas rápidas dentro da janela de 150ms
+for (const val of ["g", "ga", "gam", "gama"]) {
+    searchInp.value = val;
+    searchInp.dispatch("input");
+}
+const pendingAfterBurst = timers.size;
+const delayMs = Array.from(timers.values())[0].delay;
+const rendersBeforeFlush = renderCalls;
+
+for (const [id, t] of Array.from(timers.entries())) {
+    timers.delete(id);
+    t.fn();
+}
+const rendersAfterFlush = renderCalls;
+const countAfterFlush = document.getElementById("transcript-match-count").textContent;
+
+// 2. Mudar filtro de locutor renderiza imediatamente e cancela timer pendente
+searchInp.value = "alpha";
+searchInp.dispatch("input");
+const pendingBeforeSpeaker = timers.size;
+speakerSel.value = "Ana";
+speakerSel.dispatch("change");
+const pendingAfterSpeaker = timers.size;
+const rendersAfterSpeaker = renderCalls;
+
+// 3. Fechar explorador cancela timer pendente sem renderizar
+searchInp.value = "beta";
+searchInp.dispatch("input");
+const pendingBeforeClose = timers.size;
+btnToggle.dispatch("click"); // fecha
+const pendingAfterClose = timers.size;
+const displayAfterClose = body.style.display;
+const rendersAfterClose = renderCalls;
+
+// 4. Abrir explorador renderiza imediatamente
+btnToggle.dispatch("click"); // abre
+const rendersAfterOpen = renderCalls;
+
+// 5. Trocar de vídeo cancela timer pendente (mesmo com explorador fechado)
+btnToggle.dispatch("click"); // fecha novamente
+searchInp.value = "gama";
+searchInp.dispatch("input");
+const pendingBeforeVideoSwitch = timers.size;
+activeVideoId = 2;
+setupTranscriptExplorer([{ start: 0, end: 1, speaker: "Caio", text: "novo video" }]);
+const pendingAfterVideoSwitch = timers.size;
+
+// 6. Checkbox overlap renderiza imediatamente e cancela timer pendente
+btnToggle.dispatch("click"); // abre
+searchInp.value = "";
+searchInp.dispatch("input");
+overlapChk.checked = true;
+overlapChk.dispatch("change");
+const pendingAfterOverlap = timers.size;
+
+console.log(JSON.stringify({
+    initialRenders,
+    pendingAfterBurst,
+    delayMs,
+    rendersBeforeFlush,
+    rendersAfterFlush,
+    countAfterFlush,
+    clearedCount,
+    pendingBeforeSpeaker,
+    pendingAfterSpeaker,
+    rendersAfterSpeaker,
+    pendingBeforeClose,
+    pendingAfterClose,
+    displayAfterClose,
+    rendersAfterClose,
+    rendersAfterOpen,
+    pendingBeforeVideoSwitch,
+    pendingAfterVideoSwitch,
+    pendingAfterOverlap,
+}));
+"""
+    )
+
+    out = _run_node(node_code)
+    assert out["initialRenders"] == 1
+    assert out["pendingAfterBurst"] == 1
+    assert out["delayMs"] == 150
+    assert out["rendersBeforeFlush"] == 1
+    assert out["rendersAfterFlush"] == 2
+    assert out["countAfterFlush"] == "1 fala(s) encontrada(s)"
+    assert out["clearedCount"] >= 3
+    assert out["pendingBeforeSpeaker"] == 1
+    assert out["pendingAfterSpeaker"] == 0
+    assert out["rendersAfterSpeaker"] == 3
+    assert out["pendingBeforeClose"] == 1
+    assert out["pendingAfterClose"] == 0
+    assert out["displayAfterClose"] == "none"
+    assert out["rendersAfterClose"] == 3
+    assert out["rendersAfterOpen"] == 4
+    assert out["pendingBeforeVideoSwitch"] == 1
+    assert out["pendingAfterVideoSwitch"] == 0
+    assert out["pendingAfterOverlap"] == 0
+
+
+def test_busca_indexada_paridade_idx_e_document_fragment():
+    utils_js = (STATIC_JS / "utils.js").read_text(encoding="utf-8")
+    transcript_js = (STATIC_JS / "transcript.js").read_text(encoding="utf-8")
+
+    node_code = (
+        _dom_harness_js()
+        + r"""
+global.document = createMockDocument([
+    "transcript-count-badge", "transcript-overlap-badge", "transcript-overlap-only",
+    "transcript-speaker-filter", "transcript-explorer-body", "transcript-search-input",
+    "transcript-results-list", "transcript-match-count",
+]);
+global.document.getElementById("transcript-explorer-body").style.display = "block";
+global.activeSegments = [];
+global.activeVideoId = 10;
+
+const seenEditLookups = [];
+const clickedEdits = [];
+global.getSegmentEdit = (seg, idx) => {
+    seenEditLookups.push({ idx, start: seg.start });
+    return idx === 205 ? { original: "texto antigo", text: seg.text, start: seg.start } : null;
+};
+global.startTranscriptEdit = (_row, seg, idx) => {
+    clickedEdits.push({ idx, text: seg.text });
+};
+"""
+        + utils_js
+        + "\n"
+        + transcript_js
+        + r"""
+const segments = [];
+for (let i = 0; i < 200; i++) {
+    segments.push({ start: i * 2, end: i * 2 + 1, speaker: "Ana", text: `fala comum ${i}` });
+}
+segments.push({ start: 500, end: 502, speaker: "", text: "sem locutor explicito" });
+segments.push({ start: 504, end: 506, speaker: null, text: null });
+segments.push({ start: 508, end: 510, speaker: undefined, text: undefined });
+segments.push({ start: 512, end: 514, speaker: "Discord", text: "canal do discord" });
+segments.push({ start: 516, end: 518, speaker: "Vários", text: "fala sobreposta alvo" });
+segments.push({ start: 520, end: 522, speaker: "Beto", text: "fala editada alvo", overlap: true });
+
+setupTranscriptExplorer(segments);
+
+const list = document.getElementById("transcript-results-list");
+const countEl = document.getElementById("transcript-match-count");
+const searchInp = document.getElementById("transcript-search-input");
+const speakerSel = document.getElementById("transcript-speaker-filter");
+const overlapChk = document.getElementById("transcript-overlap-only");
+
+// 1. Limite de 150 linhas e inserção única com DocumentFragment
+const initialChildren = list.children.length;
+const initialCountText = countEl.textContent;
+const initialAppendCalls = list.appendChildCalls;
+const initialReplaceCalls = list.replaceChildrenCalls;
+const usedFragment = Boolean(list.lastReplaceArgs[0] && list.lastReplaceArgs[0].isFragment);
+
+// 2. Busca por "discord" não deve casar segmentos com speaker vazio/null/undefined
+searchInp.value = "discord";
+renderTranscriptResults();
+const discordQueryCount = countEl.textContent;
+const discordQueryRows = list.children.length;
+
+// 3. Filtro por locutor "Discord" deve casar speaker vazio/null/undefined + "Discord"
+searchInp.value = "";
+speakerSel.value = "Discord";
+renderTranscriptResults();
+const discordFilterCount = countEl.textContent;
+
+// 4. Busca no fim do array + verificação de idx exato sem indexOf
+let indexOfCalls = 0;
+activeSegments.indexOf = () => { indexOfCalls++; return -1; };
+seenEditLookups.length = 0;
+speakerSel.value = "";
+searchInp.value = "alvo";
+renderTranscriptResults();
+const lateMatchCount = countEl.textContent;
+const lateEditIndices = seenEditLookups.map(x => x.idx);
+// Simular clique no botão Editar da segunda linha (idx 205)
+const secondRow = list.children[1];
+const actionsDiv = secondRow.children[0];
+const btnEdit = actionsDiv.children[0];
+btnEdit.dispatch("click");
+
+// 5. Filtro overlapOnly combinado com busca
+overlapChk.checked = true;
+searchInp.value = "alvo";
+renderTranscriptResults();
+const overlapMatchCount = countEl.textContent;
+
+// 6. Fallback seguro quando activeSegments é substituído diretamente (dessincronizado)
+overlapChk.checked = false;
+searchInp.value = "dessincronizado";
+activeSegments = [
+    null,
+    { start: 10, end: 12, speaker: "Lia", text: "item dessincronizado ok" },
+];
+renderTranscriptResults();
+const fallbackCount = countEl.textContent;
+
+console.log(JSON.stringify({
+    initialChildren,
+    initialCountText,
+    initialAppendCalls,
+    initialReplaceCalls,
+    usedFragment,
+    discordQueryCount,
+    discordQueryRows,
+    discordFilterCount,
+    indexOfCalls,
+    lateMatchCount,
+    lateEditIndices,
+    clickedEdits,
+    overlapMatchCount,
+    fallbackCount,
+}));
+"""
+    )
+
+    out = _run_node(node_code)
+    assert out["initialChildren"] == 150
+    assert out["initialCountText"] == "Mostrando 150 de 206 falas (refine a busca)"
+    assert out["initialAppendCalls"] == 0
+    assert out["initialReplaceCalls"] == 1
+    assert out["usedFragment"] is True
+    assert out["discordQueryCount"] == "1 fala(s) encontrada(s)"
+    assert out["discordQueryRows"] == 1
+    assert out["discordFilterCount"] == "4 fala(s) encontrada(s)"
+    assert out["indexOfCalls"] == 0
+    assert out["lateMatchCount"] == "2 fala(s) encontrada(s)"
+    assert out["lateEditIndices"] == [204, 205]
+    assert out["clickedEdits"] == [{"idx": 205, "text": "fala editada alvo"}]
+    assert out["overlapMatchCount"] == "2 fala(s) encontrada(s)"
+    assert out["fallbackCount"] == "1 fala(s) encontrada(s)"
+
+
+def test_edicao_e_desfazer_atualizam_indice_de_busca():
+    utils_js = (STATIC_JS / "utils.js").read_text(encoding="utf-8")
+    transcript_js = (STATIC_JS / "transcript.js").read_text(encoding="utf-8")
+    edit_js = (STATIC_JS / "transcript_edit.js").read_text(encoding="utf-8")
+
+    node_code = (
+        _dom_harness_js()
+        + r"""
+global.document = createMockDocument([
+    "transcript-count-badge", "transcript-overlap-badge", "transcript-overlap-only",
+    "transcript-speaker-filter", "transcript-explorer-body", "transcript-search-input",
+    "transcript-results-list", "transcript-match-count", "glossary-suggestions",
+]);
+global.document.getElementById("transcript-explorer-body").style.display = "block";
+global.activeSegments = [];
+global.activeVideoId = 42;
+global.allVideos = [];
+
+const fetchResponses = [
+    {
+        ok: true,
+        status: 200,
+        json: async () => ({
+            text: "o Jett chegou",
+            edits: { "1": { start: 2.0, original: "o jet chegou", text: "o Jett chegou" } },
+            glossary_suggestions: [],
+        }),
+    },
+    {
+        ok: true,
+        status: 200,
+        json: async () => ({
+            text: "o jet chegou",
+            edits: {},
+            glossary_suggestions: [],
+        }),
+    },
+];
+global.fetch = async () => fetchResponses.shift();
+"""
+        + utils_js
+        + "\n"
+        + transcript_js
+        + "\n"
+        + edit_js
+        + r"""
+(async () => {
+    setupTranscriptExplorer([
+        { start: 0.0, end: 2.0, speaker: "Ana", text: "oi gente" },
+        { start: 2.0, end: 4.0, speaker: "Beto", text: "o jet chegou" },
+    ]);
+
+    const list = document.getElementById("transcript-results-list");
+    const searchInp = document.getElementById("transcript-search-input");
+    const countEl = document.getElementById("transcript-match-count");
+
+    // Editar segmento de índice 1
+    const row1 = list.children[1];
+    startTranscriptEdit(row1, activeSegments[1], 1);
+    const editBox = row1.children[0];
+    editBox.querySelector("textarea").value = "o Jett chegou";
+    editBox.dispatch("click", { target: { dataset: { act: "save" } } });
+    await new Promise(r => setImmediate(r));
+
+    searchInp.value = "jett";
+    renderTranscriptResults();
+    const afterSaveJett = countEl.textContent;
+    const afterSaveText = activeSegments[1].text;
+
+    // Desfazer edição no segmento de índice 1
+    const editedRow = list.children[0];
+    startTranscriptEdit(editedRow, activeSegments[1], 1);
+    const undoBox = editedRow.children[0];
+    undoBox.dispatch("click", { target: { dataset: { act: "undo" } } });
+    await new Promise(r => setImmediate(r));
+
+    searchInp.value = "jett";
+    renderTranscriptResults();
+    const afterUndoJett = countEl.textContent;
+
+    searchInp.value = "jet";
+    renderTranscriptResults();
+    const afterUndoJet = countEl.textContent;
+
+    console.log(JSON.stringify({
+        afterSaveJett,
+        afterSaveText,
+        afterUndoJett,
+        afterUndoJet,
+    }));
+})();
+"""
+    )
+
+    out = _run_node(node_code)
+    assert out["afterSaveText"] == "o Jett chegou"
+    assert out["afterSaveJett"] == "1 fala(s) encontrada(s)"
+    assert out["afterUndoJett"] == "0 fala(s) encontrada(s)"
+    assert out["afterUndoJet"] == "1 fala(s) encontrada(s)"
+
+
+def test_benchmark_busca_transcricao_5k_e_10k():
+    utils_js = (STATIC_JS / "utils.js").read_text(encoding="utf-8")
+    transcript_js = (STATIC_JS / "transcript.js").read_text(encoding="utf-8")
+
+    node_code = (
+        _dom_harness_js()
+        + r"""
+const { performance } = require("perf_hooks");
+
+global.document = createMockDocument([
+    "transcript-count-badge", "transcript-overlap-badge", "transcript-overlap-only",
+    "transcript-speaker-filter", "transcript-explorer-body", "transcript-search-input",
+    "transcript-results-list", "transcript-match-count",
+]);
+global.document.getElementById("transcript-explorer-body").style.display = "block";
+global.activeSegments = [];
+global.activeVideoId = 99;
+global.getSegmentEdit = () => null;
+global.startTranscriptEdit = () => {};
+"""
+        + utils_js
+        + "\n"
+        + transcript_js
+        + r"""
+function legacyRenderTranscriptResults() {
+    const list = document.getElementById("transcript-results-list");
+    const countEl = document.getElementById("transcript-match-count");
+    if (!list) return;
+    const q = (document.getElementById("transcript-search-input")?.value || "").trim().toLowerCase();
+    const spkFilter = document.getElementById("transcript-speaker-filter")?.value || "";
+    const overlapOnly = Boolean(document.getElementById("transcript-overlap-only")?.checked);
+    const matched = activeSegments.filter(seg => {
+        if (spkFilter && (seg.speaker || "Discord") !== spkFilter) return false;
+        if (overlapOnly && !isOverlapSegment(seg)) return false;
+        if (q) {
+            const txt = String(seg.text || "").toLowerCase();
+            const spk = String(seg.speaker || "").toLowerCase();
+            return txt.includes(q) || spk.includes(q);
+        }
+        return true;
+    });
+    const maxRender = 150;
+    const shown = matched.slice(0, maxRender);
+    if (countEl) {
+        countEl.textContent = matched.length > maxRender
+            ? `Mostrando ${maxRender} de ${matched.length} falas (refine a busca)`
+            : `${matched.length} fala(s) encontrada(s)`;
+    }
+    list.replaceChildren();
+    shown.forEach(seg => {
+        const tsStart = formatSecondsToHHMMSS(seg.start);
+        const tsEnd = formatSecondsToHHMMSS(seg.end);
+        const row = document.createElement("div");
+        row.className = "transcript-row";
+        row.innerHTML = `
+            <div class="transcript-row-text">
+                <span class="chapter-ts">${escapeHtml(tsStart)}</span>
+                <span class="transcript-row-speaker">[${escapeHtml(seg.speaker || "Discord")}]</span>
+                <span>${escapeHtml(seg.text || "")}</span>
+            </div>
+        `;
+        const actions = document.createElement("div");
+        actions.className = "transcript-row-actions";
+        const btnSetStart = document.createElement("button");
+        btnSetStart.addEventListener("click", () => {});
+        const btnSetEnd = document.createElement("button");
+        btnSetEnd.title = `Definir ${tsEnd} como fim do Corte Manual`;
+        btnSetEnd.addEventListener("click", () => {});
+        const idx = activeSegments.indexOf(seg);
+        getSegmentEdit(seg, idx);
+        const btnEdit = document.createElement("button");
+        btnEdit.addEventListener("click", () => startTranscriptEdit(row, seg, idx));
+        actions.appendChild(btnEdit);
+        actions.appendChild(btnSetStart);
+        actions.appendChild(btnSetEnd);
+        row.appendChild(actions);
+        list.appendChild(row);
+    });
+}
+
+function makeSegments(n) {
+    const arr = new Array(n);
+    const lateStart = n - 200;
+    for (let i = 0; i < n; i++) {
+        arr[i] = {
+            start: i * 1.5,
+            end: i * 1.5 + 1.2,
+            speaker: i % 3 === 0 ? "Host" : (i % 3 === 1 ? "Lucas" : "Discord"),
+            text: i >= lateStart
+                ? `Jogada INSANA de Clutch no final ${i}`
+                : `Conversa normal de partida numero ${i} no mapa`,
+        };
+    }
+    return arr;
+}
+
+function bench(fn, runs) {
+    // aquecimento
+    fn();
+    const t0 = performance.now();
+    for (let i = 0; i < runs; i++) fn();
+    return (performance.now() - t0) / runs;
+}
+
+const results = {};
+const searchInp = document.getElementById("transcript-search-input");
+const list = document.getElementById("transcript-results-list");
+
+for (const n of [5000, 10000]) {
+    const segs = makeSegments(n);
+    setupTranscriptExplorer(segs);
+    searchInp.value = "clutch";
+
+    const beforeMs = bench(legacyRenderTranscriptResults, 10);
+    const legacyCount = document.getElementById("transcript-match-count").textContent;
+
+    list.appendChildCalls = 0;
+    list.replaceChildrenCalls = 0;
+    const afterMs = bench(renderTranscriptResults, 10);
+    const optimizedCount = document.getElementById("transcript-match-count").textContent;
+
+    results[String(n)] = {
+        beforeMs,
+        afterMs,
+        legacyCount,
+        optimizedCount,
+        appendChildCalls: list.appendChildCalls,
+        replaceChildrenCalls: list.replaceChildrenCalls,
+    };
+}
+
+console.log(JSON.stringify(results));
+"""
+    )
+
+    out = _run_node(node_code)
+    for key in ("5000", "10000"):
+        r = out[key]
+        assert r["legacyCount"] == "Mostrando 150 de 200 falas (refine a busca)"
+        assert r["optimizedCount"] == r["legacyCount"]
+        assert r["appendChildCalls"] == 0
+        # 1 aquecimento + 10 execuções = 11 chamadas únicas de replaceChildren
+        assert r["replaceChildrenCalls"] == 11
+        assert r["afterMs"] < r["beforeMs"], (
+            f"N={key}: esperado afterMs ({r['afterMs']:.3f}ms) < beforeMs ({r['beforeMs']:.3f}ms)"
+        )
