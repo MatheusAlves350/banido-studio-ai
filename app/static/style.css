@@ -296,9 +296,10 @@ button:disabled { cursor: default; opacity: 0.5; }
     flex-direction: column;
     background: var(--bg-sidebar);
     border-right: 1px solid var(--line-soft);
+    overflow: hidden auto;
 }
 /* O conteúdo do menu mantém a largura própria enquanto a coluna encolhe. */
-.sidebar > * { min-width: 319px; }
+.sidebar > * { min-width: 319px; flex-shrink: 0; }
 @media (prefers-reduced-motion: no-preference) {
     .sidebar { transition: width 0.22s ease, border-right-width 0.22s ease, visibility 0s linear 0s; }
     .app-layout.sidebar-collapsed .sidebar { transition: width 0.22s ease, border-right-width 0.22s ease, visibility 0s linear 0.22s; }
@@ -333,7 +334,8 @@ button:disabled { cursor: default; opacity: 0.5; }
     color: var(--muted);
 }
 
-.video-list { flex: 1; overflow-y: auto; padding: 0 10px 10px; }
+/* Quando o menu não cabe na altura, ele rola inteiro em vez de vazar sobre o conteúdo. */
+.video-list { flex: 1 0 140px; height: 140px; overflow-y: auto; padding: 0 10px 10px; }
 
 .video-item {
     display: block;
@@ -780,6 +782,7 @@ progress.progress-bar::-moz-progress-bar {
     margin-bottom: 16px;
     border-bottom: 1px solid var(--line);
     overflow-x: auto;
+    overflow-y: hidden;
     scroll-snap-type: inline proximity;
     scroll-padding-inline: 2.5rem;
 }
@@ -1459,7 +1462,14 @@ dialog.tour-card:is(:popover-open, .\:popover-open, [open]) { display: block; }
     margin-inline-start: 6px;
     white-space: nowrap;
 }
-.copy-tip:empty { margin-inline-start: 0; }
+/* Vazio, o aviso sai do fluxo para não empurrar o botão em linhas flex. */
+.copy-tip:empty { position: absolute; margin-inline-start: 0; }
+/* O aviso flutua ao lado do botão, sem tirá-lo do lugar. */
+.copy-anchor { position: relative; }
+.copy-anchor > .copy-tip { position: absolute; inset-inline-end: 100%; top: 50%; translate: 0 -50%; margin-inline: 0 8px; white-space: nowrap; }
+@container (max-width: 420px) {
+    .copy-anchor > .copy-tip { inset-inline: 100% auto; margin-inline: 8px 0; }
+}
 [data-copied] + .copy-tip { opacity: 1; color: var(--ok); }
 [data-failed] + .copy-tip { opacity: 1; color: var(--err); }
 @media (prefers-reduced-motion: no-preference) {
