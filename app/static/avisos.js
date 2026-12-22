@@ -66,15 +66,12 @@
 
     // Faixa na tela quando um processamento termina (o mesmo aviso, para quem não vê o balão do Windows).
     let wasBusy = false;
-    async function watchJobEnd() {
-        let st;
-        try {
-            const res = await fetch("/api/status");
-            if (!res.ok) return;
-            st = await res.json();
-        } catch (_) { return; }
+    async function handleStatusUpdate(st) {
+        if (!st || typeof st !== "object") return;
         const busy = (st.active_count || 0) > 0;
-        if (wasBusy && !busy) {
+        const justFinished = wasBusy && !busy;
+        wasBusy = busy;
+        if (justFinished) {
             try {
                 const h = await apiJson("/api/history?limit=1");
                 const j = (h.jobs || [])[0];
@@ -82,7 +79,12 @@
                 else if (j && j.status === "error") banner(`O processamento falhou: ${j.filename}. ${j.error_friendly || ""}`, "error");
             } catch (_) {}
         }
-        wasBusy = busy;
+    }
+
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        window.addEventListener("banido:status", (ev) => {
+            handleStatusUpdate(ev && ev.detail);
+        });
     }
 
     function banner(text, kind) {
@@ -131,6 +133,5 @@
         $("btn-clear-discord-webhook")?.addEventListener("click", clearWebhook);
         $("btn-test-notify")?.addEventListener("click", sendTest);
         $("btn-open-settings")?.addEventListener("click", loadState);
-        setInterval(watchJobEnd, 5000);
     });
 })();

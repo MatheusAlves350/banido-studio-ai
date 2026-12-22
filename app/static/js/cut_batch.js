@@ -2,6 +2,28 @@
 let batchCards = [];
 let batchJobId = null;
 let batchPoll = null;
+let batchPollActive = false;
+let batchPollInFlight = false;
+
+function clearBatchPollTimer() {
+    if (batchPoll) {
+        clearTimeout(batchPoll);
+        batchPoll = null;
+    }
+}
+
+function stopBatchCutPolling() {
+    batchPollActive = false;
+    clearBatchPollTimer();
+}
+
+function scheduleBatchCutPoll(delayMs = 2000) {
+    clearBatchPollTimer();
+    if (!batchPollActive || !batchJobId || (typeof document !== "undefined" && document.hidden)) {
+        return;
+    }
+    batchPoll = setTimeout(pollBatchCut, delayMs);
+}
 
 function resetBatchCards() {
     batchCards = [];
@@ -9,10 +31,7 @@ function resetBatchCards() {
 }
 
 function resetBatchCutState() {
-    if (batchPoll) {
-        clearInterval(batchPoll);
-        batchPoll = null;
-    }
+    stopBatchCutPolling();
     batchJobId = null;
     batchCards = [];
     const box = document.getElementById("batch-cut-status");
@@ -22,6 +41,17 @@ function resetBatchCutState() {
     if (list) list.replaceChildren();
     if (cancel) cancel.hidden = true;
     updateBatchButton();
+}
+
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+        if (!batchPollActive || !batchJobId) return;
+        if (document.hidden) {
+            clearBatchPollTimer();
+        } else {
+            pollBatchCut();
+        }
+    });
 }
 
 // Chamado por renderHighlights para cada card: `getRange` devolve o início e o fim atuais do card.
@@ -39,7 +69,7 @@ function updateBatchButton() {
     if (!btn) return;
     const n = selectedBatchCards().length;
     btn.textContent = `Exportar selecionados (${n})`;
-    btn.disabled = n === 0 || Boolean(batchPoll);
+    btn.disabled = n === 0 || batchPollActive;
 }
 
 function setupBatchCutBar() {
@@ -78,8 +108,12 @@ async function startBatchCut() {
         if (reqVideoId !== activeVideoId) return;
         batchJobId = data.job_id;
         renderBatchStatus(data);
-        if (batchPoll) clearInterval(batchPoll);
-        batchPoll = setInterval(pollBatchCut, 2000);
+        if (data.state === "running") {
+            batchPollActive = true;
+            scheduleBatchCutPoll(2000);
+        } else {
+            stopBatchCutPolling();
+        }
         updateBatchButton();
     } catch (e) {
         showToast("Não foi possível iniciar a fila de cortes: " + e.message, { kind: "error" });
@@ -87,8 +121,11 @@ async function startBatchCut() {
 }
 
 async function pollBatchCut() {
+    clearBatchPollTimer();
     const reqJobId = batchJobId;
-    if (!reqJobId) return;
+    if (!reqJobId || !batchPollActive || batchPollInFlight) return;
+    if (typeof document !== "undefined" && document.hidden) return;
+    batchPollInFlight = true;
     try {
         const res = await fetch(`/api/cut/batch/${reqJobId}`);
         if (reqJobId !== batchJobId) return;
@@ -97,16 +134,19 @@ async function pollBatchCut() {
         if (reqJobId !== batchJobId) return;
         renderBatchStatus(data);
         if (data.state !== "running") {
-            clearInterval(batchPoll);
-            batchPoll = null;
+            stopBatchCutPolling();
             updateBatchButton();
         }
     } catch (e) {
         if (reqJobId !== batchJobId) return;
-        clearInterval(batchPoll);
-        batchPoll = null;
+        stopBatchCutPolling();
         updateBatchButton();
         showToast("Erro ao acompanhar a fila de cortes: " + (e.message || e), { kind: "error" });
+    } finally {
+        batchPollInFlight = false;
+        if (batchPollActive && reqJobId === batchJobId) {
+            scheduleBatchCutPoll(2000);
+        }
     }
 }
 

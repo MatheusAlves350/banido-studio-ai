@@ -4,10 +4,33 @@
     "use strict";
 
     let snap = null;
-    let timer = null;
+    let pollTimer = null;
+    let pollStarted = false;
+    let refreshInFlight = null;
     const STATE_LABEL = { waiting: "Aguardando", running: "Em andamento", done: "Concluído", failed: "Falhou" };
 
     function $(id) { return document.getElementById(id); }
+
+    function isModalOpen() {
+        return Boolean($("fila-modal")?.open);
+    }
+
+    function currentPollDelay() {
+        return isModalOpen() ? 3000 : 15000;
+    }
+
+    function clearPollTimer() {
+        if (pollTimer) {
+            clearTimeout(pollTimer);
+            pollTimer = null;
+        }
+    }
+
+    function schedulePoll(delayMs = currentPollDelay()) {
+        clearPollTimer();
+        if (!pollStarted || (typeof document !== "undefined" && document.hidden)) return;
+        pollTimer = setTimeout(runPollTick, delayMs);
+    }
 
     function title(filename) {
         return typeof describeRecording === "function" ? describeRecording(filename).title : filename;
@@ -132,7 +155,7 @@
             if (ev.target.closest("button")) act("/api/queue/cancel-power");
         });
         modal.addEventListener("close", () => {
-            if (timer) { clearInterval(timer); timer = null; }
+            schedulePoll(currentPollDelay());
         });
     }
 
@@ -258,11 +281,28 @@
         }
     }
 
-    async function refresh() {
+    function refresh() {
+        if (refreshInFlight) return refreshInFlight;
+        refreshInFlight = (async () => {
+            try {
+                snap = await apiJson("/api/queue");
+                render();
+            } catch (_) {}
+            finally {
+                refreshInFlight = null;
+            }
+        })();
+        return refreshInFlight;
+    }
+
+    async function runPollTick() {
+        clearPollTimer();
+        if (!pollStarted || (typeof document !== "undefined" && document.hidden)) return;
         try {
-            snap = await apiJson("/api/queue");
-            render();
-        } catch (_) {}
+            await refresh();
+        } finally {
+            schedulePoll(currentPollDelay());
+        }
     }
 
     async function act(path) {
@@ -319,16 +359,16 @@
 
     async function open() {
         buildModal();
+        clearPollTimer();
         await refresh();
         openDialogModal($("fila-modal"));
         render();
-        if (timer) clearInterval(timer);
-        timer = setInterval(() => { if ($("fila-modal")?.open) refresh(); }, 3000);
+        schedulePoll(currentPollDelay());
     }
 
     function close() {
         closeDialog($("fila-modal"));
-        if (timer) { clearInterval(timer); timer = null; }
+        schedulePoll(currentPollDelay());
     }
 
     function addOpenButton() {
@@ -344,9 +384,22 @@
         host.parentNode.insertBefore(btn, host.nextSibling);
     }
 
-    document.addEventListener("DOMContentLoaded", () => {
-        addOpenButton();
-        refresh();
-        setInterval(() => { if (!timer) refresh(); }, 15000);  // mantém o contador no botão e o aviso de desligamento
-    });
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+        document.addEventListener("visibilitychange", () => {
+            if (!pollStarted) return;
+            if (document.hidden) {
+                clearPollTimer();
+            } else {
+                runPollTick();
+            }
+        });
+
+        document.addEventListener("DOMContentLoaded", () => {
+            addOpenButton();
+            pollStarted = true;
+            if (!document.hidden) {
+                runPollTick();
+            }
+        });
+    }
 })();
