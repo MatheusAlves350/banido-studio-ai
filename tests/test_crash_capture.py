@@ -24,6 +24,18 @@ def test_descreve_codigos_de_saida_do_windows():
     assert cc.describe_exit_code(7) == "7"
 
 
+def test_descreve_codigos_ntstatus_negativos_mantendo_sinais_posix():
+    assert cc.describe_exit_code(-1073740791) == cc.describe_exit_code(3221226505)
+    assert cc.describe_exit_code(-1073740791).startswith("0xC0000409")
+    assert "biblioteca nativa" in cc.describe_exit_code(-1073740791)
+    assert cc.describe_exit_code(-1073741819) == cc.describe_exit_code(3221225477)
+    assert cc.describe_exit_code(-1073741819).startswith("0xC0000005")
+    assert "ACCESS_VIOLATION" in cc.describe_exit_code(-1073741819)
+    assert cc.describe_exit_code(-1073740000) == "0xC0000720"
+    assert cc.describe_exit_code(-9) == "sinal 9 (encerrado pelo sistema)"
+    assert cc.describe_exit_code(-15) == "sinal 15 (encerrado pelo sistema)"
+
+
 def test_caixa_preta_grava_cabecalho_etapa_e_vram(tmp_path):
     cc.start(11, tmp_path)
     cc.set_stage("Whisper bloco 3/10")

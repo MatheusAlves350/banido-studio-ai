@@ -6,7 +6,8 @@ import shutil
 import tempfile
 import subprocess
 from pathlib import Path
-from typing import Dict, Any, List, Optional, Callable
+from typing import Any
+from collections.abc import Callable
 from xml.sax.saxutils import escape as xml_escape
 from app.clip_verify import verify_clip
 from app.config import CLIPS_DIR
@@ -18,9 +19,10 @@ from app.audio_pipeline import (
     read_stderr_tail,
     run_ffmpeg_with_progress,
 )
+from app.win_subproc import run_silent
 
 
-def inspect_mkv_audio_norm(mkv_path: Path) -> Dict[str, Any]:
+def inspect_mkv_audio_norm(mkv_path: Path) -> dict[str, Any]:
     """
     Inspeciona streams de vídeo/áudio, duração e verifica se o MKV já recebeu
     a normalização YouTube Gold (tag BANIDO_AUDIO_NORM no container ou Faixa 1).
@@ -31,7 +33,7 @@ def inspect_mkv_audio_norm(mkv_path: Path) -> Dict[str, Any]:
         "-show_format", "-show_streams",
         str(mkv_path)
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
+    res = run_silent(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
     data = json.loads(res.stdout or "{}")
     streams = data.get("streams", [])
     fmt = data.get("format", {})
@@ -104,7 +106,7 @@ def _unique_path(path: Path) -> Path:
         counter += 1
 
 
-def rename_mkv_and_srt(original_mkv_path: Path, title: str, game_name: str = "") -> Dict[str, Any]:
+def rename_mkv_and_srt(original_mkv_path: Path, title: str, game_name: str = "") -> dict[str, Any]:
     if not original_mkv_path.exists():
         return {"success": False, "error": f"Arquivo não encontrado: {original_mkv_path}"}
 
@@ -163,7 +165,7 @@ def export_lossless_highlight(
     boost_discord: bool = True,
     keep_all_tracks: bool = False,
     exact_cut: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     CLIPS_DIR.mkdir(parents=True, exist_ok=True)
     clean_clip_name = sanitize_filename(clip_title, max_len=80) or "Highlight"
 
@@ -258,7 +260,7 @@ def export_lossless_highlight(
         cmd.extend(["-avoid_negative_ts", "make_zero", str(output_clip_path)])
 
     try:
-        subprocess.run(cmd, capture_output=True, check=True)
+        run_silent(cmd, capture_output=True, check=True)
         # C4: conferência automática (nunca apaga o corte; só informa verde/amarelo/vermelho)
         expected_dur = dur
         if source_duration > 0:
@@ -288,7 +290,7 @@ def export_lossless_highlight(
         }
 
 
-def _parse_ts_sec(val: Any) -> Optional[float]:
+def _parse_ts_sec(val: Any) -> float | None:
     if isinstance(val, (int, float)):
         return float(val)
     if not isinstance(val, str):
@@ -328,13 +330,13 @@ def _escape_ffmetadata(val: str) -> str:
 
 
 def _build_chapter_entries(
-    chapters: List[Dict[str, Any]],
-    highlights: List[Dict[str, Any]],
+    chapters: list[dict[str, Any]],
+    highlights: list[dict[str, Any]],
     total_duration_sec: float,
     mode: str = "both"
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     total_ms = max(1000, int(round(total_duration_sec * 1000)))
-    entries: List[Dict[str, Any]] = []
+    entries: list[dict[str, Any]] = []
 
     if mode in ("chapters", "both"):
         for c in chapters or []:
@@ -376,7 +378,7 @@ def _build_chapter_entries(
     entries.sort(key=lambda e: e["start_ms"])
 
     # Preencher end_ms ausentes e garantir intervalos válidos
-    cleaned: List[Dict[str, Any]] = []
+    cleaned: list[dict[str, Any]] = []
     for i, e in enumerate(entries):
         s_ms = e["start_ms"]
         if e["end_ms"] is not None and e["end_ms"] > s_ms:
@@ -396,7 +398,7 @@ def _build_chapter_entries(
     return cleaned
 
 
-def find_mkvpropedit() -> Optional[str]:
+def find_mkvpropedit() -> str | None:
     """
     Localiza o executável mkvpropedit (MKVToolNix) tanto no PATH do sistema
     quanto nos diretórios padrão de instalação do Windows.
@@ -437,10 +439,10 @@ def find_mkvpropedit() -> Optional[str]:
 
 def embed_chapters_into_mkv(
     mkv_path: Path,
-    chapters: List[Dict[str, Any]],
-    highlights: List[Dict[str, Any]],
+    chapters: list[dict[str, Any]],
+    highlights: list[dict[str, Any]],
     mode: str = "both"
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Embute capítulos e/ou melhores momentos diretamente no arquivo MKV original
     SEM re-renderização (100% lossless) e preservando o mtime original.
@@ -491,7 +493,7 @@ def embed_chapters_into_mkv(
             xml_path = tmp_dir / "chapters.xml"
             xml_path.write_text("\n".join(xml_lines), encoding="utf-8")
 
-            res = subprocess.run(
+            res = run_silent(
                 [mkvpropedit, str(mkv_path), "--chapters", str(xml_path)],
                 capture_output=True, text=True, encoding="utf-8", errors="replace"
             )
@@ -537,7 +539,7 @@ def embed_chapters_into_mkv(
             "-c", "copy",
             str(temp_mkv)
         ]
-        res = subprocess.run(cmd, capture_output=True)
+        res = run_silent(cmd, capture_output=True)
         if res.returncode != 0 or not temp_mkv.exists():
             if temp_mkv.exists():
                 temp_mkv.unlink(missing_ok=True)
@@ -581,7 +583,7 @@ def _fmt_hhmmss(sec: float) -> str:
     return f"{s // 3600:02d}:{(s % 3600) // 60:02d}:{s % 60:02d}"
 
 
-def prepare_single_pass_norm(mkv_path: Path) -> Dict[str, Any]:
+def prepare_single_pass_norm(mkv_path: Path) -> dict[str, Any]:
     """
     Valida pré-condições para a normalização YouTube Gold em Passada Única
     (durante a extração paralela do Whisper).
@@ -642,13 +644,13 @@ def prepare_single_pass_norm(mkv_path: Path) -> Dict[str, Any]:
 def finalize_normalized_mkv(
     mkv_path: Path,
     temp_mkv: Path,
-    orig_info: Optional[Dict[str, Any]] = None,
-    orig_size: Optional[int] = None,
-    orig_atime: Optional[float] = None,
-    orig_mtime: Optional[float] = None,
-    t_start: Optional[float] = None,
-    progress_callback: Optional[Callable[[str, float], None]] = None
-) -> Dict[str, Any]:
+    orig_info: dict[str, Any] | None = None,
+    orig_size: int | None = None,
+    orig_atime: float | None = None,
+    orig_mtime: float | None = None,
+    t_start: float | None = None,
+    progress_callback: Callable[[str, float], None] | None = None
+) -> dict[str, Any]:
     """
     Valida integralmente um MKV temporário normalizado com ffprobe (tamanho >= 90%,
     streams de vídeo/áudio e duração) e substitui o original atomicamente (os.replace)
@@ -749,9 +751,9 @@ def finalize_normalized_mkv(
 
 def normalize_mkv_audio_lossless(
     mkv_path: Path,
-    progress_callback: Optional[Callable[[str, float], None]] = None,
+    progress_callback: Callable[[str, float], None] | None = None,
     force: bool = False
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Normaliza a Faixa 1 (Mix Geral — utilizada pelo YouTube e players) no padrão
     YouTube Gold (-15.5 LUFS, True Peak -1.0 dBTP, Mic + Discord equilibrados),
@@ -926,7 +928,7 @@ def normalize_mkv_audio_lossless(
                 pass
 
 
-def remove_original_mix_backup(mkv_path: Path) -> Dict[str, Any]:
+def remove_original_mix_backup(mkv_path: Path) -> dict[str, Any]:
     """
     Remove a faixa extra de backup do mix original (BANIDO_ORIGINAL_MIX=1) via stream copy
     100% lossless (-c copy), liberando espaço sem re-renderizar vídeo nem áudio.
@@ -971,7 +973,7 @@ def remove_original_mix_backup(mkv_path: Path) -> Dict[str, Any]:
 
     replaced = False
     try:
-        res = subprocess.run(cmd, capture_output=True)
+        res = run_silent(cmd, capture_output=True)
         if res.returncode != 0 or not temp_mkv.exists():
             err = (res.stderr or b"").decode("utf-8", errors="ignore")[-400:]
             return {"success": False, "error": f"FFmpeg falhou ao remover backup: {err}"}

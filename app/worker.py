@@ -6,7 +6,6 @@ import argparse
 import traceback
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 # Garantir UTF-8 no Windows
 os.environ["PYTHONIOENCODING"] = "utf-8"
@@ -32,7 +31,7 @@ from app.ai.highlight_check import check_highlights
 from app.ai.ranking import rank_highlights
 from app.ai.ollama import OllamaProvider
 from app.ai.tokens import explain_ai_failure, warn_if_over_limit
-from app.transcriber_v3 import run_transcription_pipeline
+from app.transcription.pipeline import run_transcription_pipeline
 from app.voice_bank import list_known_voice_names
 from app.model_catalog import DEFAULT_GOOGLE_MODEL, DEFAULT_NVIDIA_MODEL
 from app.ai.prompt import format_transcript_for_ai
@@ -100,7 +99,7 @@ def run_worker(
     custom_model: str,
     extra_context: str = "",
     normalize_audio: bool = False,
-    separate_tracks: Optional[bool] = None,
+    separate_tracks: bool | None = None,
 ):
     job = get_job_by_id(job_id)
     log_path = Path(job["log_file"]) if job and job.get("log_file") else (DATABASE_DIR / "logs" / f"job_{job_id}.log")

@@ -47,57 +47,71 @@ function renderGameHistoryChips() {
     }
 
     if (!container) return;
-    container.replaceChildren();
+    const renderChips = () => {
+        container.replaceChildren();
 
-    // Mostrar os 8 jogos mais recentes/frequentes como chips de 1 clique (todos ficam no autocomplete)
-    gameHistory.slice(0, 8).forEach(g => {
-        const wrap = document.createElement("span");
-        wrap.className = "btn-chip-wrap";
-        wrap.dataset.game = g.name;
+        // Mostrar os 8 jogos mais recentes/frequentes como chips de 1 clique (todos ficam no autocomplete)
+        gameHistory.slice(0, 8).forEach(g => {
+            const wrap = document.createElement("span");
+            wrap.className = "btn-chip-wrap";
+            wrap.dataset.game = g.name;
 
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "btn-chip";
-        btn.dataset.game = g.name;
-        btn.textContent = g.name;
-        btn.title = g.default_context
-            ? `Selecionar ${g.name} (Contexto salvo: ${g.default_context})`
-            : `Selecionar ${g.name}`;
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn-chip";
+            btn.dataset.game = g.name;
+            btn.textContent = g.name;
+            btn.title = g.default_context
+                ? `Selecionar ${g.name} (Contexto salvo: ${g.default_context})`
+                : `Selecionar ${g.name}`;
 
-        btn.addEventListener("click", () => {
-            const gameInp = document.getElementById("custom-game-input");
-            const ctxInp = document.getElementById("session-context-input");
-            gameInp.value = g.name;
-            if (g.default_context && !ctxInp.value.trim()) {
-                ctxInp.value = g.default_context;
-            }
-            highlightMatchingGameChip(g.name);
-            saveVideoGameAndContext(false);
-        });
-
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "chip-del";
-        delBtn.textContent = "×";
-        delBtn.title = `Remover "${g.name}" do histórico de recomendações`;
-        delBtn.addEventListener("click", async (e) => {
-            e.stopPropagation();
-            const ok = await confirmDialog({
-                title: "Remover do histórico",
-                message: `Remover "${g.name}" do histórico de jogos recomendados?`,
-                confirmLabel: "Remover",
-                danger: true,
+            btn.addEventListener("click", () => {
+                const gameInp = document.getElementById("custom-game-input");
+                const ctxInp = document.getElementById("session-context-input");
+                gameInp.value = g.name;
+                if (g.default_context && !ctxInp.value.trim()) {
+                    ctxInp.value = g.default_context;
+                }
+                highlightMatchingGameChip(g.name);
+                saveVideoGameAndContext(false);
             });
-            if (!ok) return;
-            await removeGameFromHistory(g.name);
+
+            const delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "chip-del";
+            delBtn.textContent = "×";
+            delBtn.title = `Remover "${g.name}" do histórico de recomendações`;
+            delBtn.addEventListener("click", async (e) => {
+                e.stopPropagation();
+                const ok = await confirmDialog({
+                    title: "Remover do histórico",
+                    message: `Remover "${g.name}" do histórico de jogos recomendados?`,
+                    confirmLabel: "Remover",
+                    danger: true,
+                });
+                if (!ok) return;
+                await removeGameFromHistory(g.name);
+            });
+
+            wrap.appendChild(btn);
+            wrap.appendChild(delBtn);
+            container.appendChild(wrap);
         });
 
-        wrap.appendChild(btn);
-        wrap.appendChild(delBtn);
-        container.appendChild(wrap);
-    });
+        highlightMatchingGameChip(curVal);
+    };
 
-    highlightMatchingGameChip(curVal);
+    if (typeof rebuildListWithFocus === "function") {
+        rebuildListWithFocus(container, renderChips, {
+            itemSelector: ".btn-chip-wrap",
+            getItemKey: (item) => item?.dataset?.game ?? null,
+            focusSelector: ".btn-chip",
+            fallbacks: ["#custom-game-input", "#content-panel"],
+            preventScroll: true,
+        });
+    } else {
+        renderChips();
+    }
 }
 
 async function removeGameFromHistory(gameName) {
@@ -182,17 +196,193 @@ async function saveVideoGameAndContext(saveDefaultContext = false) {
 }
 
 function filterVideos() {
-    const q = document.getElementById("video-search").value.toLowerCase();
+    const searchInput = document.getElementById("video-search");
+    const q = (searchInput ? searchInput.value : "").toLowerCase();
     const filtered = allVideos.filter(v => v.filename.toLowerCase().includes(q));
     renderVideoList(filtered);
 }
 
+function _getVideoStatusBadgeInfo(v) {
+    if (v.status === "processing") {
+        return {
+            cls: "status-badge status-processing",
+            text: `${Math.round((v.progress_pct || 0) * 100)}%`,
+        };
+    }
+    if (v.status === "completed") {
+        return {
+            cls: "status-badge status-completed",
+            text: STATUS_LABELS.completed,
+        };
+    }
+    if (v.status === "error") {
+        return {
+            cls: "status-badge status-error",
+            text: STATUS_LABELS.error,
+        };
+    }
+    return {
+        cls: "status-badge status-unprocessed",
+        text: STATUS_LABELS.unprocessed,
+    };
+}
+
+function _isVideoActive(videoId) {
+    return activeVideoId !== null && activeVideoId !== undefined && String(activeVideoId) === String(videoId);
+}
+
+function ensureVideoListClickDelegation(list) {
+    if (!list || list.dataset.videoClickBound === "1") return;
+    list.dataset.videoClickBound = "1";
+    list.addEventListener("click", (e) => {
+        const item = e.target && typeof e.target.closest === "function"
+            ? e.target.closest(".video-item[data-video-id]")
+            : null;
+        if (!item || (typeof list.contains === "function" && !list.contains(item))) return;
+        const clickedId = item.dataset.videoId;
+        const matched = allVideos.find(v => String(v.id) === String(clickedId));
+        if (matched) {
+            selectVideo(matched.id);
+        }
+    });
+}
+
+function _createVideoListItem(v) {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.dataset.videoId = String(v.id);
+    const isActive = _isVideoActive(v.id);
+    item.className = `video-item ${isActive ? "active" : ""}`;
+    if (isActive) item.setAttribute("aria-current", "true");
+
+    let statusBadge = `<span class="status-badge status-unprocessed">${STATUS_LABELS.unprocessed}</span>`;
+    if (v.status === "processing") {
+        statusBadge = `<span class="status-badge status-processing">${Math.round((v.progress_pct || 0) * 100)}%</span>`;
+    } else if (v.status === "completed") {
+        statusBadge = `<span class="status-badge status-completed">${STATUS_LABELS.completed}</span>`;
+    } else if (v.status === "error") {
+        statusBadge = `<span class="status-badge status-error">${STATUS_LABELS.error}</span>`;
+    }
+
+    const rec = describeRecording(v.filename);
+    const audioNormTag = v.audio_normalized ? `<span class="meta-flag" title="Volume ajustado para o YouTube">volume ok</span>` : "";
+
+    item.innerHTML = `
+        <span class="video-item-title" title="${escapeHtml(v.filename)}">${escapeHtml(rec.title)}</span>
+        <span class="video-item-meta">
+            <span>${escapeHtml(rec.when || v.filename)}</span>
+            ${statusBadge}
+        </span>
+        <span class="video-item-sub"><span>${Number(v.size_gb) || 0} GB</span>${audioNormTag}</span>
+    `;
+    return item;
+}
+
+function updateVideoListItem(item, v) {
+    if (!item || !v) return;
+
+    const isActive = _isVideoActive(v.id);
+    item.classList.toggle("active", isActive);
+    if (isActive) {
+        if (item.getAttribute("aria-current") !== "true") {
+            item.setAttribute("aria-current", "true");
+        }
+    } else if (item.hasAttribute("aria-current")) {
+        item.removeAttribute("aria-current");
+    }
+
+    const titleEl = item.querySelector(".video-item-title");
+    if (titleEl && titleEl.title !== String(v.filename || "")) {
+        const rec = describeRecording(v.filename);
+        titleEl.title = String(v.filename || "");
+        titleEl.textContent = rec.title;
+        const metaEl = item.querySelector(".video-item-meta");
+        const whenEl = metaEl ? metaEl.firstElementChild : null;
+        if (whenEl) {
+            whenEl.textContent = rec.when || v.filename;
+        }
+    }
+
+    const badge = _getVideoStatusBadgeInfo(v);
+    const badgeEl = item.querySelector(".status-badge");
+    if (badgeEl) {
+        if (badgeEl.className !== badge.cls) {
+            badgeEl.className = badge.cls;
+        }
+        if (badgeEl.textContent !== badge.text) {
+            badgeEl.textContent = badge.text;
+        }
+    }
+
+    const subEl = item.querySelector(".video-item-sub");
+    if (subEl) {
+        const sizeEl = subEl.firstElementChild;
+        const sizeText = `${Number(v.size_gb) || 0} GB`;
+        if (sizeEl && sizeEl.textContent !== sizeText) {
+            sizeEl.textContent = sizeText;
+        }
+        const flagEl = subEl.querySelector(".meta-flag");
+        if (v.audio_normalized) {
+            if (!flagEl) {
+                const newFlag = document.createElement("span");
+                newFlag.className = "meta-flag";
+                newFlag.title = "Volume ajustado para o YouTube";
+                newFlag.textContent = "volume ok";
+                subEl.appendChild(newFlag);
+            }
+        } else if (flagEl) {
+            flagEl.remove();
+        }
+    }
+}
+
+function updateVideoListRowById(videoId) {
+    const list = document.getElementById("video-list");
+    if (!list) return false;
+    const targetId = String(videoId);
+    const video = allVideos.find(v => String(v.id) === targetId);
+    if (!video) return false;
+    const items = list.children;
+    for (let i = 0; i < items.length; i++) {
+        const el = items[i];
+        if (el && el.classList && el.classList.contains("video-item") && el.dataset.videoId === targetId) {
+            updateVideoListItem(el, video);
+            return true;
+        }
+    }
+    return false;
+}
+
+function syncActiveVideoListSelection(prevVideoId, nextVideoId) {
+    const list = document.getElementById("video-list");
+    if (!list) return;
+    const prevIdStr = prevVideoId !== null && prevVideoId !== undefined ? String(prevVideoId) : null;
+    const nextIdStr = nextVideoId !== null && nextVideoId !== undefined ? String(nextVideoId) : null;
+    const items = list.children;
+    for (let i = 0; i < items.length; i++) {
+        const el = items[i];
+        if (!el || !el.classList || !el.classList.contains("video-item")) continue;
+        const rowId = el.dataset.videoId;
+        if (rowId !== prevIdStr && rowId !== nextIdStr && !el.classList.contains("active")) continue;
+        const video = allVideos.find(v => String(v.id) === rowId);
+        if (video) {
+            updateVideoListItem(el, video);
+        } else {
+            const isActive = nextIdStr !== null && rowId === nextIdStr;
+            el.classList.toggle("active", isActive);
+            if (isActive) el.setAttribute("aria-current", "true");
+            else if (el.hasAttribute("aria-current")) el.removeAttribute("aria-current");
+        }
+    }
+}
+
 function renderVideoList(videos) {
     const list = document.getElementById("video-list");
-    const prevScroll = list.scrollTop;
-    list.replaceChildren();
+    if (!list) return;
+    ensureVideoListClickDelegation(list);
 
     if (!videos || videos.length === 0) {
+        list.replaceChildren();
         const obsDir = escapeHtml(studioConfig.obs_dir || "./data/obs_recordings");
         list.innerHTML = `
             <div class="video-list-empty">
@@ -204,37 +394,26 @@ function renderVideoList(videos) {
         return;
     }
 
-    videos.forEach(v => {
-        const item = document.createElement("button");
-        item.type = "button";
-        const isActive = activeVideoId === v.id;
-        item.className = `video-item ${isActive ? "active" : ""}`;
-        if (isActive) item.setAttribute("aria-current", "true");
-
-        let statusBadge = `<span class="status-badge status-unprocessed">${STATUS_LABELS.unprocessed}</span>`;
-        if (v.status === "processing") {
-            statusBadge = `<span class="status-badge status-processing">${Math.round((v.progress_pct || 0) * 100)}%</span>`;
-        } else if (v.status === "completed") {
-            statusBadge = `<span class="status-badge status-completed">${STATUS_LABELS.completed}</span>`;
-        } else if (v.status === "error") {
-            statusBadge = `<span class="status-badge status-error">${STATUS_LABELS.error}</span>`;
+    const existingItems = list.children;
+    if (
+        existingItems.length === videos.length &&
+        videos.every((v, idx) => {
+            const el = existingItems[idx];
+            return el && el.classList && el.classList.contains("video-item") && el.dataset.videoId === String(v.id);
+        })
+    ) {
+        for (let i = 0; i < videos.length; i++) {
+            updateVideoListItem(existingItems[i], videos[i]);
         }
+        return;
+    }
 
-        const rec = describeRecording(v.filename);
-        const audioNormTag = v.audio_normalized ? `<span class="meta-flag" title="Volume ajustado para o YouTube">volume ok</span>` : "";
-
-        item.innerHTML = `
-            <span class="video-item-title" title="${escapeHtml(v.filename)}">${escapeHtml(rec.title)}</span>
-            <span class="video-item-meta">
-                <span>${escapeHtml(rec.when || v.filename)}</span>
-                ${statusBadge}
-            </span>
-            <span class="video-item-sub"><span>${Number(v.size_gb) || 0} GB</span>${audioNormTag}</span>
-        `;
-
-        item.addEventListener("click", () => selectVideo(v.id));
-        list.appendChild(item);
+    const prevScroll = list.scrollTop;
+    const fragment = document.createDocumentFragment();
+    videos.forEach(v => {
+        fragment.appendChild(_createVideoListItem(v));
     });
+    list.replaceChildren(fragment);
     list.scrollTop = prevScroll;
 }
 
@@ -248,11 +427,12 @@ function syncGameSelectorInput(gameName, sessionContext = "") {
 }
 
 async function selectVideo(videoId) {
+    const prevVideoId = activeVideoId;
     activeVideoId = videoId;
     revokeAllPreviewUrls();
-    filterVideos();
+    syncActiveVideoListSelection(prevVideoId, videoId);
 
-    const matched = allVideos.find(v => v.id === videoId);
+    const matched = allVideos.find(v => String(v.id) === String(videoId));
     syncGameSelectorInput(matched ? matched.game_name : "", matched ? matched.session_context : "");
 
     // Recolher busca da transcrição ao trocar de vídeo
@@ -338,10 +518,10 @@ async function fetchVideoDetails(videoId, includeData = true) {
         }
 
         // Sincronizar item na barra lateral sem recarregar tudo
-        const idx = allVideos.findIndex(item => item.id === v.id);
+        const idx = allVideos.findIndex(item => String(item.id) === String(v.id));
         if (idx !== -1) {
             allVideos[idx] = { ...allVideos[idx], ...v };
-            filterVideos();
+            updateVideoListRowById(v.id);
         }
 
         if (includeData) {
@@ -569,7 +749,11 @@ function renderCompletedVideo(v) {
             </span>
         `;
         opt.querySelector("input").addEventListener("change", () => {
-            document.getElementById("custom-title-input").value = t;
+            const input = document.getElementById("custom-title-input");
+            if (input) {
+                input.value = t;
+                input.dispatchEvent(new Event("input", { bubbles: true }));
+            }
         });
         titlesList.appendChild(opt);
     });
@@ -590,24 +774,6 @@ function renderCompletedVideo(v) {
     if (typeof refreshMosaicFiles === "function") refreshMosaicFiles(v.id);
     if (typeof renderThumbnails === "function") renderThumbnails(data.thumbnails || { frames: [], texts: [] });
     if (typeof renderPublishPack === "function") renderPublishPack(data);
-    const ytDesc = data.youtube_description || "";
-    lastYoutubeTagsCsv = data.youtube_tags_csv || "";
-    document.getElementById("yt-description-box").value = ytDesc;
-    const charBadge = document.getElementById("yt-desc-char-count");
-    if (charBadge) {
-        const len = ytDesc.length;
-        charBadge.textContent = `${len.toLocaleString("pt-BR")} / 5.000 caracteres`;
-        if (len > 5000) {
-            charBadge.style.color = "#f87171";
-            charBadge.style.background = "rgba(239, 68, 68, 0.18)";
-        } else if (len >= 4500) {
-            charBadge.style.color = "var(--accent-gold)";
-            charBadge.style.background = "rgba(255, 183, 3, 0.18)";
-        } else {
-            charBadge.style.color = "var(--accent)";
-            charBadge.style.background = "rgba(0, 229, 255, 0.1)";
-        }
-    }
 }
 
 // Mostra o erro em linguagem simples (o que houve + o que fazer) e guarda o texto original em "Detalhes técnicos".

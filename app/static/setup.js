@@ -4,21 +4,23 @@
     "use strict";
 
     let info = null;
-
-    async function api(path, method = "GET", body) {
-        const opts = { method };
-        if (body !== undefined) {
-            opts.headers = { "Content-Type": "application/json" };
-            opts.body = JSON.stringify(body);
-        }
-        const res = await fetch(path, opts);
-        let data = {};
-        try { data = await res.json(); } catch (_) {}
-        if (!res.ok) throw new Error(data.detail || `Erro ${res.status}`);
-        return data;
-    }
+    let pickingFolder = false;
 
     function $(id) { return document.getElementById(id); }
+
+    function getCtx(prefix, mode) {
+        return {
+            mode,
+            obs: $(`${prefix}-obs`),
+            pick: $(`${prefix}-pick`),
+            host: $(`${prefix}-host`),
+            group: $(`${prefix}-group`),
+            key: $(`${prefix}-key`),
+            feedback: $(`${prefix}-feedback`),
+            skip: $(`${prefix}-skip`),
+            save: $(`${prefix}-save`),
+        };
+    }
 
     function buildModal() {
         if ($("setup-modal")) return;
@@ -61,35 +63,114 @@
                     <small>Gera títulos, capítulos e descrição. É grátis em <a href="https://aistudio.google.com" target="_blank" rel="noopener">aistudio.google.com</a>. Sem a chave, você ainda pode usar o Claude Web.</small>
                 </div>
 
-                <p id="setup-feedback" class="setup-feedback" hidden></p>
+                <p id="setup-feedback" class="setup-feedback" role="status" hidden></p>
             </div>
             <div class="modal-footer setup-footer">
                 <button type="button" id="setup-skip" class="btn-secondary">Pular por enquanto</button>
                 <button type="button" id="setup-save" class="btn-primary">Salvar e continuar</button>
             </div>`;
         document.body.appendChild(modal);
+        const ctx = getCtx("setup", "modal");
         $("setup-close").addEventListener("click", close);
-        $("setup-skip").addEventListener("click", skip);
-        $("setup-save").addEventListener("click", save);
-        $("setup-pick").addEventListener("click", pickFolder);
+        ctx.skip.addEventListener("click", () => skip(ctx));
+        ctx.save.addEventListener("click", () => save(ctx));
+        ctx.pick.addEventListener("click", () => pickFolder(ctx));
     }
 
-    function feedback(text, kind) {
-        const el = $("setup-feedback");
-        el.hidden = !text;
-        el.textContent = text || "";
-        el.className = "setup-feedback" + (kind ? " is-" + kind : "");
+    function buildInlineCard() {
+        const card = $("setup-inline-card");
+        if (!card || $("setup-inline-form")) return;
+        card.innerHTML = `
+            <h3 id="setup-inline-title">Configuração inicial</h3>
+            <form id="setup-inline-form" class="setup-inline-form">
+                <div class="form-group">
+                    <label for="setup-inline-obs">Pasta das gravações do OBS</label>
+                    <div class="setup-row">
+                        <input type="text" id="setup-inline-obs" placeholder="Ex.: E:\\Videos\\OBS" autocomplete="off">
+                        <button type="button" id="setup-inline-pick" class="btn-secondary ui-nowrap">Escolher pasta...</button>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="setup-inline-host">Seu nome nas falas</label>
+                    <input type="text" id="setup-inline-host" maxlength="60" placeholder="Ex.: Matheus">
+                </div>
+
+                <div class="form-group">
+                    <label for="setup-inline-group">Nome do canal ou do grupo</label>
+                    <input type="text" id="setup-inline-group" maxlength="60" placeholder="Ex.: Banido Studio">
+                </div>
+
+                <div class="form-group">
+                    <label for="setup-inline-key">Chave do Google Gemini <span class="setup-optional">(opcional)</span></label>
+                    <input type="password" id="setup-inline-key" placeholder="AIzaSy..." autocomplete="off">
+                    <small>Gera títulos, capítulos e descrição. É grátis em <a href="https://aistudio.google.com" target="_blank" rel="noopener">aistudio.google.com</a>.</small>
+                </div>
+
+                <p id="setup-inline-feedback" class="setup-feedback" role="status" hidden></p>
+
+                <div class="setup-inline-footer">
+                    <button type="button" id="setup-inline-skip" class="btn-secondary">Pular por enquanto</button>
+                    <button type="submit" id="setup-inline-save" class="btn-primary">Salvar e continuar</button>
+                </div>
+            </form>`;
+        const ctx = getCtx("setup-inline", "inline");
+        $("setup-inline-form").addEventListener("submit", (ev) => {
+            ev.preventDefault();
+            save(ctx);
+        });
+        ctx.skip.addEventListener("click", () => skip(ctx));
+        ctx.pick.addEventListener("click", () => pickFolder(ctx));
+    }
+
+    function populateFields(ctx) {
+        ctx.obs.value = info.obs_dir || "";
+        ctx.host.value = info.host_name || "";
+        ctx.group.value = info.group_name || "";
+        ctx.key.value = "";
+        ctx.key.placeholder = info.has_google_api_key ? "Já existe uma chave salva (deixe vazio para manter)" : "AIzaSy...";
+        ctx.pick.hidden = !info.can_pick_folder;
+        ctx.save.disabled = false;
+        ctx.save.hidden = false;
+        showInlineFeedback(ctx.feedback, "");
+    }
+
+    function showInlineSetup() {
+        const card = $("setup-inline-card");
+        if (!card || !info) return;
+        buildInlineCard();
+        populateFields(getCtx("setup-inline", "inline"));
+        const welcomeLead = $("welcome-lead");
+        const inlineLead = $("setup-inline-lead");
+        const howSteps = $("how-steps");
+        if (welcomeLead) welcomeLead.hidden = true;
+        if (inlineLead) inlineLead.hidden = false;
+        if (howSteps) howSteps.hidden = true;
+        card.hidden = false;
+    }
+
+    function showWorkflowOverview() {
+        const card = $("setup-inline-card");
+        const welcomeLead = $("welcome-lead");
+        const inlineLead = $("setup-inline-lead");
+        const howSteps = $("how-steps");
+        if (card) card.hidden = true;
+        if (inlineLead) inlineLead.hidden = true;
+        if (welcomeLead) welcomeLead.hidden = false;
+        if (howSteps) howSteps.hidden = false;
+    }
+
+    function refreshReadinessCheck() {
+        if (window.BanidoGuide && typeof window.BanidoGuide.loadSetupCheck === "function") {
+            window.BanidoGuide.loadSetupCheck();
+        } else {
+            $("btn-setup-recheck")?.click();
+        }
     }
 
     function open() {
         buildModal();
-        $("setup-obs").value = info.obs_dir || "";
-        $("setup-host").value = info.host_name || "";
-        $("setup-group").value = info.group_name || "";
-        $("setup-key").value = "";
-        $("setup-key").placeholder = info.has_google_api_key ? "Já existe uma chave salva (deixe vazio para manter)" : "AIzaSy...";
-        $("setup-pick").hidden = !info.can_pick_folder;
-        feedback("");
+        populateFields(getCtx("setup", "modal"));
         openDialogModal($("setup-modal"));
     }
 
@@ -98,81 +179,98 @@
         if (modal) closeDialog(modal);
     }
 
-    async function pickFolder() {
-        const btn = $("setup-pick");
+    async function pickFolder(ctx) {
+        if (pickingFolder) {
+            showInlineFeedback(ctx.feedback, "Já existe uma janela de seleção de pasta aberta. Feche ou conclua a janela atual.", "error");
+            return;
+        }
+        const btn = ctx.pick;
+        pickingFolder = true;
         btn.disabled = true;
         btn.textContent = "Aguardando...";
-        feedback("Uma janela de pastas foi aberta. Se não aparecer, procure por ela na barra de tarefas.", "info");
+        showInlineFeedback(ctx.feedback, "Uma janela de pastas foi aberta. Se não aparecer, procure por ela na barra de tarefas.", "info");
         try {
-            const res = await api("/api/setup/pick-folder", "POST");
-            if (res.folder) $("setup-obs").value = res.folder;
-            feedback("");
+            const res = await apiJson("/api/setup/pick-folder", "POST");
+            if (res.folder) ctx.obs.value = res.folder;
+            showInlineFeedback(ctx.feedback, "");
         } catch (e) {
-            feedback(e.message, "error");
+            showInlineFeedback(ctx.feedback, e.message, "error");
         } finally {
+            pickingFolder = false;
             btn.disabled = false;
             btn.textContent = "Escolher pasta...";
         }
     }
 
-    async function skip() {
-        try { await api("/api/setup", "POST", { skip: true }); } catch (_) {}
-        close();
+    async function skip(ctx) {
+        if (ctx.skip) ctx.skip.disabled = true;
+        try {
+            await apiJson("/api/setup", "POST", { skip: true });
+        } catch (_) {}
+        if (ctx.skip) ctx.skip.disabled = false;
+        if (info) info.needs_setup = false;
+        if (ctx.mode === "modal") close();
+        showWorkflowOverview();
+        refreshReadinessCheck();
     }
 
-    async function save() {
-        const btn = $("setup-save");
+    async function save(ctx, createMissingFolders = false) {
+        const allowCreate = createMissingFolders === true;
+        const btn = ctx.save;
         btn.disabled = true;
-        feedback("Salvando...", "info");
+        showInlineFeedback(ctx.feedback, "Salvando...", "info");
         try {
-            const res = await api("/api/setup", "POST", {
-                obs_dir: $("setup-obs").value,
-                host_name: $("setup-host").value,
-                group_name: $("setup-group").value,
-                google_api_key: $("setup-key").value,
+            const keyValue = ctx.key.value;
+            const res = await apiJson("/api/setup", "POST", {
+                obs_dir: ctx.obs.value,
+                host_name: ctx.host.value,
+                group_name: ctx.group.value,
+                google_api_key: keyValue,
+                create_missing_folders: allowCreate,
             });
             if (!res.restart_needed) {
-                feedback("Configuração salva.", "ok");
-                setTimeout(() => { close(); location.reload(); }, 700);
+                if (info) {
+                    info.needs_setup = false;
+                    if (keyValue && keyValue.trim()) info.has_google_api_key = true;
+                }
+                showInlineFeedback(ctx.feedback, "Configuração salva.", "ok");
+                if (ctx.mode === "modal") close();
+                showWorkflowOverview();
+                refreshReadinessCheck();
+                btn.disabled = false;
                 return;
             }
             if (res.restart_supported) {
-                feedback("Configuração salva. Reiniciando o programa para aplicar... (alguns segundos)", "ok");
-                await api("/api/update/restart", "POST");
-                waitForServerAndReload(120000);
+                showInlineFeedback(ctx.feedback, "Configuração salva. Reiniciando o programa para aplicar... (alguns segundos)", "ok");
+                await apiJson("/api/update/restart", "POST");
+                waitForServerAndReload(120000, () => {
+                    showInlineFeedback(ctx.feedback, "O programa não voltou a tempo. Abra o Banido Studio de novo pelo atalho.", "error");
+                });
             } else {
-                feedback("Configuração salva. Feche esta janela do programa e abra o Banido Studio de novo pelo atalho para aplicar.", "ok");
+                showInlineFeedback(ctx.feedback, "Configuração salva. Feche esta janela do programa e abra o Banido Studio de novo pelo atalho para aplicar.", "ok");
                 btn.hidden = true;
             }
         } catch (e) {
-            feedback(e.message, "error");
+            if (!allowCreate && e.data && e.data.can_create_missing_folders) {
+                const folders = (e.data.missing_folders || []).join("\n");
+                const confirmed = await confirmDialog({
+                    title: "Criar pasta inexistente?",
+                    message: `A pasta abaixo ainda não existe:\n\n${folders}\n\nVerifique se o caminho foi digitado corretamente. Deseja criar essa pasta agora?`,
+                    confirmLabel: "Criar pasta e salvar",
+                    cancelLabel: "Corrigir caminho",
+                });
+                if (confirmed) {
+                    return save(ctx, true);
+                }
+            }
+            showInlineFeedback(ctx.feedback, e.message, "error");
             btn.disabled = false;
         }
     }
 
-    function waitForServerAndReload(timeoutMs) {
-        let wentDown = false;
-        const started = Date.now();
-        const timer = setInterval(async () => {
-            try {
-                const r = await fetch("/api/status", { cache: "no-store" });
-                if ((r.ok || r.status === 401 || r.status === 403) && (wentDown || Date.now() - started > 6000)) {
-                    clearInterval(timer);
-                    location.reload();
-                }
-            } catch (_) {
-                wentDown = true;
-            }
-            if (Date.now() - started > timeoutMs) {
-                clearInterval(timer);
-                feedback("O programa não voltou a tempo. Abra o Banido Studio de novo pelo atalho.", "error");
-            }
-        }, 1000);
-    }
-
     async function load() {
         try {
-            info = await api("/api/setup");
+            info = await apiJson("/api/setup");
         } catch (_) {
             return null;
         }
@@ -204,6 +302,6 @@
     document.addEventListener("DOMContentLoaded", async () => {
         addReopenButton();
         await load();
-        if (info && info.needs_setup) open();
+        if (info && info.needs_setup) showInlineSetup();
     });
 })();

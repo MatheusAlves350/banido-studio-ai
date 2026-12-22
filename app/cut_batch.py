@@ -11,7 +11,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from app.config import CLIPS_DIR
 from app.disk_space import free_bytes
@@ -21,12 +21,12 @@ from app.lossless_media import export_lossless_highlight
 MIN_FREE_BYTES = 1 * 1024 ** 3
 SIZE_SAFETY = 1.3
 
-_JOBS: Dict[str, Dict[str, Any]] = {}
+_JOBS: dict[str, dict[str, Any]] = {}
 _LOCK = threading.Lock()
 _MAX_JOBS_KEPT = 10
 
 
-def estimate_batch_bytes(items: List[Dict[str, Any]], source_bytes: int, source_duration: float) -> int:
+def estimate_batch_bytes(items: list[dict[str, Any]], source_bytes: int, source_duration: float) -> int:
     """Estimativa grosseira: bitrate médio do vídeo original vezes a duração de cada corte."""
     if source_bytes <= 0 or source_duration <= 0:
         return 0
@@ -34,7 +34,7 @@ def estimate_batch_bytes(items: List[Dict[str, Any]], source_bytes: int, source_
     return int(sum(max(1.0, i["end_sec"] - i["start_sec"]) * rate for i in items) * SIZE_SAFETY)
 
 
-def check_free_space(needed_bytes: int, directory: Path = CLIPS_DIR) -> Optional[str]:
+def check_free_space(needed_bytes: int, directory: Path = CLIPS_DIR) -> str | None:
     """Devolve uma mensagem de erro se não houver espaço, ou None se estiver tudo bem."""
     free = free_bytes(directory)
     if free is None:
@@ -47,8 +47,8 @@ def check_free_space(needed_bytes: int, directory: Path = CLIPS_DIR) -> Optional
     return None
 
 
-def _normalize_items(raw: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    items: List[Dict[str, Any]] = []
+def _normalize_items(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
     for i, r in enumerate(raw):
         start, end = float(r["start_sec"]), float(r["end_sec"])
         if end <= start or start < 0:
@@ -58,7 +58,7 @@ def _normalize_items(raw: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return items
 
 
-def public_view(job: Dict[str, Any]) -> Dict[str, Any]:
+def public_view(job: dict[str, Any]) -> dict[str, Any]:
     items = job["items"]
     finished = sum(1 for i in items if i["status"] in ("done", "error", "skipped"))
     return {
@@ -74,13 +74,13 @@ def public_view(job: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def get_job(job_id: str) -> Optional[Dict[str, Any]]:
+def get_job(job_id: str) -> dict[str, Any] | None:
     with _LOCK:
         job = _JOBS.get(job_id)
         return public_view(job) if job else None
 
 
-def running_job_id() -> Optional[str]:
+def running_job_id() -> str | None:
     with _LOCK:
         for jid, job in _JOBS.items():
             if job["state"] == "running":
@@ -100,8 +100,8 @@ def cancel_job(job_id: str) -> bool:
 def start_batch(
     video_id: int,
     mkv_path: Path,
-    raw_items: List[Dict[str, Any]],
-    options: Dict[str, Any],
+    raw_items: list[dict[str, Any]],
+    options: dict[str, Any],
     busy_check=None,
     source_bytes: int = 0,
     source_duration: float = 0.0,
@@ -133,7 +133,7 @@ def start_batch(
     return job_id
 
 
-def _run(job: Dict[str, Any], mkv_path: Path, options: Dict[str, Any], busy_check) -> None:
+def _run(job: dict[str, Any], mkv_path: Path, options: dict[str, Any], busy_check) -> None:
     try:
         for item in job["items"]:
             if job["cancel"]:

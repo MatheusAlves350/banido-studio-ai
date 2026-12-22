@@ -1,16 +1,63 @@
-/* Assistente de primeira configuração (usa as classes de modal já existentes). */
+/* Assistente de primeira configuração (modal sob demanda e cartão em linha no estado vazio). */
 .setup-card { max-width: 560px; }
+.setup-inline-card {
+    margin-top: 20px;
+    background: var(--panel);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--r-panel);
+    padding: 20px;
+}
+.setup-inline-card[hidden],
+.how-steps[hidden],
+.welcome-lead[hidden] { display: none; }
+.setup-inline-card h3 {
+    margin: 0 0 16px;
+    font-size: 0.9375rem;
+    font-weight: 600;
+}
+.setup-inline-form {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+.setup-inline-card .form-group { gap: 6px; }
+.setup-inline-card .form-group label {
+    font-weight: 500;
+    font-size: 0.8125rem;
+    color: var(--text);
+}
+.setup-inline-card small {
+    display: block;
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: 0.75rem;
+    line-height: 1.45;
+}
+.setup-inline-card input[type="text"],
+.setup-inline-card input[type="password"] {
+    width: 100%;
+    box-sizing: border-box;
+}
+.setup-inline-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-top: 4px;
+    flex-wrap: wrap;
+}
 .setup-intro { margin: 0 0 14px; color: var(--text-secondary); font-size: 0.8125rem; line-height: 1.5; text-wrap: pretty; }
 .setup-row { display: flex; gap: 8px; }
 .setup-row input { flex: 1; min-width: 0; }
 .setup-sep { margin-top: 18px; border-top: 1px solid var(--border-color); padding-top: 16px; }
-.setup-optional { color: var(--text-secondary); font-size: 0.75rem; font-weight: 400; }
+.setup-optional { color: var(--text-secondary, var(--muted)); font-size: 0.75rem; font-weight: 400; }
 .setup-card small { display: block; margin-top: 6px; color: var(--text-secondary); line-height: 1.45; }
 .setup-card input[type="text"], .setup-card input[type="password"] { width: 100%; box-sizing: border-box; }
 .setup-feedback { margin: 14px 0 0; font-size: 0.8125rem; line-height: 1.45; }
+.setup-inline-card .setup-feedback { margin: 0; }
 .setup-feedback.is-error { color: var(--danger, var(--err)); }
 .setup-feedback.is-ok { color: var(--success, var(--ok)); }
-.setup-feedback.is-info { color: var(--text-secondary); }
+.setup-feedback.is-info { color: var(--text-secondary, var(--muted)); }
 .setup-footer { display: flex; justify-content: space-between; gap: 10px; }
 @media (max-width: 560px) { .setup-row { flex-direction: column; } }
 

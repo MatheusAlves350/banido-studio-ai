@@ -1,11 +1,12 @@
-import subprocess
+import subprocess  # noqa: F401 - mantido para compatibilidade com monkeypatch em testes
 import json
 import os
 import shutil
 import threading
 from pathlib import Path
-from typing import List, Optional
 from PIL import Image, ImageDraw, ImageFont
+
+from app.win_subproc import run_silent
 
 DEFAULT_CUDA_BATCH_SIZE = 4
 MAX_CUDA_BATCH_SIZE = 16
@@ -29,7 +30,7 @@ def get_video_duration(video_path: Path) -> float:
         "-show_format",
         str(video_path)
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
+    res = run_silent(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
     data = json.loads(res.stdout or "{}")
     return float(data["format"]["duration"])
 
@@ -44,20 +45,10 @@ def format_timestamp(seconds: float) -> str:
 
 def _load_timestamp_font(size: int = 22):
     candidates = [
-        # Windows
         "C:/Windows/Fonts/consolab.ttf",
         "C:/Windows/Fonts/segoeuib.ttf",
         "C:/Windows/Fonts/arialbd.ttf",
         "C:/Windows/Fonts/arial.ttf",
-        # Linux
-        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
-        # macOS
-        "/System/Library/Fonts/Menlo.ttc",
-        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-        "/Library/Fonts/Arial.ttf",
     ]
     for path in candidates:
         if os.path.exists(path):
@@ -81,7 +72,7 @@ def _extract_single_frame(video_path: Path, ts_str: str, temp_frame: Path, width
         "-q:v", "2",
         str(temp_frame)
     ])
-    res = subprocess.run(base_cmd, capture_output=True, check=False)
+    res = run_silent(base_cmd, capture_output=True, check=False)
     return res.returncode == 0 and temp_frame.exists() and temp_frame.stat().st_size > 1000
 
 
@@ -137,7 +128,7 @@ def extract_frames(video_path: Path, timestamps, temp_dir: Path, width: int, hei
     for f in frames:
         f.unlink(missing_ok=True)
 
-    result: List[Optional[Path]] = [None] * len(timestamps)
+    result: list[Path | None] = [None] * len(timestamps)
     used_cpu = False
     cuda_batch_size = get_cuda_batch_size()
 
@@ -162,9 +153,9 @@ def extract_frames(video_path: Path, timestamps, temp_dir: Path, width: int, hei
             cmd = build_batch_command(video_path, batch_ts, batch_frames, width, height, use_cuda=use_cuda)
             if use_cuda:
                 with _CUDA_BATCH_SEMAPHORE:
-                    res = subprocess.run(cmd, capture_output=True, check=False)
+                    res = run_silent(cmd, capture_output=True, check=False)
             else:
-                res = subprocess.run(cmd, capture_output=True, check=False)
+                res = run_silent(cmd, capture_output=True, check=False)
 
             extracted_in_chunk = 0
             for i in chunk:

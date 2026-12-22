@@ -7,20 +7,8 @@
 
     const KIND_LABEL = { manual: "Manual", auto: "Automático", antes_de_restaurar: "Antes de restaurar", importado: "Importado" };
 
-    async function api(url, options) {
-        const res = await fetch(url, Object.assign({ cache: "no-store" }, options || {}));
-        let data = null;
-        try { data = await res.json(); } catch (_) { /* resposta sem JSON (ex.: download) */ }
-        if (!res.ok) throw new Error((data && data.detail) || `HTTP ${res.status}`);
-        return data;
-    }
-
     function post(url, body) {
-        return api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
-    }
-
-    function esc(s) {
-        return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+        return apiJson(url, "POST", body || {}, { cache: "no-store" });
     }
 
     function buildDom() {
@@ -83,7 +71,7 @@
     function setMsg(text, isError) {
         const el = $("backup-msg");
         el.textContent = text || "";
-        el.style.color = isError ? "#f87171" : "";
+        el.classList.toggle("is-error", Boolean(isError));
     }
 
     function openModal() {
@@ -97,7 +85,7 @@
 
     async function refresh() {
         try {
-            const st = await api("/api/backup/status");
+            const st = await apiJson("/api/backup/status", "GET", undefined, { cache: "no-store" });
             $("backup-folder-input").value = st.folder;
             $("backup-privacy").textContent = st.privacy_notice || "";
             renderList(st.backups);
@@ -115,8 +103,8 @@
         box.innerHTML = `<table class="ui-table">
             <thead><tr><th>Data</th><th>Tipo</th><th>Tamanho</th><th></th></tr></thead>
             <tbody>${items.map(b => `
-                <tr data-name="${esc(b.name)}">
-                    <td>${esc(b.modified)}</td><td>${esc(KIND_LABEL[b.kind] || b.kind)}</td><td>${esc(b.size_mb)} MB</td>
+                <tr data-name="${escapeHtml(b.name)}">
+                    <td>${escapeHtml(b.modified)}</td><td>${escapeHtml(KIND_LABEL[b.kind] || b.kind)}</td><td>${escapeHtml(b.size_mb)} MB</td>
                     <td class="ui-cell-actions">
                         <button type="button" class="btn-secondary btn-sm" data-act="download">Baixar</button>
                         <button type="button" class="btn-secondary btn-sm" data-act="restore">Restaurar...</button>
@@ -182,7 +170,7 @@
         if (!file) return;
         setMsg(`Importando ${file.name}...`);
         try {
-            const info = await api("/api/backup/import", { method: "POST", headers: { "Content-Type": "application/zip" }, body: file });
+            const info = await apiJson("/api/backup/import", "POST", file, { cache: "no-store", headers: { "Content-Type": "application/zip" } });
             setMsg("Backup importado e verificado. Confira o resumo abaixo antes de restaurar.");
             await refresh();
             showPreview(info);
@@ -204,14 +192,14 @@
 
     function showPreview(info) {
         const box = $("backup-preview");
-        const vozes = (info.vozes || []).length ? info.vozes.map(esc).join(", ") : "nenhuma";
+        const vozes = (info.vozes || []).length ? info.vozes.map(escapeHtml).join(", ") : "nenhuma";
         box.style.display = "block";
         box.innerHTML = `
-            <strong>Restaurar o backup de ${esc(info.criado_em)}?</strong>
+            <strong>Restaurar o backup de ${escapeHtml(info.criado_em)}?</strong>
             <ul class="ui-list-indent">
                 <li>Vozes no backup: ${vozes} (${Number(info.arquivos_de_voz) || 0} arquivo(s); ${Number(info.arquivos_de_voz_que_serao_substituidos) || 0} serão substituídos).</li>
                 <li>Vídeos no banco do backup: ${Number(info.videos_no_backup) || 0}.</li>
-                <li>${esc(info.aviso)}</li>
+                <li>${escapeHtml(info.aviso)}</li>
             </ul>
             <button type="button" id="backup-confirm-restore" class="btn-primary">Sim, restaurar este backup</button>
             <button type="button" id="backup-cancel-restore" class="btn-secondary">Cancelar</button>`;

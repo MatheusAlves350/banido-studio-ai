@@ -37,11 +37,9 @@ Name: "{autoprograms}\Banido Studio AI"; Filename: "{app}\Banido_Studio.bat"; Wo
 Name: "{autodesktop}\Banido Studio AI"; Filename: "{app}\Banido_Studio.bat"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-; Uma janela de console mostra o andamento (downloads grandes: 10 a 30 minutos). Nao fechar.
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\fonte\installer\InstalarSemPerguntas.ps1"" -InstallDir ""{app}"" -FonteDir ""{app}\fonte"" -DadosDir ""{code:DadosDir}"" -SemAtalho"; StatusMsg: "Baixando e configurando Python, IA, FFmpeg e MKVToolNix (pode levar varios minutos)..."; Flags: waituntilterminated
-Filename: "{app}\Banido_Studio.bat"; Description: "Abrir o Banido Studio AI agora"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent shellexec
-; Atualizacao silenciosa pelo painel (/ATUALIZACAO=1): reabre o programa sozinho, pois nao ha tela final.
-Filename: "{app}\Banido_Studio.bat"; WorkingDir: "{app}"; Flags: nowait shellexec; Check: IsAtualizacao
+; A execucao do PowerShell (InstalarSemPerguntas.ps1) e a reabertura em atualizacoes
+; sao feitas em CurStepChanged(ssPostInstall) para verificar o codigo de saida.
+Filename: "{app}\Banido_Studio.bat"; Description: "Abrir o Banido Studio AI agora"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent shellexec; Check: InstalacaoConcluidaComSucesso
 
 [UninstallRun]
 ; Remove programa, bibliotecas e atalhos. Os dados do usuario (gravacoes, cortes, banco, modelos) sao MANTIDOS.
@@ -57,6 +55,9 @@ Type: filesandordirs; Name: "{app}\fonte"
 [Code]
 var
   DadosPage: TInputDirWizardPage;
+  EspacoProgramaConfirmado: Boolean;
+  EspacoDadosConfirmado: Boolean;
+  InstalacaoPsOk: Boolean;
 
 // Verdadeiro quando o painel do programa chamou este instalador para atualizar (sem telas).
 function IsAtualizacao: Boolean;
@@ -64,11 +65,22 @@ begin
   Result := ExpandConstant('{param:ATUALIZACAO|0}') = '1';
 end;
 
-// Letra do disco com mais espaco livre (ignora A: e B:).
+function InstalacaoConcluidaComSucesso: Boolean;
+begin
+  Result := InstalacaoPsOk;
+end;
+
+const
+  DRIVE_FIXED = 3;
+
+function GetDriveTypeW(lpRootPathName: String): Cardinal;
+  external 'GetDriveTypeW@kernel32.dll stdcall';
+
+// Letra do disco fixo local com mais espaco livre (ignora A:, B:, removiveis e rede).
 function MelhorDisco(): String;
 var
   I: Integer;
-  Letra: String;
+  Letra, Raiz: String;
   Livre, Total, Melhor: Cardinal;
 begin
   Result := 'C';
@@ -76,17 +88,22 @@ begin
   for I := 3 to 26 do
   begin
     Letra := Chr(Ord('A') + I - 1);
-    if GetSpaceOnDisk(Letra + ':\', True, Livre, Total) then
-      if Livre > Melhor then
-      begin
-        Melhor := Livre;
-        Result := Letra;
-      end;
+    Raiz := Letra + ':\';
+    if GetDriveTypeW(Raiz) = DRIVE_FIXED then
+      if GetSpaceOnDisk(Raiz, True, Livre, Total) then
+        if Livre > Melhor then
+        begin
+          Melhor := Livre;
+          Result := Letra;
+        end;
   end;
 end;
 
 procedure InitializeWizard;
 begin
+  EspacoProgramaConfirmado := False;
+  EspacoDadosConfirmado := False;
+  InstalacaoPsOk := False;
   DadosPage := CreateInputDirPage(wpSelectDir,
     'Pasta de dados',
     'Onde guardar gravacoes, cortes e modelos de IA?',
@@ -113,15 +130,21 @@ begin
 
   if CurPageID = wpSelectDir then
   begin
+    EspacoProgramaConfirmado := False;
     if GetSpaceOnDisk(ExtractFileDrive(WizardDirValue) + '\', True, Livre, Total) then
       if Livre < 10240 then
+      begin
         Result := MsgBox('O disco do programa tem apenas ' + IntToStr(Livre div 1024) +
           ' GB livres (sao necessarios cerca de 10 GB). Continuar mesmo assim?',
           mbConfirmation, MB_YESNO) = IDYES;
+        if Result then
+          EspacoProgramaConfirmado := True;
+      end;
   end;
 
   if CurPageID = DadosPage.ID then
   begin
+    EspacoDadosConfirmado := False;
     Pasta := DadosPage.Values[0];
     if (Length(Pasta) < 3) or (Pasta[2] <> ':') then
     begin
@@ -130,8 +153,61 @@ begin
     end
     else if GetSpaceOnDisk(ExtractFileDrive(Pasta) + '\', True, Livre, Total) then
       if Livre < 15360 then
+      begin
         Result := MsgBox('A pasta escolhida tem apenas ' + IntToStr(Livre div 1024) +
           ' GB livres (recomendado: 15 GB; o modelo Whisper sozinho usa 3 GB). Continuar mesmo assim?',
           mbConfirmation, MB_YESNO) = IDYES;
+        if Result then
+          EspacoDadosConfirmado := True;
+      end;
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Params: String;
+  LogPath: String;
+  ResultCode: Integer;
+  ExecOk: Boolean;
+  LaunchErr: Integer;
+begin
+  if CurStep <> ssPostInstall then
+    Exit;
+
+  InstalacaoPsOk := False;
+  WizardForm.StatusLabel.Caption :=
+    'Baixando e configurando Python, IA, FFmpeg e MKVToolNix (pode levar varios minutos)...';
+
+  Params := '-NoProfile -ExecutionPolicy Bypass -File "' +
+    ExpandConstant('{app}\fonte\installer\InstalarSemPerguntas.ps1') + '"' +
+    ' -InstallDir "' + ExpandConstant('{app}') + '"' +
+    ' -FonteDir "' + ExpandConstant('{app}\fonte') + '"' +
+    ' -DadosDir "' + DadosDir('') + '"' +
+    ' -SemAtalho';
+
+  if IsAtualizacao then
+    Params := Params + ' -Atualizacao';
+  if EspacoProgramaConfirmado then
+    Params := Params + ' -IgnorarEspacoPrograma';
+  if EspacoDadosConfirmado then
+    Params := Params + ' -IgnorarEspacoDados';
+
+  ExecOk := Exec('powershell.exe', Params, ExpandConstant('{app}'), SW_SHOW, ewWaitUntilTerminated, ResultCode);
+  if ExecOk and (ResultCode = 0) then
+  begin
+    InstalacaoPsOk := True;
+    // Atualizacao silenciosa pelo painel (/ATUALIZACAO=1): reabre o programa somente apos sucesso.
+    if IsAtualizacao then
+      ShellExec('', ExpandConstant('{app}\Banido_Studio.bat'), '', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, LaunchErr);
+  end
+  else
+  begin
+    LogPath := ExpandConstant('{app}\instalacao.log');
+    if not ExecOk then
+      MsgBox('Nao foi possivel iniciar o PowerShell para concluir a instalacao.' + #13#10 +
+        'Veja o arquivo de log em:' + #13#10 + LogPath, mbError, MB_OK)
+    else
+      MsgBox('A instalacao falhou na etapa do PowerShell (codigo ' + IntToStr(ResultCode) + ').' + #13#10 +
+        'O programa nao foi reaberto automaticamente. Veja o arquivo de log em:' + #13#10 + LogPath, mbError, MB_OK);
   end;
 end;

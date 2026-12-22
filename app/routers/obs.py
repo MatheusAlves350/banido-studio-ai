@@ -1,5 +1,4 @@
 """Rotas da tela "Conferir o OBS" (item E5): ler, pré-visualizar, aplicar e desfazer."""
-from typing import Dict, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -11,12 +10,12 @@ router = APIRouter()
 
 class ObsChoice(BaseModel):
     layout: str = "6"
-    roles: Dict[str, str] = {}
+    roles: dict[str, str] = {}
     add_filters: bool = True
 
 
 class ObsApply(ObsChoice):
-    base_hash: Optional[str] = ""
+    base_hash: str | None = ""
     confirm: bool = False
 
 

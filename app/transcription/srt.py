@@ -1,6 +1,5 @@
 """Exportação de legendas SRT."""
 from pathlib import Path
-from typing import List, Dict
 
 
 def seconds_to_srt_time(seconds: float) -> str:
@@ -13,7 +12,7 @@ def seconds_to_srt_time(seconds: float) -> str:
     return f"{hrs:02d}:{mins:02d}:{secs:02d},{msecs:03d}"
 
 
-def export_srt_file(segments: List[Dict], srt_path: Path):
+def export_srt_file(segments: list[dict], srt_path: Path):
     with open(srt_path, "w", encoding="utf-8") as f:
         for idx, seg in enumerate(segments, 1):
             start_str = seconds_to_srt_time(seg["start"])

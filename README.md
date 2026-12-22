@@ -79,41 +79,28 @@ Veja o guia completo em [docs/INSTALACAO_AMIGOS.md](docs/INSTALACAO_AMIGOS.md). 
 ## 🛠️ Instalação Manual (Desenvolvedores / `git clone`)
 
 ### Pré-requisitos
-1. **Python 3.10+** (o CI valida Python **3.11** no Linux)
-2. **FFmpeg** e **FFprobe** no `PATH`:
-   - **Windows**: `winget install Gyan.FFmpeg`
-   - **Ubuntu / Debian**: `sudo apt install ffmpeg`
-   - **macOS**: `brew install ffmpeg`
+1. **Python 3.10+** (o CI valida Python **3.11** no Windows e no Linux)
+2. **FFmpeg** e **FFprobe** no `PATH`: `winget install Gyan.FFmpeg`
 3. **Opcional (Recomendado)**:
    - **GPU NVIDIA com CUDA** (Whisper + SpeechBrain + NVDEC)
-   - **MKVToolNix (`mkvpropedit`)** para gravar capítulos no `.mkv` em `<0.5s` (`winget install MoritzBunkus.MKVToolNix` / `sudo apt install mkvtoolnix`)
+   - **MKVToolNix (`mkvpropedit`)** para gravar capítulos no `.mkv` em `<0.5s` (`winget install MoritzBunkus.MKVToolNix`)
    - **Ollama** (opcional, apenas se quiser usar IA local offline)
 
-### Passo a passo
-```bash
+### Passo a passo (Windows)
+```cmd
 git clone https://github.com/MatheusAlves350/banido-studio-ai.git
 cd banido-studio-ai
 python -m venv .venv
+.venv\Scripts\activate
+python -m pip install --upgrade pip
+:: Se tiver GPU NVIDIA (CUDA 12.1) — mantenha a faixa <2.8.0 de requirements.txt:
+pip install "torch>=2.1.0,<2.8.0" "torchaudio>=2.1.0,<2.8.0" --index-url https://download.pytorch.org/whl/cu121
+pip install -r requirements.txt
 ```
-- **Windows:**
-  ```cmd
-  .venv\Scripts\activate
-  python -m pip install --upgrade pip
-  :: Se tiver GPU NVIDIA (CUDA 12.1) — mantenha a faixa <2.8.0 de requirements.txt:
-  pip install "torch>=2.1.0,<2.8.0" "torchaudio>=2.1.0,<2.8.0" --index-url https://download.pytorch.org/whl/cu121
-  pip install -r requirements.txt
-  ```
-- **Linux / macOS:**
-  ```bash
-  source .venv/bin/activate
-  python -m pip install --upgrade pip
-  pip install -r requirements.txt
-  ```
 
 ### Configurar e iniciar
 Copie [`.env.example`](.env.example) para `.env` (ou configure tudo direto pela interface após abrir):
 - **Windows:** dois cliques em `Iniciar_Banido_Studio.bat`
-- **Linux / macOS:** `chmod +x start.sh && ./start.sh`
 - **Via Python:** `python -m app.main`
 
 Acesse em **`http://127.0.0.1:8765`** (ou na porta definida em `BANIDO_PORT`).
@@ -182,7 +169,7 @@ Todas as variáveis ficam centralizadas em [`app/config.py`](app/config.py) e a 
 
 O botão **Versão** no painel avisa quando há novidade no GitHub:
 - **Instalador (`BanidoStudio-Setup.exe`)**: consulta a última release, baixa o instalador, **confere tamanho e SHA-256** (`BanidoStudio-Setup.exe.sha256`) antes de executar e atualiza silenciosamente preservando `.env` e dados.
-- **Instalação via `git clone`**: baixa commits via `git merge --ff-only`, atualiza dependências se `requirements.txt` mudou e reinicia o servidor (com `Iniciar_Banido_Studio.bat` ou `./start.sh`).
+- **Instalação via `git clone`**: baixa commits via `git merge --ff-only`, atualiza dependências se `requirements.txt` mudou e reinicia o servidor (com `Iniciar_Banido_Studio.bat`).
 - **ZIP manual**: mostra aviso e link direto para download.
 
 ---
@@ -197,7 +184,6 @@ O botão **Versão** no painel avisa quando há novidade no GitHub:
 │   ├── config.py                # Configuração portável via .env / variáveis de ambiente
 │   ├── database.py              # SQLite (WAL), histórico de jobs, vídeos e configurações
 │   ├── audio_pipeline.py        # Extração paralela, energia multifaixa e telemetria de hype
-│   ├── transcriber_v3.py        # Fachada do pipeline de transcrição
 │   ├── transcription/           # pipeline, runtime, chunking, audio_tracks, hallucination, glossary, edits, prompt, srt
 │   ├── voice_bank.py            # Biometria vocal (SpeechBrain ECAPA-TDNN): classificador, embeddings e pesos
 │   ├── voice_bank_clustering.py # Extração de timbres, calibração de sessão e orquestração da identificação
@@ -233,7 +219,7 @@ O botão **Versão** no painel avisa quando há novidade no GitHub:
 ├── installer/                   # Scripts PowerShell e Inno Setup para BanidoStudio-Setup.exe
 ├── docs/                        # Arquitetura, guias, especificações, capturas e referência Rust
 ├── tests/                       # Suíte automatizada com 393+ testes (pytest, Hypothesis, sem GPU)
-├── .github/workflows/           # ci.yml (mypy, AST rglob, JS check, start.sh, Ruff, pytest+coverage) e release.yml
+├── .github/workflows/           # ci.yml (mypy, AST rglob, JS check, Ruff, pytest+coverage, Windows CI e sintaxe PowerShell) e release.yml
 ├── CHANGELOG.md                 # Histórico detalhado de versões
 └── requirements.txt
 ```

@@ -5,7 +5,7 @@ por token) e vem com margem de segurança, porque o número real varia com o idi
 """
 import math
 import os
-from typing import Any, Dict
+from typing import Any
 
 from app.model_catalog import get_context_limit
 from app.ai.prompt import SYSTEM_PROMPT
@@ -35,7 +35,7 @@ def get_margin_pct() -> int:
     return DEFAULT_MARGIN_PCT
 
 
-def estimate_request(transcript_text: str, engine: str, model: str = "", mosaic_count: int = 0) -> Dict[str, Any]:
+def estimate_request(transcript_text: str, engine: str, model: str = "", mosaic_count: int = 0) -> dict[str, Any]:
     """
     Estima o tamanho do envio e compara com o limite do modelo.
     nivel: 'ok' (verde), 'atencao' (amarelo, passou de 60% do limite) ou 'estoura' (vermelho, passou do

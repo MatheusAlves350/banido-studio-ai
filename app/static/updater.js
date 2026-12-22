@@ -6,12 +6,6 @@
 
     const state = { info: null, pollTimer: null, dismissedSha: null };
 
-    function esc(str) {
-        return String(str == null ? "" : str)
-            .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-            .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-    }
-
     function fmtDate(iso) {
         if (!iso) return "";
         const d = new Date(iso);
@@ -22,14 +16,6 @@
 
     function plural(n, one, many) {
         return `${n} ${n === 1 ? one : many}`;
-    }
-
-    async function api(path, method = "GET") {
-        const res = await fetch(path, { method });
-        let data = {};
-        try { data = await res.json(); } catch (_) {}
-        if (!res.ok) throw new Error(data.detail || `Erro ${res.status}`);
-        return data;
     }
 
     // ---------- DOM ----------
@@ -78,7 +64,16 @@
                 if (key) {
                     try { localStorage.setItem("banido-upd-dismissed", key); } catch (_) {}
                 }
-                banner.hidden = true;
+                if (typeof removeOrHideWithFocus === "function") {
+                    removeOrHideWithFocus(banner, {
+                        mode: "hide",
+                        useSiblings: false,
+                        fallbacks: ["#btn-toggle-sidebar", "#content-panel"],
+                        preventScroll: true,
+                    });
+                } else {
+                    banner.hidden = true;
+                }
             });
         }
 
@@ -160,7 +155,21 @@
             let dismissed = state.dismissedSha;
             try { dismissed = dismissed || localStorage.getItem("banido-upd-dismissed"); } catch (_) {}
             const show = info.update_available && apply.state !== "done" && newest !== dismissed;
-            banner.hidden = !show && apply.state !== "done";
+            const shouldHide = !show && apply.state !== "done";
+            if (shouldHide) {
+                if (typeof removeOrHideWithFocus === "function") {
+                    removeOrHideWithFocus(banner, {
+                        mode: "hide",
+                        useSiblings: false,
+                        fallbacks: ["#btn-toggle-sidebar", "#content-panel"],
+                        preventScroll: true,
+                    });
+                } else {
+                    banner.hidden = true;
+                }
+            } else {
+                banner.hidden = false;
+            }
             const detail = document.getElementById("upd-banner-detail");
             if (apply.state === "done" && apply.installer_started) {
                 banner.hidden = false;
@@ -218,12 +227,12 @@
         const commits = info.commits || [];
         commitsWrap.hidden = commits.length === 0;
         list.innerHTML = commits.map(c => `
-            <li><span class="upd-commit-subject">${esc(c.subject)}</span>
-            <span class="upd-commit-meta">${esc(c.sha)} · ${esc(fmtDate(c.date))}</span></li>`).join("");
+            <li><span class="upd-commit-subject">${escapeHtml(c.subject)}</span>
+            <span class="upd-commit-meta">${escapeHtml(c.sha)} · ${escapeHtml(fmtDate(c.date))}</span></li>`).join("");
         const changes = info.changes || [];
         const changesWrap = document.getElementById("upd-changes-wrap");
         changesWrap.hidden = changes.length === 0;
-        document.getElementById("upd-changes").innerHTML = changes.map(c => `<li>${esc(c)}</li>`).join("");
+        document.getElementById("upd-changes").innerHTML = changes.map(c => `<li>${escapeHtml(c)}</li>`).join("");
         const relLink = document.getElementById("upd-release-link");
         if (info.release_url) { relLink.href = info.release_url; } else { relLink.removeAttribute("href"); }
         document.getElementById("upd-deps-note").hidden = !info.requirements_changed;
@@ -247,7 +256,7 @@
         const btn = document.getElementById("upd-check");
         if (force && btn) { btn.disabled = true; btn.textContent = "Verificando..."; }
         try {
-            state.info = force ? await api("/api/update/check", "POST") : await api("/api/update/status");
+            state.info = force ? await apiJson("/api/update/check", "POST") : await apiJson("/api/update/status");
             if (state.info.apply && state.info.apply.state === "running" && !state.pollTimer) pollProgress();
         } catch (e) {
             state.info = { ...(state.info || {}), error: `Não foi possível verificar: ${e.message}` };
@@ -282,7 +291,7 @@
         state.applying = true;
         if (btn) { btn.disabled = true; btn.textContent = "Atualizando..."; }
         try {
-            const res = await api("/api/update/apply", "POST");
+            const res = await apiJson("/api/update/apply", "POST");
             state.info = { ...(state.info || {}), apply: res.apply };
             state.applying = false;
             render();
@@ -303,7 +312,7 @@
             if (inFlight) return;
             inFlight = true;
             try {
-                const apply = await api("/api/update/progress");
+                const apply = await apiJson("/api/update/progress");
                 errors = 0;
                 state.info.apply = apply;
                 if (apply.state !== "running") {
@@ -312,7 +321,9 @@
                     if (apply.state === "done" && apply.installer_started) {
                         // O servidor vai fechar; o instalador reabre o painel. Espera até 15 min (downloads grandes).
                         render();
-                        waitForServerAndReload(15 * 60 * 1000);
+                        waitForServerAndReload(15 * 60 * 1000, () => {
+                            setUpdFeedback("O servidor não voltou a tempo. Abra o Banido Studio de novo pelo atalho da Área de Trabalho.", "error");
+                        });
                         return;
                     }
                     await refresh(false);
@@ -339,7 +350,7 @@
     async function restartServer() {
         setUpdFeedback("");
         try {
-            const res = await api("/api/update/restart", "POST");
+            const res = await apiJson("/api/update/restart", "POST");
             if (!res.restart_supported) {
                 setUpdFeedback(res.message, "warn");
                 return;
@@ -347,30 +358,12 @@
             const btn = document.getElementById("upd-restart");
             btn.disabled = true;
             btn.textContent = "Reiniciando...";
-            waitForServerAndReload(120000);
+            waitForServerAndReload(120000, () => {
+                setUpdFeedback("O servidor não voltou a tempo. Abra o Banido Studio de novo pelo atalho da Área de Trabalho.", "error");
+            });
         } catch (e) {
             setUpdFeedback(e.message, "error");
         }
-    }
-
-    function waitForServerAndReload(timeoutMs) {
-        let wentDown = false;
-        const started = Date.now();
-        const timer = setInterval(async () => {
-            try {
-                const r = await fetch("/api/status", { cache: "no-store" });
-                if ((r.ok || r.status === 401 || r.status === 403) && (wentDown || Date.now() - started > 6000)) {
-                    clearInterval(timer);
-                    location.reload();
-                }
-            } catch (_) {
-                wentDown = true;
-            }
-            if (Date.now() - started > timeoutMs) {
-                clearInterval(timer);
-                setUpdFeedback("O servidor não voltou a tempo. Abra o Banido Studio de novo pelo atalho da Área de Trabalho.", "error");
-            }
-        }, 1000);
     }
 
     document.addEventListener("DOMContentLoaded", () => {

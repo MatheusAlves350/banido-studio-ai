@@ -1,6 +1,5 @@
 """Testes unitários para os helpers compartilhados de progresso do FFmpeg."""
 import subprocess
-from typing import List, Tuple
 
 import pytest
 
@@ -52,7 +51,7 @@ def test_read_stderr_tail_casos_de_borda(tmp_path):
 
 
 def test_consume_ffmpeg_progress_normal_e_malformado():
-    eventos: List[Tuple[str, float, str]] = []
+    eventos: list[tuple[str, float, str]] = []
     linhas = [
         "  out_time=00:00:05.123456  \n",
         "  speed= 2.50x \n",
@@ -105,7 +104,7 @@ def test_run_ffmpeg_with_progress_sucesso_e_falha(tmp_path, monkeypatch):
 
     monkeypatch.setattr(ap.subprocess, "Popen", _fake_popen_ok)
     stderr_ok = tmp_path / "ok.err"
-    eventos: List[Tuple[str, float, str]] = []
+    eventos: list[tuple[str, float, str]] = []
     rc, tail = ap.run_ffmpeg_with_progress(
         ["ffmpeg", "-i", "in.mkv"],
         stderr_ok,
@@ -165,7 +164,7 @@ def test_extract_audio_tracks_preserva_throttling_e_erro(tmp_path, monkeypatch, 
 
     monkeypatch.setattr(ap.subprocess, "Popen", _fake_popen)
 
-    callbacks: List[Tuple[str, float]] = []
+    callbacks: list[tuple[str, float]] = []
     res = ap.extract_audio_tracks(mkv, temp_dir, progress_callback=lambda msg, pct: callbacks.append((msg, pct)))
     out = capsys.readouterr().out
 
@@ -273,7 +272,7 @@ def test_normalize_mkv_audio_lossless_throttling_e_falhas(tmp_path, monkeypatch,
 
     monkeypatch.setattr(ap.subprocess, "Popen", _fake_popen_fail)
 
-    callbacks: List[Tuple[str, float]] = []
+    callbacks: list[tuple[str, float]] = []
     res_fail = lm.normalize_mkv_audio_lossless(mkv, progress_callback=lambda msg, pct: callbacks.append((msg, pct)))
     out = capsys.readouterr().out
 

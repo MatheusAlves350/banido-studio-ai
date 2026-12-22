@@ -15,7 +15,7 @@ import secrets
 import threading
 import time
 from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import Union
 from urllib.parse import parse_qs
 
 LOCAL_BIND_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
@@ -26,9 +26,9 @@ LOGIN_MAX_FAILURES = 5
 LOGIN_WINDOW_SEC = 60
 
 # Sessões ativas em memória (token -> timestamp de expiração). Reiniciar o servidor encerra todas.
-_SESSIONS: Dict[str, float] = {}
+_SESSIONS: dict[str, float] = {}
 _SESSIONS_LOCK = threading.Lock()
-_FAILURES: Dict[str, List[float]] = {}
+_FAILURES: dict[str, list[float]] = {}
 
 
 def is_network_mode(server_host: str) -> bool:
@@ -41,7 +41,7 @@ def _prune_expired_sessions_locked(now: float) -> None:
         _SESSIONS.pop(tok, None)
 
 
-def make_session_value(now: Optional[float] = None) -> str:
+def make_session_value(now: float | None = None) -> str:
     current = time.time() if now is None else now
     token = secrets.token_urlsafe(32)
     with _SESSIONS_LOCK:
@@ -53,7 +53,7 @@ def make_session_value(now: Optional[float] = None) -> str:
     return token
 
 
-def is_valid_session(cookie_value: Optional[str], now: Optional[float] = None) -> bool:
+def is_valid_session(cookie_value: str | None, now: float | None = None) -> bool:
     if not cookie_value or not isinstance(cookie_value, str) or not cookie_value.isascii():
         return False
     current = time.time() if now is None else now
@@ -63,7 +63,7 @@ def is_valid_session(cookie_value: Optional[str], now: Optional[float] = None) -
         return exp is not None and exp > current
 
 
-def revoke_session(cookie_value: Optional[str]) -> None:
+def revoke_session(cookie_value: str | None) -> None:
     if not cookie_value or not isinstance(cookie_value, str):
         return
     with _SESSIONS_LOCK:
@@ -78,14 +78,14 @@ def check_password(provided: str, expected: str) -> bool:
     return hmac.compare_digest(a, b)
 
 
-def login_blocked(client_id: str, now: Optional[float] = None) -> bool:
+def login_blocked(client_id: str, now: float | None = None) -> bool:
     now = time.time() if now is None else now
     recent = [t for t in _FAILURES.get(client_id, []) if now - t < LOGIN_WINDOW_SEC]
     _FAILURES[client_id] = recent
     return len(recent) >= LOGIN_MAX_FAILURES
 
 
-def register_login_failure(client_id: str, now: Optional[float] = None) -> None:
+def register_login_failure(client_id: str, now: float | None = None) -> None:
     _FAILURES.setdefault(client_id, []).append(time.time() if now is None else now)
 
 
@@ -110,18 +110,23 @@ def login_page_html(message: str = "") -> str:
 body{{font-family:system-ui,sans-serif;background:#111;color:#eee;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}}
 form{{background:#1b1b1b;border:1px solid #333;border-radius:8px;padding:24px;width:min(340px,90vw)}}
 h1{{font-size:18px;margin:0 0 6px}} p{{font-size:13px;color:#aaa;margin:0 0 14px}}
-input,button{{width:100%;box-sizing:border-box;padding:10px;border-radius:6px;border:1px solid #444;font-size:14px}}
+label{{display:block;font-size:13px;font-weight:600;color:#e4e4e7;margin:0 0 6px}}
+input,button{{width:100%;box-sizing:border-box;padding:10px;border-radius:6px;border:1px solid #828b98;font-size:14px}}
 input{{background:#0e0e0e;color:#eee;margin-bottom:10px}} button{{background:#2d6cdf;border-color:#2d6cdf;color:#fff;cursor:pointer}}
+:focus-visible{{outline:2px solid #f0be4a;outline-offset:2px}}
 .err{{color:#ff8a80}}
+.login-notice{{margin-top:12px;margin-bottom:0;font-size:11px;color:#a0a6ae}}
 </style></head><body>
+<main>
 <form method="post" action="/login">
 <h1>Banido Studio AI</h1>
 <p>Este servidor está aberto na rede. Digite a senha definida em <code>BANIDO_ACCESS_PASSWORD</code>.</p>
 {msg}
-<input type="password" name="password" placeholder="Senha de acesso" autofocus required>
+<label for="login-password">Senha de acesso</label>
+<input id="login-password" type="password" name="password" placeholder="Digite a senha" autocomplete="current-password" autofocus required>
 <button type="submit">Entrar</button>
-<p style="margin-top:12px;margin-bottom:0;font-size:11px;color:#777">Conexão local HTTP (sem criptografia TLS): use apenas na sua rede privada/confiável.</p>
-</form></body></html>"""
+<p class="login-notice">Conexão local HTTP (sem criptografia TLS): use apenas na sua rede privada/confiável.</p>
+</form></main></body></html>"""
 
 
 NO_PASSWORD_MESSAGE = (
@@ -162,7 +167,7 @@ def prune_directory(directory: Path, max_bytes: int = 200 * 1024 * 1024, keep_ne
     return removed
 
 
-def resolve_contained_path(raw_path: Optional[Union[str, Path]], allowed_root: Path) -> Optional[Path]:
+def resolve_contained_path(raw_path: Union[str, Path] | None, allowed_root: Path) -> Path | None:
     """Resolve `raw_path` e devolve o Path somente se estiver estritamente dentro de `allowed_root`.
 
     Retorna None para caminhos vazios, inválidos, o próprio diretório raiz ou qualquer alvo

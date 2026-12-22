@@ -32,18 +32,23 @@
 
     function refresh() {
         const v = values();
-        $("pack-title").value = v.title;
-        $("pack-desc").value = v.desc;
-        $("pack-tags").value = v.tags;
-        $("pack-chapters").value = v.chapters;
+        const descEl = $("pack-desc");
+        if (descEl) descEl.value = v.desc;
+        const tagsEl = $("pack-tags");
+        if (tagsEl) tagsEl.value = v.tags;
+        const chaptersEl = $("pack-chapters");
+        if (chaptersEl) chaptersEl.value = v.chapters;
         badge("pack-title-count", v.title.length, LIMITS.title);
         badge("pack-desc-count", v.desc.length, LIMITS.desc);
         badge("pack-tags-count", v.tags.length, LIMITS.tags);
         const n = (pack.chapters || []).length;
         const ch = $("pack-chapters-count");
-        ch.textContent = `${n} capítulo${n === 1 ? "" : "s"}`;
-        ch.style.color = n > 0 && n < 3 ? "var(--warn)" : "";
-        $("pack-empty").hidden = Boolean(v.title || v.desc || n);
+        if (ch) {
+            ch.textContent = `${n} capítulo${n === 1 ? "" : "s"}`;
+            ch.style.color = n > 0 && n < 3 ? "var(--warn)" : "";
+        }
+        const emptyEl = $("pack-empty");
+        if (emptyEl) emptyEl.hidden = Boolean(v.title || v.desc || n);
     }
 
     async function copyText(text, button, label) {
@@ -110,10 +115,13 @@
     document.addEventListener("DOMContentLoaded", () => {
         $("pack-copy-all")?.addEventListener("click", e => copyText(allText(), e.currentTarget, "Tudo copiado!"));
         document.querySelectorAll("[data-pack-copy]").forEach(btn => {
+            if (btn.id === "btn-copy-chapters") return;
             btn.addEventListener("click", () => copyText(values()[btn.dataset.packCopy], btn));
         });
+        $("custom-title-input")?.addEventListener("input", refresh);
         // O título pode ter sido trocado na outra aba: atualiza ao abrir esta.
-        $("tab-btn-publicar")?.addEventListener("click", refresh);
-        document.querySelector('[data-step="4"]')?.addEventListener("click", () => setTimeout(refresh, 0));
+        document.addEventListener("guide:tabchange", (e) => {
+            if (e.detail?.panelId === "tab-publicar") refresh();
+        });
     });
 })();

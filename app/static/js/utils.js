@@ -23,7 +23,7 @@ function parseTimestampToSeconds(val) {
 }
 
 function escapeHtml(str) {
-    return String(str || "")
+    return String(str == null ? "" : str)
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
@@ -32,15 +32,35 @@ function escapeHtml(str) {
 }
 
 // Nome amigável: "2026-11-20 21-14-03 - Overwatch 2 - Título.mkv" -> título + "qui., 20/11/2026 às 21:14"
+const _recordingWeekdayFormatter = new Intl.DateTimeFormat("pt-BR", { weekday: "short" });
+const _describeRecordingCache = new Map();
+const _DESCRIBE_RECORDING_CACHE_MAX = 2000;
+
 function describeRecording(filename) {
     const raw = String(filename || "");
+    const cached = _describeRecordingCache.get(raw);
+    if (cached) return cached;
+
     const name = raw.replace(/\.mkv$/i, "");
     const m = name.match(/^(\d{4})-(\d{2})-(\d{2})[ _](\d{2})-(\d{2})(?:-(\d{2}))?(?:\s*-\s*(.+))?$/);
-    if (!m) return { title: raw || name, when: "" };
-    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
-    const weekday = d.toLocaleDateString("pt-BR", { weekday: "short" });
-    const when = `${weekday} ${m[3]}/${m[2]}/${m[1]} às ${m[4]}:${m[5]}`;
-    return { title: m[7] ? m[7] : (raw || name), when };
+    let result;
+    if (!m) {
+        result = { title: raw || name, when: "" };
+    } else {
+        const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
+        const weekday = _recordingWeekdayFormatter.format(d);
+        const when = `${weekday} ${m[3]}/${m[2]}/${m[1]} às ${m[4]}:${m[5]}`;
+        result = { title: m[7] ? m[7] : (raw || name), when };
+    }
+
+    if (_describeRecordingCache.size >= _DESCRIBE_RECORDING_CACHE_MAX) {
+        const oldestKey = _describeRecordingCache.keys().next().value;
+        if (oldestKey !== undefined) {
+            _describeRecordingCache.delete(oldestKey);
+        }
+    }
+    _describeRecordingCache.set(raw, result);
+    return result;
 }
 
 const STATUS_LABELS = {
@@ -277,6 +297,14 @@ function showSummaryDialog({
     });
 }
 
+function scrollIntoViewRespectingMotion(el, options = {}) {
+    if (!el || typeof el.scrollIntoView !== "function") return;
+    const reduced = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+    const opts = options && typeof options === "object" ? { ...options } : {};
+    opts.behavior = reduced ? "auto" : "smooth";
+    el.scrollIntoView(opts);
+}
+
 function showInlineFeedback(target, message = "", kind = "info") {
     const el = typeof target === "string" ? document.getElementById(target) : target;
     if (!el) return;
@@ -363,6 +391,237 @@ function flushToastQueue() {
     }
 }
 
+function _isFocusableVisible(el) {
+    if (!el || typeof document === "undefined") return false;
+    if (!el.isConnected || typeof el.focus !== "function") return false;
+    if (el.hidden || el.disabled || el.hasAttribute("disabled")) return false;
+    if (typeof el.closest === "function" && el.closest("[hidden], [inert], fieldset:disabled")) return false;
+    if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+        const style = window.getComputedStyle(el);
+        if (style && (style.display === "none" || style.visibility === "hidden")) return false;
+    }
+    if (typeof el.getClientRects === "function" && el.getClientRects().length === 0) return false;
+    return true;
+}
+
+function _collectFocusCandidates(item, out) {
+    if (!item) return;
+    if (typeof item === "function") {
+        try {
+            _collectFocusCandidates(item(), out);
+        } catch (_) {}
+        return;
+    }
+    if (Array.isArray(item)) {
+        for (const sub of item) _collectFocusCandidates(sub, out);
+        return;
+    }
+    if (typeof item === "string") {
+        if (typeof document !== "undefined") {
+            try {
+                const found = document.querySelector(item);
+                if (found) out.push(found);
+            } catch (_) {}
+        }
+        return;
+    }
+    if (typeof item === "object") {
+        out.push(item);
+    }
+}
+
+function _tryFocusElement(el, preventScroll) {
+    try {
+        if (preventScroll) {
+            el.focus({ preventScroll: true });
+        } else {
+            el.focus();
+        }
+    } catch (_) {
+        try {
+            el.focus();
+        } catch (__) {
+            return false;
+        }
+    }
+    return typeof document === "undefined" || document.activeElement === el;
+}
+
+function focusFirstAvailable(candidates, options = {}) {
+    if (typeof document === "undefined") return null;
+    const list = Array.isArray(candidates) ? candidates : [candidates];
+    const resolved = [];
+    _collectFocusCandidates(list, resolved);
+    const openModal = document.querySelector("dialog:modal");
+    const preventScroll = Boolean(options && options.preventScroll);
+    const allowOutsideModal = Boolean(options && options.allowOutsideModal);
+
+    for (const el of resolved) {
+        if (openModal && !allowOutsideModal && !openModal.contains(el)) continue;
+        if (!_isFocusableVisible(el)) continue;
+        if (_tryFocusElement(el, preventScroll)) return el;
+    }
+    return null;
+}
+
+function _resolveSiblingTarget(sibling, siblingSelector) {
+    if (!sibling) return null;
+    if (!siblingSelector) return sibling;
+    if (typeof sibling.matches === "function" && sibling.matches(siblingSelector)) return sibling;
+    if (typeof sibling.querySelector === "function") return sibling.querySelector(siblingSelector);
+    return null;
+}
+
+function removeOrHideWithFocus(el, options = {}) {
+    if (!el || typeof document === "undefined") return null;
+    const hadFocus = options.focusWasInside !== undefined
+        ? Boolean(options.focusWasInside)
+        : Boolean(document.activeElement && el.contains(document.activeElement));
+
+    const siblingCandidates = [];
+    if (options.useSiblings !== false) {
+        const siblingSelector = options.siblingSelector || null;
+        let next = el.nextElementSibling;
+        while (next) {
+            const target = _resolveSiblingTarget(next, siblingSelector);
+            if (target) siblingCandidates.push(target);
+            next = next.nextElementSibling;
+        }
+        let prev = el.previousElementSibling;
+        while (prev) {
+            const target = _resolveSiblingTarget(prev, siblingSelector);
+            if (target) siblingCandidates.push(target);
+            prev = prev.previousElementSibling;
+        }
+    }
+
+    if (typeof options.mutate === "function") {
+        options.mutate(el);
+    } else if (options.mode === "hide") {
+        el.hidden = true;
+    } else if (el.isConnected) {
+        el.remove();
+    }
+
+    if (typeof options.afterMutate === "function") {
+        options.afterMutate(el);
+    }
+
+    if (!hadFocus) return null;
+    const fallbacks = Array.isArray(options.fallbacks)
+        ? options.fallbacks
+        : (options.fallbacks ? [options.fallbacks] : []);
+    return focusFirstAvailable([...siblingCandidates, ...fallbacks], {
+        preventScroll: Boolean(options.preventScroll),
+    });
+}
+
+function rebuildListWithFocus(container, renderFn, options = {}) {
+    if (!container || typeof renderFn !== "function" || typeof document === "undefined") {
+        if (typeof renderFn === "function") renderFn();
+        return null;
+    }
+
+    const activeEl = document.activeElement;
+    const hadFocus = options.focusWasInside !== undefined
+        ? Boolean(options.focusWasInside)
+        : Boolean(activeEl && container.contains(activeEl));
+
+    const itemSelector = options.itemSelector || null;
+    const focusSelector = options.focusSelector || null;
+    const getItemKey = typeof options.getItemKey === "function"
+        ? options.getItemKey
+        : (item => item?.dataset?.segmentIndex ?? item?.dataset?.game ?? item?.dataset?.key ?? item?.id ?? null);
+
+    let targetKey = null;
+    let beforeKeys = [];
+    let activeIndex = -1;
+
+    if (hadFocus) {
+        if (options.key !== undefined && options.key !== null) {
+            targetKey = String(options.key);
+        } else if (typeof options.getKey === "function") {
+            const k = options.getKey(activeEl, container);
+            targetKey = k !== undefined && k !== null ? String(k) : null;
+        }
+
+        if (itemSelector) {
+            const beforeItems = Array.from(container.querySelectorAll(itemSelector));
+            beforeKeys = beforeItems.map(item => {
+                const k = getItemKey(item);
+                return k !== undefined && k !== null ? String(k) : null;
+            });
+            if (activeEl) {
+                activeIndex = beforeItems.findIndex(item => item === activeEl || item.contains(activeEl));
+            }
+            if (targetKey === null && activeIndex >= 0) {
+                targetKey = beforeKeys[activeIndex];
+            }
+            if (activeIndex < 0 && targetKey !== null) {
+                activeIndex = beforeKeys.indexOf(targetKey);
+            }
+        }
+    }
+
+    renderFn();
+
+    if (!hadFocus) return null;
+
+    const pickInItem = (item) => {
+        if (!item) return null;
+        if (!focusSelector) return item;
+        return item.querySelector(focusSelector) || item;
+    };
+
+    const candidates = [];
+    if (typeof options.findTarget === "function") {
+        candidates.push(() => options.findTarget(container, targetKey));
+    }
+
+    if (itemSelector) {
+        const afterItems = Array.from(container.querySelectorAll(itemSelector));
+        const byKey = new Map();
+        for (const item of afterItems) {
+            const k = getItemKey(item);
+            if (k !== undefined && k !== null && !byKey.has(String(k))) {
+                byKey.set(String(k), item);
+            }
+        }
+
+        if (targetKey !== null && byKey.has(targetKey)) {
+            candidates.push(pickInItem(byKey.get(targetKey)));
+        }
+
+        if (activeIndex >= 0 && beforeKeys.length > 0) {
+            for (let i = activeIndex + 1; i < beforeKeys.length; i++) {
+                const k = beforeKeys[i];
+                if (k !== null && byKey.has(k)) candidates.push(pickInItem(byKey.get(k)));
+            }
+            for (let i = activeIndex - 1; i >= 0; i--) {
+                const k = beforeKeys[i];
+                if (k !== null && byKey.has(k)) candidates.push(pickInItem(byKey.get(k)));
+            }
+        }
+
+        if (afterItems.length > 0) {
+            const fallbackIdx = activeIndex >= 0 ? Math.min(activeIndex, afterItems.length - 1) : 0;
+            candidates.push(pickInItem(afterItems[fallbackIdx]));
+            for (const item of afterItems) {
+                candidates.push(pickInItem(item));
+            }
+        }
+    }
+
+    const fallbacks = Array.isArray(options.fallbacks)
+        ? options.fallbacks
+        : (options.fallbacks ? [options.fallbacks] : []);
+    candidates.push(...fallbacks);
+
+    return focusFirstAvailable(candidates, {
+        preventScroll: Boolean(options.preventScroll),
+    });
+}
+
 function dismissToast(idOrEl, { restoreFocus = false } = {}) {
     if (typeof document === "undefined") return;
     const el = typeof idOrEl === "string" ? document.getElementById(idOrEl) : idOrEl;
@@ -384,16 +643,17 @@ function dismissToast(idOrEl, { restoreFocus = false } = {}) {
     const region = el.parentElement;
 
     const finalize = () => {
-        if (el.isConnected) el.remove();
-        layoutToastStack();
-        if (restoreFocus && focusWasInside && region) {
-            const remaining = region.querySelector(".toast-item:not([data-closing='1']) .toast-close");
-            if (remaining) {
-                remaining.focus();
-            } else if (st.previousFocus && st.previousFocus.isConnected && typeof st.previousFocus.focus === "function" && !document.querySelector("dialog:modal")) {
-                st.previousFocus.focus();
-            }
-        }
+        removeOrHideWithFocus(el, {
+            mode: "remove",
+            useSiblings: false,
+            focusWasInside: Boolean(restoreFocus && focusWasInside),
+            afterMutate: layoutToastStack,
+            fallbacks: [
+                () => region && region.querySelector(".toast-item:not([data-closing='1']) .toast-close"),
+                st.previousFocus,
+            ],
+            preventScroll: true,
+        });
     };
 
     if (supportsPopover() && el.matches(":popover-open")) {
@@ -632,4 +892,94 @@ async function copyWithFeedback(button, text, {
 
     return ok;
 }
+
+function waitForServerAndReload(timeoutMs, onTimeout) {
+    let wentDown = false;
+    const started = Date.now();
+    const timer = setInterval(async () => {
+        try {
+            const r = await fetch("/api/status", { cache: "no-store" });
+            if ((r.ok || r.status === 401 || r.status === 403) && (wentDown || Date.now() - started > 6000)) {
+                clearInterval(timer);
+                location.reload();
+                return;
+            }
+        } catch (_) {
+            wentDown = true;
+        }
+        if (Date.now() - started > timeoutMs) {
+            clearInterval(timer);
+            if (typeof onTimeout === "function") onTimeout();
+        }
+    }, 1000);
+    return timer;
+}
+
+
+let _fieldIdSeq = 0;
+
+function createLabeledField({
+    id = "",
+    idPrefix = "field",
+    label = "",
+    control = null,
+    hint = "",
+    hintId = "",
+    wrapperClass = "",
+    labelClass = "",
+    hintClass = "",
+    describedBy = "",
+} = {}) {
+    if (!control || typeof document === "undefined") return null;
+
+    let controlId = id || control.id || "";
+    if (!controlId) {
+        const prefix = String(idPrefix || "field").replace(/[^a-zA-Z0-9_-]+/g, "-") || "field";
+        do {
+            controlId = `${prefix}-${++_fieldIdSeq}`;
+        } while (document.getElementById(controlId));
+    }
+    control.id = controlId;
+
+    const wrapper = document.createElement("div");
+    wrapper.className = wrapperClass ? `field ${wrapperClass}` : "field";
+
+    const labelEl = document.createElement("label");
+    labelEl.className = labelClass ? `field-label ${labelClass}` : "field-label";
+    labelEl.htmlFor = controlId;
+    labelEl.textContent = label;
+
+    wrapper.appendChild(labelEl);
+    wrapper.appendChild(control);
+
+    const describedIds = [];
+    const pushIds = (val) => {
+        if (!val) return;
+        const list = Array.isArray(val) ? val : String(val).split(/\s+/);
+        for (const item of list) {
+            const clean = String(item || "").trim();
+            if (clean && !describedIds.includes(clean)) describedIds.push(clean);
+        }
+    };
+    pushIds(control.getAttribute("aria-describedby"));
+    pushIds(describedBy);
+
+    let hintEl = null;
+    if (hint) {
+        hintEl = document.createElement("small");
+        hintEl.className = hintClass ? `field-hint ${hintClass}` : "field-hint";
+        const resolvedHintId = hintId || `${controlId}-hint`;
+        hintEl.id = resolvedHintId;
+        hintEl.textContent = hint;
+        wrapper.appendChild(hintEl);
+        pushIds(resolvedHintId);
+    }
+
+    if (describedIds.length > 0) {
+        control.setAttribute("aria-describedby", describedIds.join(" "));
+    }
+
+    return { wrapper, label: labelEl, control, hint: hintEl, id: controlId };
+}
+
 

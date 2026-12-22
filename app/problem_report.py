@@ -19,7 +19,7 @@ import zipfile
 from datetime import datetime, timedelta
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from app import config
 from app.diagnostics import (
@@ -50,9 +50,9 @@ class ReportBlocked(Exception):
     """A varredura final achou algo que não pode sair do computador."""
 
 
-def _configured_secrets() -> List[str]:
+def _configured_secrets() -> list[str]:
     """Coleta todos os segredos configurados (chaves salvas, webhook, senha de acesso e token da API)."""
-    valores: List[str] = []
+    valores: list[str] = []
     for k in SECRET_SETTING_KEYS:
         try:
             v = str(get_setting(k, "") or "").strip()
@@ -76,8 +76,8 @@ def _configured_secrets() -> List[str]:
     return sorted(set(valores), key=len, reverse=True)
 
 
-def _known_dirs() -> List[tuple]:
-    pares: List[tuple] = [
+def _known_dirs() -> list[tuple]:
+    pares: list[tuple] = [
         (config.OBS_RECORDINGS_DIR, "<OBS_DIR>"),
         (config.MODELS_DIR, "<MODELS_DIR>"),
         (config.VOICE_BANK_DIR, "<VOICE_BANK_DIR>"),
@@ -99,7 +99,11 @@ def _known_dirs() -> List[tuple]:
     vistos = set()
     for caminho, apelido in pares:
         p = Path(caminho)
-        for texto in {str(p), p.as_posix(), str(p).replace("\\", "\\\\")}:
+        brutos = {str(p), p.as_posix(), str(p).replace("\\", "\\\\")}
+        expandidos = set(brutos)
+        for texto in brutos:
+            expandidos.add(sanitize_log_text(texto, strip_transcript_lines=False, redact_filenames=False))
+        for texto in expandidos:
             if len(texto) > 3 and (texto, apelido) not in vistos:  # evita trocar "C:\" ou "/" sozinhos
                 vistos.add((texto, apelido))
                 variantes.append((texto, apelido))
@@ -141,9 +145,9 @@ def _read_tail(path: Path, max_bytes: int) -> str:
     return prefix + data
 
 
-def collect_logs(logs_dir: Path, now: datetime) -> Dict[str, str]:
+def collect_logs(logs_dir: Path, now: datetime) -> dict[str, str]:
     """Logs das últimas 24 h, do mais novo ao mais antigo, até 2 MB no total."""
-    out: Dict[str, str] = {}
+    out: dict[str, str] = {}
     budget = MAX_LOG_BYTES_TOTAL
     arquivos = []
     for p in logs_dir.glob("job_*.log"):
@@ -165,9 +169,9 @@ def collect_logs(logs_dir: Path, now: datetime) -> Dict[str, str]:
     return out
 
 
-def collect_crash_reports(logs_dir: Path, now: datetime) -> Dict[str, str]:
+def collect_crash_reports(logs_dir: Path, now: datetime) -> dict[str, str]:
     """Relatórios de queda do F1 (job_<id>_crash_report.txt)."""
-    out: Dict[str, str] = {}
+    out: dict[str, str] = {}
     achados = []
     for p in logs_dir.glob("job_*_crash_report.txt"):
         try:
@@ -286,9 +290,9 @@ Antes de gerar este arquivo, uma verificação automática conferiu isso.
 """
 
 
-def build_report_files(now: Optional[datetime] = None) -> Dict[str, str]:
+def build_report_files(now: datetime | None = None) -> dict[str, str]:
     now = now or datetime.now()
-    files: Dict[str, str] = {
+    files: dict[str, str] = {
         "LEIA-ME.txt": LEIA_ME.format(agora=now.strftime("%Y-%m-%d %H:%M:%S")),
         "ambiente.txt": clean(_versions_text()),
         "diagnostico.txt": clean(_setup_check_text()) + "\n\n" + _diagnostic_markdown(),
@@ -302,10 +306,10 @@ def build_report_files(now: Optional[datetime] = None) -> Dict[str, str]:
 
 # ------------------------------------------------------------------ varredura final
 
-def scan_for_leaks(files: Dict[str, str]) -> List[str]:
+def scan_for_leaks(files: dict[str, str]) -> list[str]:
     """Lista o que ainda parece vazamento (nome do arquivo + motivo; nunca o conteúdo)."""
     segredos = _configured_secrets()
-    achados: List[str] = []
+    achados: list[str] = []
     dirs = [t for t, _ in _known_dirs()]
     for nome, texto in files.items():
         if nome == "LEIA-ME.txt":
@@ -327,7 +331,7 @@ def scan_for_leaks(files: Dict[str, str]) -> List[str]:
     return achados
 
 
-def build_problem_zip(now: Optional[datetime] = None) -> tuple:
+def build_problem_zip(now: datetime | None = None) -> tuple:
     """Devolve (bytes do .zip, nome do arquivo). Levanta ReportBlocked se a varredura achar algo."""
     now = now or datetime.now()
     files = build_report_files(now)
@@ -344,7 +348,7 @@ def build_problem_zip(now: Optional[datetime] = None) -> tuple:
     return buf.getvalue(), f"banido-relatorio-{now.strftime('%Y%m%d-%H%M%S')}.zip"
 
 
-def describe_contents() -> Dict[str, Any]:
+def describe_contents() -> dict[str, Any]:
     """Lista curta do que entra no relatório (mostrada na tela antes de baixar)."""
     return {
         "inclui": [

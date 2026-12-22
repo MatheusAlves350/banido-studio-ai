@@ -1,7 +1,6 @@
 """Rotas de status, lista de vídeos, jogos e detalhes do vídeo."""
 from fastapi import APIRouter
 from pathlib import Path
-from typing import Optional
 from fastapi import HTTPException
 from pydantic import BaseModel
 
@@ -98,7 +97,7 @@ def list_games():
 
 class GameHistoryRequest(BaseModel):
     name: str
-    default_context: Optional[str] = None
+    default_context: str | None = None
 
 
 @router.post("/api/games")
@@ -117,8 +116,8 @@ def remove_game_history(game_name: str):
 
 
 class VideoGameContextRequest(BaseModel):
-    game_name: Optional[str] = ""
-    session_context: Optional[str] = ""
+    game_name: str | None = ""
+    session_context: str | None = ""
     save_default_context: bool = False
 
 

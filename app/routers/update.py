@@ -62,7 +62,7 @@ def update_restart():
         return {
             "success": False,
             "restart_supported": False,
-            "message": "Feche esta janela/terminal do servidor e abra o Banido Studio de novo pelo Iniciar_Banido_Studio.bat (ou ./start.sh)."
+            "message": "Feche esta janela/terminal do servidor e abra o Banido Studio de novo pelo Iniciar_Banido_Studio.bat."
         }
     updater.schedule_restart()
     return {"success": True, "restart_supported": True, "message": "Reiniciando o servidor..."}

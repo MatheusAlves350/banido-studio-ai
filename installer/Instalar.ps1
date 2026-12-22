@@ -19,7 +19,10 @@ param(
     [string]$FonteDir = (Split-Path -Parent $PSScriptRoot),
     [string]$DadosDir = '',
     [switch]$SemAtalho,
-    [switch]$ForcarCpu
+    [switch]$ForcarCpu,
+    [switch]$Atualizacao,
+    [switch]$IgnorarEspacoPrograma,
+    [switch]$IgnorarEspacoDados
 )
 
 $ErrorActionPreference = 'Stop'
@@ -269,6 +272,37 @@ function ProblemaPastaPrograma([string]$dir) {
     return $null
 }
 
+function EncerrarPythonDaInstalacao {
+    if (-not (Test-Path $RuntimeDir)) { return }
+    try {
+        $runtimeNorm = [IO.Path]::GetFullPath($RuntimeDir).TrimEnd('\') + '\'
+    } catch { return }
+
+    $procs = @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue)
+    $pidsEncerrados = New-Object System.Collections.Generic.List[int]
+    foreach ($p in $procs) {
+        if ([string]::IsNullOrWhiteSpace($p.ExecutablePath)) { continue }
+        try {
+            $exePath = [IO.Path]::GetFullPath($p.ExecutablePath)
+        } catch { continue }
+        if ($exePath.StartsWith($runtimeNorm, [StringComparison]::OrdinalIgnoreCase)) {
+            Write-Host "    encerrando processo python.exe ativo em $exePath (PID $($p.ProcessId))..."
+            try {
+                Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+                $pidsEncerrados.Add([int]$p.ProcessId)
+            } catch {}
+        }
+    }
+
+    if ($pidsEncerrados.Count -gt 0) {
+        for ($i = 0; $i -lt 10; $i++) {
+            $ativos = @(Get-Process -Id $pidsEncerrados -ErrorAction SilentlyContinue)
+            if ($ativos.Count -eq 0) { break }
+            Start-Sleep -Milliseconds 300
+        }
+    }
+}
+
 function LerEnv([string]$arq, [string]$chave) {
     if (-not (Test-Path $arq)) { return $null }
     foreach ($l in (Get-Content $arq -Encoding UTF8)) {
@@ -323,10 +357,14 @@ try {
     if ($null -ne $livreProg -and $livreProg -lt $GbPrograma) {
         Write-Host ""
         Write-Host "ATENCAO: o disco da instalacao tem so $livreProg GB livres e o programa precisa de cerca de $GbPrograma GB." -ForegroundColor Yellow
-        Write-Host "Sugestao: libere espaco ou rode de novo com outro disco, por exemplo:" -ForegroundColor Yellow
-        Write-Host "  powershell -ExecutionPolicy Bypass -File installer\Instalar.ps1 -InstallDir E:\BanidoStudio" -ForegroundColor Yellow
-        $r = Perguntar 'Continuar mesmo assim? (S/N) [N]' 'N'
-        if ($r -notmatch '^[sSyY]') { throw 'Instalacao cancelada por falta de espaco em disco.' }
+        if ($Atualizacao -or $IgnorarEspacoPrograma) {
+            Write-Host "Prosseguindo com espaco reduzido conforme autorizado." -ForegroundColor Yellow
+        } else {
+            Write-Host "Sugestao: libere espaco ou rode de novo com outro disco, por exemplo:" -ForegroundColor Yellow
+            Write-Host "  powershell -ExecutionPolicy Bypass -File installer\Instalar.ps1 -InstallDir E:\BanidoStudio" -ForegroundColor Yellow
+            $r = Perguntar 'Continuar mesmo assim? (S/N) [N]' 'N'
+            if ($r -notmatch '^[sSyY]') { throw 'Instalacao cancelada por falta de espaco em disco.' }
+        }
     }
 
     # ------------------------------------------------------------------ 1. codigo
@@ -334,9 +372,10 @@ try {
     if (-not (Test-Path (Join-Path $FonteDir 'app\main.py'))) { throw "Nao encontrei app\main.py em $FonteDir" }
     if ((Resolve-Path $FonteDir).Path -ne (Resolve-Path $InstallDir -ErrorAction SilentlyContinue).Path -and
         (Resolve-Path $FonteDir).Path -ne $CodigoDir) {
+        EncerrarPythonDaInstalacao
         # /E copia subpastas; nada e apagado no destino (a pasta data fica intacta).
         $buildExcluir = Join-Path $FonteDir 'installer\build'
-        & robocopy $FonteDir $CodigoDir /E /NFL /NDL /NJH /NJS /NP /XD .git .github .venv venv data __pycache__ .pytest_cache .mypy_cache .ruff_cache .hypothesis $buildExcluir /XF .env | Out-Null
+        & robocopy $FonteDir $CodigoDir /E /R:3 /W:2 /NFL /NDL /NJH /NJS /NP /XD .git .github .venv venv data __pycache__ .pytest_cache .mypy_cache .ruff_cache .hypothesis $buildExcluir /XF .env | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "robocopy falhou (codigo $LASTEXITCODE)" }
         $global:LASTEXITCODE = 0
     }
@@ -369,8 +408,12 @@ try {
         $livreDados = GbLivresDe $escolha
         if ($null -ne $livreDados -and $livreDados -lt $GbDados) {
             Write-Host "ATENCAO: $escolha tem so $livreDados GB livres (recomendado: $GbDados GB). O modelo Whisper sozinho usa ~3,1 GB." -ForegroundColor Yellow
-            $r = Perguntar 'Usar mesmo assim? (S/N) [N]' 'N'
-            if ($r -notmatch '^[sSyY]') { throw 'Escolha outra pasta de dados com mais espaco e rode o instalador de novo.' }
+            if ($Atualizacao -or $IgnorarEspacoDados) {
+                Write-Host "Prosseguindo com espaco reduzido na pasta de dados conforme autorizado." -ForegroundColor Yellow
+            } else {
+                $r = Perguntar 'Usar mesmo assim? (S/N) [N]' 'N'
+                if ($r -notmatch '^[sSyY]') { throw 'Escolha outra pasta de dados com mais espaco e rode o instalador de novo.' }
+            }
         }
 
         GravarEnv $envFile 'BANIDO_BASE_DIR' ($escolha.Replace('\', '/'))
@@ -439,7 +482,7 @@ try {
     }
     if ($temNvidia) {
         Write-Host '    Placa NVIDIA detectada: instalando PyTorch com CUDA.'
-        ExecutarPython @('-m', 'pip', 'install', '--no-warn-script-location', 'torch', 'torchaudio', '--index-url', $TorchIndexUrl)
+        ExecutarPython @('-m', 'pip', 'install', '--no-warn-script-location', 'torch>=2.1.0,<2.8.0', 'torchaudio>=2.1.0,<2.8.0', '--index-url', $TorchIndexUrl)
     } else {
         Write-Host '    Nenhuma placa NVIDIA detectada: instalando PyTorch para CPU (a transcricao sera bem mais lenta).' -ForegroundColor Yellow
         ExecutarPython @('-m', 'pip', 'install', '--no-warn-script-location', 'torch>=2.1.0,<2.8.0', 'torchaudio>=2.1.0,<2.8.0')
@@ -464,7 +507,7 @@ try {
         $ver = ($ver -split "`r?`n" | Select-Object -Last 1)
         if ($ver -notmatch '\+cu') {
             Write-Host "    PyTorch sem CUDA detectado ($ver). Reinstalando a versao com CUDA..." -ForegroundColor Yellow
-            ExecutarPython @('-m', 'pip', 'install', '--no-warn-script-location', '--force-reinstall', '--no-deps', 'torch', 'torchaudio', '--index-url', $TorchIndexUrl)
+            ExecutarPython @('-m', 'pip', 'install', '--no-warn-script-location', '--force-reinstall', '--no-deps', 'torch>=2.1.0,<2.8.0', 'torchaudio>=2.1.0,<2.8.0', '--index-url', $TorchIndexUrl)
         }
     }
 

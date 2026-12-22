@@ -1,12 +1,12 @@
 """Provedor Google Gemini."""
 import time
-import threading
 from pathlib import Path
-from typing import Dict, Any, List, Optional, Callable
+from typing import Any
+from collections.abc import Callable
 
 from app.model_catalog import DEFAULT_GOOGLE_MODEL, get_fallback_models
-from app.ai.base import _start_ai_heartbeat, _is_non_retryable_ai_error
-from app.ai.parsing import parse_ai_json_response, call_with_schema_retry
+from app.ai.base import _ai_heartbeat_session, _log_analysis_summary, _run_with_model_fallbacks
+from app.ai.parsing import parse_ai_json_response
 from app.ai.schema import get_structure_temperature
 from app.ai.prompt import SYSTEM_PROMPT
 
@@ -30,13 +30,12 @@ def analyze_with_google_gemini_single(
     contents,
     safety_settings,
     model_name: str,
-    duration_sec: Optional[float] = None,
-    progress_callback: Optional[Callable[[str, float], None]] = None,
-    correction_note: Optional[str] = None
-) -> Dict[str, Any]:
+    duration_sec: float | None = None,
+    progress_callback: Callable[[str, float], None] | None = None,
+    correction_note: str | None = None
+) -> dict[str, Any]:
     from google.genai import types
 
-    t0 = time.time()
     if correction_note:
         contents = list(contents) + [correction_note]
     cfg = types.GenerateContentConfig(
@@ -46,19 +45,12 @@ def analyze_with_google_gemini_single(
         temperature=get_structure_temperature()
     )
 
-    state: Dict[str, Any] = {"json_chars": 0, "think_chars": 0, "last_chunk_t": 0.0}
-    stop_event = threading.Event()
-    hb_thread = _start_ai_heartbeat(
-        "IA GEMINI", model_name, t0, state, stop_event,
-        progress_callback=progress_callback, interval_sec=15.0
-    )
-
-    text_parts: List[str] = []
+    text_parts: list[str] = []
     usage_meta = None
-    first_packet_logged = False
-    last_progress_log = 0.0
 
-    try:
+    with _ai_heartbeat_session(
+        "IA GEMINI", model_name, progress_callback=progress_callback, provider_label="IA"
+    ) as session:
         # Confere ANTES se o SDK tem streaming. Antes, um AttributeError qualquer dentro do laço
         # jogava fora o texto já recebido e repetia a chamada inteira (paga) sem streaming.
         if hasattr(client.models, "generate_content_stream"):
@@ -72,19 +64,19 @@ def analyze_with_google_gemini_single(
                 if getattr(chunk, "usage_metadata", None) is not None:
                     usage_meta = chunk.usage_metadata
 
-                got_any = False
+                chunk_json = 0
+                chunk_think = 0
                 candidates = getattr(chunk, "candidates", None) or []
                 if candidates and getattr(candidates[0], "content", None) and getattr(candidates[0].content, "parts", None):
                     for part in candidates[0].content.parts:
                         p_txt = getattr(part, "text", None) or ""
                         if not p_txt:
                             continue
-                        got_any = True
                         if getattr(part, "thought", False):
-                            state["think_chars"] += len(p_txt)
+                            chunk_think += len(p_txt)
                         else:
                             text_parts.append(p_txt)
-                            state["json_chars"] += len(p_txt)
+                            chunk_json += len(p_txt)
                 else:
                     c_txt = ""
                     try:
@@ -92,37 +84,10 @@ def analyze_with_google_gemini_single(
                     except Exception:
                         c_txt = ""
                     if c_txt:
-                        got_any = True
                         text_parts.append(c_txt)
-                        state["json_chars"] += len(c_txt)
+                        chunk_json += len(c_txt)
 
-                if got_any:
-                    state["last_chunk_t"] = now_t
-                    if not first_packet_logged:
-                        first_packet_logged = True
-                        phase_lbl = "raciocínio interno" if (state["think_chars"] > 0 and state["json_chars"] == 0) else "resposta JSON"
-                        print(
-                            f"[IA GEMINI] ⚡ Primeiro pacote ({phase_lbl}) recebido de '{model_name}' em {now_t - t0:.1f}s! "
-                            f"Recebendo em tempo real...",
-                            flush=True
-                        )
-                        last_progress_log = now_t
-                        if progress_callback:
-                            progress_callback(f"IA ({model_name}) respondendo em tempo real...", 0.94)
-                    elif (now_t - last_progress_log) >= 5.0:
-                        last_progress_log = now_t
-                        extra_think = f" + {state['think_chars']:,} chars raciocínio" if state["think_chars"] > 0 else ""
-                        print(
-                            f"[IA GEMINI] 📥 Recebendo de '{model_name}': "
-                            f"{state['json_chars']:,} chars JSON{extra_think} ({now_t - t0:.0f}s)",
-                            flush=True
-                        )
-                        if progress_callback:
-                            pct = min(0.98, 0.94 + min(0.04, state["json_chars"] / 20000.0))
-                            progress_callback(
-                                f"Recebendo JSON da IA ({model_name}): {state['json_chars']:,} chars...",
-                                pct
-                            )
+                session.record_chunk(json_chars=chunk_json, think_chars=chunk_think, now_t=now_t)
             raw_text = "".join(text_parts).strip()
         else:
             # SDK sem generate_content_stream: fallback síncrono mantendo heartbeat ativo
@@ -130,14 +95,11 @@ def analyze_with_google_gemini_single(
             response = client.models.generate_content(model=model_name, contents=contents, config=cfg)
             usage_meta = getattr(response, "usage_metadata", None)
             raw_text = (response.text or "").strip()
-    finally:
-        stop_event.set()
-        hb_thread.join(timeout=1.0)
 
     if not raw_text:
         raise RuntimeError(f"Resposta vazia retornada pelo modelo {model_name}.")
 
-    elapsed = time.time() - t0
+    elapsed = time.time() - session.t0
     token_info = ""
     if usage_meta is not None:
         p_tok = getattr(usage_meta, "prompt_token_count", None)
@@ -158,12 +120,7 @@ def analyze_with_google_gemini_single(
         flush=True
     )
     data = parse_ai_json_response(raw_text, duration_sec=duration_sec, strict=True)
-    print(
-        f"[IA GEMINI] ✅ Análise concluída! "
-        f"Jogo: {data.get('main_game')} | Capítulos: {len(data.get('chapters', []))} | "
-        f"Assuntos: {len(data.get('topics', []))} | Highlights: {len(data.get('highlights', []))}",
-        flush=True
-    )
+    _log_analysis_summary("IA GEMINI", data)
     return data
 
 
@@ -172,12 +129,12 @@ def analyze_with_google_gemini_single(
 def analyze_with_google_gemini(
     api_key: str,
     transcript_text: str,
-    mosaic_jpg_path: Optional[Path] = None,
+    mosaic_jpg_path: Path | None = None,
     model_name: str = DEFAULT_GOOGLE_MODEL,
-    duration_sec: Optional[float] = None,
-    progress_callback: Optional[Callable[[str, float], None]] = None,
-    extra_mosaic_paths: Optional[List[Path]] = None
-) -> Dict[str, Any]:
+    duration_sec: float | None = None,
+    progress_callback: Callable[[str, float], None] | None = None,
+    extra_mosaic_paths: list[Path] | None = None
+) -> dict[str, Any]:
     from google.genai import types
     from PIL import Image
 
@@ -226,39 +183,18 @@ def analyze_with_google_gemini(
     if progress_callback:
         progress_callback(f"Enviando transcrição ({est_tokens:,} tokens) para {model_name}...", 0.92)
 
-    try:
-        return call_with_schema_retry(
-            lambda note: analyze_with_google_gemini_single(
-                client, contents, safety_settings, model_name,
-                duration_sec=duration_sec, progress_callback=progress_callback,
-                correction_note=note
-            ),
-            tag="IA GEMINI"
-        )
-    except Exception as e:
-        print(f"[IA GEMINI] ❌ Falha no modelo '{model_name}': {e}", flush=True)
-        if _is_non_retryable_ai_error(e):
-            print("[IA GEMINI] ⛔ Erro definitivo de autenticação/permissão; fallback cancelado imediatamente.", flush=True)
-            raise e
-        for fb in get_fallback_models("google"):
-            if fb != model_name:
-                print(f"[IA GEMINI] 🔄 Tentando fallback automático para '{fb}'...", flush=True)
-                if progress_callback:
-                    progress_callback(f"Tentando fallback automático Gemini: {fb}...", 0.92)
-                try:
-                    return call_with_schema_retry(
-                        lambda note, fb=fb: analyze_with_google_gemini_single(
-                            client, contents, safety_settings, fb,
-                            duration_sec=duration_sec, progress_callback=progress_callback,
-                            correction_note=note
-                        ),
-                        tag="IA GEMINI"
-                    )
-                except Exception as fb_err:
-                    print(f"[IA GEMINI] ❌ Fallback '{fb}' também falhou: {fb_err}", flush=True)
-                    if _is_non_retryable_ai_error(fb_err):
-                        raise fb_err
-        raise e
+    return _run_with_model_fallbacks(
+        tag="IA GEMINI",
+        provider_name="Gemini",
+        primary_model=model_name,
+        fallback_models=get_fallback_models("google"),
+        invoke_model=lambda m, note: analyze_with_google_gemini_single(
+            client, contents, safety_settings, m,
+            duration_sec=duration_sec, progress_callback=progress_callback,
+            correction_note=note,
+        ),
+        progress_callback=progress_callback,
+    )
 
 
 class GeminiProvider:

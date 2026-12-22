@@ -1,11 +1,11 @@
 import os
 import sys
-import shutil
 import platform
-import subprocess
 import tempfile
 from pathlib import Path
-from typing import Optional
+
+from app import windows_probe
+from app.system_memory import get_system_memory
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -94,7 +94,7 @@ KEEP_ORIG_AUDIO_BACKUP = (os.getenv("BANIDO_KEEP_ORIG_AUDIO_BACKUP") or "1").str
 AUTO_PAUSE_ON_RECORDING = (os.getenv("BANIDO_AUTO_PAUSE_ON_RECORDING") or "1").strip().lower() not in ("0", "false", "no", "nao", "não")
 PAUSE_PROCESSES = [p.strip() for p in (os.getenv("BANIDO_PAUSE_PROCESSES") or "").split(",") if p.strip()]
 _raw_lang = (os.getenv("BANIDO_WHISPER_LANGUAGE") or "pt").strip()
-WHISPER_LANGUAGE: Optional[str] = None if _raw_lang.lower() in ("auto", "none", "") else _raw_lang
+WHISPER_LANGUAGE: str | None = None if _raw_lang.lower() in ("auto", "none", "") else _raw_lang
 
 # Diretórios principais (portáveis por padrão, configuráveis via .env ou variáveis de ambiente)
 BASE_DIR = _resolve_env_path("BANIDO_BASE_DIR", PROJECT_ROOT / "data")
@@ -132,18 +132,7 @@ def _detect_gpu_name() -> str:
     env_gpu = (os.getenv("BANIDO_GPU_LABEL") or "").strip()
     if env_gpu:
         return env_gpu
-    if shutil.which("nvidia-smi"):
-        try:
-            res = subprocess.run(
-                ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2
-            )
-            line = (res.stdout or "").strip().splitlines()[0] if res.returncode == 0 and (res.stdout or "").strip() else ""
-            if line:
-                return line
-        except Exception:
-            pass
-    return "CPU / GPU Local"
+    return windows_probe.detect_gpu_label() or "CPU / GPU Local"
 
 
 def _detect_ram_label() -> str:
@@ -151,32 +140,10 @@ def _detect_ram_label() -> str:
     if env_ram:
         return env_ram
     try:
-        if os.name == "nt":
-            import ctypes
-
-            class MEMORYSTATUSEX(ctypes.Structure):
-                _fields_ = [
-                    ("dwLength", ctypes.c_ulong),
-                    ("dwMemoryLoad", ctypes.c_ulong),
-                    ("ullTotalPhys", ctypes.c_ulonglong),
-                    ("ullAvailPhys", ctypes.c_ulonglong),
-                    ("ullTotalPageFile", ctypes.c_ulonglong),
-                    ("ullAvailPageFile", ctypes.c_ulonglong),
-                    ("ullTotalVirtual", ctypes.c_ulonglong),
-                    ("ullAvailVirtual", ctypes.c_ulonglong),
-                    ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
-                ]
-
-            stat = MEMORYSTATUSEX()
-            stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
-            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
-                gb = round(stat.ullTotalPhys / (1024 ** 3))
-                return f"{gb} GB"
-        elif Path("/proc/meminfo").is_file():
-            for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
-                if line.startswith("MemTotal:"):
-                    kb = int(line.split()[1])
-                    return f"{round(kb / (1024 ** 2))} GB"
+        snapshot = get_system_memory()
+        if snapshot is not None and snapshot.total_phys_bytes > 0:
+            gb = round(snapshot.total_phys_bytes / (1024 ** 3))
+            return f"{gb} GB"
     except Exception:
         pass
     return "Auto-detectado"
@@ -186,7 +153,7 @@ def _detect_cpu_label() -> str:
     env_cpu = (os.getenv("BANIDO_CPU_LABEL") or "").strip()
     if env_cpu:
         return env_cpu
-    cpu = platform.processor() or platform.machine() or "CPU"
+    cpu = windows_probe.detect_cpu_name()
     cores = os.cpu_count()
     return f"{cpu} ({cores} Threads)" if cores else cpu
 

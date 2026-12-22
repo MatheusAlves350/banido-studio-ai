@@ -2,17 +2,19 @@
 import os
 import time
 from pathlib import Path
-from typing import List, Any
+from typing import Any
 from app.config import (
     MODELS_DIR, WHISPER_MODEL_SIZE,
     WHISPER_DEVICE, WHISPER_COMPUTE_TYPE
 )
+from app.system_memory import get_system_memory
 
 
 _whisper_model = None
 
 
-_DLL_DIR_HANDLES: List[Any] = []
+_DLL_DIR_HANDLES: list[Any] = []
+_REGISTERED_DLL_DIRS: set[str] = set()
 
 
 def _register_cuda_dll_dirs():
@@ -38,9 +40,11 @@ def _register_cuda_dll_dirs():
     for d in candidate_dirs:
         if d.exists():
             d_str = str(d)
+            d_key = os.path.normcase(os.path.abspath(d_str))
             try:
-                if hasattr(os, "add_dll_directory"):
+                if hasattr(os, "add_dll_directory") and d_key not in _REGISTERED_DLL_DIRS:
                     _DLL_DIR_HANDLES.append(os.add_dll_directory(d_str))
+                    _REGISTERED_DLL_DIRS.add(d_key)
             except Exception:
                 pass
             if d_str.lower() not in cur_path.lower():
@@ -66,38 +70,28 @@ def format_hhmmss(seconds: float) -> str:
 
 def _log_memory_status(prefix: str = "[MEMÓRIA]"):
     try:
-        if os.name == "nt":
-            import ctypes
-            M = type("M", (ctypes.Structure,), {"_fields_": [
-                ("dwLength", ctypes.c_ulong),
-                ("dwMemoryLoad", ctypes.c_ulong),
-                ("ullTotalPhys", ctypes.c_ulonglong),
-                ("ullAvailPhys", ctypes.c_ulonglong),
-                ("ullTotalPageFile", ctypes.c_ulonglong),
-                ("ullAvailPageFile", ctypes.c_ulonglong),
-                ("ullTotalVirtual", ctypes.c_ulonglong),
-                ("ullAvailVirtual", ctypes.c_ulonglong),
-                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
-            ]})
-            m = M()
-            m.dwLength = ctypes.sizeof(m)
-            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
-            g = 1024 ** 3
+        snapshot = get_system_memory()
+        if snapshot is None or snapshot.total_phys_bytes <= 0:
+            return
+        g = 1024 ** 3
+        if (
+            os.name == "nt"
+            and snapshot.avail_phys_bytes is not None
+            and snapshot.memory_load_pct is not None
+            and snapshot.total_pagefile_bytes is not None
+            and snapshot.avail_pagefile_bytes is not None
+        ):
             print(
-                f"{prefix} RAM livre: {m.ullAvailPhys / g:.1f}/{m.ullTotalPhys / g:.1f} GB ({m.dwMemoryLoad}% uso) | "
-                f"Commit disponível: {m.ullAvailPageFile / g:.1f}/{m.ullTotalPageFile / g:.1f} GB",
-                flush=True
+                f"{prefix} RAM livre: {snapshot.avail_phys_bytes / g:.1f}/{snapshot.total_phys_bytes / g:.1f} GB "
+                f"({snapshot.memory_load_pct}% uso) | "
+                f"Commit disponível: {snapshot.avail_pagefile_bytes / g:.1f}/{snapshot.total_pagefile_bytes / g:.1f} GB",
+                flush=True,
             )
-        elif Path("/proc/meminfo").is_file():
-            info = {}
-            for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
-                if ":" in line:
-                    k, v = line.split(":", 1)
-                    info[k.strip()] = int(v.strip().split()[0])
-            tot = info.get("MemTotal", 0) / (1024 ** 2)
-            avail = info.get("MemAvailable", 0) / (1024 ** 2)
-            if tot > 0:
-                print(f"{prefix} RAM disponível: {avail:.1f}/{tot:.1f} GB", flush=True)
+        elif snapshot.avail_phys_bytes is not None:
+            print(
+                f"{prefix} RAM disponível: {snapshot.avail_phys_bytes / g:.1f}/{snapshot.total_phys_bytes / g:.1f} GB",
+                flush=True,
+            )
     except Exception:
         pass
 

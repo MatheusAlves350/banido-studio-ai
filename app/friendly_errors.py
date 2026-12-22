@@ -9,9 +9,10 @@ que combinar). Erro que nenhuma regra reconhece cai na mensagem genérica, que s
 """
 import re
 import shutil
-from typing import Any, Dict, List, Optional, Tuple
+from pathlib import Path
+from typing import Any
 
-from app.config import SERVER_PORT, TEMP_DIR
+from app.config import CLIPS_DIR, OBS_RECORDINGS_DIR, SERVER_PORT, TEMP_DIR
 
 # Prefixos que o programa põe antes da mensagem original; saem na hora de procurar o erro.
 _PREFIXOS = (
@@ -22,7 +23,7 @@ _PREFIXOS = (
 
 # (código, padrões em regex, o que aconteceu, o que fazer agora, sugerir relatório?)
 # Nos textos, {pasta}, {livre} e {porta} são preenchidos na hora.
-REGRAS: List[Tuple[str, List[str], str, str, bool]] = [
+REGRAS: list[tuple[str, list[str], str, str, bool]] = [
     ("sem_memoria_gpu",
      [r"CUDA out of memory", r"CUBLAS_STATUS_ALLOC_FAILED", r"cudaErrorMemoryAllocation",
       r"CUDA failed with error out of memory", r"OutOfMemoryError", r"CUDNN_STATUS_(ALLOC|INTERNAL)"],
@@ -157,19 +158,65 @@ def _formatar_gb(bytes_livres: int) -> str:
     return f"{gb:.1f} GB".replace(".", ",")
 
 
-def _dados_disco() -> Dict[str, str]:
-    pasta = str(TEMP_DIR)
+_WIN_DRIVE_RE = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z]):(?:\\|/)")
+
+
+def _norm_path_text(texto: str) -> str:
+    return texto.replace("\\\\", "/").replace("\\", "/").rstrip("/").lower()
+
+
+def _drive_prefix(path: Path) -> str:
+    s = str(path)
+    if len(s) >= 2 and s[1] == ":" and s[0].isalpha():
+        return f"{s[0].upper()}:"
+    return ""
+
+
+def _identificar_pasta_disco(tecnico: str) -> Path:
+    """
+    Identifica qual pasta de trabalho (OBS_RECORDINGS_DIR, CLIPS_DIR ou TEMP_DIR)
+    corresponde ao erro de espaço em disco, mantendo TEMP_DIR como fallback padrão.
+    """
+    candidatos = [Path(OBS_RECORDINGS_DIR), Path(CLIPS_DIR), Path(TEMP_DIR)]
+    if not tecnico:
+        return Path(TEMP_DIR)
+
+    tecnico_norm = _norm_path_text(tecnico)
+    ordenados = sorted(candidatos, key=lambda p: len(_norm_path_text(str(p))), reverse=True)
+    for cand in ordenados:
+        cand_norm = _norm_path_text(str(cand))
+        if not cand_norm:
+            continue
+        idx = tecnico_norm.find(cand_norm)
+        while idx != -1:
+            end = idx + len(cand_norm)
+            if end == len(tecnico_norm) or tecnico_norm[end] in "/ \t\r\n\"'.,;:)]}":
+                return cand
+            idx = tecnico_norm.find(cand_norm, idx + 1)
+
+    for match in _WIN_DRIVE_RE.finditer(tecnico):
+        drive = f"{match.group(1).upper()}:"
+        for cand in candidatos:
+            if _drive_prefix(cand) == drive:
+                return cand
+
+    return Path(TEMP_DIR)
+
+
+def _dados_disco(tecnico: str = "") -> dict[str, str]:
+    alvo = _identificar_pasta_disco(tecnico)
+    pasta = str(alvo)
     try:
-        livre = _formatar_gb(shutil.disk_usage(TEMP_DIR).free)
+        livre = _formatar_gb(shutil.disk_usage(alvo).free)
     except Exception:
         livre = "não consegui medir"
     return {"pasta": pasta, "livre": livre, "porta": str(SERVER_PORT)}
 
 
-def explain(raw: Optional[str]) -> Dict[str, Any]:
+def explain(raw: str | None) -> dict[str, Any]:
     """Traduz o texto de um erro. Sempre devolve o texto original em "technical"."""
     tecnico = _limpar(raw or "")
-    dados = _dados_disco()
+    dados = _dados_disco(tecnico)
     for cod, pads, o_que, fazer, ajuda in _COMPILADAS:
         if any(p.search(tecnico) for p in pads):
             return {
@@ -184,7 +231,7 @@ def explain(raw: Optional[str]) -> Dict[str, Any]:
     }
 
 
-def friendly_text(raw: Optional[str]) -> str:
+def friendly_text(raw: str | None) -> str:
     """Versão em uma linha (o que aconteceu + o que fazer), para listas e histórico."""
     info = explain(raw)
     return f"{info['what']} {info['todo']}"

@@ -12,15 +12,15 @@ import gc
 import ipaddress
 import json
 import os
-import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any
+from collections.abc import Callable
 
-from app.ai.base import _start_ai_heartbeat
+from app.ai.base import _ai_heartbeat_session
 from app.ai.parsing import call_with_schema_retry, parse_ai_json_response
 from app.ai.prompt import SYSTEM_PROMPT
 from app.ai.schema import get_structure_temperature
@@ -55,7 +55,7 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 _OLLAMA_OPENER = urllib.request.build_opener(_NoRedirectHandler())
 
 
-def validate_ollama_url(raw: str) -> Tuple[Optional[str], Optional[str]]:
+def validate_ollama_url(raw: str) -> tuple[str | None, str | None]:
     """Valida e normaliza a origem base do Ollama.
 
     Aceita apenas http:// ou https:// apontando para localhost, loopback ou IP privado
@@ -155,7 +155,7 @@ def free_gpu_memory() -> None:
         pass
 
 
-def ollama_status(timeout: float = 2.0) -> Dict[str, Any]:
+def ollama_status(timeout: float = 2.0) -> dict[str, Any]:
     """Ollama está aberto? Quais modelos já foram baixados? Nunca levanta erro."""
     base = get_base_url()
     try:
@@ -194,7 +194,7 @@ def compute_num_ctx(transcript_text: str) -> int:
     return ctx
 
 
-def _chat(base: str, payload: Dict[str, Any]) -> str:
+def _chat(base: str, payload: dict[str, Any]) -> str:
     normalized, err = validate_ollama_url(base)
     if err or not normalized:
         raise RuntimeError(f"Endereço do Ollama inválido: {err}")
@@ -223,15 +223,15 @@ def _chat(base: str, payload: Dict[str, Any]) -> str:
 def analyze_with_ollama(
     transcript_text: str,
     model_name: str,
-    duration_sec: Optional[float] = None,
-    progress_callback: Optional[Callable[[str, float], None]] = None,
-) -> Dict[str, Any]:
+    duration_sec: float | None = None,
+    progress_callback: Callable[[str, float], None] | None = None,
+) -> dict[str, Any]:
     if not model_name:
         raise RuntimeError("Escolha um modelo do Ollama nas opções avançadas.")
     free_gpu_memory()
     base = get_base_url()
     num_ctx = compute_num_ctx(transcript_text)
-    base_messages: List[Dict[str, str]] = [
+    base_messages: list[dict[str, str]] = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": transcript_text},
     ]
@@ -239,7 +239,7 @@ def analyze_with_ollama(
     if progress_callback:
         progress_callback(f"Enviando transcrição para a IA local ({model_name})...", 0.92)
 
-    def _single(correction_note: Optional[str]) -> Dict[str, Any]:
+    def _single(correction_note: str | None) -> dict[str, Any]:
         messages = list(base_messages)
         if correction_note:
             messages.append({"role": "user", "content": correction_note})
@@ -248,16 +248,9 @@ def analyze_with_ollama(
             "keep_alive": 0,  # descarrega o modelo ao terminar, devolvendo a VRAM
             "options": {"temperature": get_structure_temperature(), "num_ctx": num_ctx},
         }
-        t0 = time.time()
-        state: Dict[str, Any] = {"json_chars": 0, "think_chars": 0, "last_chunk_t": 0.0}
-        stop = threading.Event()
-        hb = _start_ai_heartbeat("IA OLLAMA", model_name, t0, state, stop, progress_callback=progress_callback, interval_sec=15.0)
-        try:
+        with _ai_heartbeat_session("IA OLLAMA", model_name, progress_callback=progress_callback) as session:
             text = _chat(base, payload)
-        finally:
-            stop.set()
-            hb.join(timeout=1.0)
-        print(f"[IA OLLAMA] Resposta de '{model_name}' em {time.time() - t0:.1f}s ({len(text):,} chars). Validando JSON...", flush=True)
+        print(f"[IA OLLAMA] Resposta de '{model_name}' em {time.time() - session.t0:.1f}s ({len(text):,} chars). Validando JSON...", flush=True)
         return parse_ai_json_response(text, duration_sec=duration_sec, strict=True)
 
     return call_with_schema_retry(_single, tag="IA OLLAMA")
@@ -269,7 +262,7 @@ class OllamaProvider:
     def __init__(self, model_name: str):
         self.model_name = model_name
 
-    def analyze(self, transcript_text, mosaic_jpg_path: Optional[Path] = None, duration_sec=None,
+    def analyze(self, transcript_text, mosaic_jpg_path: Path | None = None, duration_sec=None,
                 progress_callback=None, extra_mosaic_paths=None):
         # Modelo local recebe só texto: o mosaico é ignorado, como na NVIDIA.
         return analyze_with_ollama(

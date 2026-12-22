@@ -10,7 +10,8 @@ import os
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any
+from collections.abc import Callable
 
 from PIL import Image, ImageChops, ImageStat
 
@@ -58,7 +59,7 @@ def get_scene_threshold() -> float:
     return SCENE_DEFAULT_THRESHOLD
 
 
-def plan_hourly_windows(duration: float, max_windows: int) -> List[Tuple[float, float]]:
+def plan_hourly_windows(duration: float, max_windows: int) -> list[tuple[float, float]]:
     """Janelas de uma hora (início, fim). Vídeo de até 1 hora não ganha mosaicos por hora."""
     if duration <= HOUR or max_windows <= 0:
         return []
@@ -72,13 +73,13 @@ def plan_hourly_windows(duration: float, max_windows: int) -> List[Tuple[float, 
     return windows
 
 
-def window_timestamps(start: float, end: float, n: int = FRAMES_PER_MOSAIC) -> List[float]:
+def window_timestamps(start: float, end: float, n: int = FRAMES_PER_MOSAIC) -> list[float]:
     """n instantes entre 3% e 97% da janela (mesma regra do mosaico principal)."""
     length = end - start
     return [start + length * (0.03 + 0.94 * (i / max(1, n - 1))) for i in range(n)]
 
 
-def pick_scene_times(samples: List[Tuple[float, float]], threshold: float, limit: int = FRAMES_PER_MOSAIC) -> List[float]:
+def pick_scene_times(samples: list[tuple[float, float]], threshold: float, limit: int = FRAMES_PER_MOSAIC) -> list[float]:
     """
     `samples` = [(instante, diferença para a amostra anterior)]. Devolve até `limit` instantes cuja
     diferença passa do limiar (os maiores saltos), em ordem cronológica.
@@ -101,7 +102,7 @@ def _frame_difference(a: Path, b: Path) -> float:
     return _grayscale_difference(_load_grayscale(a), _load_grayscale(b))
 
 
-def detect_scene_changes(video_path: Path, duration: float, work_dir: Path) -> List[Tuple[float, float]]:
+def detect_scene_changes(video_path: Path, duration: float, work_dir: Path) -> list[tuple[float, float]]:
     """
     Amostra quadros pequenos (64x36) em intervalos regulares, por saltos do FFmpeg (sem decodificar o
     vídeo inteiro), e mede a diferença entre amostras vizinhas. Devolve [(instante, diferença)].
@@ -116,7 +117,7 @@ def detect_scene_changes(video_path: Path, duration: float, work_dir: Path) -> L
         return []
 
     work_dir.mkdir(parents=True, exist_ok=True)
-    frames: List[Optional[Path]] = []
+    frames: list[Path | None] = []
     for i in range(0, len(times), FRAMES_PER_MOSAIC):
         batch_dir = work_dir / f"b{i}"
         batch_dir.mkdir(exist_ok=True)
@@ -124,7 +125,7 @@ def detect_scene_changes(video_path: Path, duration: float, work_dir: Path) -> L
         frames.extend(got or [None] * len(times[i:i + FRAMES_PER_MOSAIC]))
 
     samples = []
-    prev_gray: Optional[Image.Image] = None
+    prev_gray: Image.Image | None = None
     if frames and frames[0] and frames[0].exists():
         prev_gray = _load_grayscale(frames[0])
 
@@ -151,7 +152,7 @@ def _run_scene_mosaic(video_path: Path, mosaics_dir: Path, video_id: int, durati
         generate_video_mosaic(video_path, scenes_path, timestamps=times)
 
 
-def ensure_extra_mosaics(video_path: Path, mosaics_dir: Path, video_id: int, duration: Optional[float] = None) -> List[Path]:
+def ensure_extra_mosaics(video_path: Path, mosaics_dir: Path, video_id: int, duration: float | None = None) -> list[Path]:
     """
     Gera (ou reaproveita) os mosaicos extras do vídeo e devolve os caminhos existentes, em ordem.
     Nunca levanta erro: se algo falhar, a análise segue só com o mosaico principal.
@@ -171,7 +172,7 @@ def ensure_extra_mosaics(video_path: Path, mosaics_dir: Path, video_id: int, dur
         can_try_scenes = duration > 2 * SCENE_SAMPLE_STEP
         schedule_scenes_concurrently = can_try_scenes and len(hourly_specs) < budget
 
-        tasks: List[Tuple[str, Callable[..., Any], Tuple[Any, ...], Dict[str, Any]]] = []
+        tasks: list[tuple[str, Callable[..., Any], tuple[Any, ...], dict[str, Any]]] = []
         for path, ts in hourly_specs:
             if not path.exists():
                 tasks.append((path.name, generate_video_mosaic, (video_path, path), {"timestamps": ts}))
@@ -191,7 +192,7 @@ def ensure_extra_mosaics(video_path: Path, mosaics_dir: Path, video_id: int, dur
                     except Exception as e:
                         print(f"[MOSAICO] Aviso: falha ao gerar {label} ({e}).", flush=True)
 
-        out: List[Path] = [path for path, _ in hourly_specs if path.exists()]
+        out: list[Path] = [path for path, _ in hourly_specs if path.exists()]
 
         if len(out) < budget and can_try_scenes:
             if not schedule_scenes_concurrently and not scenes_path.exists():

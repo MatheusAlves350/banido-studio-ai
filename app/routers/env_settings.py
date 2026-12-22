@@ -1,6 +1,7 @@
 """Rotas da tela "Configurações avançadas" (edição do .env pelo painel, item D2)."""
 import os
-from typing import Any, Dict
+from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
@@ -15,10 +16,11 @@ router = APIRouter()
 
 
 class EnvSettingsModel(BaseModel):
-    values: Dict[str, Any] = {}
+    values: dict[str, Any] = {}
+    create_missing_folders: bool = False
 
 
-def _effective_folders() -> Dict[str, str]:
+def _effective_folders() -> dict[str, str]:
     return {
         "BANIDO_OBS_DIR": str(OBS_RECORDINGS_DIR),
         "BANIDO_CLIPS_DIR": str(CLIPS_DIR),
@@ -47,6 +49,8 @@ def env_settings_pick_folder(title: str = "Escolha a pasta"):
         raise HTTPException(status_code=400, detail="Escolher pasta por janela só funciona no Windows, no próprio computador.")
     try:
         folder = first_run.pick_folder_windows(title[:80])
+    except first_run.FolderPickerBusyError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Não consegui abrir a janela de pastas: {e}")
     return {"folder": folder}
@@ -54,12 +58,18 @@ def env_settings_pick_folder(title: str = "Escolha a pasta"):
 
 @router.post("/api/env-settings")
 def save_env_settings(req: EnvSettingsModel):
-    clean, errors = env_settings.validate(req.values)
+    clean, errors = env_settings.validate(req.values, create_missing_folders=req.create_missing_folders)
     if errors:
-        return JSONResponse(
-            status_code=400,
-            content={"detail": " ".join(errors.values()), "errors": errors},
-        )
+        content: dict[str, Any] = {"detail": " ".join(errors.values()), "errors": errors}
+        if not req.create_missing_folders:
+            missing_keys = [k for k, msg in errors.items() if first_run.is_missing_folder_error(msg)]
+            if missing_keys and len(missing_keys) == len(errors):
+                content["can_create_missing_folders"] = True
+                content["missing_folders"] = [
+                    str(Path(str(req.values.get(k, "")).strip().strip('"').strip("'")).expanduser())
+                    for k in missing_keys
+                ]
+        return JSONResponse(status_code=400, content=content)
     baseline = env_settings.describe(_effective_folders())["values"]
     changes = env_settings.changed_only(clean, baseline)
     if changes:

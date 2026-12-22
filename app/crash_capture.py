@@ -20,14 +20,16 @@ import os
 import platform
 import re
 import shutil
-import subprocess
 import sys
 import threading
 from collections import deque
 from datetime import datetime
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Optional
+from typing import Any
+
+from app.system_memory import get_system_memory
+from app.win_subproc import run_silent
 
 SAMPLE_INTERVAL_SEC = 5
 KEEP_SAMPLES = 24  # 24 x 5 s = 2 minutos
@@ -43,10 +45,10 @@ EXIT_CODE_MEANINGS = {
     0xC00000FD: "estouro de pilha (STACK_OVERFLOW)",
 }
 
-_state: Dict[str, Any] = {"fh": None, "stage": "", "thread": None, "stop": None, "samples": None, "files": None}
+_state: dict[str, Any] = {"fh": None, "stage": "", "thread": None, "stop": None, "samples": None, "files": None}
 
 
-def crash_files(job_id: int, logs_dir: Path) -> Dict[str, Path]:
+def crash_files(job_id: int, logs_dir: Path) -> dict[str, Path]:
     return {
         "crash": logs_dir / f"job_{job_id}_crash.log",
         "resources": logs_dir / f"job_{job_id}_resources.log",
@@ -69,18 +71,22 @@ def _version(pkg: str) -> str:
         return "não instalado"
 
 
-def _run_quiet(cmd: List[str], timeout: int = 5) -> str:
+def _run_quiet(cmd: list[str], timeout: int = 5) -> str:
     try:
-        kwargs: Dict[str, Any] = {"capture_output": True, "text": True, "encoding": "utf-8", "timeout": timeout, "errors": "replace"}
-        if os.name == "nt":
-            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        res = subprocess.run(cmd, **kwargs)
+        res = run_silent(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=timeout,
+            errors="replace",
+        )
         return (res.stdout or "").strip() if res.returncode == 0 else ""
     except Exception:
         return ""
 
 
-def gpu_memory_mb() -> Optional[Dict[str, int]]:
+def gpu_memory_mb() -> dict[str, int] | None:
     """VRAM usada/total em MB via nvidia-smi; None se não houver GPU NVIDIA."""
     out = _run_quiet(["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"], timeout=4)
     if not out:
@@ -92,22 +98,17 @@ def gpu_memory_mb() -> Optional[Dict[str, int]]:
         return None
 
 
-def ram_mb() -> Dict[str, Optional[int]]:
+def ram_mb() -> dict[str, int | None]:
     """RAM do PC livre e RAM usada por este processo, em MB (None quando não dá para medir)."""
     free = proc = None
     try:
+        snapshot = get_system_memory()
+        if snapshot is not None and snapshot.avail_phys_bytes is not None:
+            free = int(snapshot.avail_phys_bytes // (1024 * 1024))
+    except Exception:
+        pass
+    try:
         if os.name == "nt":
-            class MEMORYSTATUSEX(ctypes.Structure):
-                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
-                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
-                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
-                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
-                            ("sullAvailExtendedVirtual", ctypes.c_ulonglong)]
-            st = MEMORYSTATUSEX()
-            st.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
-            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
-                free = int(st.ullAvailPhys // (1024 * 1024))
-
             class PMC(ctypes.Structure):
                 _fields_ = [("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong),
                             ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
@@ -124,13 +125,6 @@ def ram_mb() -> Dict[str, Optional[int]]:
             handle = get_cur()
             if get_mem(handle, ctypes.byref(pmc), pmc.cb):
                 proc = int(pmc.WorkingSetSize // (1024 * 1024))
-        else:
-            for line in Path("/proc/meminfo").read_text().splitlines():
-                if line.startswith("MemAvailable:"):
-                    free = int(line.split()[1]) // 1024
-            for line in Path("/proc/self/status").read_text().splitlines():
-                if line.startswith("VmRSS:"):
-                    proc = int(line.split()[1]) // 1024
     except Exception:
         pass
     return {"free": free, "proc": proc}
@@ -168,7 +162,7 @@ def _format_sample(stage: str) -> str:
     return f"[{datetime.now().strftime('%H:%M:%S')}] {gpu_txt} | RAM livre {free} | RAM do worker {proc} | etapa: {stage or '-'}"
 
 
-def _monitor_loop(path: Path, stop: threading.Event, samples: Deque[str]) -> None:
+def _monitor_loop(path: Path, stop: threading.Event, samples: deque[str]) -> None:
     while not stop.is_set():
         try:
             samples.append(_format_sample(_state["stage"]))
@@ -191,7 +185,7 @@ def start(job_id: int, logs_dir: Path) -> None:
         _state.update(fh=fh, files=files)
 
         stop = threading.Event()
-        samples: Deque[str] = deque(maxlen=KEEP_SAMPLES)
+        samples: deque[str] = deque(maxlen=KEEP_SAMPLES)
         t = threading.Thread(target=_monitor_loop, args=(files["resources"], stop, samples), daemon=True, name="crash-monitor")
         _state.update(thread=t, stop=stop, samples=samples)
         t.start()
@@ -223,15 +217,15 @@ def stop(success: bool) -> None:
 
 def describe_exit_code(code: int) -> str:
     """'0xC0000409 (falha interna de memória ...)'; códigos comuns viram texto simples."""
-    unsigned = code & 0xFFFFFFFF if code >= 0 else code
-    if code < 0:
-        return f"sinal {-code} (encerrado pelo sistema)"
+    unsigned = code & 0xFFFFFFFF
     meaning = EXIT_CODE_MEANINGS.get(unsigned)
+    if -255 <= code < 0 and meaning is None:
+        return f"sinal {-code} (encerrado pelo sistema)"
     hex_txt = f"0x{unsigned:08X}"
     return f"{hex_txt} ({meaning})" if meaning else (hex_txt if unsigned > 255 else str(unsigned))
 
 
-def parse_application_error_xml(xml_text: str, pid: int) -> Optional[Dict[str, str]]:
+def parse_application_error_xml(xml_text: str, pid: int) -> dict[str, str] | None:
     """
     Lê um evento 'Application Error' (Windows) em XML e devolve o módulo que falhou.
     Independe do idioma do Windows porque usa a ordem dos campos <Data>:
@@ -250,7 +244,7 @@ def parse_application_error_xml(xml_text: str, pid: int) -> Optional[Dict[str, s
     return None
 
 
-def windows_fault_module(pid: int) -> Optional[Dict[str, str]]:
+def windows_fault_module(pid: int) -> dict[str, str] | None:
     """No Windows, pergunta ao Registro de Eventos qual módulo derrubou o processo (últimos 10 min)."""
     if os.name != "nt" or not shutil.which("wevtutil"):
         return None
@@ -262,7 +256,7 @@ def windows_fault_module(pid: int) -> Optional[Dict[str, str]]:
     return parse_application_error_xml(xml, pid) if xml else None
 
 
-def collect_crash_info(job_id: int, exit_code: int, logs_dir: Path, pid: int = 0, stage: str = "") -> Dict[str, Any]:
+def collect_crash_info(job_id: int, exit_code: int, logs_dir: Path, pid: int = 0, stage: str = "") -> dict[str, Any]:
     """
     Junta tudo sobre uma queda em `job_<id>_crash_report.txt` e apaga os arquivos brutos.
     Devolve {"summary": texto curto para o usuário, "report_path": Path|None}.
@@ -294,7 +288,7 @@ def collect_crash_info(job_id: int, exit_code: int, logs_dir: Path, pid: int = 0
         parts.append(f"\n--- {label} ---\n{txt or 'sem registro (o worker caiu antes de gravar)'}")
 
     report_text = "\n".join(parts) + "\n"
-    report_path: Optional[Path] = files["report"]
+    report_path: Path | None = files["report"]
     try:
         report_path.write_text(report_text, encoding="utf-8")
     except Exception:

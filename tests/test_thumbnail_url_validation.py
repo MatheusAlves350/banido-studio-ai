@@ -326,6 +326,7 @@ if (texts.children.length !== 1) {
         ["node", "-e", script, str(THUMBNAILS_JS)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert res.returncode == 0, f"Falha no teste JS:\nstdout: {res.stdout}\nstderr: {res.stderr}"

@@ -22,7 +22,17 @@ function setupEventListeners() {
     }
 
     document.getElementById("btn-refresh").addEventListener("click", () => loadVideos(true));
-    document.getElementById("video-search").addEventListener("input", filterVideos);
+    const videoSearchInput = document.getElementById("video-search");
+    if (videoSearchInput) {
+        let videoSearchTimer = null;
+        videoSearchInput.addEventListener("input", () => {
+            clearTimeout(videoSearchTimer);
+            videoSearchTimer = setTimeout(() => {
+                videoSearchTimer = null;
+                filterVideos();
+            }, 150);
+        });
+    }
 
     const gameInput = document.getElementById("custom-game-input");
     const ctxInput = document.getElementById("session-context-input");
@@ -83,13 +93,15 @@ function setupEventListeners() {
             btnToggleTranscript.setAttribute("aria-expanded", opening ? "true" : "false");
             if (opening) {
                 renderTranscriptResults();
+            } else if (typeof cancelScheduledTranscriptSearch === "function") {
+                cancelScheduledTranscriptSearch();
             }
         });
     }
 
     const trSearch = document.getElementById("transcript-search-input");
     if (trSearch) {
-        trSearch.addEventListener("input", renderTranscriptResults);
+        trSearch.addEventListener("input", scheduleTranscriptSearchRender);
     }
     const trSpeaker = document.getElementById("transcript-speaker-filter");
     if (trSpeaker) {
@@ -172,7 +184,7 @@ function setupEventListeners() {
         cc.style.display = "block";
         co.style.display = "block";
         document.getElementById("btn-toggle-console-body")?.setAttribute("aria-expanded", "true");
-        cc.scrollIntoView({ behavior: "smooth" });
+        scrollIntoViewRespectingMotion(cc);
     });
 
     // Console controls
@@ -189,16 +201,6 @@ function setupEventListeners() {
     // Rename, Embed Chapters & YouTube
     document.getElementById("btn-apply-rename").addEventListener("click", applyRename);
     document.getElementById("btn-embed-chapters").addEventListener("click", embedChaptersIntoMkv);
-    document.getElementById("btn-copy-yt-tags").addEventListener("click", (e) => {
-        copyWithFeedback(e.currentTarget, lastYoutubeTagsCsv || "", {
-            okLabel: "Tags copiadas!",
-            emptyLabel: "Nenhuma tag gerada",
-        });
-    });
-    document.getElementById("btn-copy-yt-desc").addEventListener("click", (e) => {
-        const text = document.getElementById("yt-description-box").value;
-        copyWithFeedback(e.currentTarget, text, { okLabel: "Descrição copiada!" });
-    });
 
     // C5: capítulos prontos para colar na descrição do YouTube
     document.getElementById("btn-copy-chapters")?.addEventListener("click", async (e) => {

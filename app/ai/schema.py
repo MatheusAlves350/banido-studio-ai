@@ -4,7 +4,7 @@ Analogia: o contador (capítulos, tempos, JSON) trabalha com a calculadora ao la
 fica para outra etapa. Aqui ficam a calculadora (temperatura baixa) e o conferente da folha (esquema).
 """
 import os
-from typing import Any, List
+from typing import Any
 
 # Capítulos, tempos e estrutura pedem precisão. Títulos criativos usam TEMPERATURE_CREATIVE (B9).
 TEMPERATURE_STRUCTURE = 0.2
@@ -18,7 +18,7 @@ ENV_TEMPERATURE = "BANIDO_AI_TEMPERATURE"
 class AISchemaError(ValueError):
     """A resposta da IA é um JSON válido, mas não tem o formato esperado."""
 
-    def __init__(self, problems: List[str], raw_text: str = "", duration_sec: Any = None):
+    def __init__(self, problems: list[str], raw_text: str = "", duration_sec: Any = None):
         super().__init__("Resposta da IA fora do formato esperado: " + "; ".join(problems))
         self.problems = problems
         self.raw_text = raw_text
@@ -42,12 +42,12 @@ def _has_text(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def validate_ai_schema(data: Any) -> List[str]:
+def validate_ai_schema(data: Any) -> list[str]:
     """Devolve a lista de problemas de estrutura (vazia = resposta aceita). Não olha o conteúdo."""
     if not isinstance(data, dict):
         return ["a resposta não é um objeto JSON { ... }"]
 
-    problems: List[str] = []
+    problems: list[str] = []
 
     if not _has_text(data.get("main_game")):
         problems.append("'main_game' ausente ou vazio")
@@ -87,7 +87,7 @@ def validate_ai_schema(data: Any) -> List[str]:
     return problems
 
 
-def build_correction_note(problems: List[str]) -> str:
+def build_correction_note(problems: list[str]) -> str:
     """Texto curto anexado ao pedido quando a primeira resposta veio fora do formato."""
     lista = "\n".join(f"- {p}" for p in problems)
     return (

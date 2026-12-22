@@ -16,7 +16,7 @@ O estado compartilhado de processos em execução (`ACTIVE_PROCESSES`) é proteg
    - Suporta gravações de 6 faixas (Mix, Host, Discord, Jogo, Desktop, Soundpad), 2 faixas (Mix/Discord + Mic) ou 1 faixa (fallback acústico).
    - Monitora avanço do FFmpeg e encerra a extração com erro claro se ficar 10 minutos sem progresso.
    - Permite normalização **YouTube Gold (`-15.5 LUFS`)** em passada única junto da extração.
-3. **Transcrição e Diarização (`app/transcriber_v3.py`, `app/transcription/`, `app/voice_bank*.py`)**:
+3. **Transcrição e Diarização (`app/transcription/`, `app/voice_bank*.py`)**:
    - `app/transcription/`: `pipeline.py` (orquestração), `runtime.py` (DLLs CUDA/memória/carregamento do Whisper), `audio_tracks.py`, `chunking.py`, `hallucination.py`, `glossary.py`, `edits.py`, `prompt.py` e `srt.py`.
    - Whisper `large-v3` com `word_timestamps=True`, checkpoints incrementais em JSON após cada bloco e liberação explícita de VRAM antes do SpeechBrain.
    - Banco de vozes modularizado (SpeechBrain ECAPA-TDNN): `voice_bank.py` (classificador, embeddings e pesos), `voice_bank_clustering.py` (extração de timbres, calibração de sessão e orquestração), `voice_bank_refinement.py` (agrupamento, sobreposições e resgate de falas curtas), `voice_bank_samples.py` (coleta e reconstrução do banco) e `voice_bank_cleanup.py` (limpeza).
