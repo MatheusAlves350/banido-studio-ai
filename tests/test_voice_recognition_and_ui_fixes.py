@@ -290,7 +290,7 @@ def test_ui_filename_before_rename_sidebar_toggle_and_history_scroll():
         + "renamed: describeRecording('2026-09-13 18-13-46 - CS2 - Jogada.mkv')"
         + "}));"
     )
-    res = subprocess.run(["node", "-e", node_code], capture_output=True, text=True, encoding="utf-8", check=True)
+    res = subprocess.run(["node"], input=node_code, capture_output=True, text=True, encoding="utf-8", check=True)
     parsed = json.loads(res.stdout)
     assert parsed["raw"]["title"] == "2026-09-13 18-13-46.mkv"
     assert parsed["renamed"]["title"] == "CS2 - Jogada"

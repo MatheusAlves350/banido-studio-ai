@@ -8,7 +8,9 @@ STATIC_JS = Path(__file__).resolve().parent.parent / "app" / "static" / "js"
 
 def _run_node(script: str) -> dict:
     res = subprocess.run(
-        ["node", "-e", script],
+        ["node"],
+        input=script,
+        encoding="utf-8",
         capture_output=True,
         text=True,
     )

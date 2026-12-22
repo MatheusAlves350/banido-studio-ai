@@ -590,7 +590,6 @@ def test_voice_bank_registra_cuda_dll_dirs_antes_de_importar_torch_e_speechbrain
 
 
 def test_register_cuda_dll_dirs_evita_duplicacao_de_handles_no_windows(tmp_path, monkeypatch):
-    from pathlib import PosixPath
     from app.transcription import runtime as rt
 
     torch_lib = tmp_path / "Lib" / "site-packages" / "torch" / "lib"
@@ -599,7 +598,7 @@ def test_register_cuda_dll_dirs_evita_duplicacao_de_handles_no_windows(tmp_path,
     nvidia_bin.mkdir(parents=True)
 
     added_dirs: list[str] = []
-    monkeypatch.setattr(rt, "Path", PosixPath)
+    monkeypatch.setattr(rt, "Path", type(tmp_path))
     monkeypatch.setattr(rt.os, "name", "nt")
     monkeypatch.setattr(sys, "prefix", str(tmp_path))
     monkeypatch.setattr(rt, "_DLL_DIR_HANDLES", [])

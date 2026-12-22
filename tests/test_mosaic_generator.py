@@ -28,7 +28,7 @@ def test_batch_command_abre_o_video_uma_vez_por_quadro_sem_decodificar_tudo(tmp_
 def test_extract_frames_fallback_cuda_para_cpu_loga_motivo(tmp_path, monkeypatch, capsys):
     calls = []
 
-    def fake_run(cmd, capture_output=True, check=False):
+    def fake_run(cmd, capture_output=True, check=False, **_kwargs):
         calls.append(cmd)
         if "-hwaccel" in cmd:
             return subprocess.CompletedProcess(cmd, 1, b"", b"CUDA_ERROR_OUT_OF_MEMORY\nCannot load cuvid\n")
@@ -51,7 +51,7 @@ def test_extract_frames_fallback_cuda_para_cpu_loga_motivo(tmp_path, monkeypatch
 def test_extract_frames_preserva_quadros_validos_em_falha_parcial(tmp_path, monkeypatch):
     calls = []
 
-    def fake_run(cmd, capture_output=True, check=False):
+    def fake_run(cmd, capture_output=True, check=False, **_kwargs):
         calls.append(cmd)
         jpgs = [Path(arg) for arg in cmd if arg.endswith(".jpg")]
         if "-hwaccel" in cmd:
@@ -80,7 +80,7 @@ def test_extract_frames_preserva_quadros_validos_em_falha_parcial(tmp_path, monk
 def test_extract_frames_fallback_quadro_a_quadro_apenas_para_faltantes(tmp_path, monkeypatch, capsys):
     calls = []
 
-    def fake_run(cmd, capture_output=True, check=False):
+    def fake_run(cmd, capture_output=True, check=False, **_kwargs):
         calls.append(cmd)
         jpgs = [Path(arg) for arg in cmd if arg.endswith(".jpg")]
         if len(calls) == 1:
@@ -113,7 +113,7 @@ def test_extract_frames_fallback_quadro_a_quadro_apenas_para_faltantes(tmp_path,
 def test_extract_frames_divide_lote_cuda_em_sublotes_seguros_para_nvdec(tmp_path, monkeypatch):
     calls = []
 
-    def fake_run(cmd, capture_output=True, check=False):
+    def fake_run(cmd, capture_output=True, check=False, **_kwargs):
         calls.append(cmd)
         for arg in cmd:
             if arg.endswith(".jpg"):
@@ -153,7 +153,7 @@ def test_get_cuda_batch_size_respeita_env_e_valida_faixa(tmp_path, monkeypatch):
 
     calls = []
 
-    def fake_run(cmd, capture_output=True, check=False):
+    def fake_run(cmd, capture_output=True, check=False, **_kwargs):
         calls.append(cmd)
         for arg in cmd:
             if arg.endswith(".jpg"):
@@ -172,7 +172,7 @@ def test_get_cuda_batch_size_respeita_env_e_valida_faixa(tmp_path, monkeypatch):
 def test_extract_frames_preserva_parciais_entre_sublotes_cuda_e_reprocessa_so_faltantes(tmp_path, monkeypatch, capsys):
     calls = []
 
-    def fake_run(cmd, capture_output=True, check=False):
+    def fake_run(cmd, capture_output=True, check=False, **_kwargs):
         calls.append(cmd)
         jpgs = [Path(arg) for arg in cmd if arg.endswith(".jpg")]
         if "-hwaccel" in cmd:
@@ -213,7 +213,7 @@ def test_extract_frames_preserva_parciais_entre_sublotes_cuda_e_reprocessa_so_fa
 def test_extract_frames_interrompe_sublotes_cuda_apos_falha_total_sem_quadros(tmp_path, monkeypatch):
     calls = []
 
-    def fake_run(cmd, capture_output=True, check=False):
+    def fake_run(cmd, capture_output=True, check=False, **_kwargs):
         calls.append(cmd)
         if "-hwaccel" in cmd:
             return subprocess.CompletedProcess(cmd, 1, b"", b"CUDA_ERROR_NO_DEVICE\n")
