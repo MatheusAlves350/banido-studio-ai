@@ -19,7 +19,6 @@ import zipfile
 from datetime import datetime, timedelta
 from importlib import metadata
 from pathlib import Path
-from typing import Any
 
 from app import config
 from app.diagnostics import (
@@ -346,16 +345,3 @@ def build_problem_zip(now: datetime | None = None) -> tuple:
         for nome, texto in files.items():
             zf.writestr(nome, texto)
     return buf.getvalue(), f"banido-relatorio-{now.strftime('%Y%m%d-%H%M%S')}.zip"
-
-
-def describe_contents() -> dict[str, Any]:
-    """Lista curta do que entra no relatório (mostrada na tela antes de baixar)."""
-    return {
-        "inclui": [
-            "Logs das últimas 24 horas (até 2 MB), sem falas transcritas",
-            "Resultado da verificação do programa e versões",
-            "Histórico das últimas execuções e relatório de queda, se houver",
-            "Opções do programa, sem chaves nem senhas",
-        ],
-        "nao_inclui": "Nenhum vídeo, áudio, transcrição, chave de API ou caminho completo de pasta é incluído.",
-    }

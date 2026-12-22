@@ -80,14 +80,6 @@ def get_job(job_id: str) -> dict[str, Any] | None:
         return public_view(job) if job else None
 
 
-def running_job_id() -> str | None:
-    with _LOCK:
-        for jid, job in _JOBS.items():
-            if job["state"] == "running":
-                return jid
-    return None
-
-
 def cancel_job(job_id: str) -> bool:
     with _LOCK:
         job = _JOBS.get(job_id)
