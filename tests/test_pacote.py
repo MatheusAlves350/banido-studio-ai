@@ -143,8 +143,10 @@ def test_navegacao_teclado_atualiza_pacote_no_navegador():
                 page.focus("#tab-btn-titulo")
                 page.keyboard.press("End")
                 assert page.get_attribute("#tab-btn-avancado", "aria-selected") == "true"
-                for _ in range(2):
+                for aba in ("transcricao", "publicar"):
+                    # Espera cada seleção antes da próxima tecla: sem isso o teste falha de forma intermitente.
                     page.keyboard.press("ArrowLeft")
+                    page.wait_for_selector(f'#tab-btn-{aba}[aria-selected="true"]:focus')
 
                 assert page.get_attribute("#tab-btn-publicar", "aria-selected") == "true"
                 assert page.input_value("#custom-title-input") == titulo_2

@@ -22,7 +22,7 @@ Aplicativo **local** (Windows, abre no navegador) que transforma gravações `.m
 
 ## 3. Comandos
 
-O CI roda em Linux com Python 3.11 e Node 20, sem torch, Whisper ou SpeechBrain.
+O programa é suportado somente no Windows. O CI roda lint, tipos e testes em Linux e repete os testes em Windows, com Python 3.11 e Node 20, sem torch, Whisper ou SpeechBrain.
 
 ```bash
 pip install -r requirements-dev.txt
@@ -30,12 +30,11 @@ export BANIDO_BASE_DIR=/tmp/banido_data BANIDO_OBS_DIR=/tmp/banido_obs BANIDO_TE
 
 mypy app
 find app/static -name '*.js' -print0 | xargs -0 -n1 node --check
-bash -n start.sh
 ruff check app tests
 coverage run -m pytest -q && coverage report   # piso: 55%
 ```
 
-- **Rodar o painel:** `python -m app.main` (ou `start.sh` / `Iniciar_Banido_Studio.bat`), em `http://127.0.0.1:8765`.
+- **Rodar o painel:** `python -m app.main` (ou `Iniciar_Banido_Studio.bat`), em `http://127.0.0.1:8765`.
 - **Instalação completa:** `requirements.txt`, com PyTorch CUDA instalado antes. Ver `README.md`.
 - **Release:** `.github/workflows/release.yml` compila o instalador (Inno Setup) em Windows quando uma tag `v*` é enviada.
 
@@ -45,10 +44,11 @@ coverage run -m pytest -q && coverage report   # piso: 55%
 |---|---|---|
 | Painel e API | `app/main.py`, `app/routers/` | FastAPI; precisa continuar respondendo durante o processamento |
 | Processamento pesado | `app/worker.py`, `app/worker_control.py` | Subprocesso com GPU e FFmpeg |
-| Transcrição | `app/transcriber_v3.py`, `app/transcription/` | faster-whisper `large-v3`, blocos de 5 min, checkpoints em JSON |
+| Transcrição | `app/transcription/` | faster-whisper `large-v3`, blocos de 5 min, checkpoints em JSON |
 | Vozes | `app/voice_bank*.py` | SpeechBrain ECAPA-TDNN, em subprocesso isolado |
 | IA | `app/ai/` | Gemini, NVIDIA NIM, Ollama (opcional, local); Claude Web por copiar e colar |
 | Visão | `app/mosaic_generator.py`, `app/extra_mosaics.py`, `app/thumbnails.py` | Mosaico 4x4 e miniaturas |
+| Subprocessos | `app/win_subproc.py` | Usar `run_silent`/`popen_silent`, para não abrir janelas de console |
 | Cortes e capítulos | `app/lossless_media.py`, `app/clip_*.py`, `app/cut_batch.py` | `ffmpeg -c:v copy`, `mkvpropedit` |
 | Interface | `app/static/` | HTML, CSS e JavaScript puros |
 | Configuração | `app/config.py`, `app/env_settings.py` | `.env` e editor visual |
