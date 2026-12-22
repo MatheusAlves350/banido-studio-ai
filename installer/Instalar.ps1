@@ -146,6 +146,81 @@ function Perguntar([string]$texto, [string]$padrao) {
     } catch { return $padrao }
 }
 
+function EncontrarNvidiaSmi {
+    $cmd = Get-Command nvidia-smi -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmd) {
+        if (-not [string]::IsNullOrWhiteSpace($cmd.Source)) { return $cmd.Source }
+        if (-not [string]::IsNullOrWhiteSpace($cmd.Path)) { return $cmd.Path }
+        return 'nvidia-smi'
+    }
+
+    $candidatos = New-Object System.Collections.Generic.List[string]
+    foreach ($varEnv in @('SystemRoot', 'WINDIR')) {
+        $sysroot = [Environment]::GetEnvironmentVariable($varEnv)
+        if (-not [string]::IsNullOrWhiteSpace($sysroot)) {
+            $candidatos.Add((Join-Path $sysroot 'System32\nvidia-smi.exe'))
+        }
+    }
+    foreach ($varEnv in @('ProgramW6432', 'ProgramFiles', 'ProgramFiles(x86)')) {
+        $base = [Environment]::GetEnvironmentVariable($varEnv)
+        if (-not [string]::IsNullOrWhiteSpace($base)) {
+            $candidatos.Add((Join-Path $base 'NVIDIA Corporation\NVSMI\nvidia-smi.exe'))
+        }
+    }
+    $candidatos.Add('C:\Windows\System32\nvidia-smi.exe')
+    $candidatos.Add('C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe')
+
+    $vistos = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($cand in $candidatos) {
+        if ($vistos.Add($cand) -and (Test-Path -LiteralPath $cand)) {
+            return $cand
+        }
+    }
+    return $null
+}
+
+function ErroCargaRuntimeCpp([string]$saida) {
+    if ([string]::IsNullOrWhiteSpace($saida)) { return $false }
+    return ($saida -match 'WinError 126|msvcp140\.dll|vcruntime140\.dll')
+}
+
+function TentarInstalarVcRedist {
+    $winget = Get-Command winget -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $winget) {
+        Write-Host '    winget nao encontrado. Instale manualmente o Microsoft Visual C++ Redistributable 2015-2022 (x64):' -ForegroundColor Yellow
+        Write-Host '    https://aka.ms/vs/17/release/vc_redist.x64.exe' -ForegroundColor Yellow
+        return $false
+    }
+    $r = Perguntar 'Instalar Microsoft Visual C++ Redistributable x64 automaticamente via winget? (S/N) [S]' 'S'
+    if ($r -notmatch '^[sSyY]') { return $false }
+
+    $wingetExe = if (-not [string]::IsNullOrWhiteSpace($winget.Source)) { $winget.Source } else { 'winget' }
+    Write-Host '    instalando Microsoft Visual C++ Redistributable x64 via winget...'
+    $saidaWinget = ExecutarQuieto $wingetExe @(
+        'install',
+        '--id', 'Microsoft.VCRedist.2015+.x64',
+        '--exact',
+        '--accept-package-agreements',
+        '--accept-source-agreements',
+        '--silent'
+    )
+    if ($script:CodigoSaida -ne 0 -and -not [string]::IsNullOrWhiteSpace($saidaWinget)) {
+        Write-Host "    aviso ao rodar winget (codigo $($script:CodigoSaida)): $saidaWinget" -ForegroundColor Yellow
+    }
+    return $true
+}
+
+function ExecutarImportTorch([string]$codigoPython) {
+    $saida = ExecutarQuieto $PythonExe @('-c', $codigoPython)
+    if ($script:CodigoSaida -ne 0 -and (ErroCargaRuntimeCpp $saida)) {
+        Write-Host '    Falha ao importar PyTorch por falta de DLL do Visual C++ Redistributable x64.' -ForegroundColor Yellow
+        if (TentarInstalarVcRedist) {
+            $saida = ExecutarQuieto $PythonExe @('-c', $codigoPython)
+        }
+    }
+    return $saida
+}
+
 function DiscosFixos {
     @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction SilentlyContinue | Where-Object { $_.FreeSpace -ne $null })
 }
@@ -477,8 +552,11 @@ try {
     Etapa '3/6' 'Instalando bibliotecas de IA (pode levar 10 a 30 minutos; downloads grandes)...'
     $temNvidia = $false
     if (-not $ForcarCpu) {
-        $smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
-        if ($smi) { $null = ExecutarQuieto 'nvidia-smi' @('-L'); $temNvidia = ($script:CodigoSaida -eq 0) }
+        $smi = EncontrarNvidiaSmi
+        if ($smi) {
+            $null = ExecutarQuieto $smi @('-L')
+            $temNvidia = ($script:CodigoSaida -eq 0)
+        }
     }
     if ($temNvidia) {
         Write-Host '    Placa NVIDIA detectada: instalando PyTorch com CUDA.'
@@ -503,7 +581,11 @@ try {
 
     # Rede de seguranca: se mesmo assim o PyTorch ficou sem CUDA, reinstala so ele (sem mexer nas outras bibliotecas).
     if ($temNvidia) {
-        $ver = ExecutarQuieto $PythonExe @('-c', 'import torch; print(torch.__version__)')
+        $ver = ExecutarImportTorch 'import torch; print(torch.__version__)'
+        if ($script:CodigoSaida -ne 0) {
+            Write-Host '    Aviso: nao foi possivel importar o PyTorch. Instale o Microsoft Visual C++ Redistributable 2015-2022 (x64): https://aka.ms/vs/17/release/vc_redist.x64.exe' -ForegroundColor Yellow
+            throw "Falha ao importar PyTorch na verificacao de CUDA (codigo $($script:CodigoSaida)): $ver"
+        }
         $ver = ($ver -split "`r?`n" | Select-Object -Last 1)
         if ($ver -notmatch '\+cu') {
             Write-Host "    PyTorch sem CUDA detectado ($ver). Reinstalando a versao com CUDA..." -ForegroundColor Yellow
@@ -588,7 +670,11 @@ try {
     try { [System.IO.File]::WriteAllText((Join-Path $env:TEMP 'banido_ultima_instalacao.txt'), $launcher, (New-Object System.Text.UTF8Encoding($false))) } catch {}
 
     # Verificacao rapida
-    $info = ExecutarQuieto $PythonExe @('-c', "import torch; print(torch.__version__, 'sim' if torch.cuda.is_available() else 'nao')")
+    $info = ExecutarImportTorch "import torch; print(torch.__version__, 'sim' if torch.cuda.is_available() else 'nao')"
+    if ($script:CodigoSaida -ne 0) {
+        Write-Host '    Aviso: nao foi possivel importar o PyTorch. Instale o Microsoft Visual C++ Redistributable 2015-2022 (x64): https://aka.ms/vs/17/release/vc_redist.x64.exe' -ForegroundColor Yellow
+        throw "Falha ao importar PyTorch na verificacao final (codigo $($script:CodigoSaida)): $info"
+    }
     $info = ($info -split "`r?`n" | Select-Object -Last 1)
     Write-Host ""
     Write-Host "PyTorch / CUDA disponivel: $info"

@@ -204,11 +204,13 @@ def probe_gpu_readiness() -> dict[str, Any]:
     missing = [pkg for pkg in ("ctranslate2", "faster-whisper") if not _is_installed(vmap.get(pkg, ""))]
     torch_v = vmap.get("torch", "")
     torch_installed = _is_installed(torch_v)
-    torch_is_cpu_only = torch_installed and "+cpu" in torch_v.lower()
     torch_has_cuda = torch_installed and "+cu" in torch_v.lower()
+    torch_has_cpu_suffix = torch_installed and "+cpu" in torch_v.lower()
+    torch_missing_cuda_win = torch_installed and os.name == "nt" and not torch_has_cuda
+    torch_is_cpu_only = torch_has_cpu_suffix or torch_missing_cuda_win
     has_nvidia_cudnn = any(name.startswith("nvidia-cudnn") for name, _ in versions)
     has_nvidia_cublas = any(name.startswith("nvidia-cublas") for name, _ in versions)
-    has_cuda_libs = torch_has_cuda or has_nvidia_cudnn or has_nvidia_cublas
+    has_cuda_libs = torch_has_cuda or (has_nvidia_cudnn and has_nvidia_cublas)
 
     if mismatch:
         return {
@@ -235,11 +237,21 @@ def probe_gpu_readiness() -> dict[str, Any]:
         }
 
     if torch_is_cpu_only or not has_cuda_libs:
-        motivo = (
-            f"O PyTorch instalado ({torch_v}) é somente CPU."
-            if torch_is_cpu_only
-            else "Bibliotecas CUDA/cuDNN (nvidia-cudnn ou PyTorch com CUDA) não foram detectadas no ambiente Python."
-        )
+        if torch_has_cpu_suffix:
+            motivo = f"O PyTorch instalado ({torch_v}) é somente CPU."
+            fix = "Reinstale o PyTorch com suporte a CUDA (--index-url https://download.pytorch.org/whl/cu121) ou use o instalador oficial do Banido Studio."
+        elif torch_missing_cuda_win:
+            motivo = f"O PyTorch instalado ({torch_v}) não possui suporte a CUDA (wheel sem sufixo +cu no Windows)."
+            fix = "Reinstale o PyTorch com suporte a CUDA (--index-url https://download.pytorch.org/whl/cu121) ou use o instalador oficial do Banido Studio."
+        elif has_nvidia_cudnn and not has_nvidia_cublas:
+            motivo = "A pilha CUDA está incompleta no ambiente Python: nvidia-cudnn foi encontrado, mas falta nvidia-cublas."
+            fix = "Instale nvidia-cublas (junto com nvidia-cudnn) ou a versão com CUDA do PyTorch, ou use o instalador oficial para ativar a transcrição na GPU."
+        elif has_nvidia_cublas and not has_nvidia_cudnn:
+            motivo = "A pilha CUDA está incompleta no ambiente Python: nvidia-cublas foi encontrado, mas falta nvidia-cudnn."
+            fix = "Instale nvidia-cudnn (junto com nvidia-cublas) ou a versão com CUDA do PyTorch, ou use o instalador oficial para ativar a transcrição na GPU."
+        else:
+            motivo = "Bibliotecas CUDA/cuDNN (nvidia-cudnn e nvidia-cublas, ou PyTorch com CUDA) não foram detectadas no ambiente Python."
+            fix = "Instale a versão com suporte a CUDA do PyTorch e das bibliotecas cuDNN/cuBLAS, ou use o instalador oficial para ativar a transcrição na GPU."
         return {
             "has_nvidia": True,
             "cuda_ready": False,
@@ -248,7 +260,7 @@ def probe_gpu_readiness() -> dict[str, Any]:
             "cudnn_mismatch": "",
             "missing_packages": [],
             "issue": motivo,
-            "fix": "Instale a versão com suporte a CUDA do PyTorch e das bibliotecas cuDNN, ou use o instalador oficial para ativar a transcrição na GPU.",
+            "fix": fix,
         }
 
     return {

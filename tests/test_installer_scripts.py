@@ -171,3 +171,73 @@ def test_inno_setup_melhor_disco_filtra_drive_fixed():
     assert "GetDriveTypeW(Raiz) = DRIVE_FIXED" in corpo
     assert corpo.index("GetDriveTypeW(Raiz) = DRIVE_FIXED") < corpo.index("GetSpaceOnDisk(")
 
+
+def test_instalador_busca_nvidia_smi_fora_do_path():
+    ps1 = (RAIZ / "installer" / "Instalar.ps1").read_text(encoding="ascii")
+    m_fn = re.search(r"function EncontrarNvidiaSmi\b.*?\r?\n\}", ps1, re.DOTALL)
+    assert m_fn, "function EncontrarNvidiaSmi nao encontrada"
+    corpo = m_fn.group(0)
+
+    assert "Get-Command nvidia-smi" in corpo
+    for esperado in (
+        "'SystemRoot'",
+        "'WINDIR'",
+        r"System32\nvidia-smi.exe",
+        "'ProgramW6432'",
+        "'ProgramFiles'",
+        "'ProgramFiles(x86)'",
+        r"NVIDIA Corporation\NVSMI\nvidia-smi.exe",
+    ):
+        assert esperado in corpo, f"Falta '{esperado}' em EncontrarNvidiaSmi"
+
+    assert "$smi = EncontrarNvidiaSmi" in ps1
+    assert "ExecutarQuieto $smi @('-L')" in ps1
+    assert "ExecutarQuieto 'nvidia-smi' @('-L')" not in ps1
+    assert "$temNvidia = ($script:CodigoSaida -eq 0)" in ps1
+
+
+def test_instalador_valida_codigo_saida_import_torch_e_oferece_vcredist():
+    ps1 = (RAIZ / "installer" / "Instalar.ps1").read_text(encoding="ascii")
+
+    m_err = re.search(r"function ErroCargaRuntimeCpp\b.*?\r?\n\}", ps1, re.DOTALL)
+    assert m_err, "function ErroCargaRuntimeCpp nao encontrada"
+    corpo_err = m_err.group(0)
+    assert "WinError 126" in corpo_err
+    assert r"msvcp140\.dll" in corpo_err
+    assert r"vcruntime140\.dll" in corpo_err
+
+    m_vc = re.search(r"function TentarInstalarVcRedist\b.*?\r?\n\}", ps1, re.DOTALL)
+    assert m_vc, "function TentarInstalarVcRedist nao encontrada"
+    corpo_vc = m_vc.group(0)
+    assert "Get-Command winget" in corpo_vc
+    assert "Perguntar " in corpo_vc
+    assert "Read-Host" not in corpo_vc
+    assert "Microsoft.VCRedist.2015+.x64" in corpo_vc
+    assert "--accept-package-agreements" in corpo_vc
+    assert "--accept-source-agreements" in corpo_vc
+    assert "--silent" in corpo_vc
+
+    m_imp = re.search(r"function ExecutarImportTorch\b.*?\r?\n\}", ps1, re.DOTALL)
+    assert m_imp, "function ExecutarImportTorch nao encontrada"
+    corpo_imp = m_imp.group(0)
+    assert "$script:CodigoSaida -ne 0" in corpo_imp
+    assert "ErroCargaRuntimeCpp" in corpo_imp
+    assert "TentarInstalarVcRedist" in corpo_imp
+    assert corpo_imp.count("ExecutarQuieto $PythonExe") == 2
+
+    # Rede de seguranca na etapa 3 valida $script:CodigoSaida
+    idx_seg = ps1.index("ExecutarImportTorch 'import torch; print(torch.__version__)'")
+    idx_reinst = ps1.index("if ($ver -notmatch '\\+cu')")
+    bloco_seg = ps1[idx_seg:idx_reinst]
+    assert "if ($script:CodigoSaida -ne 0)" in bloco_seg
+    assert "throw " in bloco_seg
+
+    # Verificacao final na etapa 6 valida $script:CodigoSaida e falha antes de INSTALACAO CONCLUIDA!
+    idx_final = ps1.index('ExecutarImportTorch "import torch; print(torch.__version__')
+    idx_concluida = ps1.index("INSTALACAO CONCLUIDA!")
+    bloco_final = ps1[idx_final:idx_concluida]
+    assert "if ($script:CodigoSaida -ne 0)" in bloco_final
+    assert "Visual C++ Redistributable" in bloco_final
+    assert "throw " in bloco_final
+
+
