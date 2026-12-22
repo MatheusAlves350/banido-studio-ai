@@ -1,11 +1,11 @@
 import os
 import sys
-import shutil
 import platform
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Optional
+
+from app import windows_probe
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -132,18 +132,7 @@ def _detect_gpu_name() -> str:
     env_gpu = (os.getenv("BANIDO_GPU_LABEL") or "").strip()
     if env_gpu:
         return env_gpu
-    if shutil.which("nvidia-smi"):
-        try:
-            res = subprocess.run(
-                ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2
-            )
-            line = (res.stdout or "").strip().splitlines()[0] if res.returncode == 0 and (res.stdout or "").strip() else ""
-            if line:
-                return line
-        except Exception:
-            pass
-    return "CPU / GPU Local"
+    return windows_probe.detect_gpu_label() or "CPU / GPU Local"
 
 
 def _detect_ram_label() -> str:
@@ -186,7 +175,7 @@ def _detect_cpu_label() -> str:
     env_cpu = (os.getenv("BANIDO_CPU_LABEL") or "").strip()
     if env_cpu:
         return env_cpu
-    cpu = platform.processor() or platform.machine() or "CPU"
+    cpu = windows_probe.detect_cpu_name()
     cores = os.cpu_count()
     return f"{cpu} ({cores} Threads)" if cores else cpu
 

@@ -10,11 +10,11 @@ import re
 import shutil
 import sys
 from datetime import datetime
-from importlib import metadata
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional
 from urllib.parse import urlencode
 
 from app import config, security, updater
+from app.windows_probe import GPU_PACKAGES, cudnn_mismatch_hint, gpu_library_versions  # noqa: F401
 from app.config import (
     ISOLATE_VOICE_SUBPROCESS,
     PC_SPECS,
@@ -41,8 +41,13 @@ _SECRET_PATTERNS = [
     ),
 ]
 
-_WIN_USER_PATH_RE = re.compile(r"([A-Za-z]:\\Users\\)([^\\/\r\n\"'<>|]+)", re.IGNORECASE)
-_POSIX_USER_PATH_RE = re.compile(r"(/(?:home|Users)/)([^/\r\n\"'<>|\s]+)")
+_WIN_USER_PATH_RE = re.compile(
+    r"((?:[A-Za-z]:(?:\\\\|\\|/)|\\\\|\\)Users(?:\\\\|\\|/))([^\\/\r\n\"'<>|]+)",
+    re.IGNORECASE,
+)
+_POSIX_USER_PATH_RE = re.compile(
+    r"(/(?:home|Users)/)([^/\r\n\"'<>|]+(?=/)|[^/\r\n\"'<>|\s]+)"
+)
 _IPV4_RE = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
 _TRANSCRIPT_LINE_RE = re.compile(r"^(?:\[\d{2}:\d{2}:\d{2}\]\s*)?\[FALA #\d+\].*$")
 _MEDIA_FILENAME_RE = re.compile(r"[^\\/\r\n\"'<>|:*?]+\.(mkv|mp4|srt|wav)\b", re.IGNORECASE)
@@ -151,64 +156,6 @@ def _read_tail_file(path_str: str, max_lines: int) -> str:
         return f"[Não foi possível ler o arquivo de log: {e}]"
 
 
-# Bibliotecas que carregam CUDA/cuDNN no processo de transcrição (issue #127).
-GPU_PACKAGES = ("ctranslate2", "faster-whisper", "torch", "torchaudio", "speechbrain")
-
-
-def _major_minor(version: str) -> Tuple[int, int]:
-    m = re.match(r"(\d+)\.(\d+)", version or "")
-    return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
-
-
-def gpu_library_versions() -> List[Tuple[str, str]]:
-    """
-    Versões exatas das bibliotecas de GPU, lidas só dos metadados instalados
-    (sem importar torch nem ctranslate2, que são pesados e podem derrubar o painel).
-    Inclui os pacotes nvidia-* (cuDNN, cuBLAS, runtime) quando existirem.
-    """
-    out: List[Tuple[str, str]] = []
-    for nome in GPU_PACKAGES:
-        try:
-            out.append((nome, metadata.version(nome)))
-        except Exception:
-            out.append((nome, "não instalado"))
-    try:
-        extras = sorted(
-            {
-                (str(d.metadata["Name"] or "").lower(), d.version)
-                for d in metadata.distributions()
-                if str(d.metadata["Name"] or "").lower().startswith("nvidia-")
-            }
-        )
-        out.extend(extras)
-    except Exception:
-        pass
-    return out
-
-
-def cudnn_mismatch_hint(versions: List[Tuple[str, str]]) -> str:
-    """
-    Aviso quando o Whisper (ctranslate2) e o torch esperam versões diferentes do cuDNN.
-    Regras públicas: ctranslate2 4.5+ usa cuDNN 9 (4.0 a 4.4 usam cuDNN 8);
-    torch 2.4+ traz cuDNN 9 (até 2.3, cuDNN 8). Combinação diferente é suspeita da queda 0xC0000409.
-    """
-    v = dict(versions)
-    ct2, torch_v = v.get("ctranslate2", ""), v.get("torch", "")
-    if not ct2[:1].isdigit() or not torch_v[:1].isdigit():
-        return ""
-    ct2_mm, torch_mm = _major_minor(ct2), _major_minor(torch_v)
-    if ct2_mm[0] < 4:
-        return ""
-    ct2_cudnn = 9 if ct2_mm >= (4, 5) else 8
-    torch_cudnn = 9 if torch_mm >= (2, 4) else 8
-    if ct2_cudnn == torch_cudnn:
-        return ""
-    return (
-        f"Atenção: ctranslate2 {ct2} espera cuDNN {ct2_cudnn}, mas torch {torch_v} traz cuDNN {torch_cudnn}. "
-        "Essa mistura é a principal suspeita da queda 0xC0000409."
-    )
-
-
 def _safe_version_label() -> str:
     local = updater.get_local_version()
     if local.get("mode") == "git" and local.get("sha"):
@@ -228,13 +175,18 @@ def build_diagnostic_report(
     ou abertura de Issue pré-preenchida no GitHub.
     """
     has_ffmpeg = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
-    has_mkvpropedit = bool(shutil.which("mkvpropedit"))
+    try:
+        from app.lossless_media import find_mkvpropedit
+        has_mkvpropedit = bool(find_mkvpropedit())
+    except Exception:
+        has_mkvpropedit = bool(shutil.which("mkvpropedit"))
 
     env_lines = [
         f"- **Data/Hora:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
         f"- **Versão:** {_safe_version_label()}",
         f"- **Sistema:** {platform.system()} {platform.release()} ({platform.machine()})",
         f"- **Python:** {sys.version.split()[0]}",
+        f"- **CPU:** {PC_SPECS.get('cpu', 'Desconhecida')}",
         f"- **GPU:** {PC_SPECS.get('gpu', 'Desconhecida')}",
         f"- **FFmpeg:** {'OK' if has_ffmpeg else 'Não encontrado'} | **mkvpropedit:** {'OK' if has_mkvpropedit else 'Ausente'}",
         (

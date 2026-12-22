@@ -115,3 +115,35 @@ def test_video_ja_normalizado_nao_conta_espaco_do_mkv(monkeypatch, tmp_path):
         wc.launch_worker_subprocess(7, "full", "", "gemini", "", normalize_audio=True)
     assert exc.value.status_code == 507
     assert seen["norm"] is False
+
+
+def test_bloqueio_apenas_em_gravacoes_nao_sugere_trocar_temporarios(monkeypatch, tmp_path):
+    temp_dir = tmp_path / "temp_disk"
+    rec_dir = tmp_path / "rec_disk"
+    temp_dir.mkdir()
+    rec_dir.mkdir()
+
+    monkeypatch.setattr(ds, "_device_id", lambda p: "dev_temp" if p == temp_dir else "dev_rec")
+    monkeypatch.setattr(ds, "free_bytes", lambda p: 200 * GB if p == temp_dir else 1 * GB)
+
+    r = ds.check_process_space(_video(horas=1, gb=40), True, temp_dir, rec_dir)
+    assert r["level"] == ds.BLOCKED
+    assert str(rec_dir) in r["message"]
+    assert "pasta das gravações" in r["message"]
+    assert "pasta de temporários" not in r["message"]
+
+
+def test_bloqueio_em_temporarios_sugere_trocar_pasta_de_temporarios(monkeypatch, tmp_path):
+    temp_dir = tmp_path / "temp_disk"
+    rec_dir = tmp_path / "rec_disk"
+    temp_dir.mkdir()
+    rec_dir.mkdir()
+
+    monkeypatch.setattr(ds, "_device_id", lambda p: "dev_temp" if p == temp_dir else "dev_rec")
+    monkeypatch.setattr(ds, "free_bytes", lambda p: int(0.1 * GB) if p == temp_dir else 200 * GB)
+
+    r = ds.check_process_space(_video(horas=2, gb=40), True, temp_dir, rec_dir)
+    assert r["level"] == ds.BLOCKED
+    assert str(temp_dir) in r["message"]
+    assert "pasta de temporários" in r["message"]
+
