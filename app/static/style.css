@@ -546,6 +546,9 @@ button:disabled { cursor: default; opacity: 0.5; }
     .rename-action, .pack-row, .inline-form { flex-direction: column; }
     .rename-action input, .pack-row input { width: 100%; }
 }
+@container (max-width: 360px) {
+    .title-option-actions { margin-inline-start: 23px; }
+}
 
 /* ---------- Etapas 1 e 2 ---------- */
 
@@ -660,7 +663,7 @@ button:disabled { cursor: default; opacity: 0.5; }
 .advanced { border-top: 1px solid var(--line-soft); padding-top: 12px; }
 .advanced summary { cursor: pointer; color: var(--muted); font-size: 0.8125rem; width: fit-content; }
 .advanced summary:hover { color: var(--text); }
-.advanced-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-top: 12px; }
+.advanced-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 14px; margin-top: 12px; }
 .advanced-grid .field-label { font-weight: 500; color: var(--muted); font-size: 0.78125rem; }
 .advanced-grid select, .advanced-grid button { width: 100%; }
 
@@ -836,8 +839,9 @@ progress.progress-bar::-moz-progress-bar {
 .title-options-list { display: grid; gap: 6px; margin-bottom: 14px; }
 .title-option-item {
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-start;
-    gap: 10px;
+    gap: 8px 10px;
     padding: 10px 12px;
     border: 1px solid var(--line-soft);
     border-radius: var(--r-ctrl);
@@ -846,7 +850,7 @@ progress.progress-bar::-moz-progress-bar {
 }
 .title-option-item:hover { border-color: var(--line); background: var(--panel-2); }
 .title-option-item:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
-.title-option-item input { margin-top: 3px; accent-color: var(--accent); }
+.title-option-item input { margin-top: 3px; accent-color: var(--accent); flex-shrink: 0; }
 .rename-action { display: flex; gap: 8px; }
 .rename-action input { flex: 1; }
 .mosaic-preview-wrapper img { width: 100%; display: block; border-radius: var(--r-ctrl); border: 1px solid var(--line-soft); }
@@ -865,7 +869,7 @@ progress.progress-bar::-moz-progress-bar {
 }
 
 /* Vozes */
-.speaker-cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.speaker-cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 12px; }
 .speaker-card {
     container-type: inline-size;
     display: flex;
@@ -907,7 +911,7 @@ progress.progress-bar::-moz-progress-bar {
 .cut-sep { color: var(--faint); font-size: 0.78125rem; }
 .cut-options { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
 
-.highlights-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.highlights-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 12px; }
 .highlight-card {
     container-type: inline-size;
     display: flex;
@@ -1204,9 +1208,9 @@ dialog.modal-card[open] {
 .validation-box.validation-error { color: var(--err); border-color: color-mix(in oklab, var(--err) 45%, transparent); }
 
 /* Estilos de título (B9) */
-.title-option-text { flex: 1; }
+.title-option-text { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
 .title-style-tag { font-size: 0.75rem; color: var(--faint); margin-right: 4px; }
-.title-option-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.title-option-actions { display: flex; flex-wrap: wrap; gap: 6px; max-width: 100%; }
 
 /* Destaques conferidos contra a fala (B2) */
 .highlight-adjust { margin-top: 4px; font-size: 0.78125rem; color: var(--faint); }
@@ -1214,7 +1218,7 @@ dialog.modal-card[open] {
 .highlight-scores { font-size: 0.78125rem; color: var(--faint); margin-top: 2px; }
 
 /* Sugestão de miniatura (B6) */
-.thumbnail-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-top: 12px; }
+.thumbnail-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 12px; margin-top: 12px; }
 .thumbnail-item { margin: 0; }
 .thumbnail-item img { width: 100%; border-radius: 6px; display: block; }
 .thumbnail-item figcaption { font-size: 0.78125rem; color: var(--faint); margin-top: 4px; }
