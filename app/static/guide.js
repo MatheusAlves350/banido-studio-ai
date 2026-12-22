@@ -79,6 +79,7 @@
     }
 
     function selectTab(panelId, focus = false) {
+        let activeTab = null;
         tabs().forEach(t => {
             const on = t.getAttribute("aria-controls") === panelId;
             t.setAttribute("aria-selected", on ? "true" : "false");
@@ -86,10 +87,17 @@
             const panel = $(t.getAttribute("aria-controls"));
             if (panel) panel.hidden = on ? false : "until-found";
             if (on) {
+                activeTab = t;
                 t.scrollIntoView({ block: "nearest", inline: "nearest" });
                 if (focus) t.focus();
             }
         });
+        if (activeTab) {
+            activeTab.dispatchEvent(new CustomEvent("guide:tabchange", {
+                bubbles: true,
+                detail: { panelId, tab: activeTab },
+            }));
+        }
     }
 
     function setupTabs() {
