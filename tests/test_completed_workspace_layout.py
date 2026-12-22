@@ -455,9 +455,11 @@ setupEventListeners();
     )
 
     proc = subprocess.run(
-        ["node", "-e", node_script],
+        ["node"],
+        input=node_script,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0, f"Node falhou:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
