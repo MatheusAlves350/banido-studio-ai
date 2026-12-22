@@ -15,7 +15,7 @@ from app.transcription.edits import (
 )
 from app.transcription.glossary import load_glossary
 from app.voice_bank import list_known_voice_names
-from app.worker_control import SPEAKER_CONFIRM_LOCK, _ensure_not_busy
+from app.worker_control import RESTORE_RWLOCK, _ensure_not_busy, get_video_lock
 
 router = APIRouter()
 
@@ -88,7 +88,7 @@ def edit_transcript_segment(video_id: int, req: TranscriptEditRequest):
     text = clean_text(req.text)
     if not text:
         raise HTTPException(status_code=400, detail="O texto da fala não pode ficar vazio.")
-    with SPEAKER_CONFIRM_LOCK:
+    with RESTORE_RWLOCK.read_lock(), get_video_lock(video_id):
         _ensure_not_busy(video_id, "editar a legenda deste vídeo")
         video, segments = _load_segment(video_id, req.index, req.start)
         seg = segments[req.index]
@@ -110,7 +110,7 @@ def edit_transcript_segment(video_id: int, req: TranscriptEditRequest):
 @router.post("/api/video/{video_id}/transcript/undo")
 def undo_transcript_edit(video_id: int, req: TranscriptUndoRequest):
     _ensure_not_busy(video_id, "desfazer a edição da legenda deste vídeo")
-    with SPEAKER_CONFIRM_LOCK:
+    with RESTORE_RWLOCK.read_lock(), get_video_lock(video_id):
         _ensure_not_busy(video_id, "desfazer a edição da legenda deste vídeo")
         video, segments = _load_segment(video_id, req.index, req.start)
         seg = segments[req.index]

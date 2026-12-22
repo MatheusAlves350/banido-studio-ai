@@ -8,6 +8,9 @@ import secrets
 import tempfile
 import threading
 import subprocess
+import weakref
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from fastapi import HTTPException
@@ -29,10 +32,95 @@ from app.model_catalog import (
 from app.win_subproc import popen_silent, run_silent
 
 
+class _ReadWriteLock:
+    """Trava leitores-escritor com prioridade para escritores (barreira de restauração)."""
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition(threading.Lock())
+        self._readers = 0
+        self._writer_active = False
+        self._writers_waiting = 0
+
+    @contextmanager
+    def read_lock(self) -> Iterator[None]:
+        with self._cond:
+            while self._writer_active or self._writers_waiting > 0:
+                self._cond.wait()
+            self._readers += 1
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._readers -= 1
+                if self._readers == 0:
+                    self._cond.notify_all()
+
+    @contextmanager
+    def write_lock(self) -> Iterator[None]:
+        with self._cond:
+            self._writers_waiting += 1
+            try:
+                while self._writer_active or self._readers > 0:
+                    self._cond.wait()
+                self._writer_active = True
+            finally:
+                self._writers_waiting -= 1
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._writer_active = False
+                self._cond.notify_all()
+
+
+class _VideoLock:
+    """Lock por vídeo com suporte a weakref para limpeza automática quando ocioso."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        if timeout == -1:
+            return self._lock.acquire(blocking)
+        return self._lock.acquire(blocking, timeout)
+
+    def release(self) -> None:
+        self._lock.release()
+
+    def locked(self) -> bool:
+        return self._lock.locked()
+
+    def __enter__(self) -> bool:
+        return self._lock.acquire()
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        self._lock.release()
+
+
 # Mapa em memória dos processos worker ativos:
 # video_id -> {"proc": Popen, "job_id": int, "mode": str, "boot_log": Path, "boot_fh": file}
 ACTIVE_PROCESSES: dict[int, dict[str, Any]] = {}
-SPEAKER_CONFIRM_LOCK = threading.Lock()
+# Hierarquia estrita de locks (sempre nesta ordem para evitar deadlocks):
+#   1. RESTORE_RWLOCK (read_lock para mutações; write_lock exclusivo para backup_restore)
+#   2. get_video_lock(video_id) OU VOICE_BANK_LOCK (nunca ambos ao mesmo tempo)
+#   3. PROCESS_LOCK
+RESTORE_RWLOCK = _ReadWriteLock()
+VOICE_BANK_LOCK = threading.Lock()
+_VIDEO_LOCKS_GUARD = threading.Lock()
+_VIDEO_LOCKS: weakref.WeakValueDictionary[int, _VideoLock] = weakref.WeakValueDictionary()
+
+
+def get_video_lock(video_id: int) -> _VideoLock:
+    """Retorna o lock dedicado de um vídeo, removendo-o automaticamente quando não estiver em uso."""
+    vid = int(video_id)
+    with _VIDEO_LOCKS_GUARD:
+        lock = _VIDEO_LOCKS.get(vid)
+        if lock is None:
+            lock = _VideoLock()
+            _VIDEO_LOCKS[vid] = lock
+        return lock
+
+
 # Protege o "confere se está livre -> inicia -> registra" de ACTIVE_PROCESSES (#130). É RLock porque
 # launch_worker_subprocess chama reconcile_worker_processes por dentro.
 PROCESS_LOCK = threading.RLock()

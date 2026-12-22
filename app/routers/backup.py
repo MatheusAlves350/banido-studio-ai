@@ -7,7 +7,7 @@ from pydantic import BaseModel
 
 from app import backup
 from app.worker_control import (
-    ACTIVE_PROCESSES, AUDIO_NORM_CHECK_CACHE, PROCESS_LOCK, SPEAKER_CONFIRM_LOCK, reconcile_worker_processes,
+    ACTIVE_PROCESSES, AUDIO_NORM_CHECK_CACHE, PROCESS_LOCK, RESTORE_RWLOCK, reconcile_worker_processes,
 )
 
 router = APIRouter()
@@ -90,7 +90,7 @@ async def backup_import(request: Request):
 
 @router.post("/api/backup/restore")
 def backup_restore(req: BackupName):
-    with SPEAKER_CONFIRM_LOCK, PROCESS_LOCK:
+    with RESTORE_RWLOCK.write_lock(), PROCESS_LOCK:
         reconcile_worker_processes()
         if ACTIVE_PROCESSES:
             raise HTTPException(status_code=409, detail="Há um processamento em andamento. Aguarde ou cancele antes de restaurar.")
