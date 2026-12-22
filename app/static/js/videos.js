@@ -749,7 +749,11 @@ function renderCompletedVideo(v) {
             </span>
         `;
         opt.querySelector("input").addEventListener("change", () => {
-            document.getElementById("custom-title-input").value = t;
+            const input = document.getElementById("custom-title-input");
+            if (input) {
+                input.value = t;
+                input.dispatchEvent(new Event("input", { bubbles: true }));
+            }
         });
         titlesList.appendChild(opt);
     });
@@ -770,22 +774,6 @@ function renderCompletedVideo(v) {
     if (typeof refreshMosaicFiles === "function") refreshMosaicFiles(v.id);
     if (typeof renderThumbnails === "function") renderThumbnails(data.thumbnails || { frames: [], texts: [] });
     if (typeof renderPublishPack === "function") renderPublishPack(data);
-    const ytDesc = data.youtube_description || "";
-    lastYoutubeTagsCsv = data.youtube_tags_csv || "";
-    document.getElementById("yt-description-box").value = ytDesc;
-    const charBadge = document.getElementById("yt-desc-char-count");
-    if (charBadge) {
-        const len = ytDesc.length;
-        charBadge.textContent = `${len.toLocaleString("pt-BR")} / 5.000 caracteres`;
-        charBadge.classList.remove("is-error", "is-warn", "is-accent");
-        if (len > 5000) {
-            charBadge.classList.add("is-error");
-        } else if (len >= 4500) {
-            charBadge.classList.add("is-warn");
-        } else {
-            charBadge.classList.add("is-accent");
-        }
-    }
 }
 
 // Mostra o erro em linguagem simples (o que houve + o que fazer) e guarda o texto original em "Detalhes técnicos".

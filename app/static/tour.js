@@ -14,7 +14,7 @@
             { alvo: "flow-steps", titulo: "Confirme os nomes das vozes",
               texto: "Ouça cada trecho e diga quem está falando. Na próxima gravação o programa reconhece sozinho." },
             { alvo: "flow-steps", titulo: "Copie o texto para o YouTube",
-              texto: "Na aba “Pacote de publicação” estão o título, a descrição e os capítulos, cada um com um botão de copiar." },
+              texto: "Na aba “Publicar” estão o título, a descrição, as tags, os capítulos e a miniatura, tudo pronto para copiar." },
         ],
         botoes: { proximo: "Próximo", voltar: "Voltar", pular: "Pular o tour", fim: "Entendi, vamos começar", dica: "Entendi" },
         contador: (n, total) => `Passo ${n} de ${total}`,
@@ -187,7 +187,7 @@
     function telaAtual() {
         if (visivel($("empty-state"))) return "inicio";
         if (!visivel($("video-workspace"))) return null;
-        if (visivel($("tab-publicar")) || visivel($("tab-youtube"))) return "publicar";
+        if (visivel($("tab-publicar"))) return "publicar";
         if (visivel($("tab-vozes"))) return "vozes";
         if (visivel($("step-setup")) && !visivel($("results-container"))) return "processar";
         return null;
