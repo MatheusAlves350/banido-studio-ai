@@ -116,7 +116,7 @@ def test_interactive_controls_use_line_control_and_solid_err_in_style_css():
     css = STYLE_CSS.read_text(encoding="utf-8")
 
     expected_line_control_selectors = [
-        'input[type="text"], input[type="search"], input[type="password"], select, textarea',
+        'input[type="text"], input[type="search"], input[type="password"], input[type="number"], select, textarea',
         ".btn-primary, .btn-secondary, .btn-settings, .btn-cut, .btn-danger, .btn-close",
         ".btn-chip-wrap",
         ".help",
@@ -141,6 +141,10 @@ def test_interactive_controls_use_line_control_and_solid_err_in_style_css():
     title_hover = _extract_block(css, ".title-option-item:hover")
     assert "border-color: var(--muted);" in title_hover
 
+    fila_time = _extract_block(css, '.fila-card input[type="time"]')
+    assert "color-scheme: dark" not in fila_time
+    assert "color-scheme" not in fila_time
+
 
 def test_clip_preview_speech_opacity_and_contrast():
     css = STYLE_CSS.read_text(encoding="utf-8")
@@ -161,14 +165,19 @@ def test_clip_preview_speech_opacity_and_contrast():
 
 def test_updater_buttons_use_control_border_color_with_fallback():
     css = UPDATER_CSS.read_text(encoding="utf-8")
-    for selector in (".upd-version-btn", ".upd-btn"):
-        block = _extract_block(css, selector)
-        assert "border: 1px solid var(--control-border-color, #828b98);" in block
+    style_css = STYLE_CSS.read_text(encoding="utf-8")
+
+    version_btn = _extract_block(css, ".upd-version-btn")
+    assert "border: 1px solid var(--control-border-color, #828b98);" in version_btn
 
     # Divisores estruturais do atualizador continuam com --border-color
-    for structural in (".upd-banner", "dialog.upd-modal", ".upd-modal-head", ".upd-modal-foot"):
-        block = _extract_block(css, structural)
-        assert "--control-border-color" not in block
+    banner = _extract_block(css, ".upd-banner")
+    assert "--control-border-color" not in banner
+
+    # Classes paralelas de botão e modal removidas em favor do sistema compartilhado
+    for removed in (".upd-btn", "dialog.upd-modal", ".upd-modal-head", ".upd-modal-foot", ".upd-modal-body"):
+        assert removed not in css
+    assert "dialog.upd-dialog" not in style_css
 
 
 def test_structural_borders_and_forced_colors_preserved():

@@ -59,7 +59,7 @@
             modal.innerHTML = `
                 <div class="modal-header">
                     <h3 id="diag-title">Relatório de diagnóstico</h3>
-                    <button type="button" id="diag-close" class="btn-close" aria-label="Fechar">✕</button>
+                    <button type="button" id="diag-close" class="btn-close" aria-label="Fechar">Fechar</button>
                 </div>
                 <div class="modal-body">
                     <div id="diag-privacy-box" class="diag-privacy-box">
