@@ -80,6 +80,9 @@ function setupEventListeners() {
         btnManualCut.addEventListener("click", exportManualCut);
     }
 
+    if (typeof setupCutOptions === "function") {
+        setupCutOptions();
+    }
     setupBatchCutBar();
     document.getElementById("btn-manual-cut-preview")?.addEventListener("click", previewManualCut);
 

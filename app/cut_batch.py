@@ -157,6 +157,10 @@ def _run(job: dict[str, Any], mkv_path: Path, options: dict[str, Any], busy_chec
                     boost_discord=bool(options.get("boost_discord", True)),
                     keep_all_tracks=bool(options.get("keep_all_tracks", False)),
                     exact_cut=bool(options.get("exact_cut", False)),
+                    orientation=str(options.get("orientation") or "16_9"),
+                    container=str(options.get("container") or "mkv"),
+                    vertical_layout=str(options.get("vertical_layout") or "center_crop"),
+                    cam_corner=str(options.get("cam_corner") or "top_left"),
                 )
             except Exception as e:
                 res = {"success": False, "error": str(e)}

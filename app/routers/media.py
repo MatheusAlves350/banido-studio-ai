@@ -1,5 +1,6 @@
 """Rotas de mídia: renomear, prévia de áudio, cortes e capítulos."""
 import math
+from typing import Literal
 from fastapi import APIRouter
 from pathlib import Path
 from fastapi import HTTPException
@@ -94,7 +95,14 @@ def preview_highlight_audio(video_id: int, start: float = 0.0, end: float = 15.0
 
 
 @router.get("/api/video/preview/{video_id}")
-def preview_clip_video(video_id: int, start: float = 0.0, end: float = 15.0):
+def preview_clip_video(
+    video_id: int,
+    start: float = 0.0,
+    end: float = 15.0,
+    orientation: Literal["16_9", "9_16"] = "16_9",
+    vertical_layout: Literal["center_crop", "blur_pad", "split_screen"] = "center_crop",
+    cam_corner: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_left",
+):
     """C1: prévia leve (360p, até 2 min) do trecho para conferir início e fim antes de exportar."""
     video = get_video_by_id(video_id, include_data=False)
     if not video:
@@ -105,9 +113,15 @@ def preview_clip_video(video_id: int, start: float = 0.0, end: float = 15.0):
 
     s, e = clamp_window(_tempo_finito(start, "start"), _tempo_finito(end, "end"), float(video.get("duration_sec") or 0.0))
     preview_dir = TEMP_DIR / "previews"
-    preview_mp4 = preview_dir / f"clip_v{video_id}_{int(video.get('mtime') or 0)}_{int(s * 10)}_{int(e * 10)}.mp4"
+    layout_suffix = f"_{orientation}_{vertical_layout}_{cam_corner}" if orientation == "9_16" else ""
+    preview_mp4 = preview_dir / f"clip_v{video_id}_{int(video.get('mtime') or 0)}_{int(s * 10)}_{int(e * 10)}{layout_suffix}.mp4"
     if not preview_mp4.exists() or preview_mp4.stat().st_size <= 1000:
-        if not build_preview_proxy(mkv_path, s, e, preview_mp4):
+        if not build_preview_proxy(
+            mkv_path, s, e, preview_mp4,
+            orientation=orientation,
+            vertical_layout=vertical_layout,
+            cam_corner=cam_corner,
+        ):
             raise HTTPException(status_code=500, detail="Não foi possível gerar a prévia do trecho.")
         security.prune_directory(preview_dir)
     return FileResponse(str(preview_mp4), media_type="video/mp4", filename=preview_mp4.name)
@@ -121,6 +135,10 @@ class CutRequest(BaseModel):
     boost_discord: bool = True
     keep_all_tracks: bool = False
     exact_cut: bool = False
+    orientation: Literal["16_9", "9_16"] = "16_9"
+    container: Literal["mkv", "mp4"] = "mkv"
+    vertical_layout: Literal["center_crop", "blur_pad", "split_screen"] = "center_crop"
+    cam_corner: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_left"
 
 
 @router.post("/api/cut")
@@ -148,6 +166,10 @@ def cut_highlight(req: CutRequest):
         boost_discord=req.boost_discord,
         keep_all_tracks=req.keep_all_tracks,
         exact_cut=req.exact_cut,
+        orientation=req.orientation,
+        container=req.container,
+        vertical_layout=req.vertical_layout,
+        cam_corner=req.cam_corner,
     )
     if not res["success"]:
         raise HTTPException(status_code=500, detail=res.get("error", "Erro ao exportar corte"))
@@ -166,6 +188,10 @@ class CutBatchRequest(BaseModel):
     boost_discord: bool = True
     keep_all_tracks: bool = False
     exact_cut: bool = False
+    orientation: Literal["16_9", "9_16"] = "16_9"
+    container: Literal["mkv", "mp4"] = "mkv"
+    vertical_layout: Literal["center_crop", "blur_pad", "split_screen"] = "center_crop"
+    cam_corner: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_left"
 
 
 @router.post("/api/cut/batch")
@@ -185,6 +211,10 @@ def start_cut_batch(req: CutBatchRequest):
                 "boost_discord": req.boost_discord,
                 "keep_all_tracks": req.keep_all_tracks,
                 "exact_cut": req.exact_cut,
+                "orientation": req.orientation,
+                "container": req.container,
+                "vertical_layout": req.vertical_layout,
+                "cam_corner": req.cam_corner,
             },
             busy_check=lambda: _ensure_not_busy(req.video_id, "exportar cortes deste vídeo"),
             source_bytes=int(video.get("file_size_bytes") or 0),

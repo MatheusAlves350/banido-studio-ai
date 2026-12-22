@@ -5,7 +5,17 @@ const CLIP_PREVIEW_EDGE_SEC = 5;         // folga para testar as bordas
 const CLIP_PREVIEW_MAX_SEC = 120;        // limite do servidor por prévia
 
 function openClipPreview(opts) {
-    const { videoId, title, totalDurationSec = 0, onApply, suggestion } = opts;
+    const {
+        videoId,
+        title,
+        totalDurationSec = 0,
+        onApply,
+        suggestion,
+        orientation = "16_9",
+        verticalLayout = "center_crop",
+        camCorner = "top_left",
+    } = opts;
+    const isVertical = orientation === "9_16";
     let startSec = opts.startSec;
     let endSec = opts.endSec;
     let windowStart = 0;
@@ -32,7 +42,7 @@ function openClipPreview(opts) {
 
     const video = document.createElement("video");
     video.controls = true;
-    video.className = "clip-preview-video";
+    video.className = isVertical ? "clip-preview-video clip-preview-video-vertical" : "clip-preview-video";
     video.preload = "none";
 
     const status = document.createElement("p");
@@ -96,7 +106,9 @@ function openClipPreview(opts) {
 
     const notice = document.createElement("p");
     notice.className = "field-hint";
-    notice.textContent = "Aviso: sem a opção de corte exato, o corte real começa no quadro-chave anterior e pode ter 1 ou 2 segundos a mais no início. A prévia mostra o ponto pedido.";
+    notice.textContent = isVertical
+        ? "Prévia no enquadramento vertical 9:16 escolhido. Na exportação final 1080x1920 o corte já começa exatamente no quadro pedido."
+        : "Aviso: sem a opção de corte exato, o corte real começa no quadro-chave anterior e pode ter 1 ou 2 segundos a mais no início. A prévia mostra o ponto pedido.";
 
     const footer = document.createElement("div");
     footer.className = "modal-footer clip-preview-footer";
@@ -159,7 +171,16 @@ function openClipPreview(opts) {
         }
         loadBtns.forEach(x => { x.disabled = true; });
         try {
-            const res = await fetch(`/api/video/preview/${videoId}?start=${a.toFixed(2)}&end=${b.toFixed(2)}`);
+            const params = new URLSearchParams({
+                start: a.toFixed(2),
+                end: b.toFixed(2),
+            });
+            if (isVertical) {
+                params.set("orientation", "9_16");
+                params.set("vertical_layout", verticalLayout);
+                params.set("cam_corner", camCorner);
+            }
+            const res = await fetch(`/api/video/preview/${videoId}?${params.toString()}`);
             if (!res.ok) {
                 const err = await res.json().catch(() => ({}));
                 throw new Error(err.detail || `HTTP ${res.status}`);
