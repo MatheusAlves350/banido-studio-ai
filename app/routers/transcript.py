@@ -9,7 +9,7 @@ from app import config, security
 from app.ai.prompt import format_transcript_for_ai
 from app.ai.youtube import build_youtube_description
 from app.database import get_video_by_id, now_str, save_video_result
-from app.transcriber_v3 import export_srt_file
+from app.transcription.srt import export_srt_file
 from app.transcription.edits import (
     clean_text, edit_matches_segment, load_edits, save_edits, segment_matches, suggest_glossary_terms,
 )

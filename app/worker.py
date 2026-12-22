@@ -32,7 +32,7 @@ from app.ai.highlight_check import check_highlights
 from app.ai.ranking import rank_highlights
 from app.ai.ollama import OllamaProvider
 from app.ai.tokens import explain_ai_failure, warn_if_over_limit
-from app.transcriber_v3 import run_transcription_pipeline
+from app.transcription.pipeline import run_transcription_pipeline
 from app.voice_bank import list_known_voice_names
 from app.model_catalog import DEFAULT_GOOGLE_MODEL, DEFAULT_NVIDIA_MODEL
 from app.ai.prompt import format_transcript_for_ai
