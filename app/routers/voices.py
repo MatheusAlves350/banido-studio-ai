@@ -11,7 +11,7 @@ from app.config import (
     TEMP_DIR, HOST_SPEAKER_NAME
 )
 from app.database import (
-    get_video_by_id, save_video_result
+    get_video_by_id, get_video_data_fields, save_video_result
 )
 from app.transcription.srt import export_srt_file
 from app.ai.prompt import format_transcript_for_ai
@@ -41,8 +41,10 @@ def preview_speaker_audio(video_id: int, speaker_tag: str):
     Extrai (ou reutiliza em cache) um trecho limpo de 3s-12s da voz diretamente do MKV
     para o usuário ouvir no navegador antes de confirmar e salvar no Banco de Vozes.
     """
-    video = get_video_by_id(video_id)
-    if not video or not video.get("data"):
+    is_host = speaker_tag.strip().lower() == HOST_SPEAKER_NAME.strip().lower()
+    initial_fields = ("segments",) if is_host else ("speaker_samples",)
+    video = get_video_data_fields(video_id, initial_fields)
+    if not video or not video.get("has_data"):
         raise HTTPException(status_code=404, detail="Vídeo ou transcrição não encontrados")
 
     mkv_path = Path(video["file_path"])
@@ -51,8 +53,6 @@ def preview_speaker_audio(video_id: int, speaker_tag: str):
 
     data = video["data"]
     samples = data.get("speaker_samples") or {}
-    segments = data.get("segments") or []
-    is_host = speaker_tag.strip().lower() == HOST_SPEAKER_NAME.strip().lower()
 
     start_sec = None
     end_sec = None
@@ -64,6 +64,11 @@ def preview_speaker_audio(video_id: int, speaker_tag: str):
             end_sec = float(info["end"])
 
     if start_sec is None or end_sec is None:
+        if is_host:
+            segments = data.get("segments") or []
+        else:
+            seg_video = get_video_data_fields(video_id, ("segments",))
+            segments = (seg_video["data"].get("segments") or []) if seg_video else []
         tag_low = speaker_tag.strip().lower()
         matching = [
             s for s in segments

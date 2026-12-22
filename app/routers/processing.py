@@ -236,7 +236,7 @@ def reset_video(video_id: int):
             error_detail="Cancelado pelo usuário"
         )
         if cancelled_mode in ("normalize_audio", "full"):
-            v_cur = get_video_by_id(video_id)
+            v_cur = get_video_by_id(video_id, include_data=False)
             if v_cur and v_cur.get("file_path"):
                 _cleanup_orphan_audio_norm_temps(Path(v_cur["file_path"]))
 

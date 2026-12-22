@@ -136,7 +136,7 @@ def run_worker(
         print(f"[SISTEMA] Worker iniciado (PID {os.getpid()}) | Modo: {mode} | Temp: {temp_job_dir}{prio_note}", flush=True)
 
         if mode == "normalize_audio":
-            video = get_video_by_id(video_id)
+            video = get_video_by_id(video_id, include_data=False)
             if not video:
                 raise RuntimeError(f"Vídeo #{video_id} não encontrado no banco de dados.")
             mkv_path = Path(video["file_path"])
@@ -247,7 +247,7 @@ def run_worker(
             job_succeeded = True
             return
 
-        video = get_video_by_id(video_id)
+        video = get_video_by_id(video_id, include_data=(mode == "ai_only"))
         if not video:
             raise RuntimeError(f"Vídeo #{video_id} não encontrado no banco de dados.")
 
