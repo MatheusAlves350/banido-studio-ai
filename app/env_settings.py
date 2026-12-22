@@ -192,7 +192,10 @@ def describe(effective_folders: Dict[str, str], path: Optional[Path] = None) -> 
     return {"fields": FIELDS, "values": values}
 
 
-def validate(updates: Dict[str, Any]) -> Tuple[Dict[str, str], Dict[str, str]]:
+def validate(
+    updates: Dict[str, Any],
+    create_missing_folders: bool = False,
+) -> Tuple[Dict[str, str], Dict[str, str]]:
     """Valida o que veio da tela. Devolve (valores prontos para gravar, erros por opção)."""
     clean: Dict[str, str] = {}
     errors: Dict[str, str] = {}
@@ -221,7 +224,7 @@ def validate(updates: Dict[str, Any]) -> Tuple[Dict[str, str], Dict[str, str]]:
                 else:
                     errors[key] = f"“{label}”: escolha uma pasta."
                 continue
-            folder, err = first_run.validate_folder(text)
+            folder, err = first_run.validate_folder(text, create_if_missing=create_missing_folders)
             if err:
                 errors[key] = f"“{label}”: {err}"
             else:

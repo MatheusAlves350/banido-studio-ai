@@ -4,6 +4,7 @@
     "use strict";
 
     let info = null;
+    let pickingFolder = false;
 
     async function api(path, method = "GET", body) {
         const opts = { method };
@@ -14,7 +15,12 @@
         const res = await fetch(path, opts);
         let data = {};
         try { data = await res.json(); } catch (_) {}
-        if (!res.ok) throw new Error(data.detail || `Erro ${res.status}`);
+        if (!res.ok) {
+            const err = new Error(data.detail || `Erro ${res.status}`);
+            err.status = res.status;
+            err.data = data;
+            throw err;
+        }
         return data;
     }
 
@@ -99,7 +105,12 @@
     }
 
     async function pickFolder() {
+        if (pickingFolder) {
+            feedback("Já existe uma janela de seleção de pasta aberta. Feche ou conclua a janela atual.", "error");
+            return;
+        }
         const btn = $("setup-pick");
+        pickingFolder = true;
         btn.disabled = true;
         btn.textContent = "Aguardando...";
         feedback("Uma janela de pastas foi aberta. Se não aparecer, procure por ela na barra de tarefas.", "info");
@@ -110,6 +121,7 @@
         } catch (e) {
             feedback(e.message, "error");
         } finally {
+            pickingFolder = false;
             btn.disabled = false;
             btn.textContent = "Escolher pasta...";
         }
@@ -120,7 +132,8 @@
         close();
     }
 
-    async function save() {
+    async function save(createMissingFolders = false) {
+        const allowCreate = createMissingFolders === true;
         const btn = $("setup-save");
         btn.disabled = true;
         feedback("Salvando...", "info");
@@ -130,6 +143,7 @@
                 host_name: $("setup-host").value,
                 group_name: $("setup-group").value,
                 google_api_key: $("setup-key").value,
+                create_missing_folders: allowCreate,
             });
             if (!res.restart_needed) {
                 feedback("Configuração salva.", "ok");
@@ -145,6 +159,18 @@
                 btn.hidden = true;
             }
         } catch (e) {
+            if (!allowCreate && e.data && e.data.can_create_missing_folders) {
+                const folders = (e.data.missing_folders || []).join("\n");
+                const confirmed = await confirmDialog({
+                    title: "Criar pasta inexistente?",
+                    message: `A pasta abaixo ainda não existe:\n\n${folders}\n\nVerifique se o caminho foi digitado corretamente. Deseja criar essa pasta agora?`,
+                    confirmLabel: "Criar pasta e salvar",
+                    cancelLabel: "Corrigir caminho",
+                });
+                if (confirmed) {
+                    return save(true);
+                }
+            }
             feedback(e.message, "error");
             btn.disabled = false;
         }
