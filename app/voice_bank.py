@@ -10,7 +10,7 @@ import unicodedata
 import numpy as np
 import soundfile as sf
 from pathlib import Path
-from typing import List, Dict, Tuple, Optional, Any
+from typing import Any
 from app.config import VOICE_BANK_DIR, MODELS_DIR, HOST_SPEAKER_NAME
 from app.audio_pipeline import DISCORD_NORM_FILTER, get_audio_stream_count_and_duration
 from app.win_subproc import run_silent
@@ -31,7 +31,7 @@ WINDOWS_RESERVED_NAMES = {
 }
 
 
-def list_known_voice_names(exclude_host: bool = False) -> List[str]:
+def list_known_voice_names(exclude_host: bool = False) -> list[str]:
     """
     Retorna os nomes exatos das pastas já existentes em vozes_amigos/
     para manter consistência de grafia (ex: 'João Pedro - JP' em vez de 'Joao').
@@ -226,7 +226,7 @@ MIN_TRAINING_SEC = 1.0
 MAX_PROTOTYPES_PER_FRIEND = 48
 
 
-def _normalize_vec(vec: np.ndarray) -> Optional[np.ndarray]:
+def _normalize_vec(vec: np.ndarray) -> np.ndarray | None:
     arr = np.asarray(vec, dtype=np.float32).reshape(-1)
     norm = float(np.linalg.norm(arr))
     if norm <= 0.0 or not np.isfinite(norm):
@@ -234,7 +234,7 @@ def _normalize_vec(vec: np.ndarray) -> Optional[np.ndarray]:
     return (arr / norm).astype(np.float32)
 
 
-def load_known_voice_profiles(exclude_host: bool = False) -> Dict[str, np.ndarray]:
+def load_known_voice_profiles(exclude_host: bool = False) -> dict[str, np.ndarray]:
     profiles = {}
     if not VOICE_BANK_DIR.exists():
         return profiles
@@ -258,7 +258,7 @@ def _load_friend_prototypes(
     friend_dir: Path,
     base_centroid: np.ndarray,
     classifier: Any = None,
-) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+) -> tuple[np.ndarray, np.ndarray | None]:
     """
     Carrega a matriz de protótipos individuais (embeddings_bank.npy) para lidar melhor com
     variação natural de voz (fala calma vs risada/grito). Se ainda não existir, hidrata a
@@ -287,7 +287,7 @@ def _load_friend_prototypes(
     if not wav_files:
         return centroid, None
 
-    extracted: List[np.ndarray] = []
+    extracted: list[np.ndarray] = []
     for wav_p in wav_files[:MAX_PROTOTYPES_PER_FRIEND]:
         try:
             audio, sr = sf.read(str(wav_p), dtype="float32")
@@ -335,7 +335,7 @@ def _load_friend_prototypes(
 def _score_against_prototypes(
     emb: np.ndarray,
     centroid: np.ndarray,
-    prototypes: Optional[np.ndarray] = None,
+    prototypes: np.ndarray | None = None,
 ) -> float:
     c_sim = float(np.dot(emb, centroid))
     if prototypes is not None and len(prototypes) >= 2:
@@ -404,7 +404,7 @@ def _select_best_voice_window(audio_data: np.ndarray, sample_rate: int = 16000, 
     return audio_data[best_start:best_start + max_samples]
 
 
-def _build_sub_windows(audio_data: np.ndarray, sample_rate: int = 16000) -> List[np.ndarray]:
+def _build_sub_windows(audio_data: np.ndarray, sample_rate: int = 16000) -> list[np.ndarray]:
     """
     Divide trechos >= 3.0s em duas metades limpas (1.5s a 4.0s cada) para detectar
     troca de pessoa ou sobreposição real dentro do mesmo segmento do Whisper,
@@ -424,7 +424,7 @@ def extract_embedding_for_segment(
     audio_data: np.ndarray,
     sample_rate: int = 16000,
     min_sec: float = MIN_TRAINING_SEC,
-) -> Optional[np.ndarray]:
+) -> np.ndarray | None:
     if len(audio_data) < int(sample_rate * min_sec):
         return None
     voiced = _trim_silence_for_embedding(audio_data, sample_rate, min_keep_sec=max(0.45, min_sec))
@@ -443,11 +443,11 @@ def extract_embedding_for_segment(
 
 def extract_embeddings_batch(
     classifier,
-    items: List[Tuple[int, np.ndarray]],
+    items: list[tuple[int, np.ndarray]],
     sample_rate: int = 16000,
     batch_size: int = 12,
     min_sec: float = MIN_TRAINING_SEC,
-) -> Dict[int, np.ndarray]:
+) -> dict[int, np.ndarray]:
     """
     Extrai embeddings em mini-lotes na GPU usando wav_lens relativos do SpeechBrain
     (2x-3x mais rápido em GPU CUDA). Em caso de falha num lote, faz fallback seguro 1 a 1.
@@ -456,11 +456,11 @@ def extract_embeddings_batch(
         return {}
     import torch
     device = next(classifier.parameters()).device
-    results: Dict[int, np.ndarray] = {}
+    results: dict[int, np.ndarray] = {}
     min_samples = int(sample_rate * min_sec)
 
     # Ordenar por tamanho dentro do conjunto para minimizar padding entre itens do mesmo lote
-    prepared: List[Tuple[int, np.ndarray]] = []
+    prepared: list[tuple[int, np.ndarray]] = []
     for idx, arr in items:
         if len(arr) >= min_samples:
             voiced = _trim_silence_for_embedding(arr, sample_rate, min_keep_sec=max(0.45, min_sec))
@@ -508,11 +508,11 @@ def extract_embeddings_batch(
 
 def _score_speaker_dict(
     emb: np.ndarray,
-    vectors: Dict[str, np.ndarray],
-) -> Tuple[Optional[str], float, Optional[str], float]:
-    best_name: Optional[str] = None
+    vectors: dict[str, np.ndarray],
+) -> tuple[str | None, float, str | None, float]:
+    best_name: str | None = None
     best_sim = -1.0
-    second_name: Optional[str] = None
+    second_name: str | None = None
     second_sim = -1.0
     for name, ref_vec in vectors.items():
         sim = float(np.dot(emb, ref_vec))
@@ -527,7 +527,7 @@ def _score_speaker_dict(
     return best_name, best_sim, second_name, second_sim
 
 
-def _segment_sample_quality(seg: Dict[str, Any], sub_consistency: float = 1.0) -> float:
+def _segment_sample_quality(seg: dict[str, Any], sub_consistency: float = 1.0) -> float:
     dur = max(0.0, float(seg.get("end", 0.0)) - float(seg.get("start", 0.0)))
     conf = float(seg.get("speaker_confidence") or 0.5)
     # Faixa ideal de amostra limpa: 2.5s a 7.5s (evita trechos gigantes com risco de sobreposição)

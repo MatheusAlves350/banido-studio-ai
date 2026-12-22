@@ -3,7 +3,7 @@ import io
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import numpy as np
 import pytest
@@ -96,7 +96,7 @@ os.replace(str(tmp_p), str(out_p))
     monkeypatch.setattr(voice_ipc, "PROJECT_ROOT", fake_root)
     monkeypatch.setattr(voice_ipc, "VENV_PYTHON", Path(sys.executable))
 
-    progress_events: List[Tuple[str, float]] = []
+    progress_events: list[tuple[str, float]] = []
     raw_segments = [
         {"start": 0.0, "end": 2.5, "speaker": "Discord", "text": "salve"},
         {"start": 3.0, "end": 4.5, "speaker": "Host", "text": "fala"},
@@ -239,7 +239,7 @@ Path(args.output_json).write_text("{json quebrado", encoding="utf-8")
 
 
 def test_pipeline_solo_skips_subprocess_and_flag_zero_runs_in_process(tmp_path, monkeypatch, capsys):
-    calls: List[str] = []
+    calls: list[str] = []
 
     def _fake_subprocess(audio_path, raw_segments, exclude_host, **kwargs):
         calls.append("subprocess")
@@ -300,7 +300,7 @@ def test_voice_bank_cli_cluster_mode_converts_timeline_and_writes_atomically(
         encoding="utf-8",
     )
 
-    seen: Dict[str, Any] = {}
+    seen: dict[str, Any] = {}
 
     def _fake_load(exclude_host=False):
         seen["exclude_host"] = exclude_host
@@ -308,10 +308,10 @@ def test_voice_bank_cli_cluster_mode_converts_timeline_and_writes_atomically(
 
     def _fake_cluster(
         audio_path: Path,
-        segments: List[Dict[str, Any]],
-        known_profiles: Dict[str, np.ndarray],
+        segments: list[dict[str, Any]],
+        known_profiles: dict[str, np.ndarray],
         progress_callback=None,
-        chunk_timeline: Optional[List[Tuple[float, float, Path]]] = None,
+        chunk_timeline: list[tuple[float, float, Path]] | None = None,
         hype_scores=None,
     ):
         seen["audio_path"] = audio_path
@@ -404,7 +404,7 @@ def test_pipeline_both_paths_delegate_to_identify_discord_speakers(tmp_path, mon
         lambda *a, **k: {"duration": 1.0, "has_isolated_mic": True, "hype_scores": [{"start": 0.0, "score": 10}]},
     )
 
-    seen_calls: List[Dict[str, Any]] = []
+    seen_calls: list[dict[str, Any]] = []
 
     def _spy_identify(audio_path, raw_segments, exclude_host, progress_callback=None, chunk_timeline=None, hype_scores=None):
         seen_calls.append({
@@ -490,7 +490,7 @@ def test_cli_main_reconfigura_stdout_stderr_utf8_e_preserva_acentos(monkeypatch)
     from app import voice_bank_samples as vbs
     from app.transcription import runtime as rt
 
-    cuda_calls: List[str] = []
+    cuda_calls: list[str] = []
     monkeypatch.setattr(rt, "_register_cuda_dll_dirs", lambda: cuda_calls.append("called"))
     monkeypatch.setattr(
         vbs,
@@ -505,9 +505,9 @@ def test_cli_main_reconfigura_stdout_stderr_utf8_e_preserva_acentos(monkeypatch)
     class _ReconfigurableStream(io.StringIO):
         def __init__(self) -> None:
             super().__init__()
-            self.reconfigure_calls: List[Tuple[Optional[str], Optional[str]]] = []
+            self.reconfigure_calls: list[tuple[str | None, str | None]] = []
 
-        def reconfigure(self, *, encoding: Optional[str] = None, errors: Optional[str] = None) -> None:
+        def reconfigure(self, *, encoding: str | None = None, errors: str | None = None) -> None:
             self.reconfigure_calls.append((encoding, errors))
 
     fake_out = _ReconfigurableStream()
@@ -541,7 +541,7 @@ def test_voice_bank_registra_cuda_dll_dirs_antes_de_importar_torch_e_speechbrain
     import types
     from app.transcription import runtime as rt
 
-    events: List[str] = []
+    events: list[str] = []
     monkeypatch.setattr(rt, "_register_cuda_dll_dirs", lambda: events.append("register_cuda"))
 
     fake_torch = types.ModuleType("torch")
@@ -598,7 +598,7 @@ def test_register_cuda_dll_dirs_evita_duplicacao_de_handles_no_windows(tmp_path,
     torch_lib.mkdir(parents=True)
     nvidia_bin.mkdir(parents=True)
 
-    added_dirs: List[str] = []
+    added_dirs: list[str] = []
     monkeypatch.setattr(rt, "Path", PosixPath)
     monkeypatch.setattr(rt.os, "name", "nt")
     monkeypatch.setattr(sys, "prefix", str(tmp_path))

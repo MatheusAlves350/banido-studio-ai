@@ -2,7 +2,6 @@
 from fastapi import APIRouter
 import sys
 from pathlib import Path
-from typing import Optional
 from fastapi import HTTPException
 from pydantic import BaseModel
 
@@ -33,12 +32,12 @@ router = APIRouter()
 
 
 class ProcessRequest(BaseModel):
-    manual_game: Optional[str] = ""
-    extra_context: Optional[str] = ""
-    engine: Optional[str] = "gemini"
-    custom_model: Optional[str] = ""
+    manual_game: str | None = ""
+    extra_context: str | None = ""
+    engine: str | None = "gemini"
+    custom_model: str | None = ""
     normalize_audio: bool = False
-    separate_tracks: Optional[bool] = None
+    separate_tracks: bool | None = None
 
 
 
@@ -283,7 +282,7 @@ def get_specific_job_logs(job_id: int, tail: int = 800):
 
 
 @router.get("/api/history")
-def list_job_history(limit: int = 50, video_id: Optional[int] = None):
+def list_job_history(limit: int = 50, video_id: int | None = None):
     reconcile_worker_processes()
     jobs = get_job_history(limit=limit, video_id=video_id)
     for job in jobs:

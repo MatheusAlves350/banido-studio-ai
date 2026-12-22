@@ -9,7 +9,7 @@ fácil de revisar, sem alterar a lógica de agrupamento nem as regras de pontua�
 - escolha da melhor amostra limpa por locutor e resumo final nos logs.
 """
 from collections import Counter
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any
 
 import numpy as np
 
@@ -30,9 +30,9 @@ def _margin_ok_2dp(best_val: float, second_val: float, req_margin: float) -> boo
     return round(_sim_2dp(best_val) - _sim_2dp(second_val), 2) >= req_margin
 
 
-def _build_noisy_windows(hype_scores: Optional[List[Dict[str, Any]]]) -> Set[int]:
+def _build_noisy_windows(hype_scores: list[dict[str, Any]] | None) -> set[int]:
     """Mapeia janelas de 5s ruidosas (Soundpad ou caos Anfitrião+Discord)."""
-    noisy_windows: Set[int] = set()
+    noisy_windows: set[int] = set()
     if hype_scores:
         for h in hype_scores:
             if h.get("soundpad") or h.get("is_chaos"):
@@ -40,7 +40,7 @@ def _build_noisy_windows(hype_scores: Optional[List[Dict[str, Any]]]) -> Set[int
     return noisy_windows
 
 
-def _overlaps_noisy_window(seg: Dict[str, Any], noisy_windows: Set[int]) -> bool:
+def _overlaps_noisy_window(seg: dict[str, Any], noisy_windows: set[int]) -> bool:
     if not noisy_windows:
         return False
     w_s = int(float(seg["start"]) // 5)
@@ -50,10 +50,10 @@ def _overlaps_noisy_window(seg: Dict[str, Any], noisy_windows: Set[int]) -> bool
 
 def _rank_known_profiles(
     emb: np.ndarray,
-    known_bank: Dict[str, Dict[str, Any]],
-    session_profiles: Dict[str, np.ndarray],
-) -> List[Tuple[str, float]]:
-    ranked: List[Tuple[str, float]] = []
+    known_bank: dict[str, dict[str, Any]],
+    session_profiles: dict[str, np.ndarray],
+) -> list[tuple[str, float]]:
+    ranked: list[tuple[str, float]] = []
     for name, info in known_bank.items():
         b_sim = _score_against_prototypes(emb, info["centroid"], info.get("prototypes"))
         if name in session_profiles:
@@ -68,9 +68,9 @@ def _rank_known_profiles(
 
 def _score_known_profiles(
     emb: np.ndarray,
-    known_bank: Dict[str, Dict[str, Any]],
-    session_profiles: Dict[str, np.ndarray],
-) -> Tuple[Optional[str], float, Optional[str], float]:
+    known_bank: dict[str, dict[str, Any]],
+    session_profiles: dict[str, np.ndarray],
+) -> tuple[str | None, float, str | None, float]:
     ranked = _rank_known_profiles(emb, known_bank, session_profiles)
     if not ranked:
         return None, -1.0, None, -1.0
@@ -82,8 +82,8 @@ def _score_known_profiles(
 def _log_unknown_cluster_diag(
     tag: str,
     vec: np.ndarray,
-    known_bank: Dict[str, Dict[str, Any]],
-    session_profiles: Dict[str, np.ndarray],
+    known_bank: dict[str, dict[str, Any]],
+    session_profiles: dict[str, np.ndarray],
     approx_segs: int = 0,
 ) -> None:
     if not known_bank:
@@ -113,12 +113,12 @@ def _log_unknown_cluster_diag(
 
 
 def _select_stable_pairs(
-    segments: List[Dict[str, Any]],
-    unmatched_indices: List[int],
-    extracted_embs: Dict[int, np.ndarray],
-    min_sub_sim: Dict[int, float],
-    noisy_windows: Set[int],
-) -> List[Tuple[int, np.ndarray]]:
+    segments: list[dict[str, Any]],
+    unmatched_indices: list[int],
+    extracted_embs: dict[int, np.ndarray],
+    min_sub_sim: dict[int, float],
+    noisy_windows: set[int],
+) -> list[tuple[int, np.ndarray]]:
     all_stable_pairs = [
         (idx, extracted_embs[idx]) for idx in unmatched_indices
         if (float(segments[idx]["end"]) - float(segments[idx]["start"])) >= 1.4
@@ -151,19 +151,19 @@ def _select_stable_pairs(
 
 
 def _cluster_unmatched_segments(
-    segments: List[Dict[str, Any]],
-    unmatched_indices: List[int],
-    multi_speaker_indices: Set[int],
-    extracted_embs: Dict[int, np.ndarray],
-    min_sub_sim: Dict[int, float],
-    noisy_windows: Set[int],
-    known_bank: Dict[str, Dict[str, Any]],
-    session_profiles: Dict[str, np.ndarray],
-    matched_by_name: Dict[str, List[int]],
-) -> Tuple[Dict[str, np.ndarray], Dict[str, str]]:
+    segments: list[dict[str, Any]],
+    unmatched_indices: list[int],
+    multi_speaker_indices: set[int],
+    extracted_embs: dict[int, np.ndarray],
+    min_sub_sim: dict[int, float],
+    noisy_windows: set[int],
+    known_bank: dict[str, dict[str, Any]],
+    session_profiles: dict[str, np.ndarray],
+    matched_by_name: dict[str, list[int]],
+) -> tuple[dict[str, np.ndarray], dict[str, str]]:
     """Etapa 2: agrupa falas limpas ainda não identificadas e atribui centróides (Voz_X ou conhecido)."""
-    centroid_tags: Dict[str, np.ndarray] = {}
-    cluster_to_known: Dict[str, str] = {}
+    centroid_tags: dict[str, np.ndarray] = {}
+    cluster_to_known: dict[str, str] = {}
 
     stable_pairs = _select_stable_pairs(segments, unmatched_indices, extracted_embs, min_sub_sim, noisy_windows)
 
@@ -188,8 +188,8 @@ def _cluster_unmatched_segments(
                 top_clusters = [counts.most_common(1)[0][0]]
 
             # Centróide com poda de outliers (2 passos)
-            raw_centroids: Dict[int, np.ndarray] = {}
-            raw_sizes: Dict[int, int] = {}
+            raw_centroids: dict[int, np.ndarray] = {}
+            raw_sizes: dict[int, int] = {}
             for c in top_clusters:
                 c_embs = [stable_vecs[i] for i, lbl in enumerate(raw_labels) if lbl == c]
                 c_vec = _normalize_vec(np.mean(c_embs, axis=0))
@@ -206,7 +206,7 @@ def _cluster_unmatched_segments(
                 raw_sizes[c] = len(c_embs)
 
             # Fundir apenas clusters praticamente idênticos (mesma pessoa em tons diferentes: sim >= 0.65)
-            merged_groups: List[Tuple[np.ndarray, int]] = []
+            merged_groups: list[tuple[np.ndarray, int]] = []
             for c, _ in sorted(raw_sizes.items(), key=lambda kv: kv[1], reverse=True):
                 c_vec = raw_centroids[c]
                 c_sz = raw_sizes[c]
@@ -308,21 +308,21 @@ def _cluster_unmatched_segments(
 
 
 def _detect_and_mark_overlaps(
-    segments: List[Dict[str, Any]],
-    discord_indices: List[int],
-    extracted_embs: Dict[int, np.ndarray],
-    seg_sub_embs: Dict[int, List[np.ndarray]],
-    min_sub_sim: Dict[int, float],
-    noisy_windows: Set[int],
-    known_bank: Dict[str, Dict[str, Any]],
-    session_profiles: Dict[str, np.ndarray],
-    matched_by_name: Dict[str, List[int]],
-    centroid_tags: Dict[str, np.ndarray],
-    cluster_to_known: Dict[str, str],
-    multi_speaker_indices: Set[int],
+    segments: list[dict[str, Any]],
+    discord_indices: list[int],
+    extracted_embs: dict[int, np.ndarray],
+    seg_sub_embs: dict[int, list[np.ndarray]],
+    min_sub_sim: dict[int, float],
+    noisy_windows: set[int],
+    known_bank: dict[str, dict[str, Any]],
+    session_profiles: dict[str, np.ndarray],
+    matched_by_name: dict[str, list[int]],
+    centroid_tags: dict[str, np.ndarray],
+    cluster_to_known: dict[str, str],
+    multi_speaker_indices: set[int],
 ) -> None:
     """Etapa 3: marca falas sobrepostas como 'Vários' quando há >= 2 locutores ativos no vídeo."""
-    active_ref_vecs: Dict[str, np.ndarray] = {}
+    active_ref_vecs: dict[str, np.ndarray] = {}
     for k_name, idx_list in matched_by_name.items():
         if idx_list and k_name in known_bank:
             active_ref_vecs[k_name] = session_profiles.get(k_name, known_bank[k_name]["centroid"])
@@ -369,17 +369,17 @@ def _detect_and_mark_overlaps(
 
 
 def _rescue_short_interjections(
-    segments: List[Dict[str, Any]],
-    discord_indices: List[int],
-    extracted_embs: Dict[int, np.ndarray],
-    noisy_windows: Set[int],
-    known_bank: Dict[str, Dict[str, Any]],
-    session_profiles: Dict[str, np.ndarray],
-    centroid_tags: Dict[str, np.ndarray],
-    generic_skip: Set[str],
+    segments: list[dict[str, Any]],
+    discord_indices: list[int],
+    extracted_embs: dict[int, np.ndarray],
+    noisy_windows: set[int],
+    known_bank: dict[str, dict[str, Any]],
+    session_profiles: dict[str, np.ndarray],
+    centroid_tags: dict[str, np.ndarray],
+    generic_skip: set[str],
 ) -> None:
     """Etapa 4: resgate de continuidade para interjeições curtas (< 0.90s) coladas a falas identificadas."""
-    speaker_centroids: Dict[str, np.ndarray] = {}
+    speaker_centroids: dict[str, np.ndarray] = {}
     for k_name, k_info in known_bank.items():
         speaker_centroids[k_name] = session_profiles.get(k_name, k_info["centroid"])
     for tag, c_vec in centroid_tags.items():
@@ -445,17 +445,17 @@ def _rescue_short_interjections(
 
 
 def _collect_speaker_samples(
-    segments: List[Dict[str, Any]],
-    discord_indices: List[int],
-    min_sub_sim: Dict[int, float],
-    noisy_windows: Set[int],
-    known_bank: Dict[str, Dict[str, Any]],
-    max_sim_by_friend: Dict[str, float],
-    generic_skip: Set[str],
-) -> Dict[str, Dict[str, Any]]:
+    segments: list[dict[str, Any]],
+    discord_indices: list[int],
+    min_sub_sim: dict[int, float],
+    noisy_windows: set[int],
+    known_bank: dict[str, dict[str, Any]],
+    max_sim_by_friend: dict[str, float],
+    generic_skip: set[str],
+) -> dict[str, dict[str, Any]]:
     """Etapa 5: escolhe a melhor amostra limpa de cada locutor para o painel 'Quem é quem' e imprime o resumo."""
-    speaker_samples: Dict[str, Dict[str, Any]] = {}
-    grouped_indices: Dict[str, List[int]] = {}
+    speaker_samples: dict[str, dict[str, Any]] = {}
+    grouped_indices: dict[str, list[int]] = {}
     for idx in discord_indices:
         spk = str(segments[idx].get("speaker") or "").strip()
         if spk.lower() in generic_skip or not spk:

@@ -9,7 +9,6 @@ import ast
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
 
 from app import win_subproc
 
@@ -19,7 +18,7 @@ APP = RAIZ / "app"
 FUNCOES_BLOQUEADAS = {"run", "Popen"}
 
 # Exceções explícitas e justificadas: (caminho_relativo_posix, nome_da_funcao) -> motivo
-EXCECOES_SUBPROCESSO_DIRETO: Dict[Tuple[str, Optional[str]], str] = {
+EXCECOES_SUBPROCESSO_DIRETO: dict[tuple[str, str | None], str] = {
     (
         "app/release_updater.py",
         "launch_installer",
@@ -31,15 +30,15 @@ EXCECOES_SUBPROCESSO_DIRETO: Dict[Tuple[str, Optional[str]], str] = {
 }
 
 
-def _encontrar_chamadas_subprocesso_diretas(caminho: Path) -> List[Tuple[int, Optional[str], str]]:
+def _encontrar_chamadas_subprocesso_diretas(caminho: Path) -> list[tuple[int, str | None, str]]:
     """Analisa o AST de um arquivo Python e retorna chamadas diretas a subprocess.run/Popen.
 
     Cada item retornado é ``(linha, funcao_enclosing, descricao_chamada)``.
     """
     arvore = ast.parse(caminho.read_text(encoding="utf-8"), filename=str(caminho))
 
-    aliases_modulo: Set[str] = set()
-    aliases_funcao: Dict[str, str] = {}
+    aliases_modulo: set[str] = set()
+    aliases_funcao: dict[str, str] = {}
 
     for no in ast.walk(arvore):
         if isinstance(no, ast.Import):
@@ -51,11 +50,11 @@ def _encontrar_chamadas_subprocesso_diretas(caminho: Path) -> List[Tuple[int, Op
                 if alias.name in FUNCOES_BLOQUEADAS:
                     aliases_funcao[alias.asname or alias.name] = f"subprocess.{alias.name}"
 
-    achados: List[Tuple[int, Optional[str], str]] = []
+    achados: list[tuple[int, str | None, str]] = []
 
     class _Visitante(ast.NodeVisitor):
         def __init__(self) -> None:
-            self._pilha_funcoes: List[str] = []
+            self._pilha_funcoes: list[str] = []
 
         def _visitar_funcao(self, node: ast.AST, nome: str) -> None:
             self._pilha_funcoes.append(nome)
@@ -92,7 +91,7 @@ def _encontrar_chamadas_subprocesso_diretas(caminho: Path) -> List[Tuple[int, Op
 def test_win_subproc_importa_apenas_biblioteca_padrao():
     caminho = APP / "win_subproc.py"
     arvore = ast.parse(caminho.read_text(encoding="utf-8"), filename=str(caminho))
-    importados: Set[str] = set()
+    importados: set[str] = set()
     for no in ast.walk(arvore):
         if isinstance(no, ast.Import):
             importados.update(a.name.split(".")[0] for a in no.names)
@@ -130,7 +129,7 @@ def test_run_silent_delega_para_subprocess_run_no_windows(monkeypatch):
     monkeypatch.setattr(win_subproc.os, "name", "nt")
     monkeypatch.setattr(win_subproc.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
 
-    capturado: Dict[str, object] = {}
+    capturado: dict[str, object] = {}
     esperado = subprocess.CompletedProcess(["echo", "ok"], 0, "ok", "")
 
     def fake_run(*args, **kwargs):
@@ -153,7 +152,7 @@ def test_run_silent_delega_para_subprocess_run_no_windows(monkeypatch):
 def test_run_silent_delega_para_subprocess_run_em_posix_sem_creationflags(monkeypatch):
     monkeypatch.setattr(win_subproc.os, "name", "posix")
 
-    capturado: Dict[str, object] = {}
+    capturado: dict[str, object] = {}
     esperado = subprocess.CompletedProcess(["echo", "ok"], 0, "ok", "")
 
     def fake_run(*args, **kwargs):
@@ -171,7 +170,7 @@ def test_run_silent_delega_para_subprocess_run_em_posix_sem_creationflags(monkey
 
 
 def test_popen_silent_delega_para_subprocess_popen_em_windows_e_posix(monkeypatch):
-    chamadas: List[Tuple[tuple, dict]] = []
+    chamadas: list[tuple[tuple, dict]] = []
     sentinela = object()
 
     def fake_popen(*args, **kwargs):
@@ -196,8 +195,8 @@ def test_popen_silent_delega_para_subprocess_popen_em_windows_e_posix(monkeypatc
 
 def test_nenhum_modulo_em_app_chama_subprocess_diretamente():
     """Falha se qualquer módulo em app/ invocar subprocess.run ou subprocess.Popen fora de app/win_subproc.py."""
-    violacoes: List[str] = []
-    excecoes_vistas: Set[Tuple[str, Optional[str]]] = set()
+    violacoes: list[str] = []
+    excecoes_vistas: set[tuple[str, str | None]] = set()
 
     for caminho in sorted(APP.rglob("*.py")):
         rel = caminho.relative_to(RAIZ).as_posix()

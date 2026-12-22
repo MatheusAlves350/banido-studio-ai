@@ -1,6 +1,7 @@
 """Provedor NVIDIA NIM."""
 import time
-from typing import Dict, Any, List, Optional, Callable
+from typing import Any
+from collections.abc import Callable
 
 from app.model_catalog import DEFAULT_NVIDIA_MODEL, get_fallback_models
 from app.ai.base import (
@@ -17,17 +18,17 @@ def _call_nvidia_single(
     client,
     messages,
     model_name: str,
-    duration_sec: Optional[float] = None,
-    progress_callback: Optional[Callable[[str, float], None]] = None,
-    correction_note: Optional[str] = None
-) -> Dict[str, Any]:
+    duration_sec: float | None = None,
+    progress_callback: Callable[[str, float], None] | None = None,
+    correction_note: str | None = None
+) -> dict[str, Any]:
     if correction_note:
         messages = list(messages) + [{"role": "user", "content": correction_note}]
     low = model_name.lower()
     is_reasoning_model = any(k in low for k in ("reasoning", "deepseek-r1", "kimi", "step-5", "nemotron"))
 
     def _invoke(use_json_format: bool, use_stream: bool):
-        kwargs: Dict[str, Any] = {
+        kwargs: dict[str, Any] = {
             "model": model_name,
             "messages": messages,
             "temperature": TEMPERATURE_REASONING if is_reasoning_model else get_structure_temperature(),
@@ -52,7 +53,7 @@ def _call_nvidia_single(
                     print(f"[IA NVIDIA] Aviso com response_format JSON ({fmt_err}); tentando modo padrão...", flush=True)
                     stream = _invoke(use_json_format=False, use_stream=True)
 
-            text_parts: List[str] = []
+            text_parts: list[str] = []
             for chunk in stream:
                 choices = getattr(chunk, "choices", None) or []
                 if not choices:
@@ -93,9 +94,9 @@ def analyze_with_nvidia_nim(
     api_key: str,
     transcript_text: str,
     model_name: str = DEFAULT_NVIDIA_MODEL,
-    duration_sec: Optional[float] = None,
-    progress_callback: Optional[Callable[[str, float], None]] = None
-) -> Dict[str, Any]:
+    duration_sec: float | None = None,
+    progress_callback: Callable[[str, float], None] | None = None
+) -> dict[str, Any]:
     from openai import OpenAI
 
     est_tokens = max(1, len(transcript_text) // 4)

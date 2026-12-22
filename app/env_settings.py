@@ -8,7 +8,7 @@ Chaves de API e senha de acesso ficam de fora de propósito: as chaves têm camp
 """
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from app import first_run
 from app.ai.ollama import validate_ollama_url
@@ -34,7 +34,7 @@ def _field(key, label, kind, group, help_text, default="", options=None, optiona
     }
 
 
-FIELDS: List[Dict[str, Any]] = [
+FIELDS: list[dict[str, Any]] = [
     _field("BANIDO_HOST_NAME", "Seu nome nas falas", TEXT, "Identidade",
            "Nome do dono do microfone (Faixa 2). Aparece nas transcrições e nos títulos.", "Host"),
     _field("BANIDO_GROUP_NAME", "Nome do canal ou do grupo", TEXT, "Identidade", "", "Banido Studio"),
@@ -143,10 +143,10 @@ FIELDS: List[Dict[str, Any]] = [
 FIELDS_BY_KEY = {f["key"]: f for f in FIELDS}
 
 
-def read_env_file(path: Optional[Path] = None) -> Dict[str, str]:
+def read_env_file(path: Path | None = None) -> dict[str, str]:
     """Valores gravados hoje no .env (sem aspas). Linhas comentadas são ignoradas."""
     env_path = path or first_run.ENV_PATH
-    values: Dict[str, str] = {}
+    values: dict[str, str] = {}
     if not env_path.is_file():
         return values
     for raw in env_path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -169,10 +169,10 @@ def _normalize_bool(raw: str, default: str) -> str:
     return default
 
 
-def current_values(path: Optional[Path] = None) -> Dict[str, str]:
+def current_values(path: Path | None = None) -> dict[str, str]:
     """Valor atual de cada opção. Opções fora do .env aparecem com o valor padrão."""
     saved = read_env_file(path)
-    out: Dict[str, str] = {}
+    out: dict[str, str] = {}
     for f in FIELDS:
         raw = saved.get(f["key"])
         if f["kind"] == BOOL:
@@ -186,7 +186,7 @@ def current_values(path: Optional[Path] = None) -> Dict[str, str]:
     return out
 
 
-def describe(effective_folders: Dict[str, str], path: Optional[Path] = None) -> Dict[str, Any]:
+def describe(effective_folders: dict[str, str], path: Path | None = None) -> dict[str, Any]:
     """Catálogo + valores para a tela. Pastas sem valor no .env mostram a pasta realmente em uso."""
     values = current_values(path)
     for key, folder in effective_folders.items():
@@ -196,12 +196,12 @@ def describe(effective_folders: Dict[str, str], path: Optional[Path] = None) -> 
 
 
 def validate(
-    updates: Dict[str, Any],
+    updates: dict[str, Any],
     create_missing_folders: bool = False,
-) -> Tuple[Dict[str, str], Dict[str, str]]:
+) -> tuple[dict[str, str], dict[str, str]]:
     """Valida o que veio da tela. Devolve (valores prontos para gravar, erros por opção)."""
-    clean: Dict[str, str] = {}
-    errors: Dict[str, str] = {}
+    clean: dict[str, str] = {}
+    errors: dict[str, str] = {}
     for key, raw in (updates or {}).items():
         field = FIELDS_BY_KEY.get(key)
         if field is None:
@@ -273,7 +273,7 @@ def validate(
     return clean, errors
 
 
-def changed_only(clean: Dict[str, str], baseline: Dict[str, str]) -> Dict[str, str]:
+def changed_only(clean: dict[str, str], baseline: dict[str, str]) -> dict[str, str]:
     """Só o que mudou em relação ao que a tela mostrava, para não reescrever o .env à toa."""
     out = {}
     for key, val in clean.items():

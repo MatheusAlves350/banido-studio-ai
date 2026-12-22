@@ -4,7 +4,6 @@ import os
 import shutil
 import threading
 from pathlib import Path
-from typing import List, Optional
 from PIL import Image, ImageDraw, ImageFont
 
 from app.win_subproc import run_silent
@@ -129,7 +128,7 @@ def extract_frames(video_path: Path, timestamps, temp_dir: Path, width: int, hei
     for f in frames:
         f.unlink(missing_ok=True)
 
-    result: List[Optional[Path]] = [None] * len(timestamps)
+    result: list[Path | None] = [None] * len(timestamps)
     used_cpu = False
     cuda_batch_size = get_cuda_batch_size()
 

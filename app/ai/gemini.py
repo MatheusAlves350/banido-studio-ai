@@ -1,7 +1,8 @@
 """Provedor Google Gemini."""
 import time
 from pathlib import Path
-from typing import Dict, Any, List, Optional, Callable
+from typing import Any
+from collections.abc import Callable
 
 from app.model_catalog import DEFAULT_GOOGLE_MODEL, get_fallback_models
 from app.ai.base import _ai_heartbeat_session, _log_analysis_summary, _run_with_model_fallbacks
@@ -29,10 +30,10 @@ def analyze_with_google_gemini_single(
     contents,
     safety_settings,
     model_name: str,
-    duration_sec: Optional[float] = None,
-    progress_callback: Optional[Callable[[str, float], None]] = None,
-    correction_note: Optional[str] = None
-) -> Dict[str, Any]:
+    duration_sec: float | None = None,
+    progress_callback: Callable[[str, float], None] | None = None,
+    correction_note: str | None = None
+) -> dict[str, Any]:
     from google.genai import types
 
     if correction_note:
@@ -44,7 +45,7 @@ def analyze_with_google_gemini_single(
         temperature=get_structure_temperature()
     )
 
-    text_parts: List[str] = []
+    text_parts: list[str] = []
     usage_meta = None
 
     with _ai_heartbeat_session(
@@ -128,12 +129,12 @@ def analyze_with_google_gemini_single(
 def analyze_with_google_gemini(
     api_key: str,
     transcript_text: str,
-    mosaic_jpg_path: Optional[Path] = None,
+    mosaic_jpg_path: Path | None = None,
     model_name: str = DEFAULT_GOOGLE_MODEL,
-    duration_sec: Optional[float] = None,
-    progress_callback: Optional[Callable[[str, float], None]] = None,
-    extra_mosaic_paths: Optional[List[Path]] = None
-) -> Dict[str, Any]:
+    duration_sec: float | None = None,
+    progress_callback: Callable[[str, float], None] | None = None,
+    extra_mosaic_paths: list[Path] | None = None
+) -> dict[str, Any]:
     from google.genai import types
     from PIL import Image
 

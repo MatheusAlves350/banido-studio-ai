@@ -3,7 +3,6 @@ import sys
 import platform
 import tempfile
 from pathlib import Path
-from typing import Optional
 
 from app import windows_probe
 from app.system_memory import get_system_memory
@@ -95,7 +94,7 @@ KEEP_ORIG_AUDIO_BACKUP = (os.getenv("BANIDO_KEEP_ORIG_AUDIO_BACKUP") or "1").str
 AUTO_PAUSE_ON_RECORDING = (os.getenv("BANIDO_AUTO_PAUSE_ON_RECORDING") or "1").strip().lower() not in ("0", "false", "no", "nao", "não")
 PAUSE_PROCESSES = [p.strip() for p in (os.getenv("BANIDO_PAUSE_PROCESSES") or "").split(",") if p.strip()]
 _raw_lang = (os.getenv("BANIDO_WHISPER_LANGUAGE") or "pt").strip()
-WHISPER_LANGUAGE: Optional[str] = None if _raw_lang.lower() in ("auto", "none", "") else _raw_lang
+WHISPER_LANGUAGE: str | None = None if _raw_lang.lower() in ("auto", "none", "") else _raw_lang
 
 # Diretórios principais (portáveis por padrão, configuráveis via .env ou variáveis de ambiente)
 BASE_DIR = _resolve_env_path("BANIDO_BASE_DIR", PROJECT_ROOT / "data")

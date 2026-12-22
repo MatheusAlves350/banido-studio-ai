@@ -9,7 +9,7 @@ import threading
 import time
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from app.ai.youtube import YT_MAX_DESC_CHARS, YT_MAX_TAGS_CHARS, _parse_ts_to_seconds
 from app.win_subproc import run_silent
@@ -25,7 +25,7 @@ TAG_4K60 = "4K 60fps"
 _PROBE_CACHE_MAX_SIZE = 256
 _PROBE_MISSING_TTL_SEC = 60.0
 _PROBE_CACHE_LOCK = threading.Lock()
-_PROBE_CACHE: "OrderedDict[Tuple[str, int, int], Dict[str, Any]]" = OrderedDict()
+_PROBE_CACHE: "OrderedDict[tuple[str, int, int], dict[str, Any]]" = OrderedDict()
 _PROBE_MISSING_CACHE: "OrderedDict[str, float]" = OrderedDict()
 
 
@@ -43,7 +43,7 @@ def _resolve_probe_path(video_path: Path) -> str:
         return str(video_path)
 
 
-def probe_video_format(video_path: Path) -> Dict[str, Any]:
+def probe_video_format(video_path: Path) -> dict[str, Any]:
     """Lê resolução e quadros por segundo com o ffprobe. Devolve {} se não conseguir."""
     path = Path(video_path)
     resolved = _resolve_probe_path(path)
@@ -74,7 +74,7 @@ def probe_video_format(video_path: Path) -> Dict[str, Any]:
             _PROBE_CACHE.move_to_end(cache_key)
             return dict(cached)
 
-    result: Dict[str, Any] = {}
+    result: dict[str, Any] = {}
     try:
         res = run_silent(
             ["ffprobe", "-v", "error", "-select_streams", "v:0", "-print_format", "json",
@@ -98,24 +98,24 @@ def probe_video_format(video_path: Path) -> Dict[str, Any]:
     return dict(result)
 
 
-def is_4k60(video_info: Optional[Dict[str, Any]]) -> bool:
+def is_4k60(video_info: dict[str, Any] | None) -> bool:
     """True só quando o ffprobe confirmou pelo menos 3840 de largura e cerca de 60 quadros por segundo."""
     info = video_info or {}
     return int(info.get("width") or 0) >= 3840 and float(info.get("fps") or 0) >= 59.0
 
 
-def _issue(level: str, field: str, message: str) -> Dict[str, str]:
+def _issue(level: str, field: str, message: str) -> dict[str, str]:
     return {"level": level, "field": field, "message": message}
 
 
 def validate_youtube_metadata(
-    ai_data: Dict[str, Any],
+    ai_data: dict[str, Any],
     title: str = "",
-    description: Optional[str] = None,
-    tags_csv: Optional[str] = None,
-) -> Dict[str, Any]:
+    description: str | None = None,
+    tags_csv: str | None = None,
+) -> dict[str, Any]:
     """Devolve {"ok": bool, "issues": [{level: 'erro'|'aviso', field, message}]}. 'ok' é falso se houver erro."""
-    issues: List[Dict[str, str]] = []
+    issues: list[dict[str, str]] = []
     info = ai_data.get("video_info")
 
     title = (title or "").strip()

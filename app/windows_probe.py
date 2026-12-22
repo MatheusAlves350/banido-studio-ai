@@ -11,7 +11,7 @@ import platform
 import re
 import shutil
 from importlib import metadata
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from app.win_subproc import run_silent
 
@@ -19,7 +19,7 @@ from app.win_subproc import run_silent
 GPU_PACKAGES = ("ctranslate2", "faster-whisper", "torch", "torchaudio", "speechbrain")
 
 
-def find_nvidia_smi() -> Optional[str]:
+def find_nvidia_smi() -> str | None:
     """
     Localiza o executável nvidia-smi no PATH do sistema e, no Windows,
     nos diretórios padrão do driver NVIDIA (System32 e Program Files\\NVIDIA Corporation\\NVSMI).
@@ -29,7 +29,7 @@ def find_nvidia_smi() -> Optional[str]:
         return found
 
     if os.name == "nt":
-        candidates: List[str] = []
+        candidates: list[str] = []
         for env_var in ("SystemRoot", "WINDIR"):
             sysroot = os.environ.get(env_var)
             if sysroot:
@@ -55,7 +55,7 @@ def find_nvidia_smi() -> Optional[str]:
     return None
 
 
-def detect_gpu_label(nvidia_smi_path: Optional[str] = None) -> Optional[str]:
+def detect_gpu_label(nvidia_smi_path: str | None = None) -> str | None:
     """Consulta o nome e memória total da GPU NVIDIA via nvidia-smi com timeout curto."""
     smi = nvidia_smi_path or find_nvidia_smi()
     if not smi:
@@ -100,18 +100,18 @@ def detect_cpu_name() -> str:
     return platform.processor() or platform.machine() or "CPU"
 
 
-def _major_minor(version: str) -> Tuple[int, int]:
+def _major_minor(version: str) -> tuple[int, int]:
     m = re.match(r"(\d+)\.(\d+)", version or "")
     return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
 
 
-def gpu_library_versions() -> List[Tuple[str, str]]:
+def gpu_library_versions() -> list[tuple[str, str]]:
     """
     Versões exatas das bibliotecas de GPU, lidas só dos metadados instalados
     (sem importar torch nem ctranslate2, que são pesados e podem derrubar o painel).
     Inclui os pacotes nvidia-* (cuDNN, cuBLAS, runtime) quando existirem.
     """
-    out: List[Tuple[str, str]] = []
+    out: list[tuple[str, str]] = []
     for nome in GPU_PACKAGES:
         try:
             out.append((nome, metadata.version(nome)))
@@ -131,7 +131,7 @@ def gpu_library_versions() -> List[Tuple[str, str]]:
     return out
 
 
-def cudnn_mismatch_hint(versions: List[Tuple[str, str]]) -> str:
+def cudnn_mismatch_hint(versions: list[tuple[str, str]]) -> str:
     """
     Aviso quando o Whisper (ctranslate2) e o torch esperam versões diferentes do cuDNN.
     Regras públicas: ctranslate2 4.5+ usa cuDNN 9 (4.0 a 4.4 usam cuDNN 8);
@@ -158,7 +158,7 @@ def _is_installed(version: str) -> bool:
     return bool(version and version[:1].isdigit())
 
 
-def probe_gpu_readiness() -> Dict[str, Any]:
+def probe_gpu_readiness() -> dict[str, Any]:
     """
     Valida a prontidão da GPU NVIDIA para transcrição combinando detecção do driver
     (nvidia-smi) com checagem de bibliotecas CUDA e cuDNN nos metadados do Python,

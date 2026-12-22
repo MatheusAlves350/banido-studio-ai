@@ -18,7 +18,8 @@ import os
 import threading
 import time
 from datetime import datetime, timedelta
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any
+from collections.abc import Callable
 
 from fastapi import HTTPException
 
@@ -71,7 +72,7 @@ def ensure_table() -> None:
 
 # ---------------------------------------------------------------- leitura
 
-def list_items() -> List[Dict[str, Any]]:
+def list_items() -> list[dict[str, Any]]:
     ensure_table()
     conn = get_connection()
     rows = conn.execute("""
@@ -83,7 +84,7 @@ def list_items() -> List[Dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
-def settings_snapshot() -> Dict[str, Any]:
+def settings_snapshot() -> dict[str, Any]:
     return {
         "start_at": get_setting(K_START_AT, ""),
         "after": get_setting(K_AFTER, "none") if get_setting(K_AFTER, "none") in POWER_ACTIONS else "none",
@@ -92,7 +93,7 @@ def settings_snapshot() -> Dict[str, Any]:
     }
 
 
-def pending_power(now: Optional[float] = None) -> Optional[Dict[str, Any]]:
+def pending_power(now: float | None = None) -> dict[str, Any] | None:
     action = get_setting(K_POWER_ACTION, "")
     deadline = get_setting(K_POWER_DEADLINE, "")
     if not action or not deadline:
@@ -105,7 +106,7 @@ def pending_power(now: Optional[float] = None) -> Optional[Dict[str, Any]]:
     return {"action": action, "seconds_left": max(0, int(deadline_f - now))}
 
 
-def snapshot() -> Dict[str, Any]:
+def snapshot() -> dict[str, Any]:
     items = list_items()
     for it in items:
         it["error_friendly"] = friendly_text(it["error"]) if it.get("error") else ""
@@ -119,7 +120,7 @@ def snapshot() -> Dict[str, Any]:
 
 # ---------------------------------------------------------------- escrita
 
-def next_start_datetime(hhmm: str, now: Optional[datetime] = None) -> datetime:
+def next_start_datetime(hhmm: str, now: datetime | None = None) -> datetime:
     """Próxima vez que o relógio marca hhmm: hoje se ainda não passou, senão amanhã."""
     try:
         hour, minute = (int(x) for x in hhmm.strip().split(":"))
@@ -135,10 +136,10 @@ def next_start_datetime(hhmm: str, now: Optional[datetime] = None) -> datetime:
 
 
 def add_to_queue(
-    video_ids: List[int], engine: str = "gemini", model: str = "", normalize_audio: bool = False,
-    separate_tracks: Optional[bool] = None, start_time: Optional[str] = None, after: str = "none",
-    confirm_power: bool = False, now: Optional[datetime] = None,
-) -> Dict[str, Any]:
+    video_ids: list[int], engine: str = "gemini", model: str = "", normalize_audio: bool = False,
+    separate_tracks: bool | None = None, start_time: str | None = None, after: str = "none",
+    confirm_power: bool = False, now: datetime | None = None,
+) -> dict[str, Any]:
     ensure_table()
     if not video_ids:
         raise HTTPException(status_code=400, detail="Marque pelo menos uma gravação.")
@@ -289,11 +290,11 @@ def _finish_running_items(active_video_ids) -> None:
 
 
 def tick(
-    now: Optional[datetime] = None,
-    launcher: Optional[Callable[..., Any]] = None,
+    now: datetime | None = None,
+    launcher: Callable[..., Any] | None = None,
     power: Callable[[str], bool] = run_power_action,
     notifier: Callable[[str, str], Any] = notifications.notify,
-    active_video_ids: Optional[Callable[[], Any]] = None,
+    active_video_ids: Callable[[], Any] | None = None,
 ) -> str:
     """Um passo do agendador. Devolve o que fez (útil nos testes): idle, waiting_time, busy, started, finished, power."""
     from app import worker_control

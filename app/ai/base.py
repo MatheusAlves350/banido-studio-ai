@@ -6,7 +6,8 @@ import re
 import time
 import threading
 from pathlib import Path
-from typing import Dict, Any, Iterable, Iterator, Optional, Callable, Protocol
+from typing import Any, Protocol
+from collections.abc import Iterable, Iterator, Callable
 
 from app.ai.parsing import call_with_schema_retry
 
@@ -20,9 +21,9 @@ def _start_ai_heartbeat(
     tag: str,
     model_name: str,
     t0: float,
-    state: Dict[str, Any],
+    state: dict[str, Any],
     stop_event: threading.Event,
-    progress_callback: Optional[Callable[[str, float], None]] = None,
+    progress_callback: Callable[[str, float], None] | None = None,
     interval_sec: float = 15.0
 ) -> threading.Thread:
     """
@@ -73,14 +74,14 @@ class _AIStreamSession:
     tag: str
     model_name: str
     t0: float
-    state: Dict[str, Any]
-    progress_callback: Optional[Callable[[str, float], None]] = None
+    state: dict[str, Any]
+    progress_callback: Callable[[str, float], None] | None = None
     progress_interval_sec: float = 5.0
     provider_label: str = "IA"
     first_packet_logged: bool = False
     last_progress_log: float = 0.0
 
-    def record_chunk(self, json_chars: int = 0, think_chars: int = 0, now_t: Optional[float] = None) -> None:
+    def record_chunk(self, json_chars: int = 0, think_chars: int = 0, now_t: float | None = None) -> None:
         """Atualiza contadores do stream, registra o primeiro pacote (0.94) e limita atualizações a 5s."""
         if json_chars <= 0 and think_chars <= 0:
             return
@@ -119,14 +120,14 @@ class _AIStreamSession:
 def _ai_heartbeat_session(
     tag: str,
     model_name: str,
-    progress_callback: Optional[Callable[[str, float], None]] = None,
+    progress_callback: Callable[[str, float], None] | None = None,
     interval_sec: float = 15.0,
     progress_interval_sec: float = 5.0,
-    provider_label: Optional[str] = None,
+    provider_label: str | None = None,
 ) -> Iterator[_AIStreamSession]:
     """Inicia a thread de heartbeat na entrada e garante seu encerramento limpo em finally."""
     t0 = time.time()
-    state: Dict[str, Any] = {"json_chars": 0, "think_chars": 0, "last_chunk_t": 0.0}
+    state: dict[str, Any] = {"json_chars": 0, "think_chars": 0, "last_chunk_t": 0.0}
     stop_event = threading.Event()
     hb_thread = _start_ai_heartbeat(
         tag, model_name, t0, state, stop_event, progress_callback=progress_callback, interval_sec=interval_sec,
@@ -141,7 +142,7 @@ def _ai_heartbeat_session(
         hb_thread.join(timeout=1.0)
 
 
-def _log_analysis_summary(tag: str, data: Dict[str, Any]) -> None:
+def _log_analysis_summary(tag: str, data: dict[str, Any]) -> None:
     """Imprime o resumo padrão de conclusão com jogo principal, capítulos, assuntos e highlights."""
     print(
         f"[{tag}] ✅ Análise concluída! "
@@ -172,9 +173,9 @@ def _run_with_model_fallbacks(
     provider_name: str,
     primary_model: str,
     fallback_models: Iterable[str],
-    invoke_model: Callable[[str, Optional[str]], Dict[str, Any]],
-    progress_callback: Optional[Callable[[str, float], None]] = None,
-) -> Dict[str, Any]:
+    invoke_model: Callable[[str, str | None], dict[str, Any]],
+    progress_callback: Callable[[str, float], None] | None = None,
+) -> dict[str, Any]:
     """Executa o modelo primário com retentativa de esquema e tenta fallbacks em falhas transitórias."""
     try:
         return call_with_schema_retry(partial(invoke_model, primary_model), tag=tag)
@@ -206,9 +207,9 @@ class LLMProvider(Protocol):
     def analyze(
         self,
         transcript_text: str,
-        mosaic_jpg_path: Optional[Path] = None,
-        duration_sec: Optional[float] = None,
-        progress_callback: Optional[Callable[[str, float], None]] = None,
-        extra_mosaic_paths: Optional[list] = None,
-    ) -> Dict[str, Any]:
+        mosaic_jpg_path: Path | None = None,
+        duration_sec: float | None = None,
+        progress_callback: Callable[[str, float], None] | None = None,
+        extra_mosaic_paths: list | None = None,
+    ) -> dict[str, Any]:
         ...

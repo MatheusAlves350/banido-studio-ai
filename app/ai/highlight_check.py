@@ -7,7 +7,7 @@ Os segmentos da transcrição já vêm quebrados por frase (a quebra por palavra
 transcrição e as palavras não são guardadas no banco), então os limites de cada segmento servem de
 início e fim de frase.
 """
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from app.ai.youtube import _seconds_to_hhmmss
 
@@ -19,15 +19,15 @@ MAX_LEN = 180.0
 HYPE_PEAK = 75        # mesmo limiar usado na telemetria
 
 
-def _has_speech(segments: List[Dict[str, Any]], start: float, end: float) -> bool:
+def _has_speech(segments: list[dict[str, Any]], start: float, end: float) -> bool:
     return any(float(s["end"]) > start and float(s["start"]) < end and str(s.get("text", "")).strip() for s in segments)
 
 
-def _has_hype_peak(hype_scores: List[Dict[str, Any]], start: float, end: float) -> bool:
+def _has_hype_peak(hype_scores: list[dict[str, Any]], start: float, end: float) -> bool:
     return any(float(h["end"]) > start and float(h["start"]) < end and h.get("score", 0) >= HYPE_PEAK for h in hype_scores)
 
 
-def _snap_start(segments: List[Dict[str, Any]], t: float) -> Optional[float]:
+def _snap_start(segments: list[dict[str, Any]], t: float) -> float | None:
     """Início da frase que contém t; se t cai num intervalo, o início de frase mais próximo."""
     for s in segments:
         if float(s["start"]) <= t < float(s["end"]):
@@ -36,7 +36,7 @@ def _snap_start(segments: List[Dict[str, Any]], t: float) -> Optional[float]:
     return min(starts, key=lambda x: abs(x - t)) if starts else None
 
 
-def _snap_end(segments: List[Dict[str, Any]], t: float) -> Optional[float]:
+def _snap_end(segments: list[dict[str, Any]], t: float) -> float | None:
     """Fim da frase que contém t; se t cai num intervalo, o fim de frase mais próximo."""
     for s in segments:
         if float(s["start"]) < t <= float(s["end"]):
@@ -46,8 +46,8 @@ def _snap_end(segments: List[Dict[str, Any]], t: float) -> Optional[float]:
 
 
 def _suggest_length(
-    segments: List[Dict[str, Any]], start: float, end: float, duration_sec: Optional[float]
-) -> Optional[Tuple[float, float]]:
+    segments: list[dict[str, Any]], start: float, end: float, duration_sec: float | None
+) -> tuple[float, float] | None:
     """
     Sugere tempos para um corte curto demais (estica até MIN_LEN) ou longo demais (encurta até MAX_LEN),
     sempre terminando no fim de uma frase. Devolve None quando não há como chegar a uma duração válida.
@@ -76,23 +76,23 @@ def _suggest_length(
 
 
 def refine_highlight(
-    h: Dict[str, Any],
-    segments: List[Dict[str, Any]],
-    hype_scores: List[Dict[str, Any]],
-    duration_sec: Optional[float],
-) -> Tuple[Optional[Dict[str, Any]], str]:
+    h: dict[str, Any],
+    segments: list[dict[str, Any]],
+    hype_scores: list[dict[str, Any]],
+    duration_sec: float | None,
+) -> tuple[dict[str, Any] | None, str]:
     """Devolve (destaque ajustado, motivo). Destaque None = descartado, com o motivo."""
     start, end = float(h["start"]), float(h["end"])
     if not _has_speech(segments, start, end) and not _has_hype_peak(hype_scores, start, end):
         return None, "sem fala nem pico de risada no trecho"
 
     out = dict(h)
-    notes: List[str] = []
+    notes: list[str] = []
     review = False
     # Quando o ajuste passaria de MAX_SHIFT, o corte original é mantido e o ajuste vira só uma sugestão
     # (o botão "Usar a sugestão" da pré-visualização usa estes tempos).
-    sug_start: Optional[float] = None
-    sug_end: Optional[float] = None
+    sug_start: float | None = None
+    sug_end: float | None = None
 
     snapped_start = _snap_start(segments, start)
     if snapped_start is not None:
@@ -158,19 +158,19 @@ def refine_highlight(
     return out, ""
 
 
-def check_highlights(ai_data: Dict[str, Any], duration_sec: Optional[float] = None) -> List[str]:
+def check_highlights(ai_data: dict[str, Any], duration_sec: float | None = None) -> list[str]:
     """
     Ajusta ai_data["highlights"] em lugar, com base em ai_data["segments"] e ["hype_scores"].
     Devolve linhas de log (o que foi ajustado, marcado ou descartado). Sem segmentos, não mexe em nada.
     """
     segments = [s for s in (ai_data.get("segments") or []) if isinstance(s, dict) and "start" in s and "end" in s]
     highlights = ai_data.get("highlights") or []
-    log: List[str] = []
+    log: list[str] = []
     if not segments or not highlights:
         return log
 
     hype = ai_data.get("hype_scores") or []
-    kept: List[Dict[str, Any]] = []
+    kept: list[dict[str, Any]] = []
     for h in highlights:
         new_h, why = refine_highlight(h, segments, hype, duration_sec)
         title = h.get("title", "Melhor momento")

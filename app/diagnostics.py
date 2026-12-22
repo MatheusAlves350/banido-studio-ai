@@ -10,7 +10,8 @@ import re
 import shutil
 import sys
 from datetime import datetime
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any
+from collections.abc import Iterable
 from urllib.parse import urlencode
 
 from app import config, security, updater
@@ -63,9 +64,9 @@ def _redact_ip(match: re.Match) -> str:
     return "<IP>"
 
 
-def _runtime_literal_secrets() -> List[str]:
+def _runtime_literal_secrets() -> list[str]:
     """Coleta segredos literais configurados em tempo de execução (senha de acesso e token da API)."""
-    valores: List[str] = []
+    valores: list[str] = []
     access_password = str(getattr(config, "ACCESS_PASSWORD", "") or "").strip()
     if len(access_password) >= MIN_LITERAL_SECRET_LEN:
         valores.append(access_password)
@@ -79,7 +80,7 @@ def _runtime_literal_secrets() -> List[str]:
     return valores
 
 
-def _normalize_literal_secrets(extra_secrets: Optional[Iterable[str]] = None) -> List[str]:
+def _normalize_literal_secrets(extra_secrets: Iterable[str] | None = None) -> list[str]:
     vistos = set()
     for raw in _runtime_literal_secrets():
         val = str(raw or "").strip()
@@ -98,7 +99,7 @@ def sanitize_log_text(
     *,
     strip_transcript_lines: bool = True,
     redact_filenames: bool = False,
-    literal_secrets: Optional[Iterable[str]] = None,
+    literal_secrets: Iterable[str] | None = None,
 ) -> str:
     """
     Limpa informações sensíveis de um log antes de compartilhamento externo.
@@ -164,12 +165,12 @@ def _safe_version_label() -> str:
 
 
 def build_diagnostic_report(
-    job: Optional[Dict[str, Any]] = None,
+    job: dict[str, Any] | None = None,
     *,
     strip_transcript_lines: bool = True,
     redact_filenames: bool = False,
     max_log_lines: int = 220,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Monta um relatório de diagnóstico pronto para revisão pelo usuário, download .txt
     ou abertura de Issue pré-preenchida no GitHub.

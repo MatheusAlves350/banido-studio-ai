@@ -4,7 +4,7 @@ import json
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Any, List, Optional
+from typing import Any
 from app.config import DB_PATH, SETTINGS_JSON_PATH, LOGS_DIR
 
 
@@ -408,7 +408,7 @@ def sync_obs_videos(obs_dir: Path, min_stable_age_sec: float = 60.0):
     conn.close()
 
 
-def record_game_history(game_name: str, default_context: Optional[str] = None, increment: bool = True):
+def record_game_history(game_name: str, default_context: str | None = None, increment: bool = True):
     clean = " ".join(str(game_name or "").strip().split())
     if not clean or clean.lower() in ("gameplay", "videogame", "desconhecido"):
         return
@@ -436,7 +436,7 @@ def record_game_history(game_name: str, default_context: Optional[str] = None, i
     conn.close()
 
 
-def get_game_history(limit: int = 30) -> List[Dict[str, Any]]:
+def get_game_history(limit: int = 30) -> list[dict[str, Any]]:
     conn = get_connection()
     c = conn.cursor()
     c.execute("""
@@ -465,8 +465,8 @@ def delete_game_from_history(game_name: str) -> bool:
 
 def update_video_game_and_context(
     video_id: int,
-    game_name: Optional[str] = None,
-    session_context: Optional[str] = None,
+    game_name: str | None = None,
+    session_context: str | None = None,
     save_default_context: bool = False
 ):
     conn = get_connection()
@@ -498,9 +498,9 @@ def update_video_paths_after_rename(
     video_id: int,
     new_filename: str,
     new_file_path: str,
-    new_srt_path: Optional[str],
+    new_srt_path: str | None,
     chosen_title: str = "",
-    game_name: Optional[str] = None
+    game_name: str | None = None
 ):
     clean_game = " ".join(str(game_name or "").strip().split()) if game_name else ""
     conn = get_connection()
@@ -520,7 +520,7 @@ def update_video_paths_after_rename(
         record_game_history(clean_game, increment=True)
 
 
-def get_all_videos(include_missing: bool = False) -> List[Dict[str, Any]]:
+def get_all_videos(include_missing: bool = False) -> list[dict[str, Any]]:
     conn = get_connection()
     c = conn.cursor()
     if include_missing:
@@ -532,7 +532,7 @@ def get_all_videos(include_missing: bool = False) -> List[Dict[str, Any]]:
     return rows
 
 
-def get_video_by_id(video_id: int, include_data: bool = True) -> Optional[Dict[str, Any]]:
+def get_video_by_id(video_id: int, include_data: bool = True) -> dict[str, Any] | None:
     conn = get_connection()
     c = conn.cursor()
     c.execute("SELECT * FROM videos WHERE id = ?", (video_id,))
@@ -579,7 +579,7 @@ _VALIDATION_METADATA_KEYS = (
 )
 
 
-def get_video_validation_metadata(video_id: int) -> Optional[Dict[str, Any]]:
+def get_video_validation_metadata(video_id: int) -> dict[str, Any] | None:
     """Consulta apenas os metadados necessários para validação do YouTube.
 
     Usa `json_extract` no SQLite para evitar desserializar arrays grandes de transcrição
@@ -616,7 +616,7 @@ def get_video_validation_metadata(video_id: int) -> Optional[Dict[str, Any]]:
             if not row:
                 return None
 
-            ai_data: Dict[str, Any] = {}
+            ai_data: dict[str, Any] = {}
             if row["video_info_json"] is not None:
                 try:
                     parsed_info = (
@@ -663,7 +663,7 @@ def get_video_validation_metadata(video_id: int) -> Optional[Dict[str, Any]]:
             if not row:
                 return None
 
-            full_data: Dict[str, Any] = {}
+            full_data: dict[str, Any] = {}
             raw_json = row["data_json"]
             if raw_json:
                 try:
@@ -689,7 +689,7 @@ def get_video_validation_metadata(video_id: int) -> Optional[Dict[str, Any]]:
         conn.close()
 
 
-def update_video_info(video_id: int, video_info: Dict[str, Any]) -> bool:
+def update_video_info(video_id: int, video_info: dict[str, Any]) -> bool:
     """Persiste `video_info` em `video_data.data_json` via `json_set` sem reescrever transcrições em Python."""
     if not video_info:
         return False
@@ -745,8 +745,8 @@ def update_video_progress(video_id: int, msg: str, pct: float, status: str = "pr
 def set_video_audio_normalized(
     video_id: int,
     normalized: bool = True,
-    size_gb: Optional[float] = None,
-    mtime: Optional[float] = None
+    size_gb: float | None = None,
+    mtime: float | None = None
 ):
     conn = get_connection()
     c = conn.cursor()
@@ -776,7 +776,7 @@ def save_video_transcription_checkpoint(
     duration: float,
     mosaic_path: str,
     srt_path: str,
-    ai_data: Dict[str, Any],
+    ai_data: dict[str, Any],
     progress_msg: str = "Transcrição e vozes salvas! Consultando IA...",
     progress_pct: float = 0.90
 ):
@@ -816,7 +816,7 @@ def save_video_result(
     duration: float,
     mosaic_path: str,
     srt_path: str,
-    ai_data: Dict[str, Any],
+    ai_data: dict[str, Any],
     status_msg: str = "Concluído!"
 ):
     conn = get_connection()
@@ -855,7 +855,7 @@ def create_job_record(
     engine: str,
     model: str,
     manual_game: str = ""
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
     started_at = now_str()
     started_ts = time.time()
@@ -944,7 +944,7 @@ def get_job_count() -> int:
     return int(row["cnt"]) if row else 0
 
 
-def get_job_history(limit: int = 50, video_id: Optional[int] = None) -> List[Dict[str, Any]]:
+def get_job_history(limit: int = 50, video_id: int | None = None) -> list[dict[str, Any]]:
     conn = get_connection()
     c = conn.cursor()
     if video_id is not None:
@@ -961,7 +961,7 @@ def get_job_history(limit: int = 50, video_id: Optional[int] = None) -> List[Dic
     return rows
 
 
-def get_job_by_id(job_id: int) -> Optional[Dict[str, Any]]:
+def get_job_by_id(job_id: int) -> dict[str, Any] | None:
     conn = get_connection()
     c = conn.cursor()
     c.execute("SELECT * FROM job_history WHERE id = ?", (job_id,))
@@ -975,7 +975,7 @@ def get_job_by_id(job_id: int) -> Optional[Dict[str, Any]]:
     return res
 
 
-def get_latest_job_for_video(video_id: int) -> Optional[Dict[str, Any]]:
+def get_latest_job_for_video(video_id: int) -> dict[str, Any] | None:
     conn = get_connection()
     c = conn.cursor()
     c.execute("SELECT * FROM job_history WHERE video_id = ? ORDER BY id DESC LIMIT 1", (video_id,))

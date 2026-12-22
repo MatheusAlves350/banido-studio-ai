@@ -17,7 +17,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any
+from collections.abc import Callable
 
 from app.ai.base import _ai_heartbeat_session
 from app.ai.parsing import call_with_schema_retry, parse_ai_json_response
@@ -54,7 +55,7 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 _OLLAMA_OPENER = urllib.request.build_opener(_NoRedirectHandler())
 
 
-def validate_ollama_url(raw: str) -> Tuple[Optional[str], Optional[str]]:
+def validate_ollama_url(raw: str) -> tuple[str | None, str | None]:
     """Valida e normaliza a origem base do Ollama.
 
     Aceita apenas http:// ou https:// apontando para localhost, loopback ou IP privado
@@ -154,7 +155,7 @@ def free_gpu_memory() -> None:
         pass
 
 
-def ollama_status(timeout: float = 2.0) -> Dict[str, Any]:
+def ollama_status(timeout: float = 2.0) -> dict[str, Any]:
     """Ollama está aberto? Quais modelos já foram baixados? Nunca levanta erro."""
     base = get_base_url()
     try:
@@ -193,7 +194,7 @@ def compute_num_ctx(transcript_text: str) -> int:
     return ctx
 
 
-def _chat(base: str, payload: Dict[str, Any]) -> str:
+def _chat(base: str, payload: dict[str, Any]) -> str:
     normalized, err = validate_ollama_url(base)
     if err or not normalized:
         raise RuntimeError(f"Endereço do Ollama inválido: {err}")
@@ -222,15 +223,15 @@ def _chat(base: str, payload: Dict[str, Any]) -> str:
 def analyze_with_ollama(
     transcript_text: str,
     model_name: str,
-    duration_sec: Optional[float] = None,
-    progress_callback: Optional[Callable[[str, float], None]] = None,
-) -> Dict[str, Any]:
+    duration_sec: float | None = None,
+    progress_callback: Callable[[str, float], None] | None = None,
+) -> dict[str, Any]:
     if not model_name:
         raise RuntimeError("Escolha um modelo do Ollama nas opções avançadas.")
     free_gpu_memory()
     base = get_base_url()
     num_ctx = compute_num_ctx(transcript_text)
-    base_messages: List[Dict[str, str]] = [
+    base_messages: list[dict[str, str]] = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": transcript_text},
     ]
@@ -238,7 +239,7 @@ def analyze_with_ollama(
     if progress_callback:
         progress_callback(f"Enviando transcrição para a IA local ({model_name})...", 0.92)
 
-    def _single(correction_note: Optional[str]) -> Dict[str, Any]:
+    def _single(correction_note: str | None) -> dict[str, Any]:
         messages = list(base_messages)
         if correction_note:
             messages.append({"role": "user", "content": correction_note})
@@ -261,7 +262,7 @@ class OllamaProvider:
     def __init__(self, model_name: str):
         self.model_name = model_name
 
-    def analyze(self, transcript_text, mosaic_jpg_path: Optional[Path] = None, duration_sec=None,
+    def analyze(self, transcript_text, mosaic_jpg_path: Path | None = None, duration_sec=None,
                 progress_callback=None, extra_mosaic_paths=None):
         # Modelo local recebe só texto: o mosaico é ignorado, como na NVIDIA.
         return analyze_with_ollama(

@@ -1,6 +1,6 @@
 """Editor de transcrição: corrigir o texto de uma fala e regenerar o .srt (A6)."""
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -41,7 +41,7 @@ def _load_segment(video_id: int, index: int, start: float):
     return video, segments
 
 
-def _persist(video: Dict[str, Any], segments: list) -> str:
+def _persist(video: dict[str, Any], segments: list) -> str:
     """Regrava o .srt e atualiza texto da IA e descrição do YouTube, como na confirmação de vozes."""
     ai_data = video["data"]
     mkv_path = security.resolve_contained_path(video.get("file_path"), config.OBS_RECORDINGS_DIR)
@@ -72,7 +72,7 @@ def _persist(video: Dict[str, Any], segments: list) -> str:
     return yt_desc
 
 
-def _response(edits: dict, text: str, youtube_description: str) -> Dict[str, Any]:
+def _response(edits: dict, text: str, youtube_description: str) -> dict[str, Any]:
     return {
         "success": True,
         "text": text,

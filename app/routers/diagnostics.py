@@ -1,6 +1,5 @@
 """Rota do relatório de diagnóstico."""
 from fastapi import APIRouter, HTTPException, Response
-from typing import Optional
 
 from app.database import (
     get_job_history, get_job_by_id, get_latest_job_for_video
@@ -18,8 +17,8 @@ router = APIRouter()
 
 @router.get("/api/diagnostics/report")
 def get_diagnostic_report(
-    job_id: Optional[int] = None,
-    video_id: Optional[int] = None,
+    job_id: int | None = None,
+    video_id: int | None = None,
     strip_transcripts: bool = True,
     redact_filenames: bool = False,
 ):

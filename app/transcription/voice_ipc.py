@@ -15,7 +15,8 @@ import subprocess
 import sys
 import tempfile
 import threading
-from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
+from typing import Any
+from collections.abc import Callable
 
 from app.config import PROJECT_ROOT, VENV_PYTHON
 from app.win_subproc import popen_silent
@@ -26,7 +27,7 @@ STDERR_TAIL_LINES = 80
 
 
 def has_eligible_discord_segments(
-    segments: List[Dict[str, Any]],
+    segments: list[dict[str, Any]],
     host_speaker_name: str,
     min_sec: float = DEFAULT_MIN_RECOGNITION_SEC,
 ) -> bool:
@@ -51,7 +52,7 @@ def _format_exit_code_hex(rc: int) -> str:
     return f"0x{rc & 0xFFFFFFFF:08X}"
 
 
-def _build_ipc_env() -> Dict[str, str]:
+def _build_ipc_env() -> dict[str, str]:
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
     existing_pp = env.get("PYTHONPATH", "")
@@ -60,7 +61,7 @@ def _build_ipc_env() -> Dict[str, str]:
     return env
 
 
-def _format_stderr_tail(stderr_lines: Deque[str]) -> str:
+def _format_stderr_tail(stderr_lines: deque[str]) -> str:
     tail = "\n".join(stderr_lines).strip()
     if not tail:
         return ""
@@ -69,13 +70,13 @@ def _format_stderr_tail(stderr_lines: Deque[str]) -> str:
 
 def run_voice_cluster_subprocess(
     audio_path: Path,
-    raw_segments: List[Dict[str, Any]],
+    raw_segments: list[dict[str, Any]],
     exclude_host: bool,
-    progress_callback: Optional[Callable[[str, float], None]] = None,
-    chunk_timeline: Optional[List[Tuple[float, float, Path]]] = None,
-    hype_scores: Optional[List[Dict[str, Any]]] = None,
-    timeout_sec: Optional[float] = None,
-) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    progress_callback: Callable[[str, float], None] | None = None,
+    chunk_timeline: list[tuple[float, float, Path]] | None = None,
+    hype_scores: list[dict[str, Any]] | None = None,
+    timeout_sec: float | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
     """
     Executa `python -u -m app.voice_bank --mode cluster` em processo isolado com IPC via arquivos JSON.
 
@@ -92,11 +93,11 @@ def run_voice_cluster_subprocess(
     input_json = ipc_dir / "input.json"
     output_json = ipc_dir / "output.json"
 
-    proc: Optional[subprocess.Popen[str]] = None
-    stderr_lines: Deque[str] = deque(maxlen=STDERR_TAIL_LINES)
-    stderr_thread: Optional[threading.Thread] = None
+    proc: subprocess.Popen[str] | None = None
+    stderr_lines: deque[str] = deque(maxlen=STDERR_TAIL_LINES)
+    stderr_thread: threading.Thread | None = None
     timed_out = threading.Event()
-    timer: Optional[threading.Timer] = None
+    timer: threading.Timer | None = None
 
     def _on_timeout() -> None:
         timed_out.set()
@@ -133,7 +134,7 @@ def run_voice_cluster_subprocess(
             "--output-json",
             str(output_json),
         ]
-        popen_kwargs: Dict[str, Any] = {
+        popen_kwargs: dict[str, Any] = {
             "cwd": str(PROJECT_ROOT),
             "env": _build_ipc_env(),
             "stdout": subprocess.PIPE,

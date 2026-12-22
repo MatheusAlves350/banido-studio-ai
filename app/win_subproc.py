@@ -10,12 +10,12 @@ preservando stdout/stderr, códigos de retorno, timeouts e compatibilidade com
 
 import os
 import subprocess
-from typing import Any, Dict, Optional
+from typing import Any
 
 _WINDOWS_CREATE_NO_WINDOW = 0x08000000
 
 
-def windows_no_window_kwargs(creationflags: Optional[int] = 0) -> Dict[str, int]:
+def windows_no_window_kwargs(creationflags: int | None = 0) -> dict[str, int]:
     """Retorna kwargs com ``CREATE_NO_WINDOW`` no Windows ou dict vazio em POSIX.
 
     Quando ``creationflags`` é informado no Windows, combina as flags com
@@ -28,7 +28,7 @@ def windows_no_window_kwargs(creationflags: Optional[int] = 0) -> Dict[str, int]
     return {"creationflags": int(creationflags or 0) | no_window}
 
 
-def _merge_silent_kwargs(kwargs: Dict[str, Any]) -> Dict[str, Any]:
+def _merge_silent_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
     merged = dict(kwargs)
     extra_flags = merged.pop("creationflags", 0)
     merged.update(windows_no_window_kwargs(extra_flags))

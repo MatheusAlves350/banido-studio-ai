@@ -6,7 +6,6 @@ import tempfile
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import List, Optional, Tuple
 from app.config import BASE_DIR
 from app.win_subproc import run_silent
 
@@ -53,7 +52,7 @@ _INITIAL_OBS_SCENES_DIR = OBS_SCENES_DIR
 _INITIAL_OBS_USER_INI = OBS_USER_INI
 
 
-def _effective_obs_paths() -> Tuple[Path, Path]:
+def _effective_obs_paths() -> tuple[Path, Path]:
     """Retorna (user_ini, scenes_dir) respeitando overrides de módulo e BANIDO_OBS_CONFIG_DIR."""
     if OBS_SCENES_DIR != _INITIAL_OBS_SCENES_DIR or OBS_USER_INI != _INITIAL_OBS_USER_INI:
         return OBS_USER_INI, OBS_SCENES_DIR
@@ -147,7 +146,7 @@ def _make_obs_filter(name: str, fid: str, settings: dict) -> dict:
     }
 
 
-def _merge_obs_filters(existing_filters: List[dict], desired_filters: List[dict]) -> List[dict]:
+def _merge_obs_filters(existing_filters: list[dict], desired_filters: list[dict]) -> list[dict]:
     """Preserva filtros já configurados pelo usuário (ex: RNNoise, Noise Gate) e adiciona apenas os ausentes."""
     merged = list(existing_filters or [])
     existing_names = {str(f.get("name", "")).strip().lower() for f in merged if isinstance(f, dict)}
@@ -157,7 +156,7 @@ def _merge_obs_filters(existing_filters: List[dict], desired_filters: List[dict]
     return merged
 
 
-def get_active_scene_file() -> Optional[Path]:
+def get_active_scene_file() -> Path | None:
     user_ini, scenes_dir = _effective_obs_paths()
     if user_ini.exists():
         cfg = configparser.ConfigParser(interpolation=None)

@@ -3,7 +3,7 @@ import difflib
 import shutil
 import numpy as np
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import Any
 from app.config import (
     HOST_SPEAKER_NAME
 )
@@ -50,20 +50,20 @@ def _mic_segment_is_real(mic_rms: np.ndarray, start_sec: float, end_sec: float) 
     return float(np.mean(sl > -48.0)) >= 0.20 and float(np.percentile(sl, 75)) > -46.0
 
 
-def _track_has_speech(rms: Optional[np.ndarray], min_active_frac: float = 0.02) -> bool:
+def _track_has_speech(rms: np.ndarray | None, min_active_frac: float = 0.02) -> bool:
     """Evita rodar o Whisper numa faixa praticamente muda (economiza GPU)."""
     if rms is None or len(rms) == 0:
         return False
     return float(np.mean(rms > -48.0)) >= min_active_frac
 
 
-def _time_overlap(a: Dict[str, Any], b: Dict[str, Any]) -> float:
+def _time_overlap(a: dict[str, Any], b: dict[str, Any]) -> float:
     inter = min(a["end"], b["end"]) - max(a["start"], b["start"])
     shorter = max(0.05, min(a["end"] - a["start"], b["end"] - b["start"]))
     return max(0.0, inter) / shorter
 
 
-def _drop_mic_bleed(host_segs: List[Dict[str, Any]], discord_segs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _drop_mic_bleed(host_segs: list[dict[str, Any]], discord_segs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
     Remove falas do microfone que são só o eco do Discord saindo pelas caixas de som:
     mesmo trecho de tempo e texto praticamente igual ao da faixa Discord.
@@ -90,7 +90,7 @@ def _drop_mic_bleed(host_segs: List[Dict[str, Any]], discord_segs: List[Dict[str
     return kept
 
 
-def merge_track_segments(host_segs: List[Dict[str, Any]], discord_segs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def merge_track_segments(host_segs: list[dict[str, Any]], discord_segs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Junta as falas das duas faixas em ordem cronológica, preservando as que se sobrepõem."""
     discord_sorted = sorted(discord_segs, key=lambda x: (x["start"], x["end"]))
     host_clean = _drop_mic_bleed(sorted(host_segs, key=lambda x: (x["start"], x["end"])), discord_sorted)

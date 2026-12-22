@@ -6,7 +6,8 @@ import threading
 import numpy as np
 import soundfile as sf
 from pathlib import Path
-from typing import List, Dict, Tuple, Any, Callable, Optional, Iterable
+from typing import Any
+from collections.abc import Callable, Iterable
 
 from app.win_subproc import popen_silent, run_silent
 
@@ -62,7 +63,7 @@ def read_stderr_tail(stderr_log: Path, max_lines: int = 15) -> str:
         return ""
 
 
-def consume_ffmpeg_progress(stdout: Optional[Iterable[str]], on_progress: Optional[Callable[[str, float, str], None]] = None) -> None:
+def consume_ffmpeg_progress(stdout: Iterable[str] | None, on_progress: Callable[[str, float, str], None] | None = None) -> None:
     if not stdout:
         return
     current_speed = ""
@@ -77,9 +78,9 @@ def consume_ffmpeg_progress(stdout: Optional[Iterable[str]], on_progress: Option
 
 
 def run_ffmpeg_with_progress(
-    cmd: List[str], stderr_log: Path,
-    on_progress: Optional[Callable[[str, float, str], None]] = None, max_err_lines: int = 15,
-) -> Tuple[int, str]:
+    cmd: list[str], stderr_log: Path,
+    on_progress: Callable[[str, float, str], None] | None = None, max_err_lines: int = 15,
+) -> tuple[int, str]:
     with open(stderr_log, "w", encoding="utf-8", errors="replace") as err_file:
         proc = popen_silent(cmd, stdout=subprocess.PIPE, stderr=err_file, text=True, encoding="utf-8", errors="replace", bufsize=1)
         consume_ffmpeg_progress(proc.stdout, on_progress)
@@ -88,7 +89,7 @@ def run_ffmpeg_with_progress(
     return returncode, err_tail
 
 
-def get_audio_stream_count_and_duration(video_path: Path) -> Tuple[int, float]:
+def get_audio_stream_count_and_duration(video_path: Path) -> tuple[int, float]:
     cmd = [
         "ffprobe", "-v", "error",
         "-print_format", "json",
@@ -105,8 +106,8 @@ def get_audio_stream_count_and_duration(video_path: Path) -> Tuple[int, float]:
 def extract_audio_tracks(
     mkv_path: Path,
     temp_dir: Path,
-    progress_callback: Optional[Callable[[str, float], None]] = None
-) -> Dict[str, Any]:
+    progress_callback: Callable[[str, float], None] | None = None
+) -> dict[str, Any]:
     temp_dir.mkdir(parents=True, exist_ok=True)
     mic_wav = temp_dir / "track2_mic.wav"
     discord_wav = temp_dir / "track3_discord.wav"
@@ -192,11 +193,11 @@ def extract_audio_tracks(
 def analyze_audio_dynamics(
     mic_wav: Path,
     discord_wav: Path,
-    soundpad_wav: Optional[Path] = None,
+    soundpad_wav: Path | None = None,
     has_isolated_mic: bool = True,
     sample_rate: int = 16000,
     stream_count: int = 6
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     mic_data, _ = sf.read(str(mic_wav), dtype="float32")
     discord_data, _ = sf.read(str(discord_wav), dtype="float32")
     soundpad_data = None
@@ -330,7 +331,7 @@ def analyze_audio_dynamics(
     }
 
 
-def is_host_speaking(start_sec: float, end_sec: float, dynamics: Dict[str, Any]) -> bool:
+def is_host_speaking(start_sec: float, end_sec: float, dynamics: dict[str, Any]) -> bool:
     if not dynamics.get("has_isolated_mic", True):
         return False
 
@@ -390,7 +391,7 @@ def compute_rms_100ms(audio: np.ndarray, sample_rate: int = 16000) -> np.ndarray
 
 
 def build_balanced_mix_array(
-    mic_audio: Optional[np.ndarray],
+    mic_audio: np.ndarray | None,
     discord_audio: np.ndarray,
     has_isolated_mic: bool = True
 ) -> np.ndarray:
@@ -427,12 +428,12 @@ class SegmentedAudioExtractor:
         mkv_path: Path,
         seg_dir: Path,
         segment_sec: int = 300,
-        norm_output_mkv: Optional[Path] = None
+        norm_output_mkv: Path | None = None
     ):
         self.mkv_path = mkv_path
         self.seg_dir = seg_dir
         self.segment_sec = int(segment_sec)
-        self.norm_output_mkv: Optional[Path] = Path(norm_output_mkv) if norm_output_mkv else None
+        self.norm_output_mkv: Path | None = Path(norm_output_mkv) if norm_output_mkv else None
         self.stream_count, self.total_dur = get_audio_stream_count_and_duration(mkv_path)
         if self.stream_count == 0:
             raise RuntimeError(f"O vídeo '{mkv_path.name}' não possui nenhuma faixa de áudio.")
@@ -445,17 +446,17 @@ class SegmentedAudioExtractor:
         if self.has_soundpad:
             self.active_prefixes.append("sp")
 
-        self.proc: Optional[subprocess.Popen] = None
-        self._reader_thread: Optional[threading.Thread] = None
+        self.proc: subprocess.Popen | None = None
+        self._reader_thread: threading.Thread | None = None
         self.done_event = threading.Event()
-        self.returncode: Optional[int] = None
+        self.returncode: int | None = None
         self.error_tail: str = ""
         self.current_sec: float = 0.0
         self.current_speed: str = ""
         self.stderr_log = self.seg_dir.parent / "ffmpeg_extract.err"
         self.t_start: float = 0.0
         # Vigia de FFmpeg travado: guarda o último sinal de progresso e quando ele mudou.
-        self._stall_sig: Optional[tuple] = None
+        self._stall_sig: tuple | None = None
         self._stall_since: float = 0.0
         self._stall_checked_at: float = 0.0
 
@@ -724,7 +725,7 @@ class SegmentedAudioExtractor:
     def wait_for_prebuffer(
         self,
         min_chunks: int = 3,
-        progress_callback: Optional[Callable[[str, float], None]] = None
+        progress_callback: Callable[[str, float], None] | None = None
     ):
         """
         Aguarda o pré-buffer de segurança (padrão: 3 blocos = 15 minutos de áudio já extraídos
@@ -808,11 +809,11 @@ class SegmentedAudioExtractor:
 def analyze_segmented_hype(
     seg_dir: Path,
     num_chunks: int,
-    chunk_offsets: List[float],
+    chunk_offsets: list[float],
     has_isolated_mic: bool = True,
     has_soundpad: bool = False,
     sample_rate: int = 16000
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """
     Calcula hype_scores global lendo os blocos segmentados do SSD 1 bloco por vez
     (RAM constante ~20 MB mesmo em vídeos de 10h, com referência adaptativa global!).

@@ -14,7 +14,8 @@ import os
 import time
 from collections import deque
 from pathlib import Path
-from typing import Any, Callable, Iterable, Optional
+from typing import Any
+from collections.abc import Callable, Iterable
 
 
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
@@ -115,7 +116,7 @@ class _MONITORINFO(ctypes.Structure):
 
 def _configure_win32_fn(
     fn: Any,
-    argtypes: Optional[list[Any]] = None,
+    argtypes: list[Any] | None = None,
     restype: Any = None,
 ) -> Any:
     """Configura argtypes/restype de funções Win32 sem quebrar mocks em testes."""
@@ -142,11 +143,11 @@ def lower_current_process_priority() -> bool:
 
 def detect_active_obs_recording(
     obs_dir: Path,
-    exclude_path: Optional[Path] = None,
+    exclude_path: Path | None = None,
     recent_sec: float = 15.0,
-    now: Optional[float] = None,
+    now: float | None = None,
     max_depth: int = OBS_SCAN_MAX_DEPTH,
-) -> Optional[str]:
+) -> str | None:
     """
     Detecta se há um arquivo de gravação do OBS (.mkv, .mp4, .ts, .mov, .flv) sendo gravado
     neste momento em `obs_dir` ou subpastas (até `max_depth`), modificado nos últimos
@@ -262,7 +263,7 @@ def _list_running_process_names() -> set[str]:
         return set()
 
 
-def detect_watched_process(process_names: Iterable[str]) -> Optional[str]:
+def detect_watched_process(process_names: Iterable[str]) -> str | None:
     targets = [str(n or "").strip() for n in process_names if str(n or "").strip()]
     if not targets:
         return None
@@ -280,7 +281,7 @@ def detect_watched_process(process_names: Iterable[str]) -> Optional[str]:
     return None
 
 
-def _get_windows_process_name(pid: int) -> Optional[str]:
+def _get_windows_process_name(pid: int) -> str | None:
     """Obtém o nome do executável (em minúsculas) para o PID informado no Windows."""
     if pid <= 0:
         return None
@@ -412,10 +413,10 @@ def detect_windows_fullscreen_game() -> bool:
 
 def detect_pause_reason(
     obs_dir: Path,
-    exclude_path: Optional[Path] = None,
-    watched_processes: Optional[Iterable[str]] = None,
+    exclude_path: Path | None = None,
+    watched_processes: Iterable[str] | None = None,
     recent_sec: float = 15.0,
-) -> Optional[str]:
+) -> str | None:
     """Retorna motivo legível para pausar (OBS gravando, jogo D3D tela cheia ou processo vigiado), ou None."""
     rec_name = detect_active_obs_recording(obs_dir, exclude_path=exclude_path, recent_sec=recent_sec)
     if rec_name:
@@ -432,9 +433,9 @@ def detect_pause_reason(
 def wait_while_paused(
     obs_dir: Path,
     resume_flag_path: Path,
-    exclude_path: Optional[Path] = None,
-    watched_processes: Optional[Iterable[str]] = None,
-    progress_cb: Optional[Callable[[str], None]] = None,
+    exclude_path: Path | None = None,
+    watched_processes: Iterable[str] | None = None,
+    progress_cb: Callable[[str], None] | None = None,
     poll_sec: float = 5.0,
     recent_sec: float = 15.0,
 ) -> bool:

@@ -2,7 +2,6 @@
 import ctypes
 from dataclasses import dataclass
 import os
-from typing import Optional
 
 
 @dataclass(frozen=True)
@@ -10,10 +9,10 @@ class SystemMemorySnapshot:
     """Instantâneo da memória física (e commit no Windows) do sistema."""
 
     total_phys_bytes: int
-    avail_phys_bytes: Optional[int]
-    memory_load_pct: Optional[int] = None
-    total_pagefile_bytes: Optional[int] = None
-    avail_pagefile_bytes: Optional[int] = None
+    avail_phys_bytes: int | None
+    memory_load_pct: int | None = None
+    total_pagefile_bytes: int | None = None
+    avail_pagefile_bytes: int | None = None
 
 
 class _MEMORYSTATUSEX(ctypes.Structure):
@@ -32,7 +31,7 @@ class _MEMORYSTATUSEX(ctypes.Structure):
     ]
 
 
-def _read_windows_memory() -> Optional[SystemMemorySnapshot]:
+def _read_windows_memory() -> SystemMemorySnapshot | None:
     windll = getattr(ctypes, "windll", None)
     if windll is None:
         return None
@@ -49,7 +48,7 @@ def _read_windows_memory() -> Optional[SystemMemorySnapshot]:
     )
 
 
-def get_system_memory() -> Optional[SystemMemorySnapshot]:
+def get_system_memory() -> SystemMemorySnapshot | None:
     """Retorna um snapshot da memória RAM no Windows ou None se não puder ser obtido."""
     try:
         if os.name == "nt":

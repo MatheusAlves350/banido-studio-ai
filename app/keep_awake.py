@@ -9,7 +9,7 @@ Fora do Windows não faz nada.
 """
 import os
 from contextlib import contextmanager
-from typing import Callable, Optional
+from collections.abc import Callable
 
 ES_CONTINUOUS = 0x80000000
 ES_SYSTEM_REQUIRED = 0x00000001
@@ -20,12 +20,12 @@ def _windows_set_state(flags: int) -> int:
     return int(ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(flags)))
 
 
-def _default_setter() -> Optional[Callable[[int], int]]:
+def _default_setter() -> Callable[[int], int] | None:
     return _windows_set_state if os.name == "nt" else None
 
 
 @contextmanager
-def stay_awake(setter: Optional[Callable[[int], int]] = None):
+def stay_awake(setter: Callable[[int], int] | None = None):
     """Mantém o PC acordado dentro do bloco `with`. Sempre libera ao sair, mesmo com erro.
 
     `setter` existe para os testes trocarem a chamada do Windows por uma falsa.

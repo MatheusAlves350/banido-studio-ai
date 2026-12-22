@@ -2,7 +2,7 @@
 import os
 import time
 from pathlib import Path
-from typing import List, Any, Set
+from typing import Any
 from app.config import (
     MODELS_DIR, WHISPER_MODEL_SIZE,
     WHISPER_DEVICE, WHISPER_COMPUTE_TYPE
@@ -13,8 +13,8 @@ from app.system_memory import get_system_memory
 _whisper_model = None
 
 
-_DLL_DIR_HANDLES: List[Any] = []
-_REGISTERED_DLL_DIRS: Set[str] = set()
+_DLL_DIR_HANDLES: list[Any] = []
+_REGISTERED_DLL_DIRS: set[str] = set()
 
 
 def _register_cuda_dll_dirs():

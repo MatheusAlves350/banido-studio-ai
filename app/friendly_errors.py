@@ -10,7 +10,7 @@ que combinar). Erro que nenhuma regra reconhece cai na mensagem genérica, que s
 import re
 import shutil
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from app.config import CLIPS_DIR, OBS_RECORDINGS_DIR, SERVER_PORT, TEMP_DIR
 
@@ -23,7 +23,7 @@ _PREFIXOS = (
 
 # (código, padrões em regex, o que aconteceu, o que fazer agora, sugerir relatório?)
 # Nos textos, {pasta}, {livre} e {porta} são preenchidos na hora.
-REGRAS: List[Tuple[str, List[str], str, str, bool]] = [
+REGRAS: list[tuple[str, list[str], str, str, bool]] = [
     ("sem_memoria_gpu",
      [r"CUDA out of memory", r"CUBLAS_STATUS_ALLOC_FAILED", r"cudaErrorMemoryAllocation",
       r"CUDA failed with error out of memory", r"OutOfMemoryError", r"CUDNN_STATUS_(ALLOC|INTERNAL)"],
@@ -203,7 +203,7 @@ def _identificar_pasta_disco(tecnico: str) -> Path:
     return Path(TEMP_DIR)
 
 
-def _dados_disco(tecnico: str = "") -> Dict[str, str]:
+def _dados_disco(tecnico: str = "") -> dict[str, str]:
     alvo = _identificar_pasta_disco(tecnico)
     pasta = str(alvo)
     try:
@@ -213,7 +213,7 @@ def _dados_disco(tecnico: str = "") -> Dict[str, str]:
     return {"pasta": pasta, "livre": livre, "porta": str(SERVER_PORT)}
 
 
-def explain(raw: Optional[str]) -> Dict[str, Any]:
+def explain(raw: str | None) -> dict[str, Any]:
     """Traduz o texto de um erro. Sempre devolve o texto original em "technical"."""
     tecnico = _limpar(raw or "")
     dados = _dados_disco(tecnico)
@@ -231,7 +231,7 @@ def explain(raw: Optional[str]) -> Dict[str, Any]:
     }
 
 
-def friendly_text(raw: Optional[str]) -> str:
+def friendly_text(raw: str | None) -> str:
     """Versão em uma linha (o que aconteceu + o que fazer), para listas e histórico."""
     info = explain(raw)
     return f"{info['what']} {info['todo']}"

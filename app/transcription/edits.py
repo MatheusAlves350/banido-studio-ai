@@ -8,7 +8,8 @@ import difflib
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any
+from collections.abc import Iterable
 
 from app.config import DATABASE_DIR
 
@@ -22,11 +23,11 @@ def clean_text(text: str) -> str:
     return " ".join(str(text or "").split())[:MAX_TEXT_LEN]
 
 
-def _edits_path(video_id: int, directory: Optional[Path] = None) -> Path:
+def _edits_path(video_id: int, directory: Path | None = None) -> Path:
     return (directory or EDITS_DIR) / f"{int(video_id)}.json"
 
 
-def load_edits(video_id: int, directory: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
+def load_edits(video_id: int, directory: Path | None = None) -> dict[str, dict[str, Any]]:
     try:
         data = json.loads(_edits_path(video_id, directory).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -35,7 +36,7 @@ def load_edits(video_id: int, directory: Optional[Path] = None) -> Dict[str, Dic
     return edits if isinstance(edits, dict) else {}
 
 
-def save_edits(video_id: int, edits: Dict[str, Dict[str, Any]], directory: Optional[Path] = None) -> None:
+def save_edits(video_id: int, edits: dict[str, dict[str, Any]], directory: Path | None = None) -> None:
     path = _edits_path(video_id, directory)
     if not edits:
         path.unlink(missing_ok=True)
@@ -46,21 +47,21 @@ def save_edits(video_id: int, edits: Dict[str, Dict[str, Any]], directory: Optio
     tmp.replace(path)
 
 
-def segment_matches(seg: Dict[str, Any], start: float) -> bool:
+def segment_matches(seg: dict[str, Any], start: float) -> bool:
     try:
         return abs(float(seg.get("start", 0.0)) - float(start)) <= START_TOLERANCE_SEC
     except (TypeError, ValueError):
         return False
 
 
-def edit_matches_segment(edit: Optional[Dict[str, Any]], seg: Dict[str, Any]) -> bool:
+def edit_matches_segment(edit: dict[str, Any] | None, seg: dict[str, Any]) -> bool:
     return isinstance(edit, dict) and segment_matches(seg, edit.get("start", -1))
 
 
 def reapply_edits(
-    segments: List[Dict[str, Any]],
-    edits: Dict[str, Dict[str, Any]],
-) -> tuple[int, Dict[str, Dict[str, Any]]]:
+    segments: list[dict[str, Any]],
+    edits: dict[str, dict[str, Any]],
+) -> tuple[int, dict[str, dict[str, Any]]]:
     """Reaplica as correções salvas depois de uma nova transcrição e reindexa o mapa de edições.
 
     Edições casadas passam a usar o novo índice da fala; edições que não casaram ficam
@@ -68,7 +69,7 @@ def reapply_edits(
     """
     applied = 0
     used_indices = set()
-    updated: Dict[str, Dict[str, Any]] = {}
+    updated: dict[str, dict[str, Any]] = {}
 
     for raw_key, edit in edits.items():
         if not isinstance(edit, dict):
@@ -101,7 +102,7 @@ def reapply_edits(
     return applied, updated
 
 
-def apply_edits(segments: List[Dict[str, Any]], edits: Dict[str, Dict[str, Any]]) -> int:
+def apply_edits(segments: list[dict[str, Any]], edits: dict[str, dict[str, Any]]) -> int:
     """Reaplica as correções salvas depois de uma nova transcrição. Retorna quantas foram aplicadas.
 
     Cada correção procura a fala com o mesmo instante de início (tolerância de meio segundo)."""
@@ -109,25 +110,25 @@ def apply_edits(segments: List[Dict[str, Any]], edits: Dict[str, Dict[str, Any]]
     return applied
 
 
-def _words(text: str) -> List[str]:
+def _words(text: str) -> list[str]:
     return _WORD_RE.findall(text or "")
 
 
-def corrected_words(original: str, new: str) -> List[str]:
+def corrected_words(original: str, new: str) -> list[str]:
     """Palavras que entraram no lugar de outras (ignora trechos só apagados ou só incluídos)."""
     a, b = _words(original), _words(new)
-    out: List[str] = []
+    out: list[str] = []
     for tag, _i1, _i2, j1, j2 in difflib.SequenceMatcher(a=[w.lower() for w in a], b=[w.lower() for w in b]).get_opcodes():
         if tag == "replace":
             out.extend(b[j1:j2])
     return out
 
 
-def suggest_glossary_terms(edits: Dict[str, Dict[str, Any]], glossary: Iterable[str], min_count: int = 2) -> List[str]:
+def suggest_glossary_terms(edits: dict[str, dict[str, Any]], glossary: Iterable[str], min_count: int = 2) -> list[str]:
     """Palavras corrigidas em pelo menos `min_count` falas e que ainda não estão no glossário."""
     known = {g.lower() for g in glossary}
-    counts: Dict[str, int] = {}
-    shown: Dict[str, str] = {}
+    counts: dict[str, int] = {}
+    shown: dict[str, str] = {}
     for edit in edits.values():
         for w in set(corrected_words(edit.get("original", ""), edit.get("text", ""))):
             if len(w) < 3:

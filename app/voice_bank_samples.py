@@ -9,7 +9,7 @@ import time
 import numpy as np
 import soundfile as sf
 from pathlib import Path
-from typing import List, Dict, Tuple, Optional, Any
+from typing import Any
 from app.config import HOST_SPEAKER_NAME
 from app.audio_pipeline import DISCORD_NORM_FILTER, get_audio_stream_count_and_duration
 from app import voice_bank as vb
@@ -18,11 +18,11 @@ from app.win_subproc import run_silent
 
 
 def _select_candidate_segments(
-    segments: List[Dict],
+    segments: list[dict],
     speaker_tag: str,
     friend_name: str,
     max_samples: int = 3
-) -> List[Dict]:
+) -> list[dict]:
     clean_name = resolve_canonical_friend_name(friend_name) or friend_name.strip()
     match_targets = {
         speaker_tag.strip().lower(),
@@ -30,7 +30,7 @@ def _select_candidate_segments(
         clean_name.lower()
     }
 
-    def matches_speaker(seg: Dict) -> bool:
+    def matches_speaker(seg: dict) -> bool:
         if seg.get("multi_speaker") or seg.get("overlap"):
             return False
         c_tag = str(seg.get("cluster_tag", "")).strip().lower()
@@ -55,7 +55,7 @@ def _select_candidate_segments(
     return candidate_segs[:max_samples]
 
 
-def _save_embeddings_to_bank(friend_dir: Path, clean_name: str, collected_embs: List[np.ndarray], saved_files: List[str]):
+def _save_embeddings_to_bank(friend_dir: Path, clean_name: str, collected_embs: list[np.ndarray], saved_files: list[str]):
     if not collected_embs:
         return
 
@@ -116,7 +116,7 @@ def _save_embeddings_to_bank(friend_dir: Path, clean_name: str, collected_embs: 
     np.save(str(emb_file), final_vec)
 
     # Atualizar matriz de protótipos individuais (embeddings_bank.npy)
-    existing_protos: List[np.ndarray] = []
+    existing_protos: list[np.ndarray] = []
     if bank_file.exists():
         try:
             old_mat = np.load(str(bank_file))
@@ -152,11 +152,11 @@ def _save_embeddings_to_bank(friend_dir: Path, clean_name: str, collected_embs: 
 
 def harvest_friend_voice_samples_from_mkv(
     mkv_path: Path,
-    segments: List[Dict],
+    segments: list[dict],
     speaker_tag: str,
     friend_name: str,
     max_samples: int = 3
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Versão ultrarrápida para confirmação manual na interface web:
     faz seek direto com FFmpeg apenas nos 3 trechos escolhidos (~0.5s total),
@@ -230,9 +230,9 @@ def harvest_friend_voice_samples_from_mkv(
 
 def harvest_host_voice_samples_from_mkv(
     mkv_path: Path,
-    segments: List[Dict],
+    segments: list[dict],
     max_samples: int = 3
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Versão ultrarrápida para salvar amostras da voz do anfitrião direto da Faixa 2 do MKV (0:a:1).
     """
@@ -299,7 +299,7 @@ def harvest_host_voice_samples_from_mkv(
     }
 
 
-def rebuild_voice_bank_from_folders(friend_name: Optional[str] = None) -> Dict[str, Any]:
+def rebuild_voice_bank_from_folders(friend_name: str | None = None) -> dict[str, Any]:
     """
     Recalcula embedding.npy, embeddings_bank.npy e profile_meta.json a partir de TODOS
     os arquivos .wav válidos encontrados nas pastas de vozes_amigos/.
@@ -316,9 +316,9 @@ def rebuild_voice_bank_from_folders(friend_name: Optional[str] = None) -> Dict[s
         if d.is_dir() and (not target_key or _normalize_name_key(d.name) == target_key)
     ]
 
-    rebuilt_friends: List[str] = []
-    skipped_friends: List[str] = []
-    details: List[Dict[str, Any]] = []
+    rebuilt_friends: list[str] = []
+    skipped_friends: list[str] = []
+    details: list[dict[str, Any]] = []
 
     if not friend_dirs:
         return {"rebuilt_friends": rebuilt_friends, "skipped_friends": skipped_friends, "details": details}
@@ -339,8 +339,8 @@ def rebuild_voice_bank_from_folders(friend_name: Optional[str] = None) -> Dict[s
             skipped_friends.append(friend_dir.name)
             continue
 
-        candidate_items: List[Tuple[int, np.ndarray]] = []
-        half_items: List[Tuple[int, np.ndarray]] = []
+        candidate_items: list[tuple[int, np.ndarray]] = []
+        half_items: list[tuple[int, np.ndarray]] = []
 
         for idx, wav_p in enumerate(wav_files):
             try:
@@ -379,7 +379,7 @@ def rebuild_voice_bank_from_folders(friend_name: Optional[str] = None) -> Dict[s
             if half_items else {}
         )
 
-        extracted: List[np.ndarray] = []
+        extracted: list[np.ndarray] = []
         discarded = len(wav_files) - len(candidate_items)
 
         for idx, _ in candidate_items:

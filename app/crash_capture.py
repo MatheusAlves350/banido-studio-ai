@@ -26,7 +26,7 @@ from collections import deque
 from datetime import datetime
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Optional
+from typing import Any
 
 from app.system_memory import get_system_memory
 from app.win_subproc import run_silent
@@ -45,10 +45,10 @@ EXIT_CODE_MEANINGS = {
     0xC00000FD: "estouro de pilha (STACK_OVERFLOW)",
 }
 
-_state: Dict[str, Any] = {"fh": None, "stage": "", "thread": None, "stop": None, "samples": None, "files": None}
+_state: dict[str, Any] = {"fh": None, "stage": "", "thread": None, "stop": None, "samples": None, "files": None}
 
 
-def crash_files(job_id: int, logs_dir: Path) -> Dict[str, Path]:
+def crash_files(job_id: int, logs_dir: Path) -> dict[str, Path]:
     return {
         "crash": logs_dir / f"job_{job_id}_crash.log",
         "resources": logs_dir / f"job_{job_id}_resources.log",
@@ -71,7 +71,7 @@ def _version(pkg: str) -> str:
         return "não instalado"
 
 
-def _run_quiet(cmd: List[str], timeout: int = 5) -> str:
+def _run_quiet(cmd: list[str], timeout: int = 5) -> str:
     try:
         res = run_silent(
             cmd,
@@ -86,7 +86,7 @@ def _run_quiet(cmd: List[str], timeout: int = 5) -> str:
         return ""
 
 
-def gpu_memory_mb() -> Optional[Dict[str, int]]:
+def gpu_memory_mb() -> dict[str, int] | None:
     """VRAM usada/total em MB via nvidia-smi; None se não houver GPU NVIDIA."""
     out = _run_quiet(["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"], timeout=4)
     if not out:
@@ -98,7 +98,7 @@ def gpu_memory_mb() -> Optional[Dict[str, int]]:
         return None
 
 
-def ram_mb() -> Dict[str, Optional[int]]:
+def ram_mb() -> dict[str, int | None]:
     """RAM do PC livre e RAM usada por este processo, em MB (None quando não dá para medir)."""
     free = proc = None
     try:
@@ -162,7 +162,7 @@ def _format_sample(stage: str) -> str:
     return f"[{datetime.now().strftime('%H:%M:%S')}] {gpu_txt} | RAM livre {free} | RAM do worker {proc} | etapa: {stage or '-'}"
 
 
-def _monitor_loop(path: Path, stop: threading.Event, samples: Deque[str]) -> None:
+def _monitor_loop(path: Path, stop: threading.Event, samples: deque[str]) -> None:
     while not stop.is_set():
         try:
             samples.append(_format_sample(_state["stage"]))
@@ -185,7 +185,7 @@ def start(job_id: int, logs_dir: Path) -> None:
         _state.update(fh=fh, files=files)
 
         stop = threading.Event()
-        samples: Deque[str] = deque(maxlen=KEEP_SAMPLES)
+        samples: deque[str] = deque(maxlen=KEEP_SAMPLES)
         t = threading.Thread(target=_monitor_loop, args=(files["resources"], stop, samples), daemon=True, name="crash-monitor")
         _state.update(thread=t, stop=stop, samples=samples)
         t.start()
@@ -225,7 +225,7 @@ def describe_exit_code(code: int) -> str:
     return f"{hex_txt} ({meaning})" if meaning else (hex_txt if unsigned > 255 else str(unsigned))
 
 
-def parse_application_error_xml(xml_text: str, pid: int) -> Optional[Dict[str, str]]:
+def parse_application_error_xml(xml_text: str, pid: int) -> dict[str, str] | None:
     """
     Lê um evento 'Application Error' (Windows) em XML e devolve o módulo que falhou.
     Independe do idioma do Windows porque usa a ordem dos campos <Data>:
@@ -244,7 +244,7 @@ def parse_application_error_xml(xml_text: str, pid: int) -> Optional[Dict[str, s
     return None
 
 
-def windows_fault_module(pid: int) -> Optional[Dict[str, str]]:
+def windows_fault_module(pid: int) -> dict[str, str] | None:
     """No Windows, pergunta ao Registro de Eventos qual módulo derrubou o processo (últimos 10 min)."""
     if os.name != "nt" or not shutil.which("wevtutil"):
         return None
@@ -256,7 +256,7 @@ def windows_fault_module(pid: int) -> Optional[Dict[str, str]]:
     return parse_application_error_xml(xml, pid) if xml else None
 
 
-def collect_crash_info(job_id: int, exit_code: int, logs_dir: Path, pid: int = 0, stage: str = "") -> Dict[str, Any]:
+def collect_crash_info(job_id: int, exit_code: int, logs_dir: Path, pid: int = 0, stage: str = "") -> dict[str, Any]:
     """
     Junta tudo sobre uma queda em `job_<id>_crash_report.txt` e apaga os arquivos brutos.
     Devolve {"summary": texto curto para o usuário, "report_path": Path|None}.
@@ -288,7 +288,7 @@ def collect_crash_info(job_id: int, exit_code: int, logs_dir: Path, pid: int = 0
         parts.append(f"\n--- {label} ---\n{txt or 'sem registro (o worker caiu antes de gravar)'}")
 
     report_text = "\n".join(parts) + "\n"
-    report_path: Optional[Path] = files["report"]
+    report_path: Path | None = files["report"]
     try:
         report_path.write_text(report_text, encoding="utf-8")
     except Exception:

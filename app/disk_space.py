@@ -12,7 +12,7 @@ Regras (spec F8, PR #40):
 import os
 import shutil
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 GB = 1024 ** 3
 
@@ -42,7 +42,7 @@ def _existing_ancestor(path: Path) -> Path:
     return p
 
 
-def free_bytes(path: Path) -> Optional[int]:
+def free_bytes(path: Path) -> int | None:
     """Espaço livre (bytes) no disco onde a pasta fica; None se não foi possível medir.
 
     Para testar sem encher o disco: BANIDO_SIMULAR_ESPACO_LIVRE_GB=3 faz o programa agir
@@ -72,10 +72,10 @@ def safety_margin(needed_bytes: float) -> float:
 
 
 def estimate_process_needs(
-    duration_sec: Optional[float],
-    size_bytes: Optional[float],
+    duration_sec: float | None,
+    size_bytes: float | None,
     normalize_audio: bool,
-) -> Dict[str, float]:
+) -> dict[str, float]:
     """Bytes necessários por tipo: 'temp' (blocos WAV) e 'recordings' (MKV normalizado)."""
     size = float(size_bytes or 0)
     duration = float(duration_sec or 0)
@@ -88,11 +88,11 @@ def estimate_process_needs(
 
 
 def check_process_space(
-    video: Dict[str, Any],
+    video: dict[str, Any],
     normalize_audio: bool,
     temp_dir: Path,
     recordings_dir: Path,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Compara o espaço necessário com o livre nas pastas de trabalho.
     Retorna {"level": ok|warning|blocked, "message": str, "items": [...]}.
@@ -101,7 +101,7 @@ def check_process_space(
     needs = estimate_process_needs(video.get("duration_sec"), size_bytes, normalize_audio)
 
     # Pastas no mesmo disco dividem o mesmo espaço livre: somar as necessidades.
-    groups: Dict[Any, Dict[str, Any]] = {}
+    groups: dict[Any, dict[str, Any]] = {}
     for key, folder, label in (
         ("temp", temp_dir, "a pasta de temporários"),
         ("recordings", recordings_dir, "a pasta das gravações"),
@@ -112,9 +112,9 @@ def check_process_space(
         g["needed"] += needs[key]
         g["keys"].append(key)
 
-    items: List[Dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
     level = OK
-    messages: List[str] = []
+    messages: list[str] = []
     for g in groups.values():
         free = free_bytes(g["folder"])
         needed = g["needed"]
