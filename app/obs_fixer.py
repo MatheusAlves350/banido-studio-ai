@@ -3,7 +3,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import uuid
 from datetime import datetime
@@ -27,12 +26,7 @@ def _resolve_obs_config_dir() -> Path:
     if env_dir:
         return _resolve_portable_obs_dir(Path(env_dir).expanduser())
 
-    if os.name == "nt":
-        base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
-    elif sys.platform == "darwin":
-        base = Path.home() / "Library" / "Application Support"
-    else:
-        base = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
+    base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
     default_dir = base / "obs-studio"
     if (default_dir / "basic" / "scenes").is_dir() or (default_dir / "user.ini").is_file():
         return default_dir
@@ -121,8 +115,7 @@ def _is_obs_running() -> bool:
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3
             )
             return "obs32.exe" in (res32.stdout or "").lower()
-        res = subprocess.run(["pgrep", "-x", "obs"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3)
-        return res.returncode == 0
+        return False
     except Exception:
         return False
 

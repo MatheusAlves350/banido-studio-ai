@@ -121,10 +121,6 @@ def ram_mb() -> Dict[str, Optional[int]]:
             handle = get_cur()
             if get_mem(handle, ctypes.byref(pmc), pmc.cb):
                 proc = int(pmc.WorkingSetSize // (1024 * 1024))
-        else:
-            for line in Path("/proc/self/status").read_text(encoding="utf-8").splitlines():
-                if line.startswith("VmRSS:"):
-                    proc = int(line.split()[1]) // 1024
     except Exception:
         pass
     return {"free": free, "proc": proc}

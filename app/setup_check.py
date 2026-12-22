@@ -4,7 +4,6 @@ Banido Studio precisa está instalado e configurado, e explica como resolver cad
 
 Não importa PyTorch nem Whisper (resposta rápida, < 1 s na maioria das máquinas).
 """
-import os
 import shutil
 from pathlib import Path
 from typing import Any, Dict, List
@@ -21,12 +20,8 @@ def _item(key: str, status: str, title: str, detail: str, fix: str = "", action:
     return {"key": key, "status": status, "title": title, "detail": detail, "fix": fix, "action": action}
 
 
-def _install_hint(winget_id: str, apt_pkg: str, brew_pkg: str) -> str:
-    if os.name == "nt":
-        return f"Abra o PowerShell e rode: winget install {winget_id} — depois feche e abra o Banido Studio de novo."
-    if shutil.which("brew"):
-        return f"No terminal, rode: brew install {brew_pkg}"
-    return f"No terminal, rode: sudo apt install {apt_pkg}"
+def _install_hint(winget_id: str) -> str:
+    return f"Abra o PowerShell e rode: winget install {winget_id} — depois feche e abra o Banido Studio de novo."
 
 
 def _check_ffmpeg() -> Dict[str, str]:
@@ -35,7 +30,7 @@ def _check_ffmpeg() -> Dict[str, str]:
         return _item(
             "ffmpeg", ERROR, "FFmpeg não encontrado",
             "Sem o FFmpeg não dá para ler o áudio das gravações nem exportar cortes.",
-            _install_hint("Gyan.FFmpeg", "ffmpeg", "ffmpeg"),
+            _install_hint("Gyan.FFmpeg"),
         )
     return _item("ffmpeg", OK, "FFmpeg instalado", "Leitura de áudio e cortes de vídeo funcionando.")
 
@@ -50,7 +45,7 @@ def _check_mkvpropedit() -> Dict[str, str]:
         return _item(
             "mkvtoolnix", WARN, "MKVToolNix não instalado (opcional)",
             "Gravar capítulos no arquivo continua funcionando, só que mais devagar (o arquivo é copiado inteiro).",
-            _install_hint("MoritzBunkus.MKVToolNix", "mkvtoolnix", "mkvtoolnix"),
+            _install_hint("MoritzBunkus.MKVToolNix"),
         )
     return _item("mkvtoolnix", OK, "MKVToolNix instalado", "Capítulos são gravados no arquivo em menos de 1 segundo.")
 

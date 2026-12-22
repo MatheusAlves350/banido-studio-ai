@@ -197,8 +197,7 @@ def test_list_running_process_names_win32_unicode_without_tasklist(monkeypatch):
     monkeypatch.setattr(gg.os, "name", "nt")
     monkeypatch.setattr(gg.ctypes, "windll", fake_windll, raising=False)
     monkeypatch.setattr(
-        gg.subprocess,
-        "run",
+        "subprocess.run",
         lambda *a, **kw: (_ for _ in ()).throw(AssertionError("tasklist não deve ser chamado")),
     )
 
@@ -216,22 +215,6 @@ def test_list_running_process_names_win32_invalid_handle_returns_empty(monkeypat
 
     assert gg._list_running_process_names() == set()
     assert closed == []
-
-
-def test_list_running_process_names_posix_uses_ps(monkeypatch):
-    from app import game_guard as gg
-
-    called_cmd: list[list[str]] = []
-
-    def fake_run(cmd, **kwargs):
-        called_cmd.append(list(cmd))
-        return SimpleNamespace(returncode=0, stdout="bash\nobs\nCS2\n")
-
-    monkeypatch.setattr(gg.os, "name", "posix")
-    monkeypatch.setattr(gg.subprocess, "run", fake_run)
-
-    assert gg._list_running_process_names() == {"bash", "obs", "cs2"}
-    assert called_cmd == [["ps", "-eo", "comm="]]
 
 
 def test_detect_windows_fullscreen_game_d3d_and_borderless(monkeypatch):

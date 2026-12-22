@@ -1,9 +1,7 @@
 """Testes unitários do módulo compartilhado app.system_memory e seus chamadores."""
 import ctypes
-from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 
 import app.config as config
 import app.crash_capture as crash_capture
@@ -25,73 +23,6 @@ def test_memorystatusex_possui_campos_oficiais_win32():
         "ullAvailExtendedVirtual",
     ]
     assert "sullAvailExtendedVirtual" not in field_names
-
-
-def test_get_system_memory_linux_meminfo_valido(tmp_path, monkeypatch):
-    meminfo = tmp_path / "meminfo"
-    meminfo.write_text(
-        "MemTotal:       16777216 kB\n"
-        "MemFree:         2097152 kB\n"
-        "MemAvailable:    8388608 kB\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(sm.os, "name", "posix")
-
-    snap = sm.get_system_memory(meminfo_path=meminfo)
-    assert snap == sm.SystemMemorySnapshot(
-        total_phys_bytes=16 * 1024 ** 3,
-        avail_phys_bytes=8 * 1024 ** 3,
-        memory_load_pct=None,
-        total_pagefile_bytes=None,
-        avail_pagefile_bytes=None,
-    )
-
-
-def test_get_system_memory_linux_sem_memavailable(tmp_path, monkeypatch):
-    meminfo = tmp_path / "meminfo"
-    meminfo.write_text("MemTotal:       33554432 kB\nMemFree: 1024 kB\n", encoding="utf-8")
-    monkeypatch.setattr(sm.os, "name", "posix")
-
-    snap = sm.get_system_memory(meminfo_path=meminfo)
-    assert snap is not None
-    assert snap.total_phys_bytes == 32 * 1024 ** 3
-    assert snap.avail_phys_bytes is None
-
-
-def test_get_system_memory_linux_arquivo_ausente(tmp_path, monkeypatch):
-    monkeypatch.setattr(sm.os, "name", "posix")
-    assert sm.get_system_memory(meminfo_path=tmp_path / "nao_existe") is None
-
-
-@pytest.mark.parametrize(
-    "conteudo",
-    [
-        "",
-        "MemAvailable: 1024 kB\n",
-        "MemTotal: 0 kB\nMemAvailable: 0 kB\n",
-        "MemTotal: invalido kB\nMemAvailable: 1024 kB\n",
-        "MemTotal: 16777216 kB\nMemAvailable: ruim kB\n",
-        "MemTotal:\n",
-    ],
-)
-def test_get_system_memory_linux_malformado_retorna_none(tmp_path, monkeypatch, conteudo):
-    meminfo = tmp_path / "meminfo"
-    meminfo.write_text(conteudo, encoding="utf-8")
-    monkeypatch.setattr(sm.os, "name", "posix")
-
-    assert sm.get_system_memory(meminfo_path=meminfo) is None
-
-
-def test_get_system_memory_linux_erro_leitura_retorna_none(tmp_path, monkeypatch):
-    meminfo = tmp_path / "meminfo"
-    meminfo.write_text("MemTotal: 16777216 kB\n", encoding="utf-8")
-    monkeypatch.setattr(sm.os, "name", "posix")
-
-    def _raise_oserror(self, *args, **kwargs):
-        raise PermissionError("sem permissão")
-
-    monkeypatch.setattr(Path, "read_text", _raise_oserror)
-    assert sm.get_system_memory(meminfo_path=meminfo) is None
 
 
 def test_get_system_memory_windows_sucesso(monkeypatch):

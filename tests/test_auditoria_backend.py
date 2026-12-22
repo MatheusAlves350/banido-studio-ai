@@ -280,7 +280,7 @@ def test_backup_verify_uri_special_chars_and_size_limit(tmp_path, monkeypatch):
 
     zpath = bk.create_backup(folder=tmp_path / "backups")
 
-    special_dir = tmp_path / "bk#1%2?3"
+    special_dir = tmp_path / ("bk#1%2" if os.name == "nt" else "bk#1%2?3")
     special_dir.mkdir()
 
     @contextmanager

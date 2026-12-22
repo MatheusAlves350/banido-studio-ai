@@ -53,7 +53,7 @@ _TRACKS = {
     "1": {ROLE_MIC: [1], ROLE_DISCORD: [1], ROLE_GAME: [1], ROLE_DESKTOP: [1], ROLE_SOUNDPAD: [1]},
 }
 
-_AUDIO_ID_PREFIXES = ("wasapi_", "pulse_", "coreaudio_", "alsa_", "jack_", "oss_", "sndio_")
+_AUDIO_ID_PREFIXES = ("wasapi_",)
 _AUDIO_IDS = ("browser_source", "ffmpeg_source", "vlc_source")
 _GLOBAL_LABELS = {"AuxAudioDevice1": "Microfone (Mic/Aux)", "DesktopAudioDevice1": "Áudio do desktop"}
 
