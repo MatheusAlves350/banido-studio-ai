@@ -29,6 +29,9 @@ Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortugue
 [Tasks]
 Name: "desktopicon"; Description: "Criar um atalho na Area de Trabalho"; GroupDescription: "Atalhos:"
 
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\fonte"
+
 [Files]
 Source: "..\*"; DestDir: "{app}\fonte"; Excludes: ".git\*,.github\*,.venv\*,venv\*,data\*,installer\build\*,__pycache__\*,.pytest_cache\*,.mypy_cache\*,.ruff_cache\*,.hypothesis\*,.env"; Flags: recursesubdirs createallsubdirs ignoreversion
 
@@ -99,6 +102,68 @@ begin
   end;
 end;
 
+function DiscoDoSistema(): String;
+begin
+  Result := ExtractFileDrive(ExpandConstant('{sd}'));
+  if Result = '' then
+    Result := 'C:';
+end;
+
+function PastaDadosPadrao(): String;
+var
+  Disco: String;
+begin
+  Disco := MelhorDisco();
+  if CompareText(Disco + ':', DiscoDoSistema()) = 0 then
+    Result := ExpandConstant('{localappdata}\BanidoStudio\data')
+  else
+    Result := Disco + ':\BanidoStudio\data';
+end;
+
+function SanitizarDadosDir(Pasta: String): String;
+var
+  Limpo: String;
+  Disco: String;
+begin
+  Limpo := Trim(Pasta);
+  while (Length(Limpo) > 0) and ((Limpo[Length(Limpo)] = '\') or (Limpo[Length(Limpo)] = '/')) do
+    Delete(Limpo, Length(Limpo), 1);
+  // Evita barra final em raizes (ex.: E:\) que escaparia a aspa no comando do PowerShell.
+  if (Length(Limpo) = 2) and (Limpo[2] = ':') then
+  begin
+    Disco := Uppercase(Limpo[1]);
+    if CompareText(Disco + ':', DiscoDoSistema()) = 0 then
+      Result := ExpandConstant('{localappdata}\BanidoStudio\data')
+    else
+      Result := Disco + ':\BanidoStudio\data';
+    Exit;
+  end;
+  Result := Limpo;
+end;
+
+function TestarEscritaPasta(Pasta: String): Boolean;
+var
+  Alvo, Pai, TesteArq: String;
+begin
+  Alvo := Pasta;
+  while (Alvo <> '') and (not DirExists(Alvo)) do
+  begin
+    Pai := ExtractFileDir(Alvo);
+    if (Pai = '') or (Pai = Alvo) then
+      Break;
+    Alvo := Pai;
+  end;
+  if not DirExists(Alvo) then
+  begin
+    Result := False;
+    Exit;
+  end;
+  TesteArq := AddBackslash(Alvo) + '.banido_teste_escrita';
+  Result := SaveStringToFile(TesteArq, 'ok', False);
+  if Result then
+    DeleteFile(TesteArq);
+end;
+
 procedure InitializeWizard;
 begin
   EspacoProgramaConfirmado := False;
@@ -112,13 +177,13 @@ begin
     'Durante a instalacao uma janela preta mostra o andamento: nao feche.',
     False, '');
   DadosPage.Add('');
-  DadosPage.Values[0] := MelhorDisco() + ':\BanidoStudio\data';
+  DadosPage.Values[0] := PastaDadosPadrao();
 end;
 
 // Em atualizacoes a pasta de dados ja esta no .env e o script a respeita.
 function DadosDir(Param: String): String;
 begin
-  Result := RemoveBackslash(DadosPage.Values[0]);
+  Result := SanitizarDadosDir(DadosPage.Values[0]);
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -145,21 +210,32 @@ begin
   if CurPageID = DadosPage.ID then
   begin
     EspacoDadosConfirmado := False;
-    Pasta := DadosPage.Values[0];
+    Pasta := SanitizarDadosDir(DadosPage.Values[0]);
     if (Length(Pasta) < 3) or (Pasta[2] <> ':') then
     begin
       MsgBox('Escolha uma pasta completa, por exemplo E:\BanidoStudio\data.', mbError, MB_OK);
       Result := False;
     end
-    else if GetSpaceOnDisk(ExtractFileDrive(Pasta) + '\', True, Livre, Total) then
-      if Livre < 15360 then
+    else
+    begin
+      DadosPage.Values[0] := Pasta;
+      if not TestarEscritaPasta(Pasta) then
       begin
-        Result := MsgBox('A pasta escolhida tem apenas ' + IntToStr(Livre div 1024) +
-          ' GB livres (recomendado: 15 GB; o modelo Whisper sozinho usa 3 GB). Continuar mesmo assim?',
-          mbConfirmation, MB_YESNO) = IDYES;
-        if Result then
-          EspacoDadosConfirmado := True;
-      end;
+        MsgBox('Nao e possivel gravar na pasta escolhida:' + #13#10 + Pasta + #13#10#13#10 +
+          'Escolha outra pasta onde seu usuario tenha permissao de escrita (por exemplo ' +
+          ExpandConstant('{localappdata}\BanidoStudio\data') + ').', mbError, MB_OK);
+        Result := False;
+      end
+      else if GetSpaceOnDisk(ExtractFileDrive(Pasta) + '\', True, Livre, Total) then
+        if Livre < 15360 then
+        begin
+          Result := MsgBox('A pasta escolhida tem apenas ' + IntToStr(Livre div 1024) +
+            ' GB livres (recomendado: 15 GB; o modelo Whisper sozinho usa 3 GB). Continuar mesmo assim?',
+            mbConfirmation, MB_YESNO) = IDYES;
+          if Result then
+            EspacoDadosConfirmado := True;
+        end;
+    end;
   end;
 end;
 
@@ -167,8 +243,10 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   Params: String;
   LogPath: String;
+  LauncherPath: String;
   ResultCode: Integer;
   ExecOk: Boolean;
+  LaunchOk: Boolean;
   LaunchErr: Integer;
 begin
   if CurStep <> ssPostInstall then
@@ -198,16 +276,32 @@ begin
     InstalacaoPsOk := True;
     // Atualizacao silenciosa pelo painel (/ATUALIZACAO=1): reabre o programa somente apos sucesso.
     if IsAtualizacao then
-      ShellExec('', ExpandConstant('{app}\Banido_Studio.bat'), '', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, LaunchErr);
+    begin
+      LaunchOk := ShellExec('', ExpandConstant('{app}\Banido_Studio.bat'), '', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, LaunchErr);
+      if not LaunchOk then
+        MsgBox('A atualizacao foi concluida, mas nao foi possivel reabrir o Banido Studio automaticamente (codigo ' +
+          IntToStr(LaunchErr) + ').' + #13#10 +
+          'Abra o programa pelo atalho da Area de Trabalho ou por:' + #13#10 +
+          ExpandConstant('{app}\Banido_Studio.bat'), mbError, MB_OK);
+    end;
   end
   else
   begin
     LogPath := ExpandConstant('{app}\instalacao.log');
+    LauncherPath := ExpandConstant('{app}\Banido_Studio.bat');
     if not ExecOk then
       MsgBox('Nao foi possivel iniciar o PowerShell para concluir a instalacao.' + #13#10 +
         'Veja o arquivo de log em:' + #13#10 + LogPath, mbError, MB_OK)
     else
       MsgBox('A instalacao falhou na etapa do PowerShell (codigo ' + IntToStr(ResultCode) + ').' + #13#10 +
-        'O programa nao foi reaberto automaticamente. Veja o arquivo de log em:' + #13#10 + LogPath, mbError, MB_OK);
+        'Veja o arquivo de log em:' + #13#10 + LogPath, mbError, MB_OK);
+    if IsAtualizacao and FileExists(LauncherPath) then
+    begin
+      LaunchOk := ShellExec('', ExpandConstant('{app}\Banido_Studio.bat'), '', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, LaunchErr);
+      if not LaunchOk then
+        MsgBox('Tambem nao foi possivel reabrir a instalacao anterior automaticamente (codigo ' +
+          IntToStr(LaunchErr) + ').' + #13#10 +
+          'Abra o Banido Studio pelo atalho da Area de Trabalho e consulte o log em:' + #13#10 + LogPath, mbError, MB_OK);
+    end;
   end;
 end;

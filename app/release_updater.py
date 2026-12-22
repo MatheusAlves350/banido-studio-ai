@@ -252,7 +252,7 @@ def launch_installer(exe: Path) -> None:
     if os.name == "nt":
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     subprocess.Popen(
-        [str(exe), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/ATUALIZACAO=1"],
+        [str(exe), "/SILENT", "/NORESTART", "/ATUALIZACAO=1"],
         creationflags=flags,
         close_fds=True,
     )

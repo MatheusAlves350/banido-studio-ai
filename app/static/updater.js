@@ -4,7 +4,8 @@
 (function () {
     "use strict";
 
-    const state = { info: null, pollTimer: null, dismissedSha: null };
+    const state = { info: null, pollTimer: null, reconnectWarnTimer: null, dismissedSha: null };
+    const RECONNECT_WARN_MS = 2 * 60 * 1000;
 
     function fmtDate(iso) {
         if (!iso) return "";
@@ -321,8 +322,17 @@
                     if (apply.state === "done" && apply.installer_started) {
                         // O servidor vai fechar; o instalador reabre o painel. Espera até 15 min (downloads grandes).
                         render();
+                        clearTimeout(state.reconnectWarnTimer);
+                        state.reconnectWarnTimer = setTimeout(() => {
+                            const warnMsg = "A atualização está demorando mais que o normal. Se o instalador tiver fechado ou exibido erro, consulte instalacao.log na pasta do Banido Studio (geralmente %LOCALAPPDATA%\\BanidoStudio\\instalacao.log) e reabra o programa pelo atalho da Área de Trabalho.";
+                            const detail = document.getElementById("upd-banner-detail");
+                            if (detail) detail.textContent = warnMsg;
+                            setUpdFeedback(warnMsg, "warn");
+                        }, RECONNECT_WARN_MS);
                         waitForServerAndReload(15 * 60 * 1000, () => {
-                            setUpdFeedback("O servidor não voltou a tempo. Abra o Banido Studio de novo pelo atalho da Área de Trabalho.", "error");
+                            clearTimeout(state.reconnectWarnTimer);
+                            state.reconnectWarnTimer = null;
+                            setUpdFeedback("O servidor não voltou a tempo. Consulte instalacao.log na pasta do Banido Studio e abra o programa de novo pelo atalho da Área de Trabalho.", "error");
                         });
                         return;
                     }
