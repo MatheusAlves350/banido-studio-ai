@@ -10,11 +10,19 @@
     // ------------------------------------------------------------------
     const STATUS_TEXT = { ok: "Tudo certo", warn: "Atenção", error: "Precisa resolver" };
 
+    function setSetupCheckVisible(visible) {
+        const section = $("setup-check") || document.querySelector(".setup-check");
+        if (section) section.hidden = !visible;
+    }
+
     async function loadSetupCheck() {
+        const inlineCard = $("setup-inline-card");
+        if (inlineCard && !inlineCard.hidden) return;
         const list = $("setup-items");
         const summary = $("setup-summary");
         const btn = $("btn-setup-recheck");
         if (!list) return;
+        setSetupCheckVisible(true);
         if (btn) { btn.disabled = true; btn.textContent = "Verificando..."; }
         try {
             const res = await fetch("/api/setup/check", { cache: "no-store" });
@@ -326,14 +334,13 @@
         });
     }
 
-    window.BanidoGuide = { loadSetupCheck };
+    window.BanidoGuide = { loadSetupCheck, setSetupCheckVisible };
 
     document.addEventListener("DOMContentLoaded", () => {
         setupTabs();
         setupSteps();
         setupVideoChangeReset();
         setupHelp();
-        loadSetupCheck();
         $("btn-setup-recheck")?.addEventListener("click", loadSetupCheck);
     });
 })();
