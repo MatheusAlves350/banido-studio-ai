@@ -43,13 +43,32 @@ _SECRET_PATTERNS = [
 ]
 
 _WIN_USER_PATH_RE = re.compile(
-    r"((?:[A-Za-z]:(?:\\\\|\\|/)|\\\\|\\)Users(?:\\\\|\\|/))([^\\/\r\n\"'<>|]+)",
+    r"((?:[A-Za-z]:(?:\\\\|\\|/)|\\\\|\\)Users(?:\\\\|\\|/))"
+    r"([^\\/\r\n\"'<>|:*?\s](?:[^\\/\r\n\"'<>|:*?]*[^\\/\r\n\"'<>|:*?\s])?(?=[\\/])|[^\\/\r\n\"'<>|\s]+)",
     re.IGNORECASE,
 )
 _POSIX_USER_PATH_RE = re.compile(
     r"(/(?:home|Users)/)([^/\r\n\"'<>|]+(?=/)|[^/\r\n\"'<>|\s]+)"
 )
-_IPV4_RE = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
+_IPV4_RE = re.compile(r"(?<!\d\.)\b(\d{1,3}(?:\.\d{1,3}){3})\b(?!\.\d)")
+_VERSION_CONTEXT_PREFIX_RE = re.compile(
+    r"(?:"
+    r"\bnvidia-[a-z0-9._-]+"
+    r"|\b(?:cudnn|cublas|cuda|cudart|nccl|curand|cusolver|cusparse|cufft|nvrtc|nvjitlink"
+    r"|torch|torchaudio|torchvision|ctranslate2|faster-whisper|whisper|speechbrain"
+    r"|ffmpeg|ffprobe|mkvpropedit|python|pip|pydantic|fastapi|uvicorn|numpy|scipy"
+    r"|scikit-learn|soundfile|pillow|huggingface-hub|google-genai|openai"
+    r"|onnxruntime|triton|tensorrt)"
+    r"|\b[a-z0-9_.-]+\.(?:dll|so|pyd|whl)"
+    r"|\b(?:vers[aã]o|version|ver\.?|v\.?|build|release|driver|runtime|sdk|abi)"
+    r")(?:\*{0,2})\s*(?:[:=]|==|>=|<=|~=|!=)?\s*(?:\*{0,2})\s*[`(\"']?$"
+    r"|\b[a-z0-9_.-]+\s*(?:==|>=|<=|~=|!=)\s*[`\"']?$",
+    re.IGNORECASE,
+)
+_VERSION_CONTEXT_SUFFIX_RE = re.compile(
+    r"^(?:\+[a-z0-9][a-z0-9._-]*|-(?:alpha|beta|rc|dev|post|pre)[a-z0-9._-]*|\.(?:post|dev|rc|alpha|beta)\d*)",
+    re.IGNORECASE,
+)
 _TRANSCRIPT_LINE_RE = re.compile(r"^(?:\[\d{2}:\d{2}:\d{2}\]\s*)?\[FALA #\d+\].*$")
 _MEDIA_FILENAME_RE = re.compile(r"[^\\/\r\n\"'<>|:*?]+\.(mkv|mp4|srt|wav)\b", re.IGNORECASE)
 
@@ -57,9 +76,28 @@ _MEDIA_FILENAME_RE = re.compile(r"[^\\/\r\n\"'<>|:*?]+\.(mkv|mp4|srt|wav)\b", re
 MIN_LITERAL_SECRET_LEN = 6
 
 
+def _is_valid_ipv4(candidate: str) -> bool:
+    parts = candidate.split(".")
+    if len(parts) != 4:
+        return False
+    return all(0 <= int(part) <= 255 for part in parts)
+
+
+def _is_version_context(line: str, start: int, end: int) -> bool:
+    prefix = line[:start]
+    suffix = line[end:]
+    if _VERSION_CONTEXT_SUFFIX_RE.search(suffix):
+        return True
+    return bool(_VERSION_CONTEXT_PREFIX_RE.search(prefix))
+
+
 def _redact_ip(match: re.Match) -> str:
     ip = match.group(1)
+    if not _is_valid_ipv4(ip):
+        return ip
     if ip in ("127.0.0.1", "0.0.0.0"):
+        return ip
+    if _is_version_context(match.string, match.start(), match.end()):
         return ip
     return "<IP>"
 

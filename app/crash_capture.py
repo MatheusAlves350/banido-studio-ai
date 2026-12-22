@@ -21,6 +21,7 @@ import platform
 import re
 import shutil
 import sys
+import tempfile
 import threading
 from collections import deque
 from datetime import datetime
@@ -244,12 +245,53 @@ def parse_application_error_xml(xml_text: str, pid: int) -> dict[str, str] | Non
     return None
 
 
+def _find_wevtutil() -> str | None:
+    """Localiza wevtutil no PATH ou em %SystemRoot%\\System32\\wevtutil.exe no Windows."""
+    if os.name != "nt":
+        return None
+    found = shutil.which("wevtutil")
+    if found:
+        return found
+    system_root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
+    candidate = os.path.join(system_root, "System32", "wevtutil.exe")
+    if os.path.isfile(candidate):
+        return candidate
+    return None
+
+
+def _atomic_write_text(target: Path, text: str, encoding: str = "utf-8") -> None:
+    """Grava texto em arquivo temporário na mesma pasta e substitui atomicamente com os.replace."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    closed = False
+    try:
+        with os.fdopen(fd, "w", encoding=encoding) as fh:
+            closed = True
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, target)
+    except BaseException:
+        if not closed:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def windows_fault_module(pid: int) -> dict[str, str] | None:
     """No Windows, pergunta ao Registro de Eventos qual módulo derrubou o processo (últimos 10 min)."""
-    if os.name != "nt" or not shutil.which("wevtutil"):
+    wevtutil = _find_wevtutil()
+    if not wevtutil:
         return None
     xml = _run_quiet([
-        "wevtutil", "qe", "Application",
+        wevtutil, "qe", "Application",
         "/q:*[System[Provider[@Name='Application Error'] and TimeCreated[timediff(@SystemTime) <= 600000]]]",
         "/c:10", "/rd:true", "/f:xml",
     ], timeout=10)
@@ -290,14 +332,15 @@ def collect_crash_info(job_id: int, exit_code: int, logs_dir: Path, pid: int = 0
     report_text = "\n".join(parts) + "\n"
     report_path: Path | None = files["report"]
     try:
-        report_path.write_text(report_text, encoding="utf-8")
+        _atomic_write_text(report_path, report_text, encoding="utf-8")
     except Exception:
         report_path = None
-    for key in ("crash", "resources"):
-        try:
-            files[key].unlink(missing_ok=True)
-        except Exception:
-            pass
+    else:
+        for key in ("crash", "resources"):
+            try:
+                files[key].unlink(missing_ok=True)
+            except Exception:
+                pass
 
     summary = f"código {describe_exit_code(exit_code)}"
     if fault:
