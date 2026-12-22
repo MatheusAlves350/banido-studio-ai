@@ -49,17 +49,17 @@
                     <p>Ajusta o volume de todas as gravações da pasta, uma por vez. Pode levar horas.</p>
                     <div class="btn-with-help">
                         <button type="button" id="btn-normalize-batch" class="btn-settings">Ajustar volume de todas</button>
-                        <button type="button" class="help" popovertarget="help-normalize-batch" popovertargetaction="show" interestfor="help-normalize-batch" aria-label="Mais sobre ajustar volume de todas" aria-expanded="false">?</button>
+                        <button type="button" class="help" popovertarget="help-normalize-batch" popovertargetaction="toggle" interestfor="help-normalize-batch" aria-label="Mais sobre ajustar volume de todas" aria-expanded="false">?</button>
                         <div id="help-normalize-batch" class="help-popover" popover="hint" role="tooltip">Ajusta o volume (Faixa 1) de todos os vídeos pendentes no padrão do YouTube, sem mexer na imagem.</div>
                     </div>
                     <div class="btn-with-help">
                         <button type="button" id="btn-rebuild-voice-bank-sidebar" class="btn-settings">Recalcular banco de vozes</button>
-                        <button type="button" class="help" popovertarget="help-rebuild-voices-sidebar" popovertargetaction="show" interestfor="help-rebuild-voices-sidebar" aria-label="Mais sobre recalcular banco de vozes" aria-expanded="false">?</button>
+                        <button type="button" class="help" popovertarget="help-rebuild-voices-sidebar" popovertargetaction="toggle" interestfor="help-rebuild-voices-sidebar" aria-label="Mais sobre recalcular banco de vozes" aria-expanded="false">?</button>
                         <div id="help-rebuild-voices-sidebar" class="help-popover" popover="hint" role="tooltip">Recalcula os arquivos de voz (embedding.npy e embeddings_bank.npy) de todas as pastas em vozes_amigos/, usando todos os .wav válidos.</div>
                     </div>
                     <div class="btn-with-help">
                         <button type="button" id="btn-open-voice-cleanup-sidebar" class="btn-settings">Limpar amostras antigas</button>
-                        <button type="button" class="help" popovertarget="help-voice-cleanup-sidebar" popovertargetaction="show" interestfor="help-voice-cleanup-sidebar" aria-label="Mais sobre limpar amostras antigas" aria-expanded="false">?</button>
+                        <button type="button" class="help" popovertarget="help-voice-cleanup-sidebar" popovertargetaction="toggle" interestfor="help-voice-cleanup-sidebar" aria-label="Mais sobre limpar amostras antigas" aria-expanded="false">?</button>
                         <div id="help-voice-cleanup-sidebar" class="help-popover" popover="hint" role="tooltip">Mostra e limpa amostras .wav antigas ou curtas, pasta por pasta de cada amigo.</div>
                     </div>
                     <div id="batch-audio-status" class="batch-status" style="display: none;"></div>
@@ -147,7 +147,7 @@
                                 <label for="session-context-input" class="field-label">
                                     Contexto da sessão <span class="optional">(opcional)</span>
                                 </label>
-                                <button type="button" class="help" popovertarget="help-session-context" popovertargetaction="show" interestfor="help-session-context" aria-label="Mais sobre contexto da sessão" aria-expanded="false">?</button>
+                                <button type="button" class="help" popovertarget="help-session-context" popovertargetaction="toggle" interestfor="help-session-context" aria-label="Mais sobre contexto da sessão" aria-expanded="false">?</button>
                                 <div id="help-session-context" class="help-popover" popover="hint" role="tooltip">Escreva nomes, apelidos, mapas ou o assunto da call. Isso ajuda a IA a escrever os nomes certos na legenda e a criar títulos melhores. Ex.: “Kaio e Rafa, ranqueada no mapa Ilios”.</div>
                             </div>
                             <input type="text" id="session-context-input" placeholder="Ex.: Kaio e Rafa, ranqueada no mapa Ilios">
@@ -158,7 +158,7 @@
                                 <input type="checkbox" id="chk-normalize-on-process">
                                 <span>Deixar o volume no padrão do YouTube ao processar</span>
                             </label>
-                            <button type="button" class="help" popovertarget="help-normalize-on-process" popovertargetaction="show" interestfor="help-normalize-on-process" aria-label="Mais sobre volume padrão do YouTube" aria-expanded="false">?</button>
+                            <button type="button" class="help" popovertarget="help-normalize-on-process" popovertargetaction="toggle" interestfor="help-normalize-on-process" aria-label="Mais sobre volume padrão do YouTube" aria-expanded="false">?</button>
                             <div id="help-normalize-on-process" class="help-popover" popover="hint" role="tooltip">Equilibra a sua voz e a do Discord e coloca o volume no nível que o YouTube espera (-15,5 LUFS), para ninguém ficar alto ou baixo demais. A imagem do vídeo não é recodificada, então a qualidade não muda. Precisa de espaço livre igual ao tamanho do arquivo.</div>
                         </div>
                         <p id="normalize-on-process-hint" class="field-hint"></p>
@@ -168,7 +168,7 @@
                                 <input type="checkbox" id="chk-separate-tracks" checked>
                                 <span>Preservar falas simultâneas (transcrever microfone e Discord separadamente)</span>
                             </label>
-                            <button type="button" class="help" popovertarget="help-separate-tracks" popovertargetaction="show" interestfor="help-separate-tracks" aria-label="Mais sobre preservar falas simultâneas" aria-expanded="false">?</button>
+                            <button type="button" class="help" popovertarget="help-separate-tracks" popovertargetaction="toggle" interestfor="help-separate-tracks" aria-label="Mais sobre preservar falas simultâneas" aria-expanded="false">?</button>
                             <div id="help-separate-tracks" class="help-popover" popover="hint" role="tooltip">Transcreve o seu microfone e o Discord em duas passadas, para não perder trechos em que vocês falam ao mesmo tempo. Desmarque para processar em uma passada só, que é mais rápida em computadores mais modestos.</div>
                         </div>
 
@@ -327,10 +327,10 @@
                                     <h3>Quem é quem</h3>
                                     <div class="yt-actions" style="margin: 0;">
                                         <button type="button" id="btn-rebuild-voice-bank" class="btn-secondary btn-sm">Recalcular banco de vozes</button>
-                                        <button type="button" class="help" popovertarget="help-rebuild-voices" popovertargetaction="show" interestfor="help-rebuild-voices" aria-label="Mais sobre recalcular banco de vozes" aria-expanded="false">?</button>
+                                        <button type="button" class="help" popovertarget="help-rebuild-voices" popovertargetaction="toggle" interestfor="help-rebuild-voices" aria-label="Mais sobre recalcular banco de vozes" aria-expanded="false">?</button>
                                         <div id="help-rebuild-voices" class="help-popover" popover="hint" role="tooltip">Recalcula os arquivos de voz (embedding.npy e embeddings_bank.npy) de todas as pastas em vozes_amigos/, usando todos os .wav válidos.</div>
                                         <button type="button" id="btn-open-voice-cleanup" class="btn-secondary btn-sm">Limpar amostras antigas</button>
-                                        <button type="button" class="help" popovertarget="help-voice-cleanup" popovertargetaction="show" interestfor="help-voice-cleanup" aria-label="Mais sobre limpar amostras antigas" aria-expanded="false">?</button>
+                                        <button type="button" class="help" popovertarget="help-voice-cleanup" popovertargetaction="toggle" interestfor="help-voice-cleanup" aria-label="Mais sobre limpar amostras antigas" aria-expanded="false">?</button>
                                         <div id="help-voice-cleanup" class="help-popover" popover="hint" role="tooltip">Mostra e limpa amostras .wav antigas ou curtas, pasta por pasta de cada amigo.</div>
                                     </div>
                                 </div>
@@ -364,7 +364,7 @@
                                             <input type="checkbox" id="chk-keep-all-tracks">
                                             <span>Manter todas as faixas de áudio nos cortes</span>
                                         </label>
-                                        <button type="button" class="help" popovertarget="help-keep-all-tracks" popovertargetaction="show" interestfor="help-keep-all-tracks" aria-label="Mais sobre manter todas as faixas de áudio" aria-expanded="false">?</button>
+                                        <button type="button" class="help" popovertarget="help-keep-all-tracks" popovertargetaction="toggle" interestfor="help-keep-all-tracks" aria-label="Mais sobre manter todas as faixas de áudio" aria-expanded="false">?</button>
                                         <div id="help-keep-all-tracks" class="help-popover" popover="hint" role="tooltip">Marque se você vai editar o corte depois (ex.: no DaVinci ou Premiere) e quer o microfone, o Discord e o jogo em faixas separadas. Desmarcado, o corte sai com um único áudio já mixado.</div>
                                     </div>
                                     <div class="check-line">
@@ -372,7 +372,7 @@
                                             <input type="checkbox" id="chk-exact-cut">
                                             <span>Corte exato no quadro (início preciso)</span>
                                         </label>
-                                        <button type="button" class="help" popovertarget="help-exact-cut" popovertargetaction="show" interestfor="help-exact-cut" aria-label="Mais sobre corte exato no quadro" aria-expanded="false">?</button>
+                                        <button type="button" class="help" popovertarget="help-exact-cut" popovertargetaction="toggle" interestfor="help-exact-cut" aria-label="Mais sobre corte exato no quadro" aria-expanded="false">?</button>
                                         <div id="help-exact-cut" class="help-popover" popover="hint" role="tooltip">Refaz a imagem do corte para começar exatamente no segundo escolhido. Fica mais lento e usa um pouco mais de espaço. Desmarcado, o corte é feito sem perda de qualidade, mas pode começar 1 ou 2 segundos antes.</div>
                                     </div>
                                     <span class="field-hint">Sem o corte exato, o corte começa no quadro-chave anterior e pode ter 1 ou 2 segundos a mais.</span>

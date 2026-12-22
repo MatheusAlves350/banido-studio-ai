@@ -4,6 +4,7 @@ O antigo app.js foi dividido em app/static/js/*.js. Sao scripts classicos (sem
 `type="module"`), que compartilham o mesmo escopo global, como antes.
 """
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 
 ESTATICOS = Path(__file__).resolve().parent.parent / "app" / "static"
@@ -57,3 +58,41 @@ def test_nenhuma_funcao_global_duplicada_entre_os_arquivos():
         for nome in re.findall(r"^(?:async )?function (\w+)", texto, flags=re.M):
             assert nome not in vistos, f"{nome} em {n}.js e {vistos[nome]}.js"
             vistos[nome] = n
+
+
+class _HelpPopoverParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.help_buttons: list[dict[str, str | None]] = []
+        self.help_popover_ids: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = dict(attrs)
+        classes = set((attr_map.get("class") or "").split())
+        if tag == "button" and "help" in classes and "popovertarget" in attr_map:
+            self.help_buttons.append(attr_map)
+        if "help-popover" in classes and attr_map.get("id"):
+            self.help_popover_ids.add(attr_map["id"])
+
+
+def test_botoes_de_ajuda_usam_popovertargetaction_toggle():
+    html = (ESTATICOS / "index.html").read_text(encoding="utf-8")
+    parser = _HelpPopoverParser()
+    parser.feed(html)
+
+    assert len(parser.help_buttons) >= 10, (
+        f"Esperados ao menos 10 botões .help[popovertarget], encontrados {len(parser.help_buttons)}"
+    )
+    for btn in parser.help_buttons:
+        alvo = btn.get("popovertarget")
+        acao = btn.get("popovertargetaction")
+        assert acao != "show", f"Botão de ajuda '{alvo}' não deve usar popovertargetaction='show'"
+        assert acao == "toggle", (
+            f"Botão de ajuda '{alvo}' deve usar popovertargetaction='toggle', encontrado {acao!r}"
+        )
+        assert btn.get("aria-expanded") == "false", (
+            f"Botão de ajuda '{alvo}' deve iniciar com aria-expanded='false'"
+        )
+        assert alvo in parser.help_popover_ids, (
+            f"Botão de ajuda aponta para popover inexistente: {alvo!r}"
+        )
