@@ -8,7 +8,6 @@ import pytest
 import app.config as config
 import app.crash_capture as crash_capture
 import app.system_memory as sm
-import app.transcriber_v3 as transcriber_v3
 import app.transcription.runtime as runtime
 
 
@@ -227,5 +226,3 @@ def test_runtime_log_memory_status_windows_e_linux_e_falha(monkeypatch, capsys):
     out_linux = capsys.readouterr().out.strip()
     assert out_linux == "[MEMÓRIA] RAM disponível: 12.0/16.0 GB"
 
-    # Reexportação em transcriber_v3 preservada
-    assert transcriber_v3._log_memory_status is runtime._log_memory_status

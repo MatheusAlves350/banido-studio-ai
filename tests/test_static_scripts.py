@@ -96,3 +96,18 @@ def test_botoes_de_ajuda_usam_popovertargetaction_toggle():
         assert alvo in parser.help_popover_ids, (
             f"Botão de ajuda aponta para popover inexistente: {alvo!r}"
         )
+
+
+def test_scripts_raiz_nao_redefinem_helpers_compartilhados():
+    helpers = ("api", "esc", "feedback", "waitForServerAndReload")
+    padrao = re.compile(
+        r"^\s*(?:(?:async\s+)?function\s+|(?:const|let|var)\s+)(" + "|".join(helpers) + r")\b",
+        flags=re.M,
+    )
+    duplicados = []
+    for arquivo in sorted(ESTATICOS.glob("*.js")):
+        texto = arquivo.read_text(encoding="utf-8")
+        for match in padrao.finditer(texto):
+            linha = texto.count("\n", 0, match.start()) + 1
+            duplicados.append(f"{arquivo.name}:{linha} redefine {match.group(1)}")
+    assert not duplicados, "Helpers compartilhados redefinidos em app/static/*.js:\n" + "\n".join(duplicados)

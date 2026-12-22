@@ -7,29 +7,6 @@
     let previewTimer = null;
 
     function $(id) { return document.getElementById(id); }
-    function esc(s) {
-        return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-    }
-
-    async function api(path, method, body) {
-        const opts = { method: method || "GET" };
-        if (body !== undefined) {
-            opts.headers = { "Content-Type": "application/json" };
-            opts.body = JSON.stringify(body);
-        }
-        const res = await fetch(path, opts);
-        let data = {};
-        try { data = await res.json(); } catch (_) {}
-        if (!res.ok) throw new Error(data.detail || `Erro ${res.status}`);
-        return data;
-    }
-
-    function feedback(text, kind) {
-        const el = $("obs-feedback");
-        el.hidden = !text;
-        el.textContent = text || "";
-        el.className = "setup-feedback" + (kind ? " is-" + kind : "");
-    }
 
     function tracksText(t) {
         if (!t || !t.length) return "nenhuma";
@@ -84,26 +61,26 @@
     function renderBody() {
         const body = $("obs-body");
         if (!state.found) {
-            body.innerHTML = `<p class="obs-warn">${esc(state.message)}</p>`;
+            body.innerHTML = `<p class="obs-warn">${escapeHtml(state.message)}</p>`;
             return;
         }
         const layouts = state.layouts.map(l => `
-            <label class="obs-layout"><input type="radio" name="obs-layout" value="${esc(l.id)}"${l.id === state.default_layout ? " checked" : ""}>
-                <span><strong>${esc(l.label)}</strong><small>${esc(l.help)}</small></span></label>`).join("");
+            <label class="obs-layout"><input type="radio" name="obs-layout" value="${escapeHtml(l.id)}"${l.id === state.default_layout ? " checked" : ""}>
+                <span><strong>${escapeHtml(l.label)}</strong><small>${escapeHtml(l.help)}</small></span></label>`).join("");
         const rows = state.sources.map(s => `
             <tr>
-                <td>${esc(s.name)}</td>
-                <td>${esc(tracksText(s.tracks_now))}</td>
-                <td><select data-key="${esc(s.key)}" aria-label="Função de ${esc(s.name)}">
-                    ${state.roles.map(r => `<option value="${esc(r.id)}"${r.id === s.role ? " selected" : ""}>${esc(r.label)}</option>`).join("")}
+                <td>${escapeHtml(s.name)}</td>
+                <td>${escapeHtml(tracksText(s.tracks_now))}</td>
+                <td><select data-key="${escapeHtml(s.key)}" aria-label="Função de ${escapeHtml(s.name)}">
+                    ${state.roles.map(r => `<option value="${escapeHtml(r.id)}"${r.id === s.role ? " selected" : ""}>${escapeHtml(r.label)}</option>`).join("")}
                 </select></td>
-                <td class="obs-new" data-new-for="${esc(s.key)}">-</td>
+                <td class="obs-new" data-new-for="${escapeHtml(s.key)}">-</td>
             </tr>`).join("");
         const aviso = state.obs_running
             ? `<p class="obs-warn">O OBS está aberto. Você pode escolher e ver o que mudaria, mas para aplicar é preciso fechar o OBS. O que aparece aqui é o último estado que o OBS salvou.</p>`
             : "";
         body.innerHTML = `
-            <p class="obs-scene">Configuração lida: <code>${esc(state.scene_name)}</code></p>
+            <p class="obs-scene">Configuração lida: <code>${escapeHtml(state.scene_name)}</code></p>
             ${aviso}
             <h4>1. Quantas faixas de áudio gravar</h4>
             <div class="obs-layouts">${layouts}</div>
@@ -134,7 +111,7 @@
         const applyBtn = $("obs-apply");
         if (applyBtn) applyBtn.disabled = true;
         try {
-            const res = await api("/api/obs/preview", "POST", choice());
+            const res = await apiJson("/api/obs/preview", "POST", choice());
             if (seq !== previewSeq || !state?.found) return;
             document.querySelectorAll("#obs-body [data-new-for]").forEach(td => { td.textContent = "não muda"; });
             res.plan.forEach(p => {
@@ -146,14 +123,14 @@
                 box.textContent = "Nada a mudar: o OBS já está assim.";
             } else {
                 box.innerHTML = "<ul>" + res.diff.map(d =>
-                    `<li><strong>${esc(d.name)}</strong> (${esc(d.role_label)}): ${d.changes.map(esc).join("; ")}.</li>`).join("") + "</ul>";
+                    `<li><strong>${escapeHtml(d.name)}</strong> (${escapeHtml(d.role_label)}): ${d.changes.map(escapeHtml).join("; ")}.</li>`).join("") + "</ul>";
             }
             if (applyBtn) applyBtn.disabled = !res.diff.length || state.obs_running;
-            feedback("");
+            showInlineFeedback("obs-feedback", "");
         } catch (e) {
             if (seq !== previewSeq) return;
             if (applyBtn) applyBtn.disabled = true;
-            feedback(e.message, "error");
+            showInlineFeedback("obs-feedback", e.message, "error");
         }
     }
 
@@ -164,13 +141,13 @@
             confirmLabel: "Aplicar",
         }))) return;
         $("obs-apply").disabled = true;
-        feedback("Aplicando...", "info");
+        showInlineFeedback("obs-feedback", "Aplicando...", "info");
         try {
-            const res = await api("/api/obs/apply", "POST", { ...choice(), base_hash: state.base_hash, confirm: true });
-            feedback(res.message + (res.changed ? " Abra o OBS para conferir." : ""), "ok");
+            const res = await apiJson("/api/obs/apply", "POST", { ...choice(), base_hash: state.base_hash, confirm: true });
+            showInlineFeedback("obs-feedback", res.message + (res.changed ? " Abra o OBS para conferir." : ""), "ok");
             await load();
         } catch (e) {
-            feedback(e.message, "error");
+            showInlineFeedback("obs-feedback", e.message, "error");
             $("obs-apply").disabled = false;
         }
     }
@@ -183,11 +160,11 @@
             danger: true,
         }))) return;
         try {
-            const res = await api("/api/obs/undo", "POST", { confirm: true });
+            const res = await apiJson("/api/obs/undo", "POST", { confirm: true });
             await load();
-            feedback(res.message, "ok");
+            showInlineFeedback("obs-feedback", res.message, "ok");
         } catch (e) {
-            feedback(e.message, "error");
+            showInlineFeedback("obs-feedback", e.message, "error");
         }
     }
 
@@ -196,7 +173,7 @@
         clearTimeout(previewTimer);
         $("obs-apply").disabled = true;
         try {
-            state = await api("/api/obs/state");
+            state = await apiJson("/api/obs/state");
         } catch (e) {
             state = { found: false, message: e.message, roles: [], layouts: [], sources: [] };
         }
@@ -207,7 +184,7 @@
 
     async function open() {
         buildModal();
-        feedback("");
+        showInlineFeedback("obs-feedback", "");
         openDialogModal($("obs-modal"));
         $("obs-body").textContent = "Lendo a configuração do OBS...";
         await load();

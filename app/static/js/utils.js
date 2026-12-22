@@ -23,7 +23,7 @@ function parseTimestampToSeconds(val) {
 }
 
 function escapeHtml(str) {
-    return String(str || "")
+    return String(str == null ? "" : str)
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
@@ -651,5 +651,27 @@ async function copyWithFeedback(button, text, {
     }, durationMs));
 
     return ok;
+}
+
+function waitForServerAndReload(timeoutMs, onTimeout) {
+    let wentDown = false;
+    const started = Date.now();
+    const timer = setInterval(async () => {
+        try {
+            const r = await fetch("/api/status", { cache: "no-store" });
+            if ((r.ok || r.status === 401 || r.status === 403) && (wentDown || Date.now() - started > 6000)) {
+                clearInterval(timer);
+                location.reload();
+                return;
+            }
+        } catch (_) {
+            wentDown = true;
+        }
+        if (Date.now() - started > timeoutMs) {
+            clearInterval(timer);
+            if (typeof onTimeout === "function") onTimeout();
+        }
+    }, 1000);
+    return timer;
 }
 

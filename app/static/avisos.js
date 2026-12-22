@@ -4,22 +4,6 @@
     "use strict";
 
     function $(id) { return document.getElementById(id); }
-    function esc(s) {
-        return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-    }
-
-    async function api(path, method, body) {
-        const opts = { method: method || "GET" };
-        if (body !== undefined) {
-            opts.headers = { "Content-Type": "application/json" };
-            opts.body = JSON.stringify(body);
-        }
-        const res = await fetch(path, opts);
-        let data = {};
-        try { data = await res.json(); } catch (_) {}
-        if (!res.ok) throw new Error(data.detail || `Erro ${res.status}`);
-        return data;
-    }
 
     function showState(st) {
         const input = $("input-discord-webhook");
@@ -39,15 +23,15 @@
     }
 
     async function loadState() {
-        try { showState(await api("/api/notify")); } catch (_) {}
+        try { showState(await apiJson("/api/notify")); } catch (_) {}
     }
 
     async function saveWebhook() {
         const fb = $("discord-webhook-feedback");
         try {
-            showState(await api("/api/notify/webhook", "POST", { url: $("input-discord-webhook").value }));
+            showState(await apiJson("/api/notify/webhook", "POST", { url: $("input-discord-webhook").value }));
         } catch (e) {
-            fb.innerHTML = `<span class="text-error">${esc(e.message)}</span>`;
+            fb.innerHTML = `<span class="text-error">${escapeHtml(e.message)}</span>`;
         }
     }
 
@@ -60,9 +44,9 @@
         });
         if (!ok) return;
         try {
-            showState(await api("/api/notify/webhook", "POST", { clear: true }));
+            showState(await apiJson("/api/notify/webhook", "POST", { clear: true }));
         } catch (e) {
-            $("discord-webhook-feedback").innerHTML = `<span class="text-error">${esc(e.message)}</span>`;
+            $("discord-webhook-feedback").innerHTML = `<span class="text-error">${escapeHtml(e.message)}</span>`;
         }
     }
 
@@ -70,13 +54,13 @@
         const fb = $("notify-test-feedback");
         fb.textContent = "Enviando...";
         try {
-            const r = await api("/api/notify/test", "POST");
+            const r = await apiJson("/api/notify/test", "POST");
             const partes = [];
             partes.push(r.windows ? "aviso do Windows enviado" : "o aviso do Windows só funciona no Windows");
             if (r.discord_configured) partes.push(r.discord ? "Discord enviado" : "o Discord não recebeu (confira o link)");
             fb.textContent = partes.join("; ") + ".";
         } catch (e) {
-            fb.innerHTML = `<span class="text-error">${esc(e.message)}</span>`;
+            fb.innerHTML = `<span class="text-error">${escapeHtml(e.message)}</span>`;
         }
     }
 
@@ -92,7 +76,7 @@
         const busy = (st.active_count || 0) > 0;
         if (wasBusy && !busy) {
             try {
-                const h = await api("/api/history?limit=1");
+                const h = await apiJson("/api/history?limit=1");
                 const j = (h.jobs || [])[0];
                 if (j && j.status === "completed") banner(`Processamento concluído: ${j.filename}`, "ok");
                 else if (j && j.status === "error") banner(`O processamento falhou: ${j.filename}. ${j.error_friendly || ""}`, "error");
@@ -119,7 +103,7 @@
             document.body.appendChild(el);
         }
         el.className = "job-end-banner is-" + kind;
-        el.innerHTML = `<span>${esc(text)}</span><button type="button" aria-label="Fechar">Fechar</button>`;
+        el.innerHTML = `<span>${escapeHtml(text)}</span><button type="button" aria-label="Fechar">Fechar</button>`;
         el.querySelector("button").addEventListener("click", () => el.remove());
     }
 
