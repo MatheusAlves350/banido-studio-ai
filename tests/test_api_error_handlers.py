@@ -377,6 +377,6 @@ vm.runInContext(speakersCode, sandbox);
     process.exit(1);
 });
 """
-    res = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
+    res = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=False)
     assert res.returncode == 0, f"Falha nos testes JS:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
     assert "JS_TESTS_OK" in res.stdout
