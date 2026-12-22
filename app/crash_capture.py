@@ -223,10 +223,10 @@ def stop(success: bool) -> None:
 
 def describe_exit_code(code: int) -> str:
     """'0xC0000409 (falha interna de memória ...)'; códigos comuns viram texto simples."""
-    unsigned = code & 0xFFFFFFFF if code >= 0 else code
-    if code < 0:
-        return f"sinal {-code} (encerrado pelo sistema)"
+    unsigned = code & 0xFFFFFFFF
     meaning = EXIT_CODE_MEANINGS.get(unsigned)
+    if -255 <= code < 0 and meaning is None:
+        return f"sinal {-code} (encerrado pelo sistema)"
     hex_txt = f"0x{unsigned:08X}"
     return f"{hex_txt} ({meaning})" if meaning else (hex_txt if unsigned > 255 else str(unsigned))
 

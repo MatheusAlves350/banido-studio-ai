@@ -56,6 +56,8 @@ def _mask_secret(val: str) -> str:
 
 def _build_worker_env() -> Dict[str, str]:
     worker_env = os.environ.copy()
+    worker_env["PYTHONIOENCODING"] = "utf-8"
+    worker_env["PYTHONUTF8"] = "1"
     existing_pp = worker_env.get("PYTHONPATH", "")
     worker_env["PYTHONPATH"] = f"{PROJECT_ROOT}{os.pathsep}{existing_pp}" if existing_pp else str(PROJECT_ROOT)
     return worker_env
