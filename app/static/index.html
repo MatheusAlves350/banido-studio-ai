@@ -12,7 +12,7 @@
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/style.css?v=9">
     <link rel="stylesheet" href="/static/updater.css?v=3">
-    <link rel="stylesheet" href="/static/setup.css?v=3">
+    <link rel="stylesheet" href="/static/setup.css?v=4">
 </head>
 <body>
     <a class="skip-link" href="#content-panel">Pular para o conteúdo</a>
@@ -96,9 +96,12 @@
                 <div class="empty-state" id="empty-state">
                     <div class="welcome">
                         <h2>Da gravação do OBS ao vídeo pronto para o YouTube</h2>
-                        <p class="welcome-lead">O Banido Studio escuta a gravação, separa quem falou, escreve a legenda e sugere títulos, capítulos e os melhores momentos para cortar.</p>
+                        <p class="welcome-lead" id="welcome-lead">O Banido Studio escuta a gravação, separa quem falou, escreve a legenda e sugere títulos, capítulos e os melhores momentos para cortar.</p>
+                        <p class="welcome-lead" id="setup-inline-lead" hidden>Responda o essencial para o Banido Studio funcionar do seu jeito.</p>
 
-                        <ol class="how-steps">
+                        <section class="setup-inline-card" id="setup-inline-card" aria-labelledby="setup-inline-title" hidden></section>
+
+                        <ol class="how-steps" id="how-steps">
                             <li><strong>Escolha uma gravação</strong> na lista à esquerda.</li>
                             <li><strong>Diga qual jogo foi</strong> e clique em <em>Processar vídeo</em>. Pode deixar rodando.</li>
                             <li><strong>Confira as vozes</strong>: ouça cada trecho e diga quem é. Na próxima vez ele reconhece sozinho.</li>
@@ -688,9 +691,9 @@
     <script src="/static/js/titles.js?v=1"></script>
     <script src="/static/js/mosaics.js?v=2"></script>
     <script src="/static/js/thumbnails.js?v=2"></script>
-    <script src="/static/guide.js?v=2"></script>
+    <script src="/static/guide.js?v=3"></script>
     <script src="/static/updater.js?v=3"></script>
-    <script src="/static/setup.js?v=2"></script>
+    <script src="/static/setup.js?v=3"></script>
     <script src="/static/env-settings.js?v=2"></script>
     <script src="/static/diagnostics.js?v=2"></script>
     <script src="/static/backup.js?v=2"></script>

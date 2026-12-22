@@ -8,6 +8,20 @@
 
     function $(id) { return document.getElementById(id); }
 
+    function getCtx(prefix, mode) {
+        return {
+            mode,
+            obs: $(`${prefix}-obs`),
+            pick: $(`${prefix}-pick`),
+            host: $(`${prefix}-host`),
+            group: $(`${prefix}-group`),
+            key: $(`${prefix}-key`),
+            feedback: $(`${prefix}-feedback`),
+            skip: $(`${prefix}-skip`),
+            save: $(`${prefix}-save`),
+        };
+    }
+
     function buildModal() {
         if ($("setup-modal")) return;
         const modal = document.createElement("dialog");
@@ -49,28 +63,114 @@
                     <small>Gera títulos, capítulos e descrição. É grátis em <a href="https://aistudio.google.com" target="_blank" rel="noopener">aistudio.google.com</a>. Sem a chave, você ainda pode usar o Claude Web.</small>
                 </div>
 
-                <p id="setup-feedback" class="setup-feedback" hidden></p>
+                <p id="setup-feedback" class="setup-feedback" role="status" hidden></p>
             </div>
             <div class="modal-footer setup-footer">
                 <button type="button" id="setup-skip" class="btn-secondary">Pular por enquanto</button>
                 <button type="button" id="setup-save" class="btn-primary">Salvar e continuar</button>
             </div>`;
         document.body.appendChild(modal);
+        const ctx = getCtx("setup", "modal");
         $("setup-close").addEventListener("click", close);
-        $("setup-skip").addEventListener("click", skip);
-        $("setup-save").addEventListener("click", save);
-        $("setup-pick").addEventListener("click", pickFolder);
+        ctx.skip.addEventListener("click", () => skip(ctx));
+        ctx.save.addEventListener("click", () => save(ctx));
+        ctx.pick.addEventListener("click", () => pickFolder(ctx));
+    }
+
+    function buildInlineCard() {
+        const card = $("setup-inline-card");
+        if (!card || $("setup-inline-form")) return;
+        card.innerHTML = `
+            <h3 id="setup-inline-title">Configuração inicial</h3>
+            <form id="setup-inline-form" class="setup-inline-form">
+                <div class="form-group">
+                    <label for="setup-inline-obs">Pasta das gravações do OBS</label>
+                    <div class="setup-row">
+                        <input type="text" id="setup-inline-obs" placeholder="Ex.: E:\\Videos\\OBS" autocomplete="off">
+                        <button type="button" id="setup-inline-pick" class="btn-secondary ui-nowrap">Escolher pasta...</button>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="setup-inline-host">Seu nome nas falas</label>
+                    <input type="text" id="setup-inline-host" maxlength="60" placeholder="Ex.: Matheus">
+                </div>
+
+                <div class="form-group">
+                    <label for="setup-inline-group">Nome do canal ou do grupo</label>
+                    <input type="text" id="setup-inline-group" maxlength="60" placeholder="Ex.: Banido Studio">
+                </div>
+
+                <div class="form-group">
+                    <label for="setup-inline-key">Chave do Google Gemini <span class="setup-optional">(opcional)</span></label>
+                    <input type="password" id="setup-inline-key" placeholder="AIzaSy..." autocomplete="off">
+                    <small>Gera títulos, capítulos e descrição. É grátis em <a href="https://aistudio.google.com" target="_blank" rel="noopener">aistudio.google.com</a>.</small>
+                </div>
+
+                <p id="setup-inline-feedback" class="setup-feedback" role="status" hidden></p>
+
+                <div class="setup-inline-footer">
+                    <button type="button" id="setup-inline-skip" class="btn-secondary">Pular por enquanto</button>
+                    <button type="submit" id="setup-inline-save" class="btn-primary">Salvar e continuar</button>
+                </div>
+            </form>`;
+        const ctx = getCtx("setup-inline", "inline");
+        $("setup-inline-form").addEventListener("submit", (ev) => {
+            ev.preventDefault();
+            save(ctx);
+        });
+        ctx.skip.addEventListener("click", () => skip(ctx));
+        ctx.pick.addEventListener("click", () => pickFolder(ctx));
+    }
+
+    function populateFields(ctx) {
+        ctx.obs.value = info.obs_dir || "";
+        ctx.host.value = info.host_name || "";
+        ctx.group.value = info.group_name || "";
+        ctx.key.value = "";
+        ctx.key.placeholder = info.has_google_api_key ? "Já existe uma chave salva (deixe vazio para manter)" : "AIzaSy...";
+        ctx.pick.hidden = !info.can_pick_folder;
+        ctx.save.disabled = false;
+        ctx.save.hidden = false;
+        showInlineFeedback(ctx.feedback, "");
+    }
+
+    function showInlineSetup() {
+        const card = $("setup-inline-card");
+        if (!card || !info) return;
+        buildInlineCard();
+        populateFields(getCtx("setup-inline", "inline"));
+        const welcomeLead = $("welcome-lead");
+        const inlineLead = $("setup-inline-lead");
+        const howSteps = $("how-steps");
+        if (welcomeLead) welcomeLead.hidden = true;
+        if (inlineLead) inlineLead.hidden = false;
+        if (howSteps) howSteps.hidden = true;
+        card.hidden = false;
+    }
+
+    function showWorkflowOverview() {
+        const card = $("setup-inline-card");
+        const welcomeLead = $("welcome-lead");
+        const inlineLead = $("setup-inline-lead");
+        const howSteps = $("how-steps");
+        if (card) card.hidden = true;
+        if (inlineLead) inlineLead.hidden = true;
+        if (welcomeLead) welcomeLead.hidden = false;
+        if (howSteps) howSteps.hidden = false;
+    }
+
+    function refreshReadinessCheck() {
+        if (window.BanidoGuide && typeof window.BanidoGuide.loadSetupCheck === "function") {
+            window.BanidoGuide.loadSetupCheck();
+        } else {
+            $("btn-setup-recheck")?.click();
+        }
     }
 
     function open() {
         buildModal();
-        $("setup-obs").value = info.obs_dir || "";
-        $("setup-host").value = info.host_name || "";
-        $("setup-group").value = info.group_name || "";
-        $("setup-key").value = "";
-        $("setup-key").placeholder = info.has_google_api_key ? "Já existe uma chave salva (deixe vazio para manter)" : "AIzaSy...";
-        $("setup-pick").hidden = !info.can_pick_folder;
-        showInlineFeedback("setup-feedback", "");
+        populateFields(getCtx("setup", "modal"));
         openDialogModal($("setup-modal"));
     }
 
@@ -79,22 +179,22 @@
         if (modal) closeDialog(modal);
     }
 
-    async function pickFolder() {
+    async function pickFolder(ctx) {
         if (pickingFolder) {
-            showInlineFeedback("setup-feedback", "Já existe uma janela de seleção de pasta aberta. Feche ou conclua a janela atual.", "error");
+            showInlineFeedback(ctx.feedback, "Já existe uma janela de seleção de pasta aberta. Feche ou conclua a janela atual.", "error");
             return;
         }
-        const btn = $("setup-pick");
+        const btn = ctx.pick;
         pickingFolder = true;
         btn.disabled = true;
         btn.textContent = "Aguardando...";
-        showInlineFeedback("setup-feedback", "Uma janela de pastas foi aberta. Se não aparecer, procure por ela na barra de tarefas.", "info");
+        showInlineFeedback(ctx.feedback, "Uma janela de pastas foi aberta. Se não aparecer, procure por ela na barra de tarefas.", "info");
         try {
             const res = await apiJson("/api/setup/pick-folder", "POST");
-            if (res.folder) $("setup-obs").value = res.folder;
-            showInlineFeedback("setup-feedback", "");
+            if (res.folder) ctx.obs.value = res.folder;
+            showInlineFeedback(ctx.feedback, "");
         } catch (e) {
-            showInlineFeedback("setup-feedback", e.message, "error");
+            showInlineFeedback(ctx.feedback, e.message, "error");
         } finally {
             pickingFolder = false;
             btn.disabled = false;
@@ -102,37 +202,52 @@
         }
     }
 
-    async function skip() {
-        try { await apiJson("/api/setup", "POST", { skip: true }); } catch (_) {}
-        close();
+    async function skip(ctx) {
+        if (ctx.skip) ctx.skip.disabled = true;
+        try {
+            await apiJson("/api/setup", "POST", { skip: true });
+        } catch (_) {}
+        if (ctx.skip) ctx.skip.disabled = false;
+        if (info) info.needs_setup = false;
+        if (ctx.mode === "modal") close();
+        showWorkflowOverview();
+        refreshReadinessCheck();
     }
 
-    async function save(createMissingFolders = false) {
+    async function save(ctx, createMissingFolders = false) {
         const allowCreate = createMissingFolders === true;
-        const btn = $("setup-save");
+        const btn = ctx.save;
         btn.disabled = true;
-        showInlineFeedback("setup-feedback", "Salvando...", "info");
+        showInlineFeedback(ctx.feedback, "Salvando...", "info");
         try {
+            const keyValue = ctx.key.value;
             const res = await apiJson("/api/setup", "POST", {
-                obs_dir: $("setup-obs").value,
-                host_name: $("setup-host").value,
-                group_name: $("setup-group").value,
-                google_api_key: $("setup-key").value,
+                obs_dir: ctx.obs.value,
+                host_name: ctx.host.value,
+                group_name: ctx.group.value,
+                google_api_key: keyValue,
                 create_missing_folders: allowCreate,
             });
             if (!res.restart_needed) {
-                showInlineFeedback("setup-feedback", "Configuração salva.", "ok");
-                setTimeout(() => { close(); location.reload(); }, 700);
+                if (info) {
+                    info.needs_setup = false;
+                    if (keyValue && keyValue.trim()) info.has_google_api_key = true;
+                }
+                showInlineFeedback(ctx.feedback, "Configuração salva.", "ok");
+                if (ctx.mode === "modal") close();
+                showWorkflowOverview();
+                refreshReadinessCheck();
+                btn.disabled = false;
                 return;
             }
             if (res.restart_supported) {
-                showInlineFeedback("setup-feedback", "Configuração salva. Reiniciando o programa para aplicar... (alguns segundos)", "ok");
+                showInlineFeedback(ctx.feedback, "Configuração salva. Reiniciando o programa para aplicar... (alguns segundos)", "ok");
                 await apiJson("/api/update/restart", "POST");
                 waitForServerAndReload(120000, () => {
-                    showInlineFeedback("setup-feedback", "O programa não voltou a tempo. Abra o Banido Studio de novo pelo atalho.", "error");
+                    showInlineFeedback(ctx.feedback, "O programa não voltou a tempo. Abra o Banido Studio de novo pelo atalho.", "error");
                 });
             } else {
-                showInlineFeedback("setup-feedback", "Configuração salva. Feche esta janela do programa e abra o Banido Studio de novo pelo atalho para aplicar.", "ok");
+                showInlineFeedback(ctx.feedback, "Configuração salva. Feche esta janela do programa e abra o Banido Studio de novo pelo atalho para aplicar.", "ok");
                 btn.hidden = true;
             }
         } catch (e) {
@@ -145,10 +260,10 @@
                     cancelLabel: "Corrigir caminho",
                 });
                 if (confirmed) {
-                    return save(true);
+                    return save(ctx, true);
                 }
             }
-            showInlineFeedback("setup-feedback", e.message, "error");
+            showInlineFeedback(ctx.feedback, e.message, "error");
             btn.disabled = false;
         }
     }
@@ -187,6 +302,6 @@
     document.addEventListener("DOMContentLoaded", async () => {
         addReopenButton();
         await load();
-        if (info && info.needs_setup) open();
+        if (info && info.needs_setup) showInlineSetup();
     });
 })();
