@@ -685,6 +685,7 @@ def test_video_search_input_debounced_150ms():
         function exportManualCut() {}
         function previewManualCut() {}
         function renderTranscriptResults() {}
+        function scheduleTranscriptSearchRender() {}
         function rebuildVoiceBank() {}
         function openVoiceCleanupModal() {}
         function closeVoiceCleanupModal() {}
