@@ -113,6 +113,7 @@ h1{{font-size:18px;margin:0 0 6px}} p{{font-size:13px;color:#aaa;margin:0 0 14px
 input,button{{width:100%;box-sizing:border-box;padding:10px;border-radius:6px;border:1px solid #444;font-size:14px}}
 input{{background:#0e0e0e;color:#eee;margin-bottom:10px}} button{{background:#2d6cdf;border-color:#2d6cdf;color:#fff;cursor:pointer}}
 .err{{color:#ff8a80}}
+.login-notice{{margin-top:12px;margin-bottom:0;font-size:11px;color:#a0a6ae}}
 </style></head><body>
 <form method="post" action="/login">
 <h1>Banido Studio AI</h1>
@@ -120,7 +121,7 @@ input{{background:#0e0e0e;color:#eee;margin-bottom:10px}} button{{background:#2d
 {msg}
 <input type="password" name="password" placeholder="Senha de acesso" autofocus required>
 <button type="submit">Entrar</button>
-<p style="margin-top:12px;margin-bottom:0;font-size:11px;color:#777">Conexão local HTTP (sem criptografia TLS): use apenas na sua rede privada/confiável.</p>
+<p class="login-notice">Conexão local HTTP (sem criptografia TLS): use apenas na sua rede privada/confiável.</p>
 </form></body></html>"""
 
 

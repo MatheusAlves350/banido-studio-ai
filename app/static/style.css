@@ -134,6 +134,7 @@ em { font-style: italic; }
         border-block-end-color: Highlight;
     }
     .status-badge,
+    .tag-badge,
     .card,
     .setup-check,
     .modal-card {
@@ -1496,6 +1497,36 @@ dialog.tour-card:is(:popover-open, .\:popover-open, [open]) { display: block; }
 .ui-cell-actions { text-align: end; white-space: nowrap; }
 
 .backup-msg { font-size: 0.8125rem; min-height: 18px; margin-bottom: 8px; }
+.backup-msg.is-error { color: var(--err); }
+.backup-msg.is-ok { color: var(--ok); }
+.backup-msg.is-warn { color: var(--warn); }
+.backup-msg.is-accent { color: var(--accent); }
+
+.btn-settings.is-error { color: var(--err); border-color: color-mix(in oklab, var(--err) 55%, transparent); }
+.btn-settings.is-ok { color: var(--ok); border-color: color-mix(in oklab, var(--ok) 45%, transparent); }
+.btn-settings.is-warn { color: var(--warn); border-color: color-mix(in oklab, var(--warn) 50%, transparent); }
+.btn-settings.is-accent { color: var(--accent); border-color: color-mix(in oklab, var(--accent) 50%, transparent); }
+
+.tag-badge.is-error {
+    color: var(--err);
+    background: color-mix(in oklab, var(--err) 8%, var(--panel));
+    border-color: color-mix(in oklab, var(--err) 40%, transparent);
+}
+.tag-badge.is-ok {
+    color: var(--ok);
+    background: color-mix(in oklab, var(--ok) 8%, var(--panel));
+    border-color: color-mix(in oklab, var(--ok) 40%, transparent);
+}
+.tag-badge.is-warn {
+    color: var(--warn);
+    background: color-mix(in oklab, var(--warn) 8%, var(--panel));
+    border-color: color-mix(in oklab, var(--warn) 40%, transparent);
+}
+.tag-badge.is-accent {
+    color: var(--accent);
+    background: color-mix(in oklab, var(--accent) 8%, var(--panel));
+    border-color: color-mix(in oklab, var(--accent) 40%, transparent);
+}
 .backup-preview {
     display: none;
     margin-top: 14px;

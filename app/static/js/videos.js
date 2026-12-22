@@ -597,15 +597,13 @@ function renderCompletedVideo(v) {
     if (charBadge) {
         const len = ytDesc.length;
         charBadge.textContent = `${len.toLocaleString("pt-BR")} / 5.000 caracteres`;
+        charBadge.classList.remove("is-error", "is-warn", "is-accent");
         if (len > 5000) {
-            charBadge.style.color = "#f87171";
-            charBadge.style.background = "rgba(239, 68, 68, 0.18)";
+            charBadge.classList.add("is-error");
         } else if (len >= 4500) {
-            charBadge.style.color = "var(--accent-gold)";
-            charBadge.style.background = "rgba(255, 183, 3, 0.18)";
+            charBadge.classList.add("is-warn");
         } else {
-            charBadge.style.color = "var(--accent)";
-            charBadge.style.background = "rgba(0, 229, 255, 0.1)";
+            charBadge.classList.add("is-accent");
         }
     }
 }

@@ -443,6 +443,33 @@ def test_login_rate_limit(tmp_path, monkeypatch):
     assert c.post("/login", content="password=segredo-forte", headers=h).status_code == 429
 
 
+def test_login_page_notice_contrast_and_semantic_colors(tmp_path, monkeypatch):
+    from pathlib import Path
+    from app.security import login_page_html
+
+    html_doc = login_page_html()
+    assert ".login-notice{" in html_doc
+    assert "color:#a0a6ae" in html_doc
+    assert '<p class="login-notice">' in html_doc
+    assert "#777" not in html_doc
+    assert "/static/" not in html_doc
+
+    c = _client_rede(tmp_path, monkeypatch)
+    r_static = c.get("/static/style.css")
+    assert r_static.status_code == 303 and r_static.headers["location"] == "/login"
+
+    root = Path(__file__).resolve().parent.parent
+    for rel in (
+        "app/security.py",
+        "app/static/backup.js",
+        "app/static/js/status.js",
+        "app/static/js/videos.js",
+    ):
+        text = (root / rel).read_text(encoding="utf-8")
+        for forbidden in ("#f87171", "#34d399", "#777"):
+            assert forbidden not in text, f"{forbidden} encontrado em {rel}"
+
+
 def test_local_mode_unchanged_and_preview_gets_need_token(tmp_path, monkeypatch):
     c = _client_rede(tmp_path, monkeypatch, host="127.0.0.1", password="")
     assert c.get("/").status_code == 200  # uso local não pede senha
