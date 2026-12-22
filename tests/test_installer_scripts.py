@@ -1,6 +1,12 @@
 """Verificações simples dos scripts de instalação (não rodam o instalador, que é só para Windows)."""
+import json
 import re
+import shutil
+import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 RAIZ = Path(__file__).resolve().parent.parent
 ARQUIVO_ULTIMA = "banido_ultima_instalacao.txt"
@@ -170,4 +176,196 @@ def test_inno_setup_melhor_disco_filtra_drive_fixed():
     assert "Result := 'C';" in corpo
     assert "GetDriveTypeW(Raiz) = DRIVE_FIXED" in corpo
     assert corpo.index("GetDriveTypeW(Raiz) = DRIVE_FIXED") < corpo.index("GetSpaceOnDisk(")
+
+
+def test_desinstalar_ps1_normaliza_caminhos_e_protege_raiz_de_unidade():
+    ps1 = (RAIZ / "installer" / "Desinstalar.ps1").read_text(encoding="ascii")
+    assert "$InstallDir.TrimEnd('\\')" not in ps1
+    assert "$InstallDir + '\\'" not in ps1
+
+    for fn in (
+        "function NormalizarCaminho",
+        "function PrefixoDiretorio",
+        "function EhRaizDeUnidade",
+        "function CaminhosIguais",
+        "function CaminhoDentroDe",
+    ):
+        assert fn in ps1
+
+    m_norm = re.search(r"function NormalizarCaminho\b.*?\n\}", ps1, re.DOTALL)
+    assert m_norm, "function NormalizarCaminho nao encontrada"
+    corpo_norm = m_norm.group(0)
+    assert "[IO.Path]::GetFullPath" in corpo_norm
+    assert "[IO.Path]::GetPathRoot" in corpo_norm
+    assert "^[A-Za-z]:$" in corpo_norm
+    assert "Replace('/', '\\')" in corpo_norm
+    assert "OrdinalIgnoreCase" in corpo_norm
+
+    assert "$InstallDir = NormalizarCaminho $InstallDir" in ps1
+    assert "$prefixoInstall = PrefixoDiretorio $InstallDir" in ps1
+    assert "$p.StartsWith($prefixoInstall, [StringComparison]::OrdinalIgnoreCase)" in ps1
+
+    # Raizes de unidade nao podem gerar atalho invalido nem sofrer Remove-Item.
+    assert ps1.count("if (-not (EhRaizDeUnidade $InstallDir))") >= 2
+    assert "if ((EhRaizDeUnidade $dados) -or $dados.Length -lt 8)" in ps1
+
+
+def test_desinstalar_ps1_resolve_banido_base_dir_relativo_em_relacao_a_codigo():
+    ps1 = (RAIZ / "installer" / "Desinstalar.ps1").read_text(encoding="ascii")
+    m_res = re.search(r"function ResolverCaminhoDados\b.*?\n\}", ps1, re.DOTALL)
+    assert m_res, "function ResolverCaminhoDados nao encontrada"
+    corpo = m_res.group(0)
+    assert "IsNullOrWhiteSpace($valorEnv)" in corpo
+    assert "Join-Path $dirCodigo 'data'" in corpo
+    assert "Replace('/', '\\')" in corpo
+    assert "NormalizarCaminho (Join-Path $dirCodigo $bruto)" in corpo
+    assert "$dados = ResolverCaminhoDados $dadosBruto $codigo" in ps1
+
+
+def test_desinstalar_ps1_limpa_codigo_recursivamente_preservando_ancestrais_e_raiz_codigo():
+    ps1 = (RAIZ / "installer" / "Desinstalar.ps1").read_text(encoding="ascii")
+    m_limp = re.search(r"function LimparCodigoPreservandoDados\b.*?\n\}", ps1, re.DOTALL)
+    assert m_limp, "function LimparCodigoPreservandoDados nao encontrada"
+    corpo = m_limp.group(0)
+    assert "if (CaminhosIguais $dirDados $dirCodigo) { return }" in corpo
+    assert "Join-Path $dirCodigo '.env'" in corpo
+    assert "if (CaminhosIguais $caminhoItem $envProtegido) { continue }" in corpo
+    assert "if (CaminhosIguais $caminhoItem $dirDados) { continue }" in corpo
+    assert "$item.PSIsContainer -and (CaminhoDentroDe $dirDados $caminhoItem)" in corpo
+    assert "LimparCodigoPreservandoDados $caminhoItem $dirCodigo $dirDados" in corpo
+    assert "Remover $item.FullName" in corpo
+
+    assert "if (CaminhosIguais $dados $codigo)" in ps1
+    assert "LimparCodigoPreservandoDados $codigo $codigo $dados" in ps1
+
+
+def test_desinstalar_bat_preserva_raiz_de_unidade_e_escapa_barra_final():
+    bat = (RAIZ / "Desinstalar_Banido_Studio.bat").read_text(encoding="utf-8")
+    assert 'if "%CANDIDATE_DIR:~-1%"=="\\" if not "%CANDIDATE_DIR:~-2%"==":\\"' in bat
+    assert 'set "CHECK_PREFIX=%CANDIDATE_DIR%"' in bat
+    assert 'if "%INSTALL_DIR:~-1%"=="\\" (' in bat
+    assert '-InstallDir "%INSTALL_DIR%\\"' in bat
+    assert '-InstallDir "%INSTALL_DIR%"' in bat
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or shutil.which("pwsh") is None,
+    reason="Execucao real dos helpers PowerShell requer Windows com pwsh",
+)
+def test_desinstalar_ps1_helpers_comportamento_windows(tmp_path):
+    ps1 = (RAIZ / "installer" / "Desinstalar.ps1").read_text(encoding="ascii")
+    blocos = []
+    for nome in (
+        "NormalizarCaminho",
+        "PrefixoDiretorio",
+        "EhRaizDeUnidade",
+        "CaminhosIguais",
+        "CaminhoDentroDe",
+        "ResolverCaminhoDados",
+        "Remover",
+        "LimparCodigoPreservandoDados",
+    ):
+        m = re.search(rf"function {nome}\b.*?\n\}}", ps1, re.DOTALL)
+        assert m, f"function {nome} nao encontrada"
+        blocos.append(m.group(0))
+
+    helpers_ps1 = tmp_path / "helpers.ps1"
+    helpers_ps1.write_text("\n\n".join(blocos), encoding="ascii")
+
+    # Cenario 1: BANIDO_BASE_DIR aninhado (codigo\data\perfil1)
+    inst1 = tmp_path / "inst_aninhado"
+    cod1 = inst1 / "codigo"
+    (cod1 / "data" / "perfil1").mkdir(parents=True)
+    (cod1 / "data" / "outra_pasta").mkdir(parents=True)
+    (cod1 / "app").mkdir(parents=True)
+    (cod1 / ".env").write_text("BANIDO_BASE_DIR=data/perfil1\n", encoding="utf-8")
+    (cod1 / "data" / "perfil1" / "db.sqlite").write_text("ok", encoding="utf-8")
+    (cod1 / "data" / "lixo.txt").write_text("x", encoding="utf-8")
+    (cod1 / "data" / "outra_pasta" / "x.txt").write_text("x", encoding="utf-8")
+    (cod1 / "app" / "main.py").write_text("print(1)", encoding="utf-8")
+
+    # Cenario 2: BANIDO_BASE_DIR = . (coincide com codigo)
+    inst2 = tmp_path / "inst_ponto"
+    cod2 = inst2 / "codigo"
+    (cod2 / "app").mkdir(parents=True)
+    (cod2 / ".env").write_text("BANIDO_BASE_DIR=.\n", encoding="utf-8")
+    (cod2 / "db.sqlite").write_text("ok", encoding="utf-8")
+    (cod2 / "app" / "main.py").write_text("print(1)", encoding="utf-8")
+
+    # Cenario 3: BANIDO_BASE_DIR = ../dados (irmao de codigo)
+    inst3 = tmp_path / "inst_irmao"
+    cod3 = inst3 / "codigo"
+    dados3 = inst3 / "dados"
+    (cod3 / "app").mkdir(parents=True)
+    dados3.mkdir(parents=True)
+    (cod3 / ".env").write_text("BANIDO_BASE_DIR=../dados\n", encoding="utf-8")
+    (cod3 / "app" / "main.py").write_text("print(1)", encoding="utf-8")
+    (dados3 / "db.sqlite").write_text("ok", encoding="utf-8")
+
+    def _ps_quote(p: Path) -> str:
+        return "'" + str(p).replace("'", "''") + "'"
+
+    driver = tmp_path / "run_checks.ps1"
+    driver.write_text(
+        f""". {_ps_quote(helpers_ps1)}
+$res = @{{
+    norm_e = NormalizarCaminho 'E:'
+    norm_e_slash = NormalizarCaminho 'E:/'
+    pref_e = PrefixoDiretorio 'E:'
+    pref_sub = PrefixoDiretorio 'C:\\Banido\\'
+    raiz_e = EhRaizDeUnidade 'E:'
+    raiz_sub = EhRaizDeUnidade 'C:\\Banido'
+    dentro_e = CaminhoDentroDe 'E:\\runtime\\python.exe' 'E:\\'
+    res_vazio = ResolverCaminhoDados '' {_ps_quote(cod1)}
+    res_rel = ResolverCaminhoDados 'data/perfil1' {_ps_quote(cod1)}
+    res_ponto = ResolverCaminhoDados '.' {_ps_quote(cod2)}
+    res_irmao = ResolverCaminhoDados '../dados' {_ps_quote(cod3)}
+    res_abs_barra = ResolverCaminhoDados 'E:/BanidoStudio/data' {_ps_quote(cod1)}
+}}
+LimparCodigoPreservandoDados {_ps_quote(cod1)} {_ps_quote(cod1)} $res.res_rel
+LimparCodigoPreservandoDados {_ps_quote(cod2)} {_ps_quote(cod2)} $res.res_ponto
+LimparCodigoPreservandoDados {_ps_quote(cod3)} {_ps_quote(cod3)} $res.res_irmao
+$res | ConvertTo-Json -Compress
+""",
+        encoding="utf-8",
+    )
+
+    proc = subprocess.run(
+        ["pwsh", "-NoProfile", "-File", str(driver)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    out = json.loads(proc.stdout.strip())
+    assert out["norm_e"] == "E:\\"
+    assert out["norm_e_slash"] == "E:\\"
+    assert out["pref_e"] == "E:\\"
+    assert out["pref_sub"] == "C:\\Banido\\"
+    assert out["raiz_e"] is True
+    assert out["raiz_sub"] is False
+    assert out["dentro_e"] is True
+    assert out["res_vazio"] == str(cod1 / "data")
+    assert out["res_rel"] == str(cod1 / "data" / "perfil1")
+    assert out["res_ponto"] == str(cod2)
+    assert out["res_irmao"] == str(dados3)
+    assert out["res_abs_barra"] == "E:\\BanidoStudio\\data"
+
+    # Cenario 1: .env e data\perfil1 preservados; irmaos removidos
+    assert (cod1 / ".env").exists()
+    assert (cod1 / "data" / "perfil1" / "db.sqlite").exists()
+    assert not (cod1 / "app").exists()
+    assert not (cod1 / "data" / "lixo.txt").exists()
+    assert not (cod1 / "data" / "outra_pasta").exists()
+
+    # Cenario 2: dados == codigo preserva tudo dentro de codigo
+    assert (cod2 / ".env").exists()
+    assert (cod2 / "db.sqlite").exists()
+    assert (cod2 / "app" / "main.py").exists()
+
+    # Cenario 3: ../dados preserva .env e ../dados, limpa codigo\app
+    assert (cod3 / ".env").exists()
+    assert (dados3 / "db.sqlite").exists()
+    assert not (cod3 / "app").exists()
+
 
