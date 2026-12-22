@@ -175,6 +175,9 @@
                     selectTab(btn.dataset.tab);
                     scrollIntoViewRespectingMotion(document.querySelector(".tabs"), { block: "start" });
                 } else if (btn.dataset.target) {
+                    if (btn.dataset.target === "step-setup" && typeof setSetupExpanded === "function") {
+                        setSetupExpanded(true);
+                    }
                     scrollIntoViewRespectingMotion($(btn.dataset.target), { block: "start" });
                     if (btn.dataset.step === "1") $("custom-game-input")?.focus();
                 }

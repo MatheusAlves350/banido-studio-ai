@@ -13,6 +13,7 @@ async function startProcessing() {
 
     try {
         lastRawLogText = "";
+        if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
         const res = await fetch(`/api/process/${activeVideoId}`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -69,6 +70,7 @@ async function normalizeVideoAudio() {
 
     try {
         lastRawLogText = "";
+        if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
         const res = await fetch(`/api/normalize-audio/${activeVideoId}`, { method: "POST" });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
@@ -157,6 +159,7 @@ async function reanalyzeAiOnly() {
 
     try {
         lastRawLogText = "";
+        if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
         const res = await fetch(`/api/reanalyze-ai/${activeVideoId}`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -200,6 +203,7 @@ async function resetProcessing(skipConfirm = false) {
     }
 
     try {
+        if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
         await fetch(`/api/reset/${activeVideoId}`, { method: "POST" });
         if (pollInterval) {
             clearInterval(pollInterval);

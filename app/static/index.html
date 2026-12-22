@@ -132,6 +132,19 @@
 
                     <!-- ETAPAS 1 E 2: JOGO + PROCESSAR -->
                     <section class="card action-bar" id="step-setup">
+                        <div class="setup-summary-bar" id="setup-summary-bar" style="display: none;">
+                            <div class="setup-summary-info">
+                                <span class="setup-summary-title">Configuração concluída</span>
+                                <span class="setup-summary-meta" id="setup-summary-meta"></span>
+                            </div>
+                            <div class="setup-summary-actions">
+                                <button type="button" id="btn-summary-reanalyze-ai" class="btn-secondary btn-sm" title="Cria títulos, capítulos e melhores momentos de novo, sem transcrever o áudio outra vez (alguns segundos)">Gerar títulos de novo</button>
+                                <button type="button" id="btn-toggle-setup" class="btn-secondary btn-sm" aria-expanded="false" aria-controls="setup-form-body">Reconfigurar</button>
+                                <button type="button" id="btn-summary-view-log" class="btn-secondary btn-sm">Ver log técnico</button>
+                            </div>
+                        </div>
+
+                        <div class="setup-form-body" id="setup-form-body">
                         <div class="field">
                             <label for="custom-game-input" class="field-label">Qual jogo vocês jogaram?</label>
                             <div class="quick-games">
@@ -206,6 +219,7 @@
                                 </div>
                             </div>
                         </details>
+                        </div>
                     </section>
 
                     <!-- ERRO / INTERROMPIDO -->
@@ -242,7 +256,7 @@
                     </div>
 
                     <!-- LOG TÉCNICO -->
-                    <section class="card console-card" id="console-card" style="display: none;">
+                    <section class="card console-card is-collapsed" id="console-card" style="display: none;">
                         <div class="console-header">
                             <div class="console-title-wrap">
                                 <h3>Detalhes técnicos</h3>
@@ -253,10 +267,10 @@
                                     <input type="checkbox" id="chk-autoscroll" checked> Rolar automaticamente
                                 </label>
                                 <button type="button" id="btn-copy-log" class="btn-secondary btn-sm">Copiar log</button>
-                                <button type="button" id="btn-toggle-console-body" class="btn-secondary btn-sm" aria-expanded="true" aria-controls="console-output">Mostrar ou esconder</button>
+                                <button type="button" id="btn-toggle-console-body" class="btn-secondary btn-sm" aria-expanded="false" aria-controls="console-output">Mostrar log</button>
                             </div>
                         </div>
-                        <pre class="console-output" id="console-output">Aguardando o log...</pre>
+                        <pre class="console-output" id="console-output" style="display: none;">Aguardando o log...</pre>
                     </section>
 
                     <!-- RESULTADOS -->
