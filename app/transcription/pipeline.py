@@ -24,6 +24,11 @@ from app.transcription.audio_tracks import (
     create_balanced_mix_audio,
     merge_track_segments,
 )
+from app.transcription.checkpoint import (
+    append_whisper_chunk,
+    cleanup_whisper_checkpoints,
+    load_whisper_checkpoint,
+)
 from app.transcription.chunking import (
     _find_chunk_boundaries,
     _find_tail_silence_split,
@@ -180,7 +185,6 @@ def run_transcription_pipeline(
     stat = mkv_path.stat()
     mkv_sig = f"{mkv_path.name}|{stat.st_size}|{int(stat.st_mtime)}"
     extract_meta_path = temp_dir / "extract_meta.json"
-    ckpt_path = temp_dir / "whisper_checkpoint.json"
     final_ckpt_path = temp_dir / "transcription_checkpoint.json"
 
     # 0. Verificar se transcrição + SpeechBrain já foram 100% concluídos em checkpoint anterior
@@ -298,23 +302,26 @@ def run_transcription_pipeline(
     discord_count = 0
     start_chunk_idx = 1
 
-    if ckpt_path.exists():
-        try:
-            ck = json.loads(ckpt_path.read_text(encoding="utf-8"))
-            if ck.get("mkv_sig") == mkv_sig and ck.get("chunk_bounds") == [list(b) for b in chunk_bounds]:
-                last_done = int(ck.get("last_completed_chunk", 0))
-                if 0 < last_done <= num_chunks:
-                    raw_segments = ck.get("raw_segments", [])
-                    host_count = int(ck.get("host_count", 0))
-                    discord_count = int(ck.get("discord_count", 0))
-                    start_chunk_idx = last_done + 1
-                    print(
-                        f"[CHECKPOINT] Retomando transcrição do bloco {start_chunk_idx}/{num_chunks} "
-                        f"({len(raw_segments)} falas já preservadas)!",
-                        flush=True
-                    )
-        except Exception as ck_err:
-            print(f"[CHECKPOINT] Aviso ao ler checkpoint ({ck_err}); iniciando do bloco 1.", flush=True)
+    try:
+        ck = load_whisper_checkpoint(
+            temp_dir,
+            mkv_sig=mkv_sig,
+            mode="legacy",
+            chunk_bounds=chunk_bounds,
+            max_chunks=num_chunks,
+        )
+        if ck is not None:
+            raw_segments = ck["raw_segments"]
+            host_count = ck["host_count"]
+            discord_count = ck["discord_count"]
+            start_chunk_idx = ck["last_completed_chunk"] + 1
+            print(
+                f"[CHECKPOINT] Retomando transcrição do bloco {start_chunk_idx}/{num_chunks} "
+                f"({len(raw_segments)} falas já preservadas)!",
+                flush=True
+            )
+    except Exception as ck_err:
+        print(f"[CHECKPOINT] Aviso ao ler checkpoint ({ck_err}); iniciando do bloco 1.", flush=True)
 
     model = None
     if start_chunk_idx > num_chunks:
@@ -378,6 +385,7 @@ def run_transcription_pipeline(
                 initial_prompt=initial_prompt
             )
 
+            chunk_seg_start = len(raw_segments)
             for s in segments_gen:
                 refined_segs = _refine_whisper_segment(
                     s, chunk_offset_sec, dynamics, use_local_dynamics=False
@@ -412,16 +420,16 @@ def run_transcription_pipeline(
 
             # Salvar checkpoint após cada bloco concluído (protege vídeos de 3–8h contra falhas)
             try:
-                ckpt_tmp = ckpt_path.with_suffix(".tmp")
-                ckpt_tmp.write_text(json.dumps({
-                    "mkv_sig": mkv_sig,
-                    "chunk_bounds": [list(b) for b in chunk_bounds],
-                    "last_completed_chunk": c_idx,
-                    "raw_segments": raw_segments,
-                    "host_count": host_count,
-                    "discord_count": discord_count
-                }, ensure_ascii=False), encoding="utf-8")
-                os.replace(str(ckpt_tmp), str(ckpt_path))
+                append_whisper_chunk(
+                    temp_dir,
+                    mkv_sig=mkv_sig,
+                    mode="legacy",
+                    chunk_index=c_idx,
+                    segments=raw_segments[chunk_seg_start:],
+                    host_count=host_count,
+                    discord_count=discord_count,
+                    chunk_bounds=chunk_bounds,
+                )
             except Exception:
                 pass
 
@@ -469,6 +477,7 @@ def run_transcription_pipeline(
             "has_isolated_mic": has_isolated_mic
         }, ensure_ascii=False), encoding="utf-8")
         os.replace(str(fck_tmp), str(final_ckpt_path))
+        cleanup_whisper_checkpoints(temp_dir)
         print(f"[CHECKPOINT] Checkpoint completo pós-SpeechBrain salvo em {final_ckpt_path.name}.", flush=True)
     except Exception as fck_save_err:
         print(f"[CHECKPOINT] Aviso ao salvar transcription_checkpoint: {fck_save_err}", flush=True)
@@ -508,7 +517,6 @@ def _run_parallel_segmented_pipeline(
     """
     seg_dir = temp_dir / "seg"
     seg_meta_path = temp_dir / "extract_meta.json"
-    ckpt_path = temp_dir / "whisper_checkpoint.json"
     final_ckpt_path = temp_dir / "transcription_checkpoint.json"
 
     reused_seg_extract = False
@@ -576,24 +584,25 @@ def _run_parallel_segmented_pipeline(
         completed_chunks = 0
         saved_carryover_sec = 0.0
 
-        if ckpt_path.exists():
-            try:
-                ck = json.loads(ckpt_path.read_text(encoding="utf-8"))
-                if ck.get("mkv_sig") == mkv_sig and ck.get("mode") == "segmented":
-                    last_done = int(ck.get("completed_chunks", 0))
-                    if last_done > 0:
-                        raw_segments = ck.get("raw_segments", [])
-                        host_count = int(ck.get("host_count", 0))
-                        discord_count = int(ck.get("discord_count", 0))
-                        completed_chunks = last_done
-                        saved_carryover_sec = float(ck.get("carryover_sec", 0.0) or 0.0)
-                        print(
-                            f"[CHECKPOINT] Retomando transcrição segmentada a partir do bloco {completed_chunks + 1} "
-                            f"({len(raw_segments)} falas já preservadas)!",
-                            flush=True
-                        )
-            except Exception as ck_err:
-                print(f"[CHECKPOINT] Aviso ao ler checkpoint ({ck_err}); iniciando do bloco 1.", flush=True)
+        try:
+            ck = load_whisper_checkpoint(
+                temp_dir,
+                mkv_sig=mkv_sig,
+                mode="segmented",
+            )
+            if ck is not None:
+                raw_segments = ck["raw_segments"]
+                host_count = ck["host_count"]
+                discord_count = ck["discord_count"]
+                completed_chunks = ck["completed_chunks"]
+                saved_carryover_sec = ck["carryover_sec"]
+                print(
+                    f"[CHECKPOINT] Retomando transcrição segmentada a partir do bloco {completed_chunks + 1} "
+                    f"({len(raw_segments)} falas já preservadas)!",
+                    flush=True
+                )
+        except Exception as ck_err:
+            print(f"[CHECKPOINT] Aviso ao ler checkpoint ({ck_err}); iniciando do bloco 1.", flush=True)
 
         skip_whisper = reused_seg_extract and completed_chunks >= total_saved_chunks
         initial_prompt = build_whisper_initial_prompt(manual_game=manual_game, extra_context=extra_context)
@@ -818,24 +827,25 @@ def _run_parallel_segmented_pipeline(
                         current_pct
                     )
 
+            chunk_segments = list(block_segs)
             del block_segs, full_mix, mix_chunk, disc_audio, mic_audio, disc_work, mic_work, m_rms, d_rms, block_dynamics
             gc.collect()
 
             completed_chunks = idx + 1
             try:
-                ckpt_tmp = ckpt_path.with_suffix(".tmp")
-                ckpt_tmp.write_text(json.dumps({
-                    "mkv_sig": mkv_sig,
-                    "mode": "segmented",
-                    "completed_chunks": completed_chunks,
-                    "carryover_sec": round(next_carry_sec, 4),
-                    "raw_segments": raw_segments,
-                    "host_count": host_count,
-                    "discord_count": discord_count
-                }, ensure_ascii=False), encoding="utf-8")
-                os.replace(str(ckpt_tmp), str(ckpt_path))
+                append_whisper_chunk(
+                    temp_dir,
+                    mkv_sig=mkv_sig,
+                    mode="segmented",
+                    chunk_index=completed_chunks,
+                    segments=chunk_segments,
+                    host_count=host_count,
+                    discord_count=discord_count,
+                    carryover_sec=next_carry_sec,
+                )
             except Exception:
                 pass
+            del chunk_segments
 
             chunk_offset_sec = chunk_end_sec
             idx += 1
@@ -947,6 +957,7 @@ def _run_parallel_segmented_pipeline(
             "has_isolated_mic": has_isolated_mic
         }, ensure_ascii=False), encoding="utf-8")
         os.replace(str(fck_tmp), str(final_ckpt_path))
+        cleanup_whisper_checkpoints(temp_dir)
         print(f"[CHECKPOINT] Checkpoint completo pós-SpeechBrain salvo em {final_ckpt_path.name}.", flush=True)
     except Exception as fck_save_err:
         print(f"[CHECKPOINT] Aviso ao salvar transcription_checkpoint: {fck_save_err}", flush=True)

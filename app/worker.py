@@ -113,9 +113,14 @@ def run_worker(
     temp_job_dir = TEMP_DIR / f"video_{video_id}_work"
     legacy_job_dir = LEGACY_TEMP_DIR / f"video_{video_id}_work"
     if (
-        not (temp_job_dir / "whisper_checkpoint.json").exists()
+        not (temp_job_dir / "whisper_checkpoint.jsonl").exists()
+        and not (temp_job_dir / "whisper_checkpoint.json").exists()
         and not (temp_job_dir / "transcription_checkpoint.json").exists()
-        and ((legacy_job_dir / "whisper_checkpoint.json").exists() or (legacy_job_dir / "transcription_checkpoint.json").exists())
+        and (
+            (legacy_job_dir / "whisper_checkpoint.jsonl").exists()
+            or (legacy_job_dir / "whisper_checkpoint.json").exists()
+            or (legacy_job_dir / "transcription_checkpoint.json").exists()
+        )
     ):
         temp_job_dir = legacy_job_dir
     job_succeeded = False
