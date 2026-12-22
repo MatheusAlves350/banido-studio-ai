@@ -64,7 +64,16 @@
                 if (key) {
                     try { localStorage.setItem("banido-upd-dismissed", key); } catch (_) {}
                 }
-                banner.hidden = true;
+                if (typeof removeOrHideWithFocus === "function") {
+                    removeOrHideWithFocus(banner, {
+                        mode: "hide",
+                        useSiblings: false,
+                        fallbacks: ["#btn-toggle-sidebar", "#content-panel"],
+                        preventScroll: true,
+                    });
+                } else {
+                    banner.hidden = true;
+                }
             });
         }
 
@@ -146,7 +155,21 @@
             let dismissed = state.dismissedSha;
             try { dismissed = dismissed || localStorage.getItem("banido-upd-dismissed"); } catch (_) {}
             const show = info.update_available && apply.state !== "done" && newest !== dismissed;
-            banner.hidden = !show && apply.state !== "done";
+            const shouldHide = !show && apply.state !== "done";
+            if (shouldHide) {
+                if (typeof removeOrHideWithFocus === "function") {
+                    removeOrHideWithFocus(banner, {
+                        mode: "hide",
+                        useSiblings: false,
+                        fallbacks: ["#btn-toggle-sidebar", "#content-panel"],
+                        preventScroll: true,
+                    });
+                } else {
+                    banner.hidden = true;
+                }
+            } else {
+                banner.hidden = false;
+            }
             const detail = document.getElementById("upd-banner-detail");
             if (apply.state === "done" && apply.installer_started) {
                 banner.hidden = false;

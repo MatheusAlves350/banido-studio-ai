@@ -95,6 +95,9 @@
             return;
         }
         let el = $("job-end-banner");
+        const previousFocus = document.activeElement && document.activeElement !== document.body && (!el || !el.contains(document.activeElement))
+            ? document.activeElement
+            : null;
         if (!el) {
             el = document.createElement("div");
             el.id = "job-end-banner";
@@ -104,7 +107,23 @@
         }
         el.className = "job-end-banner is-" + kind;
         el.innerHTML = `<span>${escapeHtml(text)}</span><button type="button" aria-label="Fechar">Fechar</button>`;
-        el.querySelector("button").addEventListener("click", () => el.remove());
+        el.querySelector("button").addEventListener("click", () => {
+            if (typeof removeOrHideWithFocus === "function") {
+                removeOrHideWithFocus(el, {
+                    mode: "remove",
+                    useSiblings: false,
+                    fallbacks: [previousFocus, "#content-panel"],
+                    preventScroll: true,
+                });
+            } else {
+                el.remove();
+                if (previousFocus && previousFocus.isConnected && typeof previousFocus.focus === "function") {
+                    previousFocus.focus({ preventScroll: true });
+                } else {
+                    document.getElementById("content-panel")?.focus({ preventScroll: true });
+                }
+            }
+        });
     }
 
     document.addEventListener("DOMContentLoaded", () => {

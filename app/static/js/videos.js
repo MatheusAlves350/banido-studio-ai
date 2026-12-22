@@ -47,57 +47,71 @@ function renderGameHistoryChips() {
     }
 
     if (!container) return;
-    container.replaceChildren();
+    const renderChips = () => {
+        container.replaceChildren();
 
-    // Mostrar os 8 jogos mais recentes/frequentes como chips de 1 clique (todos ficam no autocomplete)
-    gameHistory.slice(0, 8).forEach(g => {
-        const wrap = document.createElement("span");
-        wrap.className = "btn-chip-wrap";
-        wrap.dataset.game = g.name;
+        // Mostrar os 8 jogos mais recentes/frequentes como chips de 1 clique (todos ficam no autocomplete)
+        gameHistory.slice(0, 8).forEach(g => {
+            const wrap = document.createElement("span");
+            wrap.className = "btn-chip-wrap";
+            wrap.dataset.game = g.name;
 
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "btn-chip";
-        btn.dataset.game = g.name;
-        btn.textContent = g.name;
-        btn.title = g.default_context
-            ? `Selecionar ${g.name} (Contexto salvo: ${g.default_context})`
-            : `Selecionar ${g.name}`;
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn-chip";
+            btn.dataset.game = g.name;
+            btn.textContent = g.name;
+            btn.title = g.default_context
+                ? `Selecionar ${g.name} (Contexto salvo: ${g.default_context})`
+                : `Selecionar ${g.name}`;
 
-        btn.addEventListener("click", () => {
-            const gameInp = document.getElementById("custom-game-input");
-            const ctxInp = document.getElementById("session-context-input");
-            gameInp.value = g.name;
-            if (g.default_context && !ctxInp.value.trim()) {
-                ctxInp.value = g.default_context;
-            }
-            highlightMatchingGameChip(g.name);
-            saveVideoGameAndContext(false);
-        });
-
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "chip-del";
-        delBtn.textContent = "×";
-        delBtn.title = `Remover "${g.name}" do histórico de recomendações`;
-        delBtn.addEventListener("click", async (e) => {
-            e.stopPropagation();
-            const ok = await confirmDialog({
-                title: "Remover do histórico",
-                message: `Remover "${g.name}" do histórico de jogos recomendados?`,
-                confirmLabel: "Remover",
-                danger: true,
+            btn.addEventListener("click", () => {
+                const gameInp = document.getElementById("custom-game-input");
+                const ctxInp = document.getElementById("session-context-input");
+                gameInp.value = g.name;
+                if (g.default_context && !ctxInp.value.trim()) {
+                    ctxInp.value = g.default_context;
+                }
+                highlightMatchingGameChip(g.name);
+                saveVideoGameAndContext(false);
             });
-            if (!ok) return;
-            await removeGameFromHistory(g.name);
+
+            const delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "chip-del";
+            delBtn.textContent = "×";
+            delBtn.title = `Remover "${g.name}" do histórico de recomendações`;
+            delBtn.addEventListener("click", async (e) => {
+                e.stopPropagation();
+                const ok = await confirmDialog({
+                    title: "Remover do histórico",
+                    message: `Remover "${g.name}" do histórico de jogos recomendados?`,
+                    confirmLabel: "Remover",
+                    danger: true,
+                });
+                if (!ok) return;
+                await removeGameFromHistory(g.name);
+            });
+
+            wrap.appendChild(btn);
+            wrap.appendChild(delBtn);
+            container.appendChild(wrap);
         });
 
-        wrap.appendChild(btn);
-        wrap.appendChild(delBtn);
-        container.appendChild(wrap);
-    });
+        highlightMatchingGameChip(curVal);
+    };
 
-    highlightMatchingGameChip(curVal);
+    if (typeof rebuildListWithFocus === "function") {
+        rebuildListWithFocus(container, renderChips, {
+            itemSelector: ".btn-chip-wrap",
+            getItemKey: (item) => item?.dataset?.game ?? null,
+            focusSelector: ".btn-chip",
+            fallbacks: ["#custom-game-input", "#content-panel"],
+            preventScroll: true,
+        });
+    } else {
+        renderChips();
+    }
 }
 
 async function removeGameFromHistory(gameName) {

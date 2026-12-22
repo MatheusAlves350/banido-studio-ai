@@ -188,6 +188,7 @@ function renderTranscriptResults() {
         const tsEnd = formatSecondsToHHMMSS(safeSeg.end);
         const row = document.createElement("div");
         row.className = "transcript-row";
+        row.dataset.segmentIndex = String(idx);
         row.innerHTML = `
             <div class="transcript-row-text">
                 <span class="chapter-ts">${escapeHtml(tsStart)}</span>
@@ -254,6 +255,7 @@ function renderTranscriptResults() {
         const btnEdit = document.createElement("button");
         btnEdit.type = "button";
         btnEdit.className = "btn-tweak";
+        btnEdit.dataset.act = "edit";
         btnEdit.textContent = "Editar";
         btnEdit.title = "Corrigir o texto desta fala";
         btnEdit.addEventListener("click", () => startTranscriptEdit(row, safeSeg, idx));
