@@ -1,6 +1,7 @@
 """Cortes entre blocos e refinamento de segmentos do Whisper."""
 import numpy as np
 import soundfile as sf
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 from app.config import (
@@ -12,6 +13,8 @@ from app.audio_pipeline import (
 from app.transcription.hallucination import (
     _is_whisper_hallucination,
 )
+
+_WordEntry = tuple[float, float, str, str | None]
 
 
 def _find_chunk_boundaries(
@@ -99,6 +102,97 @@ def _find_tail_silence_split(
     return split_sample
 
 
+def _build_segment_dict(
+    start: float,
+    end: float,
+    text: str,
+    speaker: str,
+    chunk_offset_sec: float,
+) -> dict[str, Any]:
+    """Monta o dicionário normalizado de um segmento com timestamps arredondados."""
+    return {
+        "start": round(start + chunk_offset_sec, 2),
+        "end": round(end + chunk_offset_sec, 2),
+        "text": text,
+        "speaker": speaker,
+    }
+
+
+def _extract_word_entries(
+    words: Iterable[Any],
+    seg_start: float,
+    has_iso: bool,
+    eval_speaker: Callable[[float, float], str],
+) -> list[_WordEntry]:
+    """Filtra palavras vazias, lê timestamps e classifica locutor quando o microfone isolado está ativo."""
+    word_entries: list[_WordEntry] = []
+    for w in words:
+        wt = str(getattr(w, "word", "") or "")
+        if not wt.strip():
+            continue
+        ws = float(getattr(w, "start", seg_start))
+        we = float(getattr(w, "end", ws))
+        w_spk = eval_speaker(ws, we) if (has_iso and (we - ws) >= 0.12) else None
+        word_entries.append((ws, we, wt, w_spk))
+    return word_entries
+
+
+def _should_split_group(
+    cur_group: list[_WordEntry],
+    cur_chars: int,
+    entry: _WordEntry,
+    next_spk: str | None,
+    has_speaker_switch: bool,
+    max_chars: int,
+    max_dur_sec: float,
+) -> bool:
+    """Decide se um novo sub-segmento deve ser iniciado antes de `entry`."""
+    ws, we, _wt, w_spk = entry
+    _prev_ws, prev_we, prev_wt, prev_spk = cur_group[-1]
+    gap = ws - prev_we
+    group_dur = we - cur_group[0][0]
+    group_word_count = len(cur_group)
+    prev_stripped = prev_wt.strip()
+    ends_sentence = prev_stripped.endswith((".", "?", "!"))
+    ends_clause = prev_stripped.endswith((",", ";", ":", "..."))
+
+    # Verificar troca consistente de locutor (evita flicker de 1 única palavra)
+    if (
+        has_speaker_switch
+        and prev_spk
+        and w_spk
+        and prev_spk != w_spk
+        and group_word_count >= 2
+        and (next_spk == w_spk or gap >= 0.20)
+    ):
+        return True
+    if (cur_chars >= max_chars or group_dur >= max_dur_sec) and group_word_count >= 2:
+        return True
+    if ends_sentence and (cur_chars >= 42 or group_dur >= 4.0):
+        return True
+    if ends_clause and (cur_chars >= 64 or group_dur >= 6.0):
+        return True
+    if gap >= 0.55 and (cur_chars >= 32 or group_dur >= 3.0):
+        return True
+    return False
+
+
+def _merge_orphan_tail(
+    sub_groups: list[list[_WordEntry]],
+    max_dur_sec: float,
+    eval_speaker: Callable[[float, float], str],
+) -> None:
+    """Evita sub-segmento final órfão de 1 única palavra curta (junta ao anterior se mesmo locutor)."""
+    if len(sub_groups) < 2 or len(sub_groups[-1]) != 1:
+        return
+    if len(sub_groups[-1][0][2].strip()) > 10:
+        return
+    last_s, last_e = sub_groups[-1][0][0], sub_groups[-1][0][1]
+    prev_s, prev_e = sub_groups[-2][0][0], sub_groups[-2][-1][1]
+    if eval_speaker(last_s, last_e) == eval_speaker(prev_s, prev_e) and (last_e - prev_s) <= max_dur_sec + 2.0:
+        sub_groups[-2].extend(sub_groups.pop())
+
+
 def _refine_whisper_segment(
     seg_obj: Any,
     chunk_offset_sec: float,
@@ -140,112 +234,45 @@ def _refine_whisper_segment(
 
     # Se for curto e não tiver palavras suficientes para quebrar, retorna direto
     if len(words) < 3 or (seg_dur <= max_dur_sec and len(full_text) <= max_chars and not has_iso):
-        return [{
-            "start": round(seg_start + chunk_offset_sec, 2),
-            "end": round(seg_end + chunk_offset_sec, 2),
-            "text": full_text,
-            "speaker": _eval_speaker(seg_start, seg_end)
-        }]
+        return [_build_segment_dict(seg_start, seg_end, full_text, _eval_speaker(seg_start, seg_end), chunk_offset_sec)]
 
-    # Classificar cada palavra quando temos microfone isolado para detectar troca de locutor no meio da frase
-    word_entries: list[tuple[float, float, str, str | None]] = []
-    for w in words:
-        wt = str(getattr(w, "word", "") or "")
-        if not wt.strip():
-            continue
-        ws = float(getattr(w, "start", seg_start))
-        we = float(getattr(w, "end", ws))
-        w_spk = None
-        if has_iso and (we - ws) >= 0.12:
-            w_spk = _eval_speaker(ws, we)
-        word_entries.append((ws, we, wt, w_spk))
-
+    word_entries = _extract_word_entries(words, seg_start, has_iso, _eval_speaker)
     if len(word_entries) < 2:
-        return [{
-            "start": round(seg_start + chunk_offset_sec, 2),
-            "end": round(seg_end + chunk_offset_sec, 2),
-            "text": full_text,
-            "speaker": _eval_speaker(seg_start, seg_end)
-        }]
+        return [_build_segment_dict(seg_start, seg_end, full_text, _eval_speaker(seg_start, seg_end), chunk_offset_sec)]
 
     # Se não houver troca de locutor e o segmento já for conciso, evita fragmentar sem necessidade
     spk_set = {e[3] for e in word_entries if e[3] is not None}
     has_speaker_switch = len(spk_set) > 1
     if not has_speaker_switch and seg_dur <= max_dur_sec and len(full_text) <= max_chars:
-        return [{
-            "start": round(seg_start + chunk_offset_sec, 2),
-            "end": round(seg_end + chunk_offset_sec, 2),
-            "text": full_text,
-            "speaker": _eval_speaker(seg_start, seg_end)
-        }]
+        return [_build_segment_dict(seg_start, seg_end, full_text, _eval_speaker(seg_start, seg_end), chunk_offset_sec)]
 
-    # Agrupar palavras em sub-segmentos naturais (pontuação, pausa >= 0.45s, limite de tamanho ou troca consistente de locutor)
-    sub_groups: list[list[tuple[float, float, str, str | None]]] = []
-    cur_group: list[tuple[float, float, str, str | None]] = []
+    # Agrupar palavras em sub-segmentos naturais (pontuação, pausa >= 0.55s, limite de tamanho ou troca consistente de locutor)
+    sub_groups: list[list[_WordEntry]] = []
+    cur_group: list[_WordEntry] = []
     cur_chars = 0
 
     for idx_w, entry in enumerate(word_entries):
-        ws, we, wt, w_spk = entry
         if cur_group:
-            prev_ws, prev_we, prev_wt, prev_spk = cur_group[-1]
-            gap = ws - prev_we
-            group_dur = we - cur_group[0][0]
-            group_word_count = len(cur_group)
-            ends_sentence = prev_wt.strip().endswith((".", "?", "!"))
-            ends_clause = prev_wt.strip().endswith((",", ";", ":", "..."))
-
-            # Verificar troca consistente de locutor (evita flicker de 1 única palavra)
-            speaker_flipped = False
-            if has_speaker_switch and prev_spk and w_spk and prev_spk != w_spk and group_word_count >= 2:
-                next_spk = word_entries[idx_w + 1][3] if (idx_w + 1) < len(word_entries) else w_spk
-                if next_spk == w_spk or gap >= 0.20:
-                    speaker_flipped = True
-
-            should_split = False
-            if speaker_flipped:
-                should_split = True
-            elif (cur_chars >= max_chars or group_dur >= max_dur_sec) and group_word_count >= 2:
-                should_split = True
-            elif ends_sentence and (cur_chars >= 42 or group_dur >= 4.0):
-                should_split = True
-            elif ends_clause and (cur_chars >= 64 or group_dur >= 6.0):
-                should_split = True
-            elif gap >= 0.55 and (cur_chars >= 32 or group_dur >= 3.0):
-                should_split = True
-
-            if should_split:
+            next_spk = word_entries[idx_w + 1][3] if (idx_w + 1) < len(word_entries) else entry[3]
+            if _should_split_group(cur_group, cur_chars, entry, next_spk, has_speaker_switch, max_chars, max_dur_sec):
                 sub_groups.append(cur_group)
                 cur_group = []
                 cur_chars = 0
-
         cur_group.append(entry)
-        cur_chars += len(wt)
+        cur_chars += len(entry[2])
 
     if cur_group:
         sub_groups.append(cur_group)
 
-    # Evitar sub-segmento final órfão de 1 única palavra curta (junta ao anterior se mesmo locutor)
-    if len(sub_groups) >= 2 and len(sub_groups[-1]) == 1 and len(sub_groups[-1][0][2].strip()) <= 10:
-        last_s = sub_groups[-1][0][0]
-        last_e = sub_groups[-1][0][1]
-        prev_s = sub_groups[-2][0][0]
-        prev_e = sub_groups[-2][-1][1]
-        if _eval_speaker(last_s, last_e) == _eval_speaker(prev_s, prev_e) and (last_e - prev_s) <= max_dur_sec + 2.0:
-            sub_groups[-2].extend(sub_groups.pop())
+    _merge_orphan_tail(sub_groups, max_dur_sec, _eval_speaker)
 
     refined: list[dict[str, Any]] = []
     for grp in sub_groups:
         g_start = grp[0][0]
         g_end = max(g_start + 0.05, grp[-1][1])
-        g_text = "".join(item[2] for item in grp).strip()
-        g_text = " ".join(g_text.split())
+        g_text = " ".join("".join(item[2] for item in grp).strip().split())
         if _is_whisper_hallucination(g_text, g_end - g_start, **seg_metrics):
             continue
-        refined.append({
-            "start": round(g_start + chunk_offset_sec, 2),
-            "end": round(g_end + chunk_offset_sec, 2),
-            "text": g_text,
-            "speaker": _eval_speaker(g_start, g_end)
-        })
+        refined.append(_build_segment_dict(g_start, g_end, g_text, _eval_speaker(g_start, g_end), chunk_offset_sec))
 
     return refined
