@@ -1,52 +1,68 @@
-function setupEventListeners() {
+const PERSISTED_CHECKBOXES = [
+    { id: "chk-normalize-on-process", storageKey: "banido_normalize_on_process", preserveDefaultWhenUnset: false },
+    { id: "chk-separate-tracks", storageKey: "banido_separate_tracks", preserveDefaultWhenUnset: true },
+    { id: "chk-keep-all-tracks", storageKey: "banido_keep_all_tracks", preserveDefaultWhenUnset: false },
+    { id: "chk-exact-cut", storageKey: "banido_exact_cut", preserveDefaultWhenUnset: false },
+];
+
+function _setupSidebarToggle() {
     const appLayout = document.getElementById("app-layout");
     const btnToggleSidebar = document.getElementById("btn-toggle-sidebar");
-    if (appLayout && btnToggleSidebar) {
-        const applySidebarState = (collapsed) => {
-            appLayout.classList.toggle("sidebar-collapsed", collapsed);
-            btnToggleSidebar.setAttribute("aria-expanded", collapsed ? "false" : "true");
-            btnToggleSidebar.title = collapsed ? "Mostrar menu lateral" : "Esconder menu lateral";
-        };
+    if (!appLayout || !btnToggleSidebar) return;
+
+    const applySidebarState = (collapsed) => {
+        appLayout.classList.toggle("sidebar-collapsed", collapsed);
+        btnToggleSidebar.setAttribute("aria-expanded", collapsed ? "false" : "true");
+        btnToggleSidebar.title = collapsed ? "Mostrar menu lateral" : "Esconder menu lateral";
+    };
+
+    try {
+        if (localStorage.getItem("banido_sidebar_collapsed") === "1") {
+            applySidebarState(true);
+        }
+    } catch (_) {}
+
+    btnToggleSidebar.addEventListener("click", () => {
+        const nextCollapsed = !appLayout.classList.contains("sidebar-collapsed");
+        applySidebarState(nextCollapsed);
         try {
-            if (localStorage.getItem("banido_sidebar_collapsed") === "1") {
-                applySidebarState(true);
-            }
+            localStorage.setItem("banido_sidebar_collapsed", nextCollapsed ? "1" : "0");
         } catch (_) {}
-        btnToggleSidebar.addEventListener("click", () => {
-            const nextCollapsed = !appLayout.classList.contains("sidebar-collapsed");
-            applySidebarState(nextCollapsed);
-            try {
-                localStorage.setItem("banido_sidebar_collapsed", nextCollapsed ? "1" : "0");
-            } catch (_) {}
-        });
-    }
+    });
+}
 
+function _setupVideoSearchEvents() {
     document.getElementById("btn-refresh").addEventListener("click", () => loadVideos(true));
-    const videoSearchInput = document.getElementById("video-search");
-    if (videoSearchInput) {
-        let videoSearchTimer = null;
-        videoSearchInput.addEventListener("input", () => {
-            clearTimeout(videoSearchTimer);
-            videoSearchTimer = setTimeout(() => {
-                videoSearchTimer = null;
-                filterVideos();
-            }, 150);
-        });
-    }
 
+    const videoSearchInput = document.getElementById("video-search");
+    if (!videoSearchInput) return;
+
+    let videoSearchTimer = null;
+    videoSearchInput.addEventListener("input", () => {
+        clearTimeout(videoSearchTimer);
+        videoSearchTimer = setTimeout(() => {
+            videoSearchTimer = null;
+            filterVideos();
+        }, 150);
+    });
+}
+
+function _handleGameContextEnter(e) {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Enter") {
+        e.preventDefault();
+        saveVideoGameAndContext(true);
+    }
+}
+
+function _setupGameAndContextEvents() {
     const gameInput = document.getElementById("custom-game-input");
     const ctxInput = document.getElementById("session-context-input");
 
     gameInput.addEventListener("input", () => {
         highlightMatchingGameChip(gameInput.value);
     });
-    gameInput.addEventListener("keydown", (e) => {
-        if (e.isComposing || e.keyCode === 229) return;
-        if (e.key === "Enter") {
-            e.preventDefault();
-            saveVideoGameAndContext(true);
-        }
-    });
+    gameInput.addEventListener("keydown", _handleGameContextEnter);
     gameInput.addEventListener("change", () => {
         // Se escolheu um jogo do histórico que tem contexto padrão e o campo de contexto está vazio, sugere automaticamente
         const matchedGame = gameHistory.find(g => g.name.toLowerCase() === gameInput.value.trim().toLowerCase());
@@ -56,13 +72,7 @@ function setupEventListeners() {
         saveVideoGameAndContext(false);
     });
 
-    ctxInput.addEventListener("keydown", (e) => {
-        if (e.isComposing || e.keyCode === 229) return;
-        if (e.key === "Enter") {
-            e.preventDefault();
-            saveVideoGameAndContext(true);
-        }
-    });
+    ctxInput.addEventListener("keydown", _handleGameContextEnter);
     ctxInput.addEventListener("blur", () => {
         if (activeVideoId && (gameInput.value.trim() || ctxInput.value.trim())) {
             saveVideoGameAndContext(false);
@@ -73,7 +83,9 @@ function setupEventListeners() {
     if (btnSaveGame) {
         btnSaveGame.addEventListener("click", () => saveVideoGameAndContext(true));
     }
+}
 
+function _setupTranscriptAndManualCutEvents() {
     // Manual Cut & Transcript Explorer
     const btnManualCut = document.getElementById("btn-manual-cut-export");
     if (btnManualCut) {
@@ -107,7 +119,9 @@ function setupEventListeners() {
     if (trSpeaker) {
         trSpeaker.addEventListener("change", renderTranscriptResults);
     }
+}
 
+function _setupVoiceBankEvents() {
     document.getElementById("select-engine").addEventListener("change", () => {
         updateActiveModelDropdown();
     });
@@ -119,54 +133,31 @@ function setupEventListeners() {
     document.getElementById("btn-close-voice-cleanup")?.addEventListener("click", closeVoiceCleanupModal);
     document.getElementById("btn-refresh-voice-cleanup")?.addEventListener("click", () => refreshVoiceCleanupPreview());
     document.getElementById("btn-execute-voice-cleanup")?.addEventListener("click", executeFriendVoiceCleanup);
+}
 
-    // Process, Normalize Audio & Cancel/Reset buttons
-    const chkNormProcess = document.getElementById("chk-normalize-on-process");
-    if (chkNormProcess) {
-        try {
-            chkNormProcess.checked = localStorage.getItem("banido_normalize_on_process") === "1";
-        } catch (_) {}
-        chkNormProcess.addEventListener("change", () => {
-            try {
-                localStorage.setItem("banido_normalize_on_process", chkNormProcess.checked ? "1" : "0");
-            } catch (_) {}
-        });
-    }
-    const chkSeparateTracks = document.getElementById("chk-separate-tracks");
-    if (chkSeparateTracks) {
-        try {
-            const savedSep = localStorage.getItem("banido_separate_tracks");
-            if (savedSep !== null) chkSeparateTracks.checked = savedSep === "1";
-        } catch (_) {}
-        chkSeparateTracks.addEventListener("change", () => {
-            try {
-                localStorage.setItem("banido_separate_tracks", chkSeparateTracks.checked ? "1" : "0");
-            } catch (_) {}
-        });
-    }
-    const chkKeepTracks = document.getElementById("chk-keep-all-tracks");
-    if (chkKeepTracks) {
-        try {
-            chkKeepTracks.checked = localStorage.getItem("banido_keep_all_tracks") === "1";
-        } catch (_) {}
-        chkKeepTracks.addEventListener("change", () => {
-            try {
-                localStorage.setItem("banido_keep_all_tracks", chkKeepTracks.checked ? "1" : "0");
-            } catch (_) {}
-        });
-    }
-    const chkExactCut = document.getElementById("chk-exact-cut");
-    if (chkExactCut) {
-        try {
-            chkExactCut.checked = localStorage.getItem("banido_exact_cut") === "1";
-        } catch (_) {}
-        chkExactCut.addEventListener("change", () => {
-            try {
-                localStorage.setItem("banido_exact_cut", chkExactCut.checked ? "1" : "0");
-            } catch (_) {}
-        });
-    }
+function _setupPersistedCheckbox({ id, storageKey, preserveDefaultWhenUnset }) {
+    const el = document.getElementById(id);
+    if (!el) return;
 
+    try {
+        const saved = localStorage.getItem(storageKey);
+        if (!preserveDefaultWhenUnset || saved !== null) {
+            el.checked = saved === "1";
+        }
+    } catch (_) {}
+
+    el.addEventListener("change", () => {
+        try {
+            localStorage.setItem(storageKey, el.checked ? "1" : "0");
+        } catch (_) {}
+    });
+}
+
+function _setupPersistedCheckboxes() {
+    PERSISTED_CHECKBOXES.forEach(_setupPersistedCheckbox);
+}
+
+function _setupProcessingActionEvents() {
     document.getElementById("btn-start-process").addEventListener("click", startProcessing);
     document.getElementById("btn-normalize-audio").addEventListener("click", normalizeVideoAudio);
     document.getElementById("btn-remove-audio-backup")?.addEventListener("click", removeVideoAudioBackup);
@@ -186,7 +177,9 @@ function setupEventListeners() {
         document.getElementById("btn-toggle-console-body")?.setAttribute("aria-expanded", "true");
         scrollIntoViewRespectingMotion(cc);
     });
+}
 
+function _setupConsoleEvents() {
     // Console controls
     document.getElementById("btn-toggle-console-body").addEventListener("click", (e) => {
         const out = document.getElementById("console-output");
@@ -197,46 +190,54 @@ function setupEventListeners() {
     document.getElementById("btn-copy-log").addEventListener("click", (e) => {
         copyWithFeedback(e.currentTarget, lastRawLogText || "", { okLabel: "Log copiado!" });
     });
+}
 
+async function _handleCopyChaptersClick(e) {
+    if (!activeVideoId) return;
+    const btn = e.currentTarget;
+    try {
+        const res = await fetch(`/api/chapters/text/${activeVideoId}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        await copyWithFeedback(btn, data.text, {
+            okLabel: "Capítulos copiados!",
+            extraNote: data.warning ? `Atenção: ${data.warning}` : "",
+        });
+    } catch (err) {
+        showToast("Não foi possível copiar os capítulos: " + err.message, { kind: "error" });
+    }
+}
+
+async function _handleSaveChaptersTxtClick() {
+    if (!activeVideoId) return;
+    try {
+        const res = await fetch(`/api/chapters/export/${activeVideoId}`, { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        showToast(
+            `Arquivo salvo em: ${data.path}` + (data.warning ? ` — Atenção: ${data.warning}` : ""),
+            { kind: data.warning ? "warn" : "ok", persistent: true }
+        );
+    } catch (err) {
+        showToast("Não foi possível salvar os capítulos: " + err.message, { kind: "error" });
+    }
+}
+
+function _setupChaptersAndClaudeEvents() {
     // Rename, Embed Chapters & YouTube
     document.getElementById("btn-apply-rename").addEventListener("click", applyRename);
     document.getElementById("btn-embed-chapters").addEventListener("click", embedChaptersIntoMkv);
 
     // C5: capítulos prontos para colar na descrição do YouTube
-    document.getElementById("btn-copy-chapters")?.addEventListener("click", async (e) => {
-        if (!activeVideoId) return;
-        const btn = e.currentTarget;
-        try {
-            const res = await fetch(`/api/chapters/text/${activeVideoId}`);
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
-            await copyWithFeedback(btn, data.text, {
-                okLabel: "Capítulos copiados!",
-                extraNote: data.warning ? `Atenção: ${data.warning}` : "",
-            });
-        } catch (err) {
-            showToast("Não foi possível copiar os capítulos: " + err.message, { kind: "error" });
-        }
-    });
-    document.getElementById("btn-save-chapters-txt")?.addEventListener("click", async () => {
-        if (!activeVideoId) return;
-        try {
-            const res = await fetch(`/api/chapters/export/${activeVideoId}`, { method: "POST" });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
-            showToast(
-                `Arquivo salvo em: ${data.path}` + (data.warning ? ` — Atenção: ${data.warning}` : ""),
-                { kind: data.warning ? "warn" : "ok", persistent: true }
-            );
-        } catch (err) {
-            showToast("Não foi possível salvar os capítulos: " + err.message, { kind: "error" });
-        }
-    });
+    document.getElementById("btn-copy-chapters")?.addEventListener("click", _handleCopyChaptersClick);
+    document.getElementById("btn-save-chapters-txt")?.addEventListener("click", _handleSaveChaptersTxtClick);
 
     // Claude Web
     document.getElementById("btn-copy-claude-prompt").addEventListener("click", copyClaudePrompt);
     document.getElementById("btn-import-claude-response").addEventListener("click", importClaudeResponse);
+}
 
+function _setupHistoryModalEvents() {
     // History Modal
     const historyModal = document.getElementById("history-modal");
     document.getElementById("btn-open-history").addEventListener("click", openHistoryModal);
@@ -249,7 +250,23 @@ function setupEventListeners() {
         const txt = document.getElementById("history-log-viewer").innerText;
         copyWithFeedback(e.currentTarget, txt, { okLabel: "Copiado!" });
     });
+}
 
+function _bindSecretKeyToggle(btnId, inputId) {
+    const btn = document.getElementById(btnId);
+    const inp = document.getElementById(inputId);
+    if (!btn || !inp) return;
+
+    btn.setAttribute("aria-pressed", inp.type === "text" ? "true" : "false");
+    btn.addEventListener("click", () => {
+        const show = inp.type === "password";
+        inp.type = show ? "text" : "password";
+        btn.textContent = show ? "Esconder" : "Mostrar";
+        btn.setAttribute("aria-pressed", show ? "true" : "false");
+    });
+}
+
+function _setupSettingsModalEvents() {
     // Settings Modal
     const settingsModal = document.getElementById("settings-modal");
     document.getElementById("btn-open-settings").addEventListener("click", () => {
@@ -261,22 +278,23 @@ function setupEventListeners() {
     });
     document.getElementById("btn-save-settings").addEventListener("click", saveSettings);
 
-    const bindKeyToggle = (btnId, inputId) => {
-        const btn = document.getElementById(btnId);
-        const inp = document.getElementById(inputId);
-        if (!btn || !inp) return;
-        btn.setAttribute("aria-pressed", inp.type === "text" ? "true" : "false");
-        btn.addEventListener("click", () => {
-            const show = inp.type === "password";
-            inp.type = show ? "text" : "password";
-            btn.textContent = show ? "Esconder" : "Mostrar";
-            btn.setAttribute("aria-pressed", show ? "true" : "false");
-        });
-    };
-    bindKeyToggle("btn-toggle-google-key", "input-google-key");
-    bindKeyToggle("btn-toggle-nvidia-key", "input-nvidia-key");
+    _bindSecretKeyToggle("btn-toggle-google-key", "input-google-key");
+    _bindSecretKeyToggle("btn-toggle-nvidia-key", "input-nvidia-key");
 
     document.getElementById("btn-test-google-key").addEventListener("click", () => testGoogleKey(true));
     document.getElementById("btn-test-nvidia-key").addEventListener("click", () => testNvidiaKey(true));
 }
 
+function setupEventListeners() {
+    _setupSidebarToggle();
+    _setupVideoSearchEvents();
+    _setupGameAndContextEvents();
+    _setupTranscriptAndManualCutEvents();
+    _setupVoiceBankEvents();
+    _setupPersistedCheckboxes();
+    _setupProcessingActionEvents();
+    _setupConsoleEvents();
+    _setupChaptersAndClaudeEvents();
+    _setupHistoryModalEvents();
+    _setupSettingsModalEvents();
+}
