@@ -8,7 +8,7 @@
     margin-top: 8px;
     padding: 6px 10px;
     background: transparent;
-    border: 1px solid var(--border-color, #3a4048);
+    border: 1px solid var(--control-border-color, #828b98);
     border-radius: 6px;
     color: var(--text-secondary, #a0a6ae);
     font-weight: 500;
@@ -51,7 +51,7 @@
 .upd-btn {
     padding: 7px 14px;
     border-radius: 6px;
-    border: 1px solid var(--border-color, #3a4048);
+    border: 1px solid var(--control-border-color, #828b98);
     background: var(--bg-card-hover, #2c3138);
     color: var(--text-primary, #ece7de);
     font-weight: 600;

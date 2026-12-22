@@ -110,8 +110,9 @@ def login_page_html(message: str = "") -> str:
 body{{font-family:system-ui,sans-serif;background:#111;color:#eee;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}}
 form{{background:#1b1b1b;border:1px solid #333;border-radius:8px;padding:24px;width:min(340px,90vw)}}
 h1{{font-size:18px;margin:0 0 6px}} p{{font-size:13px;color:#aaa;margin:0 0 14px}}
-input,button{{width:100%;box-sizing:border-box;padding:10px;border-radius:6px;border:1px solid #444;font-size:14px}}
+input,button{{width:100%;box-sizing:border-box;padding:10px;border-radius:6px;border:1px solid #828b98;font-size:14px}}
 input{{background:#0e0e0e;color:#eee;margin-bottom:10px}} button{{background:#2d6cdf;border-color:#2d6cdf;color:#fff;cursor:pointer}}
+:focus-visible{{outline:2px solid #f0be4a;outline-offset:2px}}
 .err{{color:#ff8a80}}
 .login-notice{{margin-top:12px;margin-bottom:0;font-size:11px;color:#a0a6ae}}
 </style></head><body>
