@@ -354,10 +354,9 @@ def test_benchmark_latencia_validate_metadata_antes_e_depois(tmp_path, monkeypat
     import time
     import types
     from pathlib import Path
-    from fastapi.testclient import TestClient
     import app.ai.validator as val
     import app.database as db
-    import app.main as m
+    from app.routers import ai as ai_router
 
     val.clear_probe_cache()
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "bench.db")
@@ -397,13 +396,13 @@ def test_benchmark_latencia_validate_metadata_antes_e_depois(tmp_path, monkeypat
         validate_youtube_metadata(d_old, title=f"GTA V - Titulo {i}")
     elapsed_before = time.perf_counter() - t0_before
 
-    # Caminho DEPOIS: endpoint otimizado com projeção SQL + cache + persistência de video_info
+    # Caminho DEPOIS: handler otimizado com projeção SQL + cache + persistência de video_info
+    # (chamado diretamente na mesma camada do caminho ANTES, sem o overhead assimétrico do TestClient)
     val.clear_probe_cache()
-    client = TestClient(m.app, headers={"X-Banido-Token": m.API_AUTH_TOKEN})
     t0_after = time.perf_counter()
     for i in range(10):
-        r = client.get(f"/api/validate-metadata/{vid}", params={"title": f"GTA V - Titulo {i}"})
-        assert r.status_code == 200
+        res = ai_router.validate_metadata(vid, title=f"GTA V - Titulo {i}")
+        assert res["ok"]
     elapsed_after = time.perf_counter() - t0_after
 
     assert elapsed_after < elapsed_before
