@@ -2,9 +2,7 @@ async function pollServerStatus() {
     const statusText = document.getElementById("connection-status");
     const pulseDot = document.getElementById("server-pulse-dot");
     try {
-        const stRes = await fetch("/api/status");
-        if (!stRes.ok) throw new Error("HTTP " + stRes.status);
-        const st = await stRes.json();
+        const st = await apiJson("/api/status");
 
         if (st.config) {
             studioConfig = { ...studioConfig, ...st.config };
@@ -121,8 +119,7 @@ async function loadOllamaModels(preferredModel = null) {
     const modelSelect = document.getElementById("select-active-model");
     const hint = document.getElementById("ollama-status");
     try {
-        const res = await fetch("/api/ollama/status");
-        const d = await res.json().catch(() => ({}));
+        const d = await apiJson("/api/ollama/status");
         if (document.getElementById("select-engine").value !== "ollama") return;
         modelSelect.replaceChildren();
         if (!d.running) {
@@ -145,8 +142,8 @@ async function loadOllamaModels(preferredModel = null) {
         if (preferredModel && models.some(m => m.value === preferredModel)) modelSelect.value = preferredModel;
         modelSelect.style.display = "inline-block";
         if (hint) hint.textContent = "IA local: a transcrição não sai do seu PC. Pode demorar bem mais que a nuvem.";
-    } catch (_) {
-        if (hint) hint.textContent = "Não foi possível consultar o Ollama agora.";
+    } catch (e) {
+        if (hint) hint.textContent = "Não foi possível consultar o Ollama agora: " + formatApiError(e);
     }
 }
 

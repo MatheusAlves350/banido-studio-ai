@@ -62,19 +62,16 @@ async function startBatchCut() {
         return { start_sec: r.startSec, end_sec: r.endSec, title: c.title };
     });
     try {
-        const res = await fetch("/api/cut/batch", {
+        const data = await apiJson("/api/cut/batch", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
+            body: {
                 video_id: reqVideoId,
                 items,
                 boost_discord: true,
                 keep_all_tracks: Boolean(document.getElementById("chk-keep-all-tracks")?.checked),
                 exact_cut: Boolean(document.getElementById("chk-exact-cut")?.checked)
-            })
+            }
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
         if (reqVideoId !== activeVideoId) return;
         batchJobId = data.job_id;
         renderBatchStatus(data);
@@ -82,7 +79,7 @@ async function startBatchCut() {
         batchPoll = setInterval(pollBatchCut, 2000);
         updateBatchButton();
     } catch (e) {
-        showToast("Não foi possível iniciar a fila de cortes: " + e.message, { kind: "error" });
+        showToast("Não foi possível iniciar a fila de cortes: " + formatApiError(e), { kind: "error" });
     }
 }
 
@@ -90,10 +87,7 @@ async function pollBatchCut() {
     const reqJobId = batchJobId;
     if (!reqJobId) return;
     try {
-        const res = await fetch(`/api/cut/batch/${reqJobId}`);
-        if (reqJobId !== batchJobId) return;
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json().catch(() => ({}));
+        const data = await apiJson(`/api/cut/batch/${reqJobId}`);
         if (reqJobId !== batchJobId) return;
         renderBatchStatus(data);
         if (data.state !== "running") {
@@ -106,7 +100,7 @@ async function pollBatchCut() {
         clearInterval(batchPoll);
         batchPoll = null;
         updateBatchButton();
-        showToast("Erro ao acompanhar a fila de cortes: " + (e.message || e), { kind: "error" });
+        showToast("Erro ao acompanhar a fila de cortes: " + formatApiError(e), { kind: "error" });
     }
 }
 
@@ -114,13 +108,9 @@ async function cancelBatchCut() {
     const reqJobId = batchJobId;
     if (!reqJobId) return;
     try {
-        const res = await fetch(`/api/cut/batch/${reqJobId}/cancel`, { method: "POST" });
-        if (!res.ok) {
-            const data = await res.json().catch(() => ({}));
-            throw new Error(data.detail || `HTTP ${res.status}`);
-        }
+        await apiJson(`/api/cut/batch/${reqJobId}/cancel`, { method: "POST" });
     } catch (e) {
-        showToast("Não foi possível cancelar a fila de cortes: " + (e.message || e), { kind: "error" });
+        showToast("Não foi possível cancelar a fila de cortes: " + formatApiError(e), { kind: "error" });
     }
 }
 

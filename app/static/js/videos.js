@@ -1,11 +1,18 @@
+let _videosLoadFailed = false;
+let _videoDetailsLoadFailed = false;
+let _videoLogsLoadFailed = false;
+
 async function loadVideos(sync = true) {
     try {
-        const res = await fetch(`/api/videos?sync=${sync ? "1" : "0"}`);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
+        const data = await apiJson(`/api/videos?sync=${sync ? "1" : "0"}`);
+        if (_videosLoadFailed) {
+            _videosLoadFailed = false;
+            if (typeof dismissToast === "function") dismissToast("load-error-videos");
+        }
         allVideos = data.videos || [];
         filterVideos();
     } catch (e) {
+        _videosLoadFailed = true;
         console.error("Erro ao carregar vídeos:", e);
         reportLoadError("videos", "a lista de gravações", () => loadVideos(true));
     }
@@ -13,9 +20,8 @@ async function loadVideos(sync = true) {
 
 async function loadGameHistory() {
     try {
-        const res = await fetch("/api/games");
-        if (!res.ok) return;
-        const data = await res.json();
+        const data = await apiJson("/api/games");
+        if (typeof dismissToast === "function") dismissToast("load-error-games");
         gameHistory = data.games || [];
         renderGameHistoryChips();
     } catch (e) {
@@ -116,16 +122,12 @@ function renderGameHistoryChips() {
 
 async function removeGameFromHistory(gameName) {
     try {
-        const res = await fetch(`/api/games/${encodeURIComponent(gameName)}`, { method: "DELETE" });
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok) {
-            throw new Error(d.detail || `HTTP ${res.status}`);
-        }
+        const d = await apiJson(`/api/games/${encodeURIComponent(gameName)}`, { method: "DELETE" });
         gameHistory = d.games || [];
         renderGameHistoryChips();
     } catch (e) {
         console.error("Erro ao remover jogo do histórico:", e);
-        showToast("Erro ao remover jogo do histórico: " + (e.message || e), { kind: "error" });
+        showToast("Erro ao remover jogo do histórico: " + formatApiError(e), { kind: "error" });
     }
 }
 
@@ -147,37 +149,31 @@ async function saveVideoGameAndContext(saveDefaultContext = false) {
     if (!reqVideoId) {
         if (gameVal) {
             try {
-                const res = await fetch("/api/games", {
+                const d = await apiJson("/api/games", {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ name: gameVal, default_context: saveDefaultContext ? ctxVal : null })
+                    body: { name: gameVal, default_context: saveDefaultContext ? ctxVal : null }
                 });
-                const d = await res.json().catch(() => ({}));
-                if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
                 gameHistory = d.games || [];
                 renderGameHistoryChips();
                 showStatus("Salvo");
             } catch (e) {
                 console.error("Erro ao salvar jogo:", e);
                 showStatus("Erro ao salvar");
-                showToast("Erro ao salvar jogo: " + (e.message || e), { kind: "error" });
+                showToast("Erro ao salvar jogo: " + formatApiError(e), { kind: "error" });
             }
         }
         return;
     }
 
     try {
-        const res = await fetch(`/api/video/${reqVideoId}/game`, {
+        const d = await apiJson(`/api/video/${reqVideoId}/game`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
+            body: {
                 game_name: gameVal,
                 session_context: ctxVal,
                 save_default_context: Boolean(saveDefaultContext && gameVal && ctxVal)
-            })
+            }
         });
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
         const idx = allVideos.findIndex(v => v.id === reqVideoId);
         if (idx !== -1) {
             allVideos[idx].game_name = d.game_name;
@@ -191,7 +187,7 @@ async function saveVideoGameAndContext(saveDefaultContext = false) {
     } catch (e) {
         console.error("Erro ao salvar jogo/contexto:", e);
         if (reqVideoId === activeVideoId) showStatus("Erro ao salvar");
-        showToast("Erro ao salvar jogo/contexto: " + (e.message || e), { kind: "error" });
+        showToast("Erro ao salvar jogo/contexto: " + formatApiError(e), { kind: "error" });
     }
 }
 
@@ -469,11 +465,12 @@ async function fetchVideoLogs(videoId) {
     const autoScroll = document.getElementById("chk-autoscroll").checked;
 
     try {
-        const res = await fetch(`/api/logs/video/${videoId}?tail=250`);
+        const d = await apiJson(`/api/logs/video/${videoId}?tail=250`);
         if (videoId !== activeVideoId) return;
-        const d = await res.json().catch(() => ({}));
-        if (videoId !== activeVideoId) return;
-        if (!res.ok) return;
+        if (_videoLogsLoadFailed) {
+            _videoLogsLoadFailed = false;
+            if (typeof dismissToast === "function") dismissToast("load-error-video-logs");
+        }
         if (!d.has_job) {
             consoleCard.style.display = "none";
             return;
@@ -501,16 +498,22 @@ async function fetchVideoLogs(videoId) {
         }
     } catch (e) {
         console.error("Erro ao ler logs:", e);
+        if (videoId === activeVideoId) {
+            _videoLogsLoadFailed = true;
+            reportLoadError("video-logs", "os logs do processamento", () => fetchVideoLogs(videoId));
+        }
     }
 }
 
 async function fetchVideoDetails(videoId, includeData = true) {
     if (videoId !== activeVideoId) return;
     try {
-        const res = await fetch(`/api/video/${videoId}?include_data=${includeData ? "1" : "0"}`);
-        if (videoId !== activeVideoId || !res.ok) return;
-        const v = await res.json();
+        const v = await apiJson(`/api/video/${videoId}?include_data=${includeData ? "1" : "0"}`);
         if (videoId !== activeVideoId) return;
+        if (_videoDetailsLoadFailed) {
+            _videoDetailsLoadFailed = false;
+            if (typeof dismissToast === "function") dismissToast("load-error-video-details");
+        }
 
         // Se estávamos em polling leve (includeData=false) e o vídeo acabou de concluir, busca os dados completos uma vez
         if (!includeData && v.status === "completed") {
@@ -680,6 +683,10 @@ async function fetchVideoDetails(videoId, includeData = true) {
         }
     } catch (e) {
         console.error("Erro ao obter detalhes:", e);
+        if (videoId === activeVideoId) {
+            _videoDetailsLoadFailed = true;
+            reportLoadError("video-details", "os detalhes do vídeo", () => fetchVideoDetails(videoId, includeData));
+        }
     }
 }
 

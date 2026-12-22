@@ -194,7 +194,7 @@
             if (res.folder) ctx.obs.value = res.folder;
             showInlineFeedback(ctx.feedback, "");
         } catch (e) {
-            showInlineFeedback(ctx.feedback, e.message, "error");
+            showInlineFeedback(ctx.feedback, formatApiError(e), "error");
         } finally {
             pickingFolder = false;
             btn.disabled = false;
@@ -206,7 +206,11 @@
         if (ctx.skip) ctx.skip.disabled = true;
         try {
             await apiJson("/api/setup", "POST", { skip: true });
-        } catch (_) {}
+        } catch (e) {
+            if (typeof showToast === "function") {
+                showToast("Não foi possível salvar a opção de pular o assistente: " + formatApiError(e), { kind: "warn" });
+            }
+        }
         if (ctx.skip) ctx.skip.disabled = false;
         if (info) info.needs_setup = false;
         if (ctx.mode === "modal") close();
@@ -263,7 +267,7 @@
                     return save(ctx, true);
                 }
             }
-            showInlineFeedback(ctx.feedback, e.message, "error");
+            showInlineFeedback(ctx.feedback, formatApiError(e), "error");
             btn.disabled = false;
         }
     }

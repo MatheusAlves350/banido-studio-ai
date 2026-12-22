@@ -7,14 +7,12 @@ async function loadGlossaryEditor() {
     const feedback = document.getElementById("glossary-feedback");
     if (!box) return;
     try {
-        const res = await fetch("/api/glossary");
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        const data = await apiJson("/api/glossary");
         box.value = (data.terms || []).join("\n");
         if (feedback) feedback.textContent = `${data.count} de ${data.max_terms} termos.`;
     } catch (e) {
         console.error("Erro ao carregar o glossário:", e);
-        if (feedback) feedback.textContent = "Erro ao carregar o glossário: " + e.message;
+        if (feedback) feedback.textContent = "Erro ao carregar o glossário: " + formatApiError(e);
     }
 }
 
@@ -23,17 +21,14 @@ async function saveGlossaryEditor() {
     const feedback = document.getElementById("glossary-feedback");
     if (!box) return;
     try {
-        const res = await fetch("/api/glossary", {
+        const data = await apiJson("/api/glossary", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text: box.value })
+            body: { text: box.value }
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
         box.value = data.terms.join("\n");
         if (feedback) feedback.textContent = `Salvo: ${data.count} de ${data.max_terms} termos. Vale a partir da próxima transcrição.`;
     } catch (e) {
-        if (feedback) feedback.textContent = "Erro ao salvar o glossário: " + e.message;
+        if (feedback) feedback.textContent = "Erro ao salvar o glossário: " + formatApiError(e);
     }
 }
 

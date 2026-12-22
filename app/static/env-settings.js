@@ -155,7 +155,7 @@
         try {
             info = await apiJson("/api/env-settings");
         } catch (e) {
-            showToast("Não consegui carregar as configurações: " + e.message, { kind: "error" });
+            showToast("Não consegui carregar as configurações: " + formatApiError(e), { kind: "error" });
             return;
         }
         buildModal();
@@ -186,7 +186,7 @@
             }
             showInlineFeedback("env-feedback", "");
         } catch (e) {
-            showInlineFeedback("env-feedback", e.message, "error");
+            showInlineFeedback("env-feedback", formatApiError(e), "error");
         } finally {
             pickingFolder = false;
             allPickButtons.forEach(el => { el.disabled = false; });
@@ -244,7 +244,7 @@
                 const n = showFieldErrors(e.errors);
                 showInlineFeedback("env-feedback", n === 1 ? "Corrija o campo destacado acima." : `Corrija os ${n} campos destacados acima.`, "error");
             } else {
-                showInlineFeedback("env-feedback", e.message, "error");
+                showInlineFeedback("env-feedback", formatApiError(e), "error");
             }
             btn.disabled = false;
         }

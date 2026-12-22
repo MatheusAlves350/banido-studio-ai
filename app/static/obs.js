@@ -130,7 +130,7 @@
         } catch (e) {
             if (seq !== previewSeq) return;
             if (applyBtn) applyBtn.disabled = true;
-            showInlineFeedback("obs-feedback", e.message, "error");
+            showInlineFeedback("obs-feedback", formatApiError(e), "error");
         }
     }
 
@@ -147,7 +147,7 @@
             showInlineFeedback("obs-feedback", res.message + (res.changed ? " Abra o OBS para conferir." : ""), "ok");
             await load();
         } catch (e) {
-            showInlineFeedback("obs-feedback", e.message, "error");
+            showInlineFeedback("obs-feedback", formatApiError(e), "error");
             $("obs-apply").disabled = false;
         }
     }
@@ -164,7 +164,7 @@
             await load();
             showInlineFeedback("obs-feedback", res.message, "ok");
         } catch (e) {
-            showInlineFeedback("obs-feedback", e.message, "error");
+            showInlineFeedback("obs-feedback", formatApiError(e), "error");
         }
     }
 
@@ -175,7 +175,7 @@
         try {
             state = await apiJson("/api/obs/state");
         } catch (e) {
-            state = { found: false, message: e.message, roles: [], layouts: [], sources: [] };
+            state = { found: false, message: formatApiError(e), roles: [], layouts: [], sources: [] };
         }
         renderBody();
         $("obs-undo").hidden = !state.can_undo;

@@ -5,8 +5,8 @@
 async function loadSettings(applyToActionBar = false) {
     try {
         if (!GOOGLE_MODELS.length || !NVIDIA_MODELS.length) await loadModelCatalog();
-        const res = await fetch("/api/settings");
-        const data = await res.json();
+        const data = await apiJson("/api/settings");
+        if (typeof dismissToast === "function") dismissToast("load-error-settings");
         const googleInput = document.getElementById("input-google-key");
         const nvidiaInput = document.getElementById("input-nvidia-key");
         const feedback = document.getElementById("google-key-feedback");
@@ -76,19 +76,17 @@ async function testGoogleKey(showAlert = true) {
     feedback.textContent = `Testando a chave no modelo ${model}...`;
 
     try {
-        const res = await fetch("/api/test-google-key", {
+        const data = await apiJson("/api/test-google-key", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ key: key, model: model })
+            body: { key: key, model: model }
         });
-        const data = await res.json();
         if (data.success) {
             feedback.innerHTML = `<span class="text-ok">A chave funciona (modelo ${escapeHtml(data.model)}).</span>`;
         } else {
             feedback.innerHTML = `<span class="text-error">A chave não funcionou no modelo ${escapeHtml(data.model)}: ${escapeHtml(data.error)}</span>`;
         }
     } catch (e) {
-        feedback.innerHTML = `<span class="text-error">Erro ao testar: ${escapeHtml(String(e))}</span>`;
+        feedback.innerHTML = `<span class="text-error">Erro ao testar: ${escapeHtml(formatApiError(e))}</span>`;
     }
 }
 
@@ -99,19 +97,17 @@ async function testNvidiaKey(showAlert = true) {
     feedback.textContent = `Testando a chave no modelo ${model}...`;
 
     try {
-        const res = await fetch("/api/test-nvidia-key", {
+        const data = await apiJson("/api/test-nvidia-key", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ key: key, model: model })
+            body: { key: key, model: model }
         });
-        const data = await res.json();
         if (data.success) {
             feedback.innerHTML = `<span class="text-ok">A chave funciona (modelo ${escapeHtml(data.model)}).</span>`;
         } else {
             feedback.innerHTML = `<span class="text-error">A chave não funcionou no modelo ${escapeHtml(data.model)}: ${escapeHtml(data.error)}</span>`;
         }
     } catch (e) {
-        feedback.innerHTML = `<span class="text-error">Erro ao testar: ${escapeHtml(String(e))}</span>`;
+        feedback.innerHTML = `<span class="text-error">Erro ao testar: ${escapeHtml(formatApiError(e))}</span>`;
     }
 }
 
@@ -128,18 +124,16 @@ async function clearSavedApiKey(provider) {
     const aiProvider = document.getElementById("select-engine").value || "gemini";
     showInlineFeedback("settings-global-feedback", "");
     try {
-        const res = await fetch("/api/settings", {
+        await apiJson("/api/settings", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
+            body: {
                 clear_google_key: provider === "google",
                 clear_nvidia_key: provider === "nvidia",
                 ai_provider: aiProvider,
                 google_model: googleModel,
                 nvidia_model: nvidiaModel
-            })
+            }
         });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         await loadModelCatalog(true);
         await loadSettings(false);
         const fbId = provider === "google" ? "google-key-feedback" : "nvidia-key-feedback";
@@ -147,7 +141,7 @@ async function clearSavedApiKey(provider) {
         if (fb) fb.innerHTML = `<span class="text-ok">Chave do ${escapeHtml(label)} removida com sucesso.</span>`;
         showInlineFeedback("settings-global-feedback", `Chave do ${label} removida com sucesso.`, "ok");
     } catch (e) {
-        showInlineFeedback("settings-global-feedback", "Erro ao remover chave: " + e, "error");
+        showInlineFeedback("settings-global-feedback", "Erro ao remover chave: " + formatApiError(e), "error");
     }
 }
 
@@ -168,15 +162,10 @@ async function saveSettings() {
     if (nvidiaKey) payload.nvidia_api_key = nvidiaKey;
 
     try {
-        const res = await fetch("/api/settings", {
+        await apiJson("/api/settings", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload)
+            body: payload
         });
-        if (!res.ok) {
-            const err = await res.json().catch(() => ({}));
-            throw new Error(err.detail || `HTTP ${res.status}`);
-        }
         if (googleKey || nvidiaKey) {
             await loadModelCatalog(true);
         }
@@ -186,7 +175,7 @@ async function saveSettings() {
         closeDialog(document.getElementById("settings-modal"));
         showToast("Configurações e modelos salvos com sucesso!", { kind: "ok" });
     } catch (e) {
-        showInlineFeedback("settings-global-feedback", "Erro ao salvar configurações: " + e, "error");
+        showInlineFeedback("settings-global-feedback", "Erro ao salvar configurações: " + formatApiError(e), "error");
     }
 }
 
@@ -207,14 +196,12 @@ async function removeVideoAudioBackup() {
             btn.disabled = true;
             btn.textContent = "Removendo...";
         }
-        const res = await fetch(`/api/audio/remove-backup/${activeVideoId}`, { method: "POST" });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        const data = await apiJson(`/api/audio/remove-backup/${activeVideoId}`, { method: "POST" });
         showToast(data.message || "Backup removido com sucesso.", { kind: "ok" });
         if (btn && !data.skipped) btn.style.display = "none";
         await loadVideos(false);
     } catch (e) {
-        showToast("Não foi possível remover a cópia do áudio original: " + e.message, { kind: "error" });
+        showToast("Não foi possível remover a cópia do áudio original: " + formatApiError(e), { kind: "error" });
     } finally {
         if (btn) {
             btn.disabled = false;
@@ -231,12 +218,10 @@ async function resumePausedProcessing() {
             btn.disabled = true;
             btn.textContent = "Retomando...";
         }
-        const res = await fetch(`/api/process/${activeVideoId}/resume-override`, { method: "POST" });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        await apiJson(`/api/process/${activeVideoId}/resume-override`, { method: "POST" });
         if (btn) btn.style.display = "none";
     } catch (e) {
-        showToast("Não foi possível retomar o processamento: " + e.message, { kind: "error" });
+        showToast("Não foi possível retomar o processamento: " + formatApiError(e), { kind: "error" });
     } finally {
         if (btn) {
             btn.disabled = false;

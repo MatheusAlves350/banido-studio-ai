@@ -6,6 +6,7 @@ from typing import Any
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from app import config, security
+from app.friendly_errors import explain
 
 from app.config import (
     TEMP_DIR, HOST_SPEAKER_NAME
@@ -146,6 +147,8 @@ def confirm_speaker(req: SpeakerConfirmRequest):
         export_srt_file(segments, srt_path)
 
         harvest_res: dict[str, Any] = {}
+        harvest_ok = True
+        harvest_error: dict[str, Any] | None = None
         try:
             harvest_res = _run_voice_harvest_subprocess(
                 mode="friend",
@@ -157,6 +160,13 @@ def confirm_speaker(req: SpeakerConfirmRequest):
             )
         except Exception as e:
             print(f"[VOZES] Erro no harvest manual isolado: {e}")
+            harvest_ok = False
+            raw_err = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+            info = explain(raw_err)
+            if not info["known"]:
+                info = explain(f"Erro ao salvar amostras de voz: {raw_err}")
+                info["technical"] = raw_err
+            harvest_error = info
 
         if not isinstance(ai_data.get("speaker_mapping"), dict):
             ai_data["speaker_mapping"] = {}
@@ -195,7 +205,9 @@ def confirm_speaker(req: SpeakerConfirmRequest):
         "success": True,
         "friend_name": clean_name,
         "updated_segments": updated_count,
-        "harvest": harvest_res
+        "harvest": harvest_res,
+        "harvest_ok": harvest_ok,
+        "harvest_error": harvest_error,
     }
 
 

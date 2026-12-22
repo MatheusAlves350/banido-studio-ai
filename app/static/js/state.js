@@ -50,9 +50,14 @@ function fillModelSelect(select, models, selected) {
 async function loadModelCatalog(refresh = false) {
     const q = refresh ? "?refresh=true" : "";
     const [g, n] = await Promise.all([
-        fetch(`/api/models/gemini${q}`).then(r => r.json()).catch(() => null),
-        fetch(`/api/models/nvidia${q}`).then(r => r.json()).catch(() => null)
+        apiJson(`/api/models/gemini${q}`).catch((e) => { console.error("Erro ao carregar modelos Gemini:", e); return null; }),
+        apiJson(`/api/models/nvidia${q}`).catch((e) => { console.error("Erro ao carregar modelos NVIDIA:", e); return null; })
     ]);
+    if (!g && !n && typeof reportLoadError === "function") {
+        reportLoadError("models", "a lista de modelos de IA", () => loadModelCatalog(true));
+    } else if ((g || n) && typeof dismissToast === "function") {
+        dismissToast("load-error-models");
+    }
     if (g && Array.isArray(g.models)) GOOGLE_MODELS = g.models;
     if (n && Array.isArray(n.models)) NVIDIA_MODELS = n.models;
     fillModelSelect(document.getElementById("select-google-default-model"), GOOGLE_MODELS);

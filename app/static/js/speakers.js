@@ -33,8 +33,7 @@ function createVoicePreviewControl(videoId, tag, startSec) {
             const url = `/api/speakers/preview/${videoId}/${encodeURIComponent(tag)}?t=${Date.now()}`;
             const res = await fetch(url);
             if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
-                throw new Error(err.detail || `HTTP ${res.status}`);
+                throw await apiErrorFromResponse(res);
             }
             const blob = await res.blob();
             const objUrl = URL.createObjectURL(blob);
@@ -45,7 +44,7 @@ function createVoicePreviewControl(videoId, tag, startSec) {
             btnPlay.textContent = `Ouvir de novo${tsLabel}`;
             await audioEl.play().catch(() => {});
         } catch (e) {
-            showToast("Não foi possível carregar o áudio deste trecho: " + e.message, { kind: "error" });
+            showToast("Não foi possível carregar o áudio deste trecho: " + formatApiError(e), { kind: "error" });
             btnPlay.textContent = origTxt;
         } finally {
             btnPlay.disabled = false;
@@ -172,16 +171,11 @@ async function harvestHostSamples(videoId, btnEl) {
             btnEl.disabled = true;
             btnEl.textContent = `Salvando amostras de ${hostName}...`;
         }
-        const res = await fetch(`/api/speakers/harvest-host/${videoId}`, { method: "POST" });
-        const d = await res.json().catch(() => ({}));
-        if (d.success) {
-            const countSaved = (d.harvest && d.harvest.samples_saved) ? d.harvest.samples_saved.length : 0;
-            showToast(`${countSaved} amostra(s) da voz de ${hostName} salvas.`, { kind: "ok" });
-        } else {
-            showToast(`Erro ao salvar amostras de ${hostName}: ` + (d.detail || "Falha desconhecida"), { kind: "error" });
-        }
+        const d = await apiJson(`/api/speakers/harvest-host/${videoId}`, { method: "POST" });
+        const countSaved = (d.harvest && d.harvest.samples_saved) ? d.harvest.samples_saved.length : 0;
+        showToast(`${countSaved} amostra(s) da voz de ${hostName} salvas.`, { kind: "ok" });
     } catch (e) {
-        showToast(`Erro ao salvar amostras de ${hostName}: ` + e, { kind: "error" });
+        showToast(`Erro ao salvar amostras de ${hostName}: ` + formatApiError(e), { kind: "error" });
     } finally {
         if (btnEl) {
             btnEl.disabled = false;
@@ -211,19 +205,13 @@ async function embedChaptersIntoMkv() {
             btn.disabled = true;
             btn.textContent = "Gravando capítulos...";
         }
-        const res = await fetch(`/api/embed-chapters/${activeVideoId}`, {
+        const d = await apiJson(`/api/embed-chapters/${activeVideoId}`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ mode: mode })
+            body: { mode: mode }
         });
-        const d = await res.json().catch(() => ({}));
-        if (res.ok && d.success) {
-            showToast(`${d.chapters_count} capítulo(s) gravados em ${d.filename} (${d.method}).`, { kind: "ok", persistent: true });
-        } else {
-            showToast("Erro ao embutir capítulos: " + (d.detail || d.error || "Falha desconhecida"), { kind: "error" });
-        }
+        showToast(`${d.chapters_count} capítulo(s) gravados em ${d.filename} (${d.method}).`, { kind: "ok", persistent: true });
     } catch (e) {
-        showToast("Erro ao embutir capítulos: " + e, { kind: "error" });
+        showToast("Erro ao embutir capítulos: " + formatApiError(e), { kind: "error" });
     } finally {
         if (btn) {
             btn.disabled = false;
@@ -256,25 +244,29 @@ async function confirmSpeakerName(videoId, tag, inputEl, btnEl) {
             btnEl.disabled = true;
             btnEl.textContent = "Salvando...";
         }
-        const res = await fetch("/api/speakers/confirm", {
+        const d = await apiJson("/api/speakers/confirm", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
+            body: {
                 video_id: videoId,
                 speaker_tag: tag,
                 friend_name: name
-            })
+            }
         });
-        const d = await res.json().catch(() => ({}));
-        if (d.success) {
+        if (d.harvest_ok === false) {
+            const errInfo = d.harvest_error || {};
+            const guidance = [errInfo.what, errInfo.todo].filter(Boolean).join(" ")
+                || "Confira se a gravação ainda está na pasta e tente novamente ou use “Recalcular banco de vozes”.";
+            showToast(
+                `Rótulos salvos (${d.updated_segments || 0} falas como ${d.friend_name || name}), mas não foi possível salvar as amostras de voz. ${guidance}`,
+                { kind: "warn", persistent: true }
+            );
+        } else {
             const countSaved = (d.harvest && d.harvest.samples_saved) ? d.harvest.samples_saved.length : 0;
             showToast(`Pronto: ${d.updated_segments || 0} falas agora aparecem como ${d.friend_name || name} na legenda, e ${countSaved} amostra(s) salvas.`, { kind: "ok" });
-            fetchVideoDetails(videoId, true);
-        } else {
-            showToast("Erro ao confirmar voz: " + (d.detail || "Falha desconhecida"), { kind: "error" });
         }
+        fetchVideoDetails(videoId, true);
     } catch (e) {
-        showToast("Erro ao confirmar voz: " + e, { kind: "error" });
+        showToast("Erro ao confirmar voz: " + formatApiError(e), { kind: "error" });
     } finally {
         if (btnEl) {
             btnEl.disabled = false;
@@ -304,15 +296,10 @@ async function rebuildVoiceBank() {
             b.disabled = true;
             b.textContent = "Recalculando banco...";
         });
-        const res = await fetch("/api/speakers/rebuild-bank", {
+        const d = await apiJson("/api/speakers/rebuild-bank", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({})
+            body: {}
         });
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok || !d.success) {
-            throw new Error(d.detail || `HTTP ${res.status}`);
-        }
         const info = d.rebuild || {};
         const details = Array.isArray(info.details) ? info.details : [];
         const totalUsed = details.reduce((acc, item) => acc + (Number(item.wav_used) || 0), 0);
@@ -332,7 +319,7 @@ async function rebuildVoiceBank() {
             fetchVideoDetails(activeVideoId, true);
         }
     } catch (e) {
-        showToast("Erro ao recalcular banco de vozes: " + (e.message || e), { kind: "error" });
+        showToast("Erro ao recalcular banco de vozes: " + formatApiError(e), { kind: "error" });
     } finally {
         buttons.forEach((b, i) => {
             b.disabled = false;
@@ -372,9 +359,7 @@ async function refreshVoiceCleanupPreview(preferredFriend = null) {
     if (detailTitle) detailTitle.textContent = "Carregando...";
 
     try {
-        const res = await fetch(`/api/speakers/cleanup-preview?t=${Date.now()}`, { cache: "no-store" });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        const data = await apiJson(`/api/speakers/cleanup-preview?t=${Date.now()}`, { cache: "no-store" });
         voiceCleanupPlan = data;
         const friends = Array.isArray(data.friends) ? data.friends : [];
         const target = preferredFriend || voiceCleanupSelectedFriend;
@@ -385,7 +370,7 @@ async function refreshVoiceCleanupPreview(preferredFriend = null) {
         }
         renderVoiceCleanupModal();
     } catch (e) {
-        if (listPane) listPane.innerHTML = `<div class="cleanup-empty-msg">Erro ao listar pastas: ${escapeHtml(e.message || String(e))}</div>`;
+        if (listPane) listPane.innerHTML = `<div class="cleanup-empty-msg">Erro ao listar pastas: ${escapeHtml(formatApiError(e))}</div>`;
     }
 }
 
@@ -544,15 +529,10 @@ async function executeFriendVoiceCleanup() {
             btnExec.disabled = true;
             btnExec.textContent = "Excluindo...";
         }
-        const res = await fetch("/api/speakers/cleanup", {
+        const data = await apiJson("/api/speakers/cleanup", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ friend_name: friend, filenames: selectedFiles })
+            body: { friend_name: friend, filenames: selectedFiles }
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.success) {
-            throw new Error(data.detail || `HTTP ${res.status}`);
-        }
         const cl = data.cleanup || {};
         showInlineFeedback(
             "voice-cleanup-feedback",
@@ -566,7 +546,7 @@ async function executeFriendVoiceCleanup() {
             await refreshVoiceCleanupPreview(friend);
         }
     } catch (e) {
-        showInlineFeedback("voice-cleanup-feedback", "Erro ao limpar pasta de voz: " + (e.message || e), "error");
+        showInlineFeedback("voice-cleanup-feedback", "Erro ao limpar pasta de voz: " + formatApiError(e), "error");
         renderVoiceCleanupModal();
     }
 }

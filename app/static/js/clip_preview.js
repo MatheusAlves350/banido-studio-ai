@@ -161,8 +161,7 @@ function openClipPreview(opts) {
         try {
             const res = await fetch(`/api/video/preview/${videoId}?start=${a.toFixed(2)}&end=${b.toFixed(2)}`);
             if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
-                throw new Error(err.detail || `HTTP ${res.status}`);
+                throw await apiErrorFromResponse(res);
             }
             const blob = await res.blob();
             if (closed || !dialog.open || seq !== loadSeq) return;
@@ -180,7 +179,7 @@ function openClipPreview(opts) {
             video.play().catch(() => {});
         } catch (e) {
             if (!closed && seq === loadSeq) {
-                status.textContent = "Não foi possível gerar a prévia: " + e.message;
+                status.textContent = "Não foi possível gerar a prévia: " + formatApiError(e);
             }
         } finally {
             if (!closed && seq === loadSeq) {

@@ -147,8 +147,7 @@
                 method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
             });
             if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
-                throw new Error((err && err.detail) || `HTTP ${res.status}`);
+                throw await apiErrorFromResponse(res);
             }
             const url = URL.createObjectURL(await res.blob());
             const a = document.createElement("a");
@@ -159,7 +158,7 @@
             a.remove();
             setTimeout(() => URL.revokeObjectURL(url), 1000);
         } catch (e) {
-            setMsg("Não foi possível baixar: " + e.message, true);
+            setMsg("Não foi possível baixar: " + formatApiError(e), true);
         }
     }
 
