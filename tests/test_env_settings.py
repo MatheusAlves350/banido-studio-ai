@@ -286,6 +286,7 @@ FORA_DO_EDITOR = {
     "BANIDO_TOAST_TITLE": "uso interno do aviso do Windows",
     "BANIDO_TOAST_TEXT": "uso interno do aviso do Windows",
     "BANIDO_DIALOG_TITLE": "uso interno da janela de escolher pasta do Windows",
+    "BANIDO_DIALOG_OUT": "uso interno da janela de escolher pasta do Windows",
     "BANIDO_SIMULAR_ESPACO_LIVRE_GB": "só para testes manuais do aviso de disco",
 }
 
