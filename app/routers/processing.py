@@ -22,6 +22,7 @@ from app.worker_control import (
     _cleanup_orphan_audio_norm_temps,
     _ensure_not_busy,
     _spawn_worker,
+    _unpack_spawn_result,
     kill_process_tree,
     launch_worker_subprocess,
     read_log_tail,
@@ -155,14 +156,29 @@ def _start_normalize_batch_locked():
         "--model", "youtube_gold_v1"
     ]
     boot_log = LOGS_DIR / f"job_{job_id}_boot.log"
-    proc, boot_fh = _spawn_worker(cmd, boot_log)
+    try:
+        proc, boot_fh, job_obj = _unpack_spawn_result(_spawn_worker(cmd, boot_log))
+    except Exception as spawn_err:
+        try:
+            boot_log.unlink(missing_ok=True)
+        except Exception:
+            pass
+        finish_job_record(
+            job_id,
+            status="error",
+            last_step="Falha ao iniciar lote de normalização",
+            error_detail=f"Falha ao iniciar processo worker: {spawn_err}",
+        )
+        raise
+
     set_job_pid(job_id, proc.pid)
     ACTIVE_PROCESSES[0] = {
         "proc": proc,
         "job_id": job_id,
         "mode": "normalize_batch",
         "boot_log": boot_log,
-        "boot_fh": boot_fh
+        "boot_fh": boot_fh,
+        "job_object": job_obj,
     }
     return {
         "success": True,
@@ -175,20 +191,28 @@ def _start_normalize_batch_locked():
 
 @router.post("/api/normalize-audio-batch/cancel")
 def cancel_normalize_batch():
-    reconcile_worker_processes()
-    if 0 not in ACTIVE_PROCESSES:
+    with PROCESS_LOCK:
+        reconcile_worker_processes()
+        info = ACTIVE_PROCESSES.pop(0, None)
+    if info is None:
         return {"success": True, "cancelled": False, "message": "Nenhum lote em execução."}
 
-    info = ACTIVE_PROCESSES.pop(0)
     proc = info["proc"]
     job_id = info["job_id"]
-    kill_process_tree(proc.pid)
+    kill_process_tree(
+        proc.pid,
+        job_object=info.get("job_object"),
+        proc=proc,
+        wait_timeout=5.0,
+    )
     _cleanup_boot_log(info, append_to_job_log=False)
     _cleanup_orphan_audio_norm_temps()
 
     # Restaurar qualquer vídeo que estava marcado como processing pelo lote
+    with PROCESS_LOCK:
+        active_vids = set(ACTIVE_PROCESSES.keys())
     for v in get_all_videos():
-        if v.get("status") == "processing" and v["id"] not in ACTIVE_PROCESSES:
+        if v.get("status") == "processing" and v["id"] not in active_vids:
             had_data = has_video_data(v["id"])
             reset_video_status(v["id"], "Lote de áudio cancelado pelo usuário.", restore_completed=had_data)
 
@@ -211,15 +235,21 @@ def cancel_normalize_batch():
 
 @router.post("/api/reset/{video_id}")
 def reset_video(video_id: int):
-    reconcile_worker_processes()
+    with PROCESS_LOCK:
+        reconcile_worker_processes()
+        info = ACTIVE_PROCESSES.pop(video_id, None)
     cancelled_job_id = None
     cancelled_mode = "full"
-    if video_id in ACTIVE_PROCESSES:
-        info = ACTIVE_PROCESSES.pop(video_id)
+    if info is not None:
         proc = info["proc"]
         cancelled_job_id = info["job_id"]
         cancelled_mode = info.get("mode", "full")
-        kill_process_tree(proc.pid)
+        kill_process_tree(
+            proc.pid,
+            job_object=info.get("job_object"),
+            proc=proc,
+            wait_timeout=5.0,
+        )
         _cleanup_boot_log(info, append_to_job_log=False)
 
         job = get_job_by_id(cancelled_job_id)

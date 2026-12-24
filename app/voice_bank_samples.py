@@ -3,6 +3,7 @@
 Separado de app/voice_bank.py (issue #14). O comportamento é o mesmo; os nomes que os testes
 trocam (pasta do banco, classificador, extração de embeddings) são lidos sempre por `vb.`.
 """
+import subprocess
 import tempfile
 import shutil
 import time
@@ -202,7 +203,11 @@ def harvest_friend_voice_samples_from_mkv(
                 "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
                 str(tmp_wav)
             ]
-            res = run_silent(cmd, capture_output=True)
+            try:
+                res = run_silent(cmd, capture_output=True, timeout=60)
+            except subprocess.TimeoutExpired:
+                tmp_wav.unlink(missing_ok=True)
+                continue
             if res.returncode != 0 or not tmp_wav.exists():
                 continue
 
@@ -273,7 +278,11 @@ def harvest_host_voice_samples_from_mkv(
                 "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
                 str(tmp_wav)
             ]
-            res = run_silent(cmd, capture_output=True)
+            try:
+                res = run_silent(cmd, capture_output=True, timeout=60)
+            except subprocess.TimeoutExpired:
+                tmp_wav.unlink(missing_ok=True)
+                continue
             if res.returncode != 0 or not tmp_wav.exists():
                 continue
 

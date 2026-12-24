@@ -33,7 +33,15 @@ def inspect_mkv_audio_norm(mkv_path: Path) -> dict[str, Any]:
         "-show_format", "-show_streams",
         str(mkv_path)
     ]
-    res = run_silent(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
+    res = run_silent(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+        timeout=30,
+    )
     data = json.loads(res.stdout or "{}")
     streams = data.get("streams", [])
     fmt = data.get("format", {})
@@ -259,8 +267,9 @@ def export_lossless_highlight(
                 cmd.extend([f"-c:a:{a_idx}", "aac" if exact_cut else "copy"])
         cmd.extend(["-avoid_negative_ts", "make_zero", str(output_clip_path)])
 
+    export_timeout = max(300, int(dur * 10))
     try:
-        run_silent(cmd, capture_output=True, check=True)
+        run_silent(cmd, capture_output=True, check=True, timeout=export_timeout)
         # C4: conferência automática (nunca apaga o corte; só informa verde/amarelo/vermelho)
         expected_dur = dur
         if source_duration > 0:
@@ -277,6 +286,15 @@ def export_lossless_highlight(
             "duration": dur,
             "exact_cut": exact_cut,
             "verification": verification,
+        }
+    except subprocess.TimeoutExpired:
+        try:
+            output_clip_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        return {
+            "success": False,
+            "error": f"FFmpeg excedeu o tempo limite ({export_timeout}s) ao exportar o corte."
         }
     except subprocess.CalledProcessError as e:
         return {
@@ -539,7 +557,15 @@ def embed_chapters_into_mkv(
             "-c", "copy",
             str(temp_mkv)
         ]
-        res = run_silent(cmd, capture_output=True)
+        embed_timeout = 600
+        try:
+            res = run_silent(cmd, capture_output=True, timeout=embed_timeout)
+        except subprocess.TimeoutExpired:
+            temp_mkv.unlink(missing_ok=True)
+            return {
+                "success": False,
+                "error": f"FFmpeg excedeu o tempo limite ({embed_timeout}s) ao embutir capítulos. Original preservado."
+            }
         if res.returncode != 0 or not temp_mkv.exists():
             if temp_mkv.exists():
                 temp_mkv.unlink(missing_ok=True)
@@ -972,8 +998,9 @@ def remove_original_mix_backup(mkv_path: Path) -> dict[str, Any]:
     ]
 
     replaced = False
+    strip_timeout = 600
     try:
-        res = run_silent(cmd, capture_output=True)
+        res = run_silent(cmd, capture_output=True, timeout=strip_timeout)
         if res.returncode != 0 or not temp_mkv.exists():
             err = (res.stderr or b"").decode("utf-8", errors="ignore")[-400:]
             return {"success": False, "error": f"FFmpeg falhou ao remover backup: {err}"}
@@ -1003,6 +1030,11 @@ def remove_original_mix_backup(mkv_path: Path) -> dict[str, Any]:
             "audio_streams": new_info["audio_streams"],
             "filename": mkv_path.name,
             "message": f"Faixa de backup removida com sucesso (~{freed_mb:.1f} MB liberados).",
+        }
+    except subprocess.TimeoutExpired:
+        return {
+            "success": False,
+            "error": f"FFmpeg excedeu o tempo limite ({strip_timeout}s) ao remover faixa de backup. Original preservado.",
         }
     except Exception as e:
         return {"success": False, "error": f"Erro ao remover faixa de backup: {e}"}
