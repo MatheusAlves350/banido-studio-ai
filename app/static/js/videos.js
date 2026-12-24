@@ -4,12 +4,213 @@ let isSetupExpandedForCompleted = false;
 let isConsoleExpanded = false;
 let logsLoadedForVideoId = null;
 
+const SIDEBAR_STORAGE_KEYS = {
+    status: "banido_sidebar_status_filter",
+    game: "banido_sidebar_game_filter",
+    sort: "banido_sidebar_sort",
+};
+const SIDEBAR_VALID_STATUSES = new Set(["all", "unprocessed", "processing", "completed", "error"]);
+const SIDEBAR_VALID_SORTS = new Set(["recent", "oldest", "duration_desc", "size_desc", "name_asc"]);
+const SIDEBAR_NO_GAME_VALUE = "__none__";
+
+const sidebarFilterState = {
+    status: "all",
+    game: "all",
+    sort: "recent",
+    initialized: false,
+};
+
+function _readSidebarStorage(key) {
+    try {
+        return typeof localStorage !== "undefined" ? localStorage.getItem(key) : null;
+    } catch (_) {
+        return null;
+    }
+}
+
+function _writeSidebarStorage(key, value) {
+    try {
+        if (typeof localStorage !== "undefined") {
+            localStorage.setItem(key, value);
+        }
+    } catch (_) {}
+}
+
+function _syncSidebarStatusPillsUI() {
+    const group = document.getElementById("video-status-filters");
+    if (!group || typeof group.querySelectorAll !== "function") return;
+    group.querySelectorAll(".filter-pill").forEach(pill => {
+        const statusKey = pill.dataset ? pill.dataset.status : "";
+        if (statusKey && statusKey !== "all" && typeof STATUS_LABELS !== "undefined" && STATUS_LABELS[statusKey]) {
+            pill.textContent = STATUS_LABELS[statusKey];
+        }
+        const isActive = statusKey === sidebarFilterState.status;
+        pill.classList.toggle("is-active", isActive);
+        pill.setAttribute("aria-pressed", isActive ? "true" : "false");
+    });
+}
+
+function setupSidebarFilters() {
+    if (!sidebarFilterState.initialized) {
+        const savedStatus = _readSidebarStorage(SIDEBAR_STORAGE_KEYS.status);
+        if (savedStatus && SIDEBAR_VALID_STATUSES.has(savedStatus)) {
+            sidebarFilterState.status = savedStatus;
+        }
+        const savedGame = _readSidebarStorage(SIDEBAR_STORAGE_KEYS.game);
+        if (savedGame) {
+            sidebarFilterState.game = savedGame;
+        }
+        const savedSort = _readSidebarStorage(SIDEBAR_STORAGE_KEYS.sort);
+        if (savedSort && SIDEBAR_VALID_SORTS.has(savedSort)) {
+            sidebarFilterState.sort = savedSort;
+        }
+        sidebarFilterState.initialized = true;
+    }
+
+    const statusGroup = document.getElementById("video-status-filters");
+    if (statusGroup && statusGroup.dataset && statusGroup.dataset.filtersBound !== "1") {
+        statusGroup.dataset.filtersBound = "1";
+        statusGroup.addEventListener("click", (e) => {
+            const pill = e.target && typeof e.target.closest === "function"
+                ? e.target.closest(".filter-pill[data-status]")
+                : null;
+            if (!pill) return;
+            const nextStatus = pill.dataset.status || "all";
+            if (!SIDEBAR_VALID_STATUSES.has(nextStatus)) return;
+            sidebarFilterState.status = nextStatus;
+            _writeSidebarStorage(SIDEBAR_STORAGE_KEYS.status, nextStatus);
+            _syncSidebarStatusPillsUI();
+            filterVideos();
+        });
+    }
+    _syncSidebarStatusPillsUI();
+
+    const gameSelect = document.getElementById("video-game-filter");
+    if (gameSelect && gameSelect.dataset && gameSelect.dataset.filtersBound !== "1") {
+        gameSelect.dataset.filtersBound = "1";
+        gameSelect.addEventListener("change", () => {
+            sidebarFilterState.game = gameSelect.value || "all";
+            _writeSidebarStorage(SIDEBAR_STORAGE_KEYS.game, sidebarFilterState.game);
+            filterVideos();
+        });
+    }
+
+    const sortSelect = document.getElementById("video-sort");
+    if (sortSelect) {
+        sortSelect.value = sidebarFilterState.sort;
+        if (sortSelect.dataset && sortSelect.dataset.filtersBound !== "1") {
+            sortSelect.dataset.filtersBound = "1";
+            sortSelect.addEventListener("change", () => {
+                const nextSort = sortSelect.value || "recent";
+                sidebarFilterState.sort = SIDEBAR_VALID_SORTS.has(nextSort) ? nextSort : "recent";
+                _writeSidebarStorage(SIDEBAR_STORAGE_KEYS.sort, sidebarFilterState.sort);
+                filterVideos();
+            });
+        }
+    }
+}
+
+function populateGameFilterOptions() {
+    const gameSelect = document.getElementById("video-game-filter");
+    if (!gameSelect || typeof gameSelect.replaceChildren !== "function") return;
+
+    const distinctByKey = new Map();
+    let hasWithoutGame = false;
+    for (const v of allVideos) {
+        const clean = String(v && v.game_name ? v.game_name : "").trim();
+        if (!clean) {
+            hasWithoutGame = true;
+            continue;
+        }
+        const key = normalizeSearchText(clean);
+        if (key && !distinctByKey.has(key)) {
+            distinctByKey.set(key, clean);
+        }
+    }
+
+    const sortedGames = Array.from(distinctByKey.values()).sort((a, b) =>
+        a.localeCompare(b, "pt-BR", { sensitivity: "base" })
+    );
+
+    const frag = document.createDocumentFragment();
+    const allOpt = document.createElement("option");
+    allOpt.value = "all";
+    allOpt.textContent = "Todos os jogos";
+    frag.appendChild(allOpt);
+
+    sortedGames.forEach(name => {
+        const opt = document.createElement("option");
+        opt.value = name;
+        opt.textContent = name;
+        frag.appendChild(opt);
+    });
+
+    if (hasWithoutGame) {
+        const noneOpt = document.createElement("option");
+        noneOpt.value = SIDEBAR_NO_GAME_VALUE;
+        noneOpt.textContent = "Sem jogo";
+        frag.appendChild(noneOpt);
+    }
+
+    gameSelect.replaceChildren(frag);
+
+    const desired = sidebarFilterState.game || "all";
+    let matchedValue = "all";
+    if (desired === "all") {
+        matchedValue = "all";
+    } else if (desired === SIDEBAR_NO_GAME_VALUE) {
+        matchedValue = hasWithoutGame ? SIDEBAR_NO_GAME_VALUE : "all";
+    } else {
+        const desiredKey = normalizeSearchText(desired);
+        if (distinctByKey.has(desiredKey)) {
+            matchedValue = distinctByKey.get(desiredKey);
+        }
+    }
+
+    if (allVideos.length > 0 && matchedValue !== desired) {
+        sidebarFilterState.game = matchedValue;
+        _writeSidebarStorage(SIDEBAR_STORAGE_KEYS.game, matchedValue);
+    }
+    gameSelect.value = matchedValue;
+}
+
+function resetSidebarFilters() {
+    const searchInput = document.getElementById("video-search");
+    if (searchInput) searchInput.value = "";
+    const clearBtn = document.getElementById("btn-clear-video-search");
+    if (clearBtn) clearBtn.hidden = true;
+
+    sidebarFilterState.status = "all";
+    sidebarFilterState.game = "all";
+    _writeSidebarStorage(SIDEBAR_STORAGE_KEYS.status, "all");
+    _writeSidebarStorage(SIDEBAR_STORAGE_KEYS.game, "all");
+
+    _syncSidebarStatusPillsUI();
+    const gameSelect = document.getElementById("video-game-filter");
+    if (gameSelect) gameSelect.value = "all";
+
+    filterVideos();
+}
+
+function updateSidebarVideoCount(matchedCount, totalCount) {
+    const countEl = document.getElementById("sidebar-video-count");
+    if (!countEl) return;
+    if (totalCount === 0) {
+        countEl.textContent = "(0)";
+    } else if (matchedCount === totalCount) {
+        countEl.textContent = `(${totalCount})`;
+    } else {
+        countEl.textContent = `(${matchedCount}/${totalCount})`;
+    }
+}
+
 async function loadVideos(sync = true) {
     try {
         const res = await fetch(`/api/videos?sync=${sync ? "1" : "0"}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         allVideos = data.videos || [];
+        populateGameFilterOptions();
         filterVideos();
     } catch (e) {
         console.error("Erro ao carregar vídeos:", e);
@@ -188,6 +389,8 @@ async function saveVideoGameAndContext(saveDefaultContext = false) {
         if (idx !== -1) {
             allVideos[idx].game_name = d.game_name;
             allVideos[idx].session_context = d.session_context;
+            populateGameFilterOptions();
+            filterVideos();
         }
         if (Array.isArray(d.games)) {
             gameHistory = d.games;
@@ -206,11 +409,66 @@ async function saveVideoGameAndContext(saveDefaultContext = false) {
     }
 }
 
+function _videoMatchesSearch(v, normQuery) {
+    if (!normQuery) return true;
+    return (
+        normalizeSearchText(v.filename).includes(normQuery) ||
+        normalizeSearchText(v.game_name).includes(normQuery) ||
+        normalizeSearchText(v.session_context).includes(normQuery) ||
+        normalizeSearchText(v.chosen_title).includes(normQuery)
+    );
+}
+
+function _sortVideosList(videos, sortMode) {
+    const sorted = videos.slice();
+    if (sortMode === "oldest") {
+        sorted.sort((a, b) => (Number(a.mtime) || 0) - (Number(b.mtime) || 0));
+    } else if (sortMode === "duration_desc") {
+        sorted.sort((a, b) =>
+            (Number(b.duration_sec) || 0) - (Number(a.duration_sec) || 0) ||
+            (Number(b.mtime) || 0) - (Number(a.mtime) || 0)
+        );
+    } else if (sortMode === "size_desc") {
+        sorted.sort((a, b) =>
+            (Number(b.size_gb) || 0) - (Number(a.size_gb) || 0) ||
+            (Number(b.mtime) || 0) - (Number(a.mtime) || 0)
+        );
+    } else if (sortMode === "name_asc") {
+        sorted.sort((a, b) => {
+            const titleA = describeRecording(a.filename).title || String(a.filename || "");
+            const titleB = describeRecording(b.filename).title || String(b.filename || "");
+            return titleA.localeCompare(titleB, "pt-BR", { sensitivity: "base", numeric: true });
+        });
+    } else {
+        sorted.sort((a, b) => (Number(b.mtime) || 0) - (Number(a.mtime) || 0));
+    }
+    return sorted;
+}
+
 function filterVideos() {
     const searchInput = document.getElementById("video-search");
-    const q = (searchInput ? searchInput.value : "").toLowerCase();
-    const filtered = allVideos.filter(v => v.filename.toLowerCase().includes(q));
-    renderVideoList(filtered);
+    const q = normalizeSearchText(searchInput ? searchInput.value : "");
+    const statusFilter = sidebarFilterState.status || "all";
+    const gameFilter = sidebarFilterState.game || "all";
+    const gameFilterKey = (gameFilter !== "all" && gameFilter !== SIDEBAR_NO_GAME_VALUE)
+        ? normalizeSearchText(gameFilter)
+        : "";
+    const sortMode = sidebarFilterState.sort || "recent";
+
+    const filtered = allVideos.filter(v => {
+        if (statusFilter !== "all" && (v.status || "unprocessed") !== statusFilter) {
+            return false;
+        }
+        if (gameFilter === SIDEBAR_NO_GAME_VALUE) {
+            if (String(v.game_name || "").trim() !== "") return false;
+        } else if (gameFilterKey) {
+            if (normalizeSearchText(v.game_name) !== gameFilterKey) return false;
+        }
+        return _videoMatchesSearch(v, q);
+    });
+
+    const ordered = _sortVideosList(filtered, sortMode);
+    renderVideoList(ordered);
 }
 
 function _getVideoStatusBadgeInfo(v) {
@@ -246,6 +504,13 @@ function ensureVideoListClickDelegation(list) {
     if (!list || list.dataset.videoClickBound === "1") return;
     list.dataset.videoClickBound = "1";
     list.addEventListener("click", (e) => {
+        const clearFiltersBtn = e.target && typeof e.target.closest === "function"
+            ? e.target.closest("#btn-clear-sidebar-filters")
+            : null;
+        if (clearFiltersBtn) {
+            resetSidebarFilters();
+            return;
+        }
         const item = e.target && typeof e.target.closest === "function"
             ? e.target.closest(".video-item[data-video-id]")
             : null;
@@ -276,6 +541,8 @@ function _createVideoListItem(v) {
     }
 
     const rec = describeRecording(v.filename);
+    const gameName = String(v.game_name || "").trim();
+    const durSec = Number(v.duration_sec) || 0;
     const audioNormTag = v.audio_normalized ? `<span class="meta-flag" title="Volume ajustado para o YouTube">volume ok</span>` : "";
 
     item.innerHTML = `
@@ -284,9 +551,26 @@ function _createVideoListItem(v) {
             <span>${escapeHtml(rec.when || v.filename)}</span>
             ${statusBadge}
         </span>
-        <span class="video-item-sub"><span>${Number(v.size_gb) || 0} GB</span>${audioNormTag}</span>
+        <span class="video-item-sub">${gameName ? `<span class="video-item-game" title="${escapeHtml(gameName)}">${escapeHtml(gameName)}</span>` : ""}${durSec > 0 ? `<span class="video-item-duration">${escapeHtml(formatDuration(durSec))}</span>` : ""}<span>${Number(v.size_gb) || 0} GB</span>${audioNormTag}</span>
     `;
     return item;
+}
+
+function _findVideoItemSizeEl(subEl) {
+    if (!subEl || !subEl.children) return null;
+    for (let i = 0; i < subEl.children.length; i++) {
+        const child = subEl.children[i];
+        if (
+            child &&
+            child.classList &&
+            !child.classList.contains("video-item-game") &&
+            !child.classList.contains("video-item-duration") &&
+            !child.classList.contains("meta-flag")
+        ) {
+            return child;
+        }
+    }
+    return subEl.firstElementChild || null;
 }
 
 function updateVideoListItem(item, v) {
@@ -327,11 +611,53 @@ function updateVideoListItem(item, v) {
 
     const subEl = item.querySelector(".video-item-sub");
     if (subEl) {
-        const sizeEl = subEl.firstElementChild;
+        const sizeEl = _findVideoItemSizeEl(subEl);
         const sizeText = `${Number(v.size_gb) || 0} GB`;
         if (sizeEl && sizeEl.textContent !== sizeText) {
             sizeEl.textContent = sizeText;
         }
+
+        const gameName = String(v.game_name || "").trim();
+        const gameEl = subEl.querySelector(".video-item-game");
+        if (gameName) {
+            if (!gameEl) {
+                const newGame = document.createElement("span");
+                newGame.className = "video-item-game";
+                newGame.title = gameName;
+                newGame.textContent = gameName;
+                if (typeof subEl.insertBefore === "function" && subEl.firstElementChild) {
+                    subEl.insertBefore(newGame, subEl.firstElementChild);
+                } else {
+                    subEl.appendChild(newGame);
+                }
+            } else {
+                if (gameEl.textContent !== gameName) gameEl.textContent = gameName;
+                if (gameEl.title !== gameName) gameEl.title = gameName;
+            }
+        } else if (gameEl) {
+            gameEl.remove();
+        }
+
+        const durSec = Number(v.duration_sec) || 0;
+        const durEl = subEl.querySelector(".video-item-duration");
+        if (durSec > 0) {
+            const durText = formatDuration(durSec);
+            if (!durEl) {
+                const newDur = document.createElement("span");
+                newDur.className = "video-item-duration";
+                newDur.textContent = durText;
+                if (typeof subEl.insertBefore === "function" && sizeEl) {
+                    subEl.insertBefore(newDur, sizeEl);
+                } else {
+                    subEl.appendChild(newDur);
+                }
+            } else if (durEl.textContent !== durText) {
+                durEl.textContent = durText;
+            }
+        } else if (durEl) {
+            durEl.remove();
+        }
+
         const flagEl = subEl.querySelector(".meta-flag");
         if (v.audio_normalized) {
             if (!flagEl) {
@@ -391,9 +717,21 @@ function renderVideoList(videos) {
     const list = document.getElementById("video-list");
     if (!list) return;
     ensureVideoListClickDelegation(list);
+    const matchedCount = Array.isArray(videos) ? videos.length : 0;
+    updateSidebarVideoCount(matchedCount, allVideos.length);
 
     if (!videos || videos.length === 0) {
         list.replaceChildren();
+        if (allVideos.length > 0) {
+            list.innerHTML = `
+                <div class="video-list-empty" data-empty-kind="no-matches">
+                    <strong>Nenhuma gravação corresponde aos filtros</strong>
+                    <p>Tente outro termo de busca ou limpe os filtros ativos.</p>
+                    <button type="button" id="btn-clear-sidebar-filters" class="btn-secondary btn-sm">Limpar filtros</button>
+                </div>
+            `;
+            return;
+        }
         const obsDir = escapeHtml(studioConfig.obs_dir || "./data/obs_recordings");
         list.innerHTML = `
             <div class="video-list-empty">

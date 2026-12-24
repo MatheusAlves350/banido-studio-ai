@@ -31,6 +31,14 @@ function escapeHtml(str) {
         .replace(/'/g, "&#39;");
 }
 
+function normalizeSearchText(str) {
+    return String(str == null ? "" : str)
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .trim();
+}
+
 // Nome amigável: "2026-11-20 21-14-03 - Overwatch 2 - Título.mkv" -> título + "qui., 20/11/2026 às 21:14"
 const _recordingWeekdayFormatter = new Intl.DateTimeFormat("pt-BR", { weekday: "short" });
 const _describeRecordingCache = new Map();
