@@ -212,7 +212,7 @@ def test_chamadores_sem_blob_usam_include_data_false(tmp_path, monkeypatch):
     reset_calls: list[tuple[int, bool]] = []
     fake_proc = types.SimpleNamespace(pid=99999)
     monkeypatch.setattr(processing, "ACTIVE_PROCESSES", {8: {"proc": fake_proc, "job_id": 10, "mode": "full"}})
-    monkeypatch.setattr(processing, "kill_process_tree", lambda pid: None)
+    monkeypatch.setattr(processing, "kill_process_tree", lambda pid, **kw: None)
     monkeypatch.setattr(processing, "_cleanup_boot_log", lambda *a, **k: None)
     monkeypatch.setattr(processing, "get_job_by_id", lambda jid: None)
     monkeypatch.setattr(processing, "finish_job_record", lambda *a, **k: None)

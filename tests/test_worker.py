@@ -176,7 +176,7 @@ def test_run_worker_normalize_audio_sucesso(monkeypatch, tmp_path, skipped, expe
     work_dir.mkdir(parents=True)
     (work_dir / "tmp.txt").write_text("x", encoding="utf-8")
 
-    monkeypatch.setattr(worker, "get_video_by_id", lambda vid: {"id": vid, "file_path": str(mkv)})
+    monkeypatch.setattr(worker, "get_video_by_id", lambda vid, **kw: {"id": vid, "file_path": str(mkv)})
     monkeypatch.setattr(worker, "has_video_data", lambda vid: True)
     monkeypatch.setattr(
         worker,
@@ -208,7 +208,7 @@ def test_run_worker_normalize_audio_falha_e_preserva_temp(monkeypatch, tmp_path)
     work_dir = env["temp_dir"] / "video_11_work"
     work_dir.mkdir(parents=True)
 
-    monkeypatch.setattr(worker, "get_video_by_id", lambda vid: {"id": vid, "file_path": str(mkv)})
+    monkeypatch.setattr(worker, "get_video_by_id", lambda vid, **kw: {"id": vid, "file_path": str(mkv)})
     monkeypatch.setattr(
         worker,
         "normalize_mkv_audio_lossless",
@@ -311,7 +311,7 @@ def test_run_worker_ai_only_sucesso_gera_mosaico_e_nao_salva_checkpoint(monkeypa
     monkeypatch.setattr(
         worker,
         "get_video_by_id",
-        lambda vid: {
+        lambda vid, **kw: {
             "id": vid,
             "file_path": str(mkv),
             "game_name": "Valorant",
@@ -351,7 +351,7 @@ def test_run_worker_ai_only_sem_transcricao_falha(monkeypatch, tmp_path):
     monkeypatch.setattr(
         worker,
         "get_video_by_id",
-        lambda vid: {"id": vid, "file_path": str(mkv), "data": {"segments": []}},
+        lambda vid, **kw: {"id": vid, "file_path": str(mkv), "data": {"segments": []}},
     )
 
     with pytest.raises(SystemExit) as exc:
@@ -369,7 +369,7 @@ def test_run_worker_ai_only_erro_ia_propaga_e_preserva_dados(monkeypatch, tmp_pa
     monkeypatch.setattr(
         worker,
         "get_video_by_id",
-        lambda vid: {
+        lambda vid, **kw: {
             "id": vid,
             "file_path": str(mkv),
             "duration_sec": 120.0,
@@ -417,7 +417,7 @@ def test_run_worker_full_reaproveita_mosaico_reaplica_edicoes_e_nao_duplica_desc
     mosaic_path.parent.mkdir(parents=True, exist_ok=True)
     mosaic_path.write_bytes(b"existing-jpg")
 
-    monkeypatch.setattr(worker, "get_video_by_id", lambda vid: {"id": vid, "file_path": str(mkv), "game_name": "CS2"})
+    monkeypatch.setattr(worker, "get_video_by_id", lambda vid, **kw: {"id": vid, "file_path": str(mkv), "game_name": "CS2"})
     monkeypatch.setattr(
         worker,
         "run_transcription_pipeline",
@@ -715,7 +715,7 @@ def test_run_worker_full_com_passada_unica_integrada(monkeypatch, tmp_path):
     temp_norm = env["temp_dir"] / "full_norm_tmp.mkv"
     temp_norm.write_bytes(b"norm")
 
-    monkeypatch.setattr(worker, "get_video_by_id", lambda vid: {"id": vid, "file_path": str(mkv), "game_name": "Elden Ring"})
+    monkeypatch.setattr(worker, "get_video_by_id", lambda vid, **kw: {"id": vid, "file_path": str(mkv), "game_name": "Elden Ring"})
     monkeypatch.setattr(
         worker,
         "prepare_single_pass_norm",
