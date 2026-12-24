@@ -1,17 +1,90 @@
-function createVoicePreviewControl(videoId, tag, startSec) {
-    const wrap = document.createElement("div");
-    wrap.style.marginBottom = "8px";
+let speakerCardEntries = [];
+let speakerCardsVideoId = null;
 
-    const tsLabel = (startSec !== undefined && startSec !== null)
-        ? ` [${formatSecondsToHHMMSS(startSec)}]`
-        : "";
+function _formatSpeakerQuote(text) {
+    const clean = String(text || "").trim();
+    if (!clean) return "";
+    return `“${clean.slice(0, 90)}${clean.length > 90 ? "..." : ""}”`;
+}
+
+function _buildSpeakerCandidates(tag, info, segments, isHost = false) {
+    if (!isHost && info && Array.isArray(info.candidates) && info.candidates.length > 0) {
+        const valid = info.candidates
+            .filter(c => c && c.start !== undefined && c.start !== null && c.end !== undefined && c.end !== null)
+            .slice(0, 5);
+        if (valid.length > 0) return valid;
+    }
+
+    const out = [];
+    if (!isHost && info && info.start !== undefined && info.start !== null) {
+        out.push({
+            start: Number(info.start),
+            end: Number(info.end ?? info.start),
+            text: String(info.text || ""),
+        });
+    }
+
+    const segList = Array.isArray(segments) ? segments : [];
+    const tagLow = String(tag || "").trim().toLowerCase();
+    const matching = segList.filter(s => {
+        if (!s) return false;
+        const cTag = String(s.cluster_tag || "").trim().toLowerCase();
+        const spk = String(s.speaker || "").trim().toLowerCase();
+        return cTag === tagLow || spk === tagLow;
+    });
+
+    const scoreSeg = (s) => {
+        const dur = Math.max(0, Number(s.end || 0) - Number(s.start || 0));
+        const conf = Number(s.speaker_confidence ?? 0.5);
+        const durScore = dur < 1.0 ? dur * 0.3 : (dur <= 7.5 ? Math.min(1.0, dur / 5.0) : Math.max(0.35, 1.0 - (dur - 7.5) * 0.06));
+        const penalty = (s.multi_speaker || s.overlap) ? 1.0 : 0.0;
+        return (conf * 1.4) + 0.6 + durScore - penalty;
+    };
+
+    const clean = matching.filter(s => !s.multi_speaker).sort((a, b) => scoreSeg(b) - scoreSeg(a));
+    const noisy = matching.filter(s => s.multi_speaker).sort((a, b) => scoreSeg(b) - scoreSeg(a));
+    const ranked = clean.concat(noisy);
+
+    for (const seg of ranked) {
+        if (out.length >= 5) break;
+        const sStart = Number(seg.start || 0);
+        const sEnd = Number(seg.end || 0);
+        if (out.some(c => Math.abs(c.start - sStart) < 0.05 && Math.abs(c.end - sEnd) < 0.05)) continue;
+        out.push({
+            start: sStart,
+            end: sEnd,
+            text: String(seg.text || ""),
+        });
+    }
+    return out;
+}
+
+function createVoicePreviewControl(videoId, tag, candidatesOrStart, quoteEl = null) {
+    const candidates = Array.isArray(candidatesOrStart)
+        ? candidatesOrStart.slice(0, 5)
+        : (candidatesOrStart !== undefined && candidatesOrStart !== null
+            ? [{ start: Number(candidatesOrStart), end: Number(candidatesOrStart), text: "" }]
+            : []);
+
+    const wrap = document.createElement("div");
+    wrap.className = "voice-preview-wrap";
+
+    const bar = document.createElement("div");
+    bar.className = "voice-preview-bar";
+
+    let clipIndex = 0;
+    const loadedBlobs = new Map();
+
+    const getClipTsLabel = () => {
+        const current = candidates[clipIndex];
+        return (current && current.start !== undefined && current.start !== null)
+            ? ` [${formatSecondsToHHMMSS(current.start)}]`
+            : "";
+    };
 
     const btnPlay = document.createElement("button");
     btnPlay.type = "button";
-    btnPlay.className = "btn-secondary btn-sm";
-    btnPlay.style.width = "100%";
-    btnPlay.style.marginBottom = "6px";
-    btnPlay.textContent = `Ouvir trecho${tsLabel}`;
+    btnPlay.className = "btn-secondary btn-sm voice-play-btn";
 
     const audioEl = document.createElement("audio");
     audioEl.controls = true;
@@ -20,17 +93,52 @@ function createVoicePreviewControl(videoId, tag, startSec) {
     audioEl.style.height = "32px";
     audioEl.style.display = "none";
 
-    btnPlay.addEventListener("click", async () => {
-        if (audioEl.dataset.loaded === "1") {
+    const indicator = document.createElement("span");
+    indicator.className = "voice-clip-indicator";
+
+    const btnPrev = document.createElement("button");
+    btnPrev.type = "button";
+    btnPrev.className = "btn-secondary btn-sm voice-clip-btn";
+    btnPrev.textContent = "‹";
+    btnPrev.setAttribute("aria-label", "Trecho anterior");
+    btnPrev.title = "Trecho anterior";
+
+    const btnNext = document.createElement("button");
+    btnNext.type = "button";
+    btnNext.className = "btn-secondary btn-sm voice-clip-btn";
+    btnNext.textContent = "›";
+    btnNext.setAttribute("aria-label", "Próximo trecho");
+    btnNext.title = "Próximo trecho";
+
+    const syncClipUi = () => {
+        const tsLabel = getClipTsLabel();
+        const isLoaded = loadedBlobs.has(clipIndex);
+        btnPlay.textContent = isLoaded ? `Ouvir de novo${tsLabel}` : `Ouvir trecho${tsLabel}`;
+        if (candidates.length > 1) {
+            indicator.textContent = `Trecho ${clipIndex + 1}/${candidates.length}`;
+        }
+        if (quoteEl && candidates[clipIndex] && candidates[clipIndex].text) {
+            quoteEl.textContent = _formatSpeakerQuote(candidates[clipIndex].text);
+        }
+    };
+
+    const loadAndPlayCurrentClip = async () => {
+        const cachedUrl = loadedBlobs.get(clipIndex);
+        if (cachedUrl) {
+            if (audioEl.src !== cachedUrl) {
+                audioEl.src = cachedUrl;
+            }
+            audioEl.style.display = "block";
             audioEl.currentTime = 0;
-            audioEl.play().catch(() => {});
+            syncClipUi();
+            await audioEl.play().catch(() => {});
             return;
         }
         const origTxt = btnPlay.textContent;
         btnPlay.disabled = true;
         btnPlay.textContent = "Carregando trecho...";
         try {
-            const url = `/api/speakers/preview/${videoId}/${encodeURIComponent(tag)}?t=${Date.now()}`;
+            const url = `/api/speakers/preview/${videoId}/${encodeURIComponent(tag)}?clip_index=${clipIndex}&t=${Date.now()}`;
             const res = await fetch(url);
             if (!res.ok) {
                 const err = await res.json().catch(() => ({}));
@@ -39,10 +147,11 @@ function createVoicePreviewControl(videoId, tag, startSec) {
             const blob = await res.blob();
             const objUrl = URL.createObjectURL(blob);
             activePreviewUrls.push(objUrl);
+            loadedBlobs.set(clipIndex, objUrl);
             audioEl.src = objUrl;
             audioEl.dataset.loaded = "1";
             audioEl.style.display = "block";
-            btnPlay.textContent = `Ouvir de novo${tsLabel}`;
+            syncClipUi();
             await audioEl.play().catch(() => {});
         } catch (e) {
             showToast("Não foi possível carregar o áudio deste trecho: " + e.message, { kind: "error" });
@@ -50,16 +159,72 @@ function createVoicePreviewControl(videoId, tag, startSec) {
         } finally {
             btnPlay.disabled = false;
         }
-    });
+    };
 
-    wrap.appendChild(btnPlay);
+    const switchClip = (delta) => {
+        if (candidates.length <= 1) return;
+        const wasVisible = audioEl.style.display === "block";
+        audioEl.pause();
+        clipIndex = (clipIndex + delta + candidates.length) % candidates.length;
+        syncClipUi();
+        if (loadedBlobs.has(clipIndex)) {
+            audioEl.src = loadedBlobs.get(clipIndex);
+            if (wasVisible) {
+                audioEl.currentTime = 0;
+                audioEl.play().catch(() => {});
+            }
+        } else if (wasVisible) {
+            loadAndPlayCurrentClip();
+        }
+    };
+
+    btnPlay.addEventListener("click", loadAndPlayCurrentClip);
+    btnPrev.addEventListener("click", () => switchClip(-1));
+    btnNext.addEventListener("click", () => switchClip(1));
+
+    bar.appendChild(btnPlay);
+    if (candidates.length > 1) {
+        const nav = document.createElement("div");
+        nav.className = "voice-clip-nav";
+        nav.appendChild(btnPrev);
+        nav.appendChild(indicator);
+        nav.appendChild(btnNext);
+        bar.appendChild(nav);
+    }
+
+    syncClipUi();
+    wrap.appendChild(bar);
     wrap.appendChild(audioEl);
     return wrap;
+}
+
+function _getPendingBatchAssignments() {
+    const out = [];
+    for (const entry of speakerCardEntries) {
+        const name = entry.input ? entry.input.value.trim() : "";
+        if (!name) continue;
+        const changed = !entry.isConfirmed || name.toLowerCase() !== entry.baselineName.toLowerCase();
+        if (changed) {
+            out.push({ speaker_tag: entry.tag, friend_name: name });
+        }
+    }
+    return out;
+}
+
+function updateBatchConfirmButton() {
+    const btn = document.getElementById("btn-confirm-all-speakers");
+    if (!btn) return;
+    const pending = _getPendingBatchAssignments();
+    btn.hidden = pending.length === 0;
+    btn.disabled = pending.length === 0;
+    btn.textContent = `Confirmar todos (${pending.length})`;
 }
 
 function renderSpeakers(videoId, data, knownFriends = []) {
     const grid = document.getElementById("speakers-grid");
     grid.replaceChildren();
+    speakerCardEntries = [];
+    speakerCardsVideoId = videoId;
 
     const datalist = document.getElementById("known-friends-datalist");
     if (datalist) {
@@ -71,6 +236,7 @@ function renderSpeakers(videoId, data, knownFriends = []) {
         });
     }
 
+    const segments = Array.isArray(data.segments) ? data.segments : [];
     const hostName = studioConfig.host_name || "Host";
     const hostCard = document.createElement("div");
     hostCard.className = "speaker-card";
@@ -81,7 +247,8 @@ function renderSpeakers(videoId, data, knownFriends = []) {
         </div>
         <p class="speaker-note">Reconhecido pela faixa do seu microfone no OBS. Salvar amostras ajuda quando a gravação tem uma faixa só.</p>
     `;
-    hostCard.appendChild(createVoicePreviewControl(videoId, hostName, null));
+    const hostCandidates = _buildSpeakerCandidates(hostName, null, segments, true);
+    hostCard.appendChild(createVoicePreviewControl(videoId, hostName, hostCandidates, null));
     const btnHost = document.createElement("button");
     btnHost.className = "btn-secondary";
     btnHost.style.width = "100%";
@@ -133,16 +300,26 @@ function renderSpeakers(videoId, data, knownFriends = []) {
                 <span class="speaker-tag">${escapeHtml(readableTag)}<span class="speaker-count">${escapeHtml(segInfo)}</span></span>
                 ${badgeHtml}
             </div>
-            <p class="speaker-quote">“${escapeHtml((info.text || "").slice(0, 90))}${(info.text || "").length > 90 ? "..." : ""}”</p>
+            <p class="speaker-quote">${escapeHtml(_formatSpeakerQuote(info.text || ""))}</p>
         `;
 
-        card.appendChild(createVoicePreviewControl(videoId, tag, info.start));
+        const quoteEl = card.querySelector(".speaker-quote");
+        const candidates = _buildSpeakerCandidates(tag, info, segments, false);
+        card.appendChild(createVoicePreviewControl(videoId, tag, candidates, quoteEl));
 
         const input = document.createElement("input");
         input.type = "text";
         input.setAttribute("list", "known-friends-datalist");
         input.placeholder = "Escolha ou digite o nome exato do amigo...";
         input.value = suggestedName;
+        input.addEventListener("input", updateBatchConfirmButton);
+
+        speakerCardEntries.push({
+            tag,
+            input,
+            baselineName: confirmedName || (isKnown ? tag : ""),
+            isConfirmed: Boolean(confirmedManually || isKnown),
+        });
 
         const nameField = createLabeledField({
             idPrefix: "speaker-name",
@@ -163,6 +340,79 @@ function renderSpeakers(videoId, data, knownFriends = []) {
         card.appendChild(btn);
         grid.appendChild(card);
     });
+
+    updateBatchConfirmButton();
+}
+
+async function undoSpeakerConfirmation(videoId, receiptId, toastEl = null) {
+    try {
+        if (toastEl && typeof dismissToast === "function") {
+            dismissToast(toastEl);
+        }
+        const res = await fetch("/api/speakers/undo", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ video_id: videoId, receipt_id: receiptId || null }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok || !d.success) {
+            throw new Error(d.detail || `HTTP ${res.status}`);
+        }
+        const removedTotal = Array.isArray(d.removed_files)
+            ? d.removed_files.reduce((acc, item) => acc + ((item.filenames && item.filenames.length) || 0), 0)
+            : 0;
+        showToast(
+            `Confirmação desfeita: ${d.restored_segments || 0} fala(s) restaurada(s) e ${removedTotal} amostra(s) removida(s).`,
+            { kind: "ok" }
+        );
+        fetchVideoDetails(videoId, true);
+    } catch (e) {
+        showToast("Erro ao desfazer confirmação: " + (e.message || e), { kind: "error" });
+    }
+}
+
+async function confirmAllSpeakers() {
+    const videoId = speakerCardsVideoId || (typeof activeVideoId !== "undefined" ? activeVideoId : null);
+    if (!videoId) return;
+    const assignments = _getPendingBatchAssignments();
+    if (!assignments.length) return;
+
+    const btn = document.getElementById("btn-confirm-all-speakers");
+    const origText = btn ? btn.textContent : "";
+    try {
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = "Confirmando todos...";
+        }
+        const res = await fetch("/api/speakers/confirm-batch", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ video_id: videoId, assignments }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok || !d.success) {
+            throw new Error(d.detail || `HTTP ${res.status}`);
+        }
+        const confirmedCount = Array.isArray(d.confirmed) ? d.confirmed.length : assignments.length;
+        const toastOpts = { kind: "ok", durationMs: 12000 };
+        if (d.receipt_id) {
+            toastOpts.actionLabel = "Desfazer";
+            toastOpts.onAction = (toastEl) => undoSpeakerConfirmation(videoId, d.receipt_id, toastEl);
+        }
+        showToast(
+            `${confirmedCount} voz(es) confirmada(s) em lote (${d.total_updated_segments || 0} falas atualizadas, ${d.total_samples_saved || 0} amostra(s) salvas).`,
+            toastOpts
+        );
+        fetchVideoDetails(videoId, true);
+    } catch (e) {
+        showToast("Erro ao confirmar vozes em lote: " + (e.message || e), { kind: "error" });
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = origText;
+            updateBatchConfirmButton();
+        }
+    }
 }
 
 async function harvestHostSamples(videoId, btnEl) {
@@ -268,7 +518,15 @@ async function confirmSpeakerName(videoId, tag, inputEl, btnEl) {
         const d = await res.json().catch(() => ({}));
         if (d.success) {
             const countSaved = (d.harvest && d.harvest.samples_saved) ? d.harvest.samples_saved.length : 0;
-            showToast(`Pronto: ${d.updated_segments || 0} falas agora aparecem como ${d.friend_name || name} na legenda, e ${countSaved} amostra(s) salvas.`, { kind: "ok" });
+            const toastOpts = { kind: "ok", durationMs: 12000 };
+            if (d.receipt_id) {
+                toastOpts.actionLabel = "Desfazer";
+                toastOpts.onAction = (toastEl) => undoSpeakerConfirmation(videoId, d.receipt_id, toastEl);
+            }
+            showToast(
+                `Pronto: ${d.updated_segments || 0} falas agora aparecem como ${d.friend_name || name} na legenda, e ${countSaved} amostra(s) salvas.`,
+                toastOpts
+            );
             fetchVideoDetails(videoId, true);
         } else {
             showToast("Erro ao confirmar voz: " + (d.detail || "Falha desconhecida"), { kind: "error" });
@@ -344,6 +602,9 @@ async function rebuildVoiceBank() {
 
 let voiceCleanupPlan = null;
 let voiceCleanupSelectedFriend = null;
+let voiceBankSampleAudio = null;
+let voiceBankPlayingBtn = null;
+let voiceBankPlayingKey = "";
 
 function _formatCleanupSize(bytes) {
     const n = Number(bytes) || 0;
@@ -352,15 +613,81 @@ function _formatCleanupSize(bytes) {
     return `${n} B`;
 }
 
+function stopVoiceBankSamplePlayback() {
+    if (voiceBankSampleAudio) {
+        try {
+            voiceBankSampleAudio.pause();
+            voiceBankSampleAudio.src = "";
+        } catch (_) {}
+    }
+    if (voiceBankPlayingBtn) {
+        voiceBankPlayingBtn.textContent = "Ouvir";
+        voiceBankPlayingBtn.classList.remove("is-playing");
+        voiceBankPlayingBtn = null;
+    }
+    voiceBankPlayingKey = "";
+}
+
+async function playVoiceBankSample(friendName, filename, btnEl) {
+    const key = `${friendName}::${filename}`;
+    if (voiceBankPlayingKey === key && voiceBankSampleAudio && !voiceBankSampleAudio.paused) {
+        stopVoiceBankSamplePlayback();
+        return;
+    }
+    stopVoiceBankSamplePlayback();
+
+    const origText = btnEl ? btnEl.textContent : "Ouvir";
+    try {
+        if (btnEl) {
+            btnEl.disabled = true;
+            btnEl.textContent = "Carregando...";
+        }
+        const url = `/api/speakers/bank/${encodeURIComponent(friendName)}/sample/${encodeURIComponent(filename)}?t=${Date.now()}`;
+        const res = await fetch(url);
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.detail || `HTTP ${res.status}`);
+        }
+        const blob = await res.blob();
+        const objUrl = URL.createObjectURL(blob);
+        activePreviewUrls.push(objUrl);
+
+        if (!voiceBankSampleAudio) {
+            voiceBankSampleAudio = new Audio();
+        }
+        voiceBankSampleAudio.src = objUrl;
+        voiceBankPlayingKey = key;
+        voiceBankPlayingBtn = btnEl || null;
+        if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.textContent = "Parar";
+            btnEl.classList.add("is-playing");
+        }
+        voiceBankSampleAudio.onended = () => {
+            if (voiceBankPlayingKey === key) stopVoiceBankSamplePlayback();
+        };
+        await voiceBankSampleAudio.play().catch(() => {});
+    } catch (e) {
+        stopVoiceBankSamplePlayback();
+        if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.textContent = origText;
+        }
+        showInlineFeedback("voice-cleanup-feedback", "Não foi possível reproduzir a amostra: " + (e.message || e), "error");
+    }
+}
+
 async function openVoiceCleanupModal() {
     const modal = document.getElementById("voice-cleanup-modal");
     if (!modal) return;
+    stopVoiceBankSamplePlayback();
     if (typeof showInlineFeedback === "function") showInlineFeedback("voice-cleanup-feedback", "");
     openDialogModal(modal);
     await refreshVoiceCleanupPreview();
 }
 
 function closeVoiceCleanupModal() {
+    stopVoiceBankSamplePlayback();
     const modal = document.getElementById("voice-cleanup-modal");
     if (modal) closeDialog(modal);
 }
@@ -389,7 +716,44 @@ async function refreshVoiceCleanupPreview(preferredFriend = null) {
     }
 }
 
+function _createVoiceBankSampleRow(friendName, file, { listType, defaultChecked, onChange }) {
+    const row = document.createElement("div");
+    row.className = "cleanup-file-item";
+
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = Boolean(defaultChecked);
+    cb.value = file.filename;
+    cb.dataset.listType = listType;
+    cb.setAttribute("aria-label", `Selecionar ${file.filename}`);
+    cb.addEventListener("change", onChange);
+
+    const playBtn = document.createElement("button");
+    playBtn.type = "button";
+    playBtn.className = "btn-secondary btn-sm cleanup-play-btn";
+    playBtn.textContent = "Ouvir";
+    playBtn.setAttribute("aria-label", `Ouvir ${file.filename}`);
+    playBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        playVoiceBankSample(friendName, file.filename, playBtn);
+    });
+
+    const info = document.createElement("div");
+    info.className = "cleanup-file-info";
+    info.innerHTML = `
+        <div class="cleanup-file-name">${escapeHtml(file.filename)}</div>
+        <div class="cleanup-file-sub">${Number(file.duration_sec) || 0}s · ${_formatCleanupSize(file.size_bytes)} · ${escapeHtml(file.reason)}</div>
+    `;
+
+    row.appendChild(cb);
+    row.appendChild(playBtn);
+    row.appendChild(info);
+    return row;
+}
+
 function renderVoiceCleanupModal() {
+    stopVoiceBankSamplePlayback();
     const listPane = document.getElementById("voice-cleanup-friends-pane");
     const summaryEl = document.getElementById("voice-cleanup-summary-meta");
     const titleEl = document.getElementById("voice-cleanup-selected-title");
@@ -399,6 +763,9 @@ function renderVoiceCleanupModal() {
     const keepHeadEl = document.getElementById("voice-cleanup-keep-head");
     const btnExec = document.getElementById("btn-execute-voice-cleanup");
     const btnToggleAll = document.getElementById("btn-cleanup-toggle-all");
+    const btnRename = document.getElementById("btn-rename-voice-profile");
+    const btnMerge = document.getElementById("btn-merge-voice-profile");
+    const btnDeleteProfile = document.getElementById("btn-delete-voice-profile");
     if (!listPane || !voiceCleanupPlan) return;
 
     const friends = Array.isArray(voiceCleanupPlan.friends) ? voiceCleanupPlan.friends : [];
@@ -411,6 +778,9 @@ function renderVoiceCleanupModal() {
         if (deleteListEl) deleteListEl.replaceChildren();
         if (keepListEl) keepListEl.replaceChildren();
         if (btnExec) btnExec.disabled = true;
+        if (btnRename) btnRename.disabled = true;
+        if (btnMerge) btnMerge.disabled = true;
+        if (btnDeleteProfile) btnDeleteProfile.disabled = true;
         return;
     }
 
@@ -439,7 +809,12 @@ function renderVoiceCleanupModal() {
     });
 
     const current = friends.find(f => f.friend === voiceCleanupSelectedFriend) || friends[0];
+    voiceCleanupSelectedFriend = current.friend;
     if (titleEl) titleEl.textContent = `vozes_amigos/${current.friend}/`;
+    if (btnRename) btnRename.disabled = false;
+    if (btnMerge) btnMerge.disabled = friends.length < 2;
+    if (btnDeleteProfile) btnDeleteProfile.disabled = false;
+
     if (summaryEl) {
         const embState = current.has_embedding ? "embedding.npy OK" : "sem embedding.npy";
         const bankState = current.has_prototypes_bank ? "embeddings_bank.npy OK" : "sem embeddings_bank.npy";
@@ -447,20 +822,22 @@ function renderVoiceCleanupModal() {
             `<strong>Total:</strong> ${Number(current.total_wavs) || 0} .wav (${_formatCleanupSize(current.total_bytes)}) · ` +
             `<strong>Permanecem:</strong> ${Number(current.keep_count) || 0} (${_formatCleanupSize(current.keep_bytes)}) · ` +
             `<strong>Elegíveis p/ exclusão:</strong> ${Number(current.delete_count) || 0} (${_formatCleanupSize(current.delete_bytes)})` +
-            `<br>Preservados intactos: ${escapeHtml(embState)} · ${escapeHtml(bankState)}`;
+            `<br>Estado dos embeddings: ${escapeHtml(embState)} · ${escapeHtml(bankState)}`;
     }
 
     const updateExecuteLabel = () => {
-        if (!btnExec || !deleteListEl) return;
-        const checked = deleteListEl.querySelectorAll('input[type="checkbox"]:checked').length;
-        btnExec.disabled = checked === 0;
-        btnExec.textContent = checked > 0
-            ? `Excluir ${checked} arquivo(s) de ${current.friend}`
-            : `Nada selecionado em ${current.friend}`;
+        if (!btnExec) return;
+        const delChecked = deleteListEl ? deleteListEl.querySelectorAll('input[type="checkbox"]:checked').length : 0;
+        const keepChecked = keepListEl ? keepListEl.querySelectorAll('input[type="checkbox"]:checked').length : 0;
+        const totalChecked = delChecked + keepChecked;
+        btnExec.disabled = totalChecked === 0;
+        btnExec.textContent = totalChecked > 0
+            ? `Excluir selecionados (${totalChecked})`
+            : `Excluir selecionados`;
     };
 
-    if (deleteHeadEl) deleteHeadEl.textContent = `Serão apagados (${Number(current.delete_count) || 0})`;
-    if (keepHeadEl) keepHeadEl.textContent = `Permanecem na pasta (${Number(current.keep_count) || 0})`;
+    if (deleteHeadEl) deleteHeadEl.textContent = `Excedentes ou inválidos (${Number(current.delete_count) || 0})`;
+    if (keepHeadEl) keepHeadEl.textContent = `Amostras mantidas (${Number(current.keep_count) || 0})`;
 
     if (deleteListEl) {
         deleteListEl.replaceChildren();
@@ -468,22 +845,11 @@ function renderVoiceCleanupModal() {
             deleteListEl.innerHTML = `<div class="cleanup-empty-msg">Nenhum .wav excedente ou inválido nesta pasta (limite: ${Number(voiceCleanupPlan.keep_max) || 0}).</div>`;
         } else {
             current.delete.forEach(file => {
-                const label = document.createElement("label");
-                label.className = "cleanup-file-item";
-                const cb = document.createElement("input");
-                cb.type = "checkbox";
-                cb.checked = true;
-                cb.value = file.filename;
-                cb.addEventListener("change", updateExecuteLabel);
-                const info = document.createElement("div");
-                info.className = "cleanup-file-info";
-                info.innerHTML = `
-                    <div class="cleanup-file-name">${escapeHtml(file.filename)}</div>
-                    <div class="cleanup-file-sub">${Number(file.duration_sec) || 0}s · ${_formatCleanupSize(file.size_bytes)} · ${escapeHtml(file.reason)}</div>
-                `;
-                label.appendChild(cb);
-                label.appendChild(info);
-                deleteListEl.appendChild(label);
+                deleteListEl.appendChild(_createVoiceBankSampleRow(current.friend, file, {
+                    listType: "delete",
+                    defaultChecked: true,
+                    onChange: updateExecuteLabel,
+                }));
             });
         }
     }
@@ -505,15 +871,11 @@ function renderVoiceCleanupModal() {
             keepListEl.innerHTML = '<div class="cleanup-empty-msg">Nenhum .wav válido mantido nesta pasta.</div>';
         } else {
             current.keep.forEach(file => {
-                const row = document.createElement("div");
-                row.className = "cleanup-file-item";
-                row.innerHTML = `
-                    <div class="cleanup-file-info">
-                        <div class="cleanup-file-name">${escapeHtml(file.filename)}</div>
-                        <div class="cleanup-file-sub">${Number(file.duration_sec) || 0}s · ${_formatCleanupSize(file.size_bytes)} · ${escapeHtml(file.reason)}</div>
-                    </div>
-                `;
-                keepListEl.appendChild(row);
+                keepListEl.appendChild(_createVoiceBankSampleRow(current.friend, file, {
+                    listType: "keep",
+                    defaultChecked: false,
+                    onChange: updateExecuteLabel,
+                }));
             });
         }
     }
@@ -523,16 +885,28 @@ function renderVoiceCleanupModal() {
 
 async function executeFriendVoiceCleanup() {
     const deleteListEl = document.getElementById("voice-cleanup-delete-list");
+    const keepListEl = document.getElementById("voice-cleanup-keep-list");
     const btnExec = document.getElementById("btn-execute-voice-cleanup");
-    if (!voiceCleanupSelectedFriend || !deleteListEl) return;
+    if (!voiceCleanupSelectedFriend) return;
 
-    const selectedFiles = Array.from(deleteListEl.querySelectorAll('input[type="checkbox"]:checked')).map(cb => cb.value);
+    const delFiles = deleteListEl
+        ? Array.from(deleteListEl.querySelectorAll('input[type="checkbox"]:checked')).map(cb => cb.value)
+        : [];
+    const keepFiles = keepListEl
+        ? Array.from(keepListEl.querySelectorAll('input[type="checkbox"]:checked')).map(cb => cb.value)
+        : [];
+    const selectedFiles = delFiles.concat(keepFiles);
     if (!selectedFiles.length) return;
 
     const friend = voiceCleanupSelectedFriend;
+    const includesKept = keepFiles.length > 0;
+    const msg = includesKept
+        ? `Excluir definitivamente ${selectedFiles.length} arquivo(s) .wav da pasta "${friend}" (incluindo ${keepFiles.length} amostra(s) mantida(s))?\n\nOs arquivos embedding.npy e embeddings_bank.npy de "${friend}" serão recalculados automaticamente.`
+        : `Excluir definitivamente ${selectedFiles.length} arquivo(s) .wav da pasta "${friend}"?\n\nOs arquivos embedding.npy, embeddings_bank.npy e as amostras mantidas NÃO serão apagados.`;
+
     if (!(await confirmDialog({
         title: "Excluir amostras de voz",
-        message: `Excluir definitivamente ${selectedFiles.length} arquivo(s) .wav da pasta "${friend}"?\n\nOs arquivos embedding.npy, embeddings_bank.npy e as amostras mantidas NÃO serão apagados.`,
+        message: msg,
         confirmLabel: "Excluir arquivos",
         danger: true,
     }))) {
@@ -540,23 +914,26 @@ async function executeFriendVoiceCleanup() {
     }
 
     try {
+        stopVoiceBankSamplePlayback();
         if (btnExec) {
             btnExec.disabled = true;
-            btnExec.textContent = "Excluindo...";
+            btnExec.textContent = includesKept ? "Excluindo e recalculando..." : "Excluindo...";
         }
-        const res = await fetch("/api/speakers/cleanup", {
+        const endpoint = includesKept ? "/api/speakers/bank/delete-samples" : "/api/speakers/cleanup";
+        const res = await fetch(endpoint, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ friend_name: friend, filenames: selectedFiles })
+            body: JSON.stringify({ friend_name: friend, filenames: selectedFiles }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.success) {
             throw new Error(data.detail || `HTTP ${res.status}`);
         }
-        const cl = data.cleanup || {};
+        const summaryObj = includesKept ? (data.deleted || {}) : (data.cleanup || {});
+        const suffix = includesKept ? " Embeddings recalculados." : "";
         showInlineFeedback(
             "voice-cleanup-feedback",
-            `Limpeza concluída em "${cl.friend || friend}": ${cl.deleted_count || 0} arquivo(s) removido(s) (${_formatCleanupSize(cl.deleted_bytes || 0)} liberados).`,
+            `${summaryObj.deleted_count || 0} arquivo(s) removido(s) de "${summaryObj.friend || friend}" (${_formatCleanupSize(summaryObj.deleted_bytes || 0)} liberados).${suffix}`,
             "ok"
         );
         if (data.plan) {
@@ -566,8 +943,151 @@ async function executeFriendVoiceCleanup() {
             await refreshVoiceCleanupPreview(friend);
         }
     } catch (e) {
-        showInlineFeedback("voice-cleanup-feedback", "Erro ao limpar pasta de voz: " + (e.message || e), "error");
+        showInlineFeedback("voice-cleanup-feedback", "Erro ao excluir amostras de voz: " + (e.message || e), "error");
         renderVoiceCleanupModal();
+    }
+}
+
+async function renameSelectedVoiceProfile() {
+    if (!voiceCleanupSelectedFriend) return;
+    const oldName = voiceCleanupSelectedFriend;
+    const newName = await promptDialog({
+        title: "Renomear perfil de voz",
+        message: `Renomear a pasta vozes_amigos/${oldName}/ para:`,
+        label: "Novo nome do perfil",
+        defaultValue: oldName,
+        placeholder: "Digite o novo nome...",
+        confirmLabel: "Renomear",
+    });
+    if (!newName || newName === oldName) return;
+
+    try {
+        stopVoiceBankSamplePlayback();
+        const res = await fetch("/api/speakers/profiles/rename", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ old_name: oldName, new_name: newName }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+            throw new Error(data.detail || `HTTP ${res.status}`);
+        }
+        const finalName = (data.profile && data.profile.new_name) || newName;
+        voiceCleanupSelectedFriend = finalName;
+        showInlineFeedback("voice-cleanup-feedback", `Perfil "${oldName}" renomeado para "${finalName}".`, "ok");
+        if (data.plan) {
+            voiceCleanupPlan = data.plan;
+            renderVoiceCleanupModal();
+        } else {
+            await refreshVoiceCleanupPreview(finalName);
+        }
+        if (typeof activeVideoId !== "undefined" && activeVideoId) {
+            fetchVideoDetails(activeVideoId, true);
+        }
+    } catch (e) {
+        showInlineFeedback("voice-cleanup-feedback", "Erro ao renomear perfil: " + (e.message || e), "error");
+    }
+}
+
+async function mergeSelectedVoiceProfile() {
+    if (!voiceCleanupSelectedFriend || !voiceCleanupPlan) return;
+    const sourceName = voiceCleanupSelectedFriend;
+    const friends = Array.isArray(voiceCleanupPlan.friends) ? voiceCleanupPlan.friends : [];
+    const sourceInfo = friends.find(f => f.friend === sourceName);
+    const others = friends.filter(f => f.friend !== sourceName);
+    if (!others.length) {
+        showInlineFeedback("voice-cleanup-feedback", "É necessário ter ao menos dois perfis para mesclar.", "error");
+        return;
+    }
+
+    const targetName = await selectDialog({
+        title: "Mesclar perfil de voz",
+        message: `Mover todas as amostras .wav de "${sourceName}" (${sourceInfo ? sourceInfo.total_wavs : 0} .wav) para outro perfil:`,
+        label: "Perfil de destino",
+        options: others.map(f => ({ value: f.friend, label: `${f.friend} (${f.total_wavs} .wav)` })),
+        confirmLabel: "Continuar",
+    });
+    if (!targetName) return;
+
+    const targetInfo = others.find(f => f.friend === targetName);
+    const confirmed = await confirmDialog({
+        title: "Confirmar mesclagem de perfis",
+        message: `Mesclar vozes_amigos/${sourceName}/ (${sourceInfo ? sourceInfo.total_wavs : 0} amostra(s) .wav) em vozes_amigos/${targetName}/ (${targetInfo ? targetInfo.total_wavs : 0} amostra(s) .wav)?\n\nA pasta "${sourceName}" será removida e os embeddings de "${targetName}" serão recalculados automaticamente.`,
+        confirmLabel: "Mesclar perfis",
+        danger: true,
+    });
+    if (!confirmed) return;
+
+    try {
+        stopVoiceBankSamplePlayback();
+        const res = await fetch("/api/speakers/profiles/merge", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ source_name: sourceName, target_name: targetName }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+            throw new Error(data.detail || `HTTP ${res.status}`);
+        }
+        const m = data.merge || {};
+        voiceCleanupSelectedFriend = m.target_name || targetName;
+        showInlineFeedback(
+            "voice-cleanup-feedback",
+            `Perfil "${sourceName}" mesclado em "${voiceCleanupSelectedFriend}" (${m.moved_count || 0} amostra(s) movida(s), embeddings recalculados).`,
+            "ok"
+        );
+        if (data.plan) {
+            voiceCleanupPlan = data.plan;
+            renderVoiceCleanupModal();
+        } else {
+            await refreshVoiceCleanupPreview(voiceCleanupSelectedFriend);
+        }
+        if (typeof activeVideoId !== "undefined" && activeVideoId) {
+            fetchVideoDetails(activeVideoId, true);
+        }
+    } catch (e) {
+        showInlineFeedback("voice-cleanup-feedback", "Erro ao mesclar perfis: " + (e.message || e), "error");
+    }
+}
+
+async function deleteSelectedVoiceProfile() {
+    if (!voiceCleanupSelectedFriend || !voiceCleanupPlan) return;
+    const friend = voiceCleanupSelectedFriend;
+    const friends = Array.isArray(voiceCleanupPlan.friends) ? voiceCleanupPlan.friends : [];
+    const info = friends.find(f => f.friend === friend);
+    const wavCount = info ? (Number(info.total_wavs) || 0) : 0;
+
+    const confirmed = await confirmDialog({
+        title: "Excluir perfil de voz",
+        message: `Excluir definitivamente a pasta vozes_amigos/${friend}/ com ${wavCount} amostra(s) .wav e todos os embeddings salvos?\n\nEsta ação não pode ser desfeita.`,
+        confirmLabel: "Excluir perfil",
+        danger: true,
+    });
+    if (!confirmed) return;
+
+    try {
+        stopVoiceBankSamplePlayback();
+        const res = await fetch(`/api/speakers/profiles/${encodeURIComponent(friend)}`, {
+            method: "DELETE",
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+            throw new Error(data.detail || `HTTP ${res.status}`);
+        }
+        showInlineFeedback("voice-cleanup-feedback", `Perfil "${friend}" excluído definitivamente.`, "ok");
+        if (data.plan) {
+            voiceCleanupPlan = data.plan;
+            const remaining = Array.isArray(data.plan.friends) ? data.plan.friends : [];
+            voiceCleanupSelectedFriend = remaining.length ? remaining[0].friend : null;
+            renderVoiceCleanupModal();
+        } else {
+            await refreshVoiceCleanupPreview();
+        }
+        if (typeof activeVideoId !== "undefined" && activeVideoId) {
+            fetchVideoDetails(activeVideoId, true);
+        }
+    } catch (e) {
+        showInlineFeedback("voice-cleanup-feedback", "Erro ao excluir perfil: " + (e.message || e), "error");
     }
 }
 

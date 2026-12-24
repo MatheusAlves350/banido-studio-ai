@@ -114,11 +114,23 @@ function setupEventListeners() {
 
     document.getElementById("btn-rebuild-voice-bank")?.addEventListener("click", rebuildVoiceBank);
     document.getElementById("btn-rebuild-voice-bank-sidebar")?.addEventListener("click", rebuildVoiceBank);
+    if (typeof confirmAllSpeakers === "function") {
+        document.getElementById("btn-confirm-all-speakers")?.addEventListener("click", confirmAllSpeakers);
+    }
     document.getElementById("btn-open-voice-cleanup")?.addEventListener("click", openVoiceCleanupModal);
     document.getElementById("btn-open-voice-cleanup-sidebar")?.addEventListener("click", openVoiceCleanupModal);
     document.getElementById("btn-close-voice-cleanup")?.addEventListener("click", closeVoiceCleanupModal);
     document.getElementById("btn-refresh-voice-cleanup")?.addEventListener("click", () => refreshVoiceCleanupPreview());
     document.getElementById("btn-execute-voice-cleanup")?.addEventListener("click", executeFriendVoiceCleanup);
+    if (typeof renameSelectedVoiceProfile === "function") {
+        document.getElementById("btn-rename-voice-profile")?.addEventListener("click", renameSelectedVoiceProfile);
+    }
+    if (typeof mergeSelectedVoiceProfile === "function") {
+        document.getElementById("btn-merge-voice-profile")?.addEventListener("click", mergeSelectedVoiceProfile);
+    }
+    if (typeof deleteSelectedVoiceProfile === "function") {
+        document.getElementById("btn-delete-voice-profile")?.addEventListener("click", deleteSelectedVoiceProfile);
+    }
 
     // Process, Normalize Audio & Cancel/Reset buttons
     const chkNormProcess = document.getElementById("chk-normalize-on-process");

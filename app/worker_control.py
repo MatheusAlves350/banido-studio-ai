@@ -84,7 +84,8 @@ def _run_voice_harvest_subprocess(
     segments: list[dict[str, Any]],
     speaker_tag: str = "",
     friend_name: str = "",
-    max_samples: int = 3
+    max_samples: int = 3,
+    video_id: int | None = None,
 ) -> dict[str, Any]:
     """
     Executa a extração de embeddings SpeechBrain em um subprocesso isolado de vida curta,
@@ -106,6 +107,8 @@ def _run_voice_harvest_subprocess(
             cmd.extend(["--speaker-tag", speaker_tag])
         if friend_name:
             cmd.extend(["--friend-name", friend_name])
+        if video_id is not None:
+            cmd.extend(["--video-id", str(int(video_id))])
 
         run_kwargs: dict[str, Any] = {
             "cwd": str(PROJECT_ROOT),
