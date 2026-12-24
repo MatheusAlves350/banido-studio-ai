@@ -5,33 +5,72 @@
 
     function $(id) { return document.getElementById(id); }
 
+    let lastState = null;
+
+    function clearWebhookError() {
+        const input = $("input-discord-webhook");
+        if (input) {
+            input.classList.remove("is-invalid");
+            input.removeAttribute("aria-invalid");
+        }
+    }
+
     function showState(st) {
+        lastState = st || { has_discord_webhook: false, discord_webhook_masked: "" };
         const input = $("input-discord-webhook");
         const fb = $("discord-webhook-feedback");
         const clear = $("btn-clear-discord-webhook");
         if (!input || !fb) return;
         input.value = "";
-        if (st.has_discord_webhook) {
-            input.placeholder = `Link salvo (${st.discord_webhook_masked}). Cole outro para trocar`;
+        clearWebhookError();
+        if (lastState.has_discord_webhook) {
+            input.placeholder = `Link salvo (${lastState.discord_webhook_masked}). Cole outro para trocar`;
             fb.innerHTML = `<span class="text-ok">Link salvo.</span> Os avisos também vão para o Discord.`;
-            clear.style.display = "inline-block";
+            if (clear) clear.style.display = "inline-block";
         } else {
             input.placeholder = "https://discord.com/api/webhooks/...";
             fb.textContent = "No Discord: Editar canal, Integrações, Webhooks, Novo webhook, Copiar URL.";
-            clear.style.display = "none";
+            if (clear) clear.style.display = "none";
         }
     }
 
     async function loadState() {
-        try { showState(await apiJson("/api/notify")); } catch (_) {}
+        try {
+            showState(await apiJson("/api/notify"));
+        } catch (_) {}
+        window.BanidoSettings?.updateDirtyState?.();
+    }
+
+    function getDirtyCount() {
+        const input = $("input-discord-webhook");
+        return input && input.value.trim() ? 1 : 0;
+    }
+
+    function resetState() {
+        if (lastState) {
+            showState(lastState);
+        } else {
+            const input = $("input-discord-webhook");
+            if (input) input.value = "";
+            clearWebhookError();
+        }
     }
 
     async function saveWebhook() {
+        const input = $("input-discord-webhook");
         const fb = $("discord-webhook-feedback");
+        if (!input) return { ok: true };
+        const url = input.value.trim();
+        if (!url) return { ok: true };
+        clearWebhookError();
         try {
-            showState(await apiJson("/api/notify/webhook", "POST", { url: $("input-discord-webhook").value }));
+            showState(await apiJson("/api/notify/webhook", "POST", { url }));
+            return { ok: true };
         } catch (e) {
-            fb.innerHTML = `<span class="text-error">${escapeHtml(e.message)}</span>`;
+            input.classList.add("is-invalid");
+            input.setAttribute("aria-invalid", "true");
+            if (fb) fb.innerHTML = `<span class="text-error">${escapeHtml(e.message)}</span>`;
+            return { ok: false, message: e.message };
         }
     }
 
@@ -45,6 +84,7 @@
         if (!ok) return;
         try {
             showState(await apiJson("/api/notify/webhook", "POST", { clear: true }));
+            window.BanidoSettings?.updateDirtyState?.();
         } catch (e) {
             $("discord-webhook-feedback").innerHTML = `<span class="text-error">${escapeHtml(e.message)}</span>`;
         }
@@ -126,11 +166,22 @@
         });
     }
 
+    window.BanidoNotifySettings = {
+        load: loadState,
+        getDirtyCount,
+        hasChanges: () => getDirtyCount() > 0,
+        reset: resetState,
+        save: saveWebhook,
+        clearError: clearWebhookError,
+    };
+
     document.addEventListener("DOMContentLoaded", () => {
-        $("btn-save-discord-webhook")?.addEventListener("click", saveWebhook);
+        $("input-discord-webhook")?.addEventListener("input", () => {
+            clearWebhookError();
+            window.BanidoSettings?.updateDirtyState?.();
+        });
         $("btn-clear-discord-webhook")?.addEventListener("click", clearWebhook);
         $("btn-test-notify")?.addEventListener("click", sendTest);
-        $("btn-open-settings")?.addEventListener("click", loadState);
         setInterval(watchJobEnd, 5000);
     });
 })();

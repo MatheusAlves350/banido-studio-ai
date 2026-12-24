@@ -289,13 +289,15 @@
             });
             if (!confirmPower) return;
         }
-        const sepEl = $("chk-separate-tracks");
+        const separateTracks = typeof getSeparateTracksRequestValue === "function"
+            ? getSeparateTracksRequestValue()
+            : null;
         const body = {
             video_ids: ids,
             engine: $("select-engine")?.value || "gemini",
             custom_model: $("select-active-model")?.value || "",
             normalize_audio: Boolean($("chk-normalize-on-process")?.checked),
-            separate_tracks: sepEl ? Boolean(sepEl.checked) : null,
+            separate_tracks: separateTracks,
             start_time: at ? ($("fila-time").value || "23:00") : "",
             after: after,
             confirm_power: confirmPower,

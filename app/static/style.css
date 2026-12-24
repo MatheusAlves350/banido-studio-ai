@@ -1481,6 +1481,163 @@ dialog.modal-card[open] {
     word-break: break-all;
 }
 
+/* Diálogo unificado de Configurações (duas colunas) */
+.settings-modal {
+    width: min(860px, calc(100vw - 32px));
+    max-height: 88dvh;
+    overflow: hidden;
+}
+.settings-modal-body {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    overflow: hidden;
+}
+.settings-nav {
+    width: 220px;
+    flex-shrink: 0;
+    border-right: 1px solid var(--line-soft);
+    background: color-mix(in oklab, var(--bg) 55%, var(--bg-sidebar));
+    padding: 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    overflow-y: auto;
+}
+.settings-nav-item {
+    width: 100%;
+    text-align: left;
+    padding: 9px 12px;
+    border: none;
+    border-left: 3px solid transparent;
+    border-radius: var(--r-ctrl);
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.settings-nav-item:hover {
+    background: var(--panel);
+    color: var(--text);
+}
+.settings-nav-item[aria-selected="true"] {
+    background: var(--panel);
+    border-left-color: var(--accent);
+    color: var(--text);
+    font-weight: 600;
+}
+.settings-nav-label {
+    min-width: 0;
+}
+.settings-nav-dirty {
+    font-size: 0.6875rem;
+    font-weight: 500;
+    color: var(--muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+.settings-nav-dirty[hidden] { display: none; }
+.settings-content-pane {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+    padding: 20px 24px;
+}
+.settings-tab-panel[hidden] { display: none; }
+.settings-tab-panel select,
+.settings-tab-panel input[type="text"],
+.settings-tab-panel input[type="password"],
+.settings-tab-panel input[type="number"],
+.settings-tab-panel textarea {
+    width: 100%;
+    box-sizing: border-box;
+}
+.settings-tab-panel .is-invalid {
+    border-color: var(--err);
+}
+.settings-inline-action {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.settings-backup-actions {
+    margin-top: 12px;
+    margin-bottom: 10px;
+}
+.settings-modal-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding: 14px 20px;
+}
+.settings-footer-status {
+    flex: 1;
+    min-width: 200px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.settings-dirty-summary {
+    margin: 0;
+    font-size: 0.8125rem;
+    color: var(--muted);
+}
+.settings-dirty-summary.is-dirty {
+    color: var(--text);
+    font-weight: 500;
+}
+.settings-restart-notice {
+    margin: 0;
+    font-size: 0.78125rem;
+    color: var(--warn);
+    font-weight: 500;
+}
+.settings-restart-notice[hidden] { display: none; }
+.settings-modal-footer .inline-feedback {
+    margin: 0;
+}
+.settings-footer-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+}
+@media (max-width: 720px) {
+    .settings-modal-body {
+        flex-direction: column;
+    }
+    .settings-nav {
+        width: 100%;
+        flex-direction: row;
+        border-right: none;
+        border-bottom: 1px solid var(--line-soft);
+        overflow-x: auto;
+        padding: 8px;
+    }
+    .settings-nav-item {
+        width: auto;
+        white-space: nowrap;
+        border-left: none;
+        border-bottom: 2px solid transparent;
+    }
+    .settings-nav-item[aria-selected="true"] {
+        border-left-color: transparent;
+        border-bottom-color: var(--accent);
+    }
+    .settings-content-pane {
+        padding: 16px;
+    }
+}
+
 /* Histórico */
 .history-modal-body { flex: 1; display: grid; grid-template-columns: 340px 1fr; grid-template-rows: minmax(0, 1fr); min-height: 0; overflow: hidden; }
 .history-list-pane { overflow-y: auto; min-height: 0; border-right: 1px solid var(--line-soft); padding: 8px; }

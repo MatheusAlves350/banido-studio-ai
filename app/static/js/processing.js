@@ -6,8 +6,9 @@ async function startProcessing() {
     const engine = document.getElementById("select-engine").value;
     const activeModel = document.getElementById("select-active-model").value;
     const normalizeAudio = Boolean(document.getElementById("chk-normalize-on-process")?.checked);
-    const sepEl = document.getElementById("chk-separate-tracks");
-    const separateTracks = sepEl ? Boolean(sepEl.checked) : true;
+    const separateTracks = typeof getSeparateTracksRequestValue === "function"
+        ? getSeparateTracksRequestValue()
+        : null;
 
     if (!(await confirmTokenLimitIfNeeded(activeVideoId, engine, activeModel))) return;
 

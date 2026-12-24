@@ -11,87 +11,74 @@
         return apiJson(url, "POST", body || {}, { cache: "no-store" });
     }
 
-    function buildDom() {
-        const footer = document.querySelector(".sidebar-footer");
-        if (footer && !$("btn-open-backup")) {
-            const b = document.createElement("button");
-            b.id = "btn-open-backup";
-            b.type = "button";
-            b.className = "btn-settings";
-            b.style.marginTop = "8px";
-            b.textContent = "Backup e restauração";
-            b.addEventListener("click", openModal);
-            const updBtn = $("upd-version-btn");
-            if (updBtn) footer.insertBefore(b, updBtn);
-            else footer.appendChild(b);
+    let baselineFolder = "";
+    let bound = false;
+
+    function clearFolderError() {
+        const input = $("backup-folder-input");
+        if (input) {
+            input.classList.remove("is-invalid");
+            input.removeAttribute("aria-invalid");
         }
-        if ($("backup-modal")) return;
-        const modal = document.createElement("dialog");
-        modal.id = "backup-modal";
-        modal.className = "app-dialog modal-card modal-wide";
-        modal.style.maxWidth = "760px";
-        modal.setAttribute("closedby", "closerequest");
-        modal.setAttribute("aria-labelledby", "backup-title");
-        modal.innerHTML = `
-            <div class="modal-header">
-                <h3 id="backup-title">Backup e restauração</h3>
-                <button type="button" id="backup-close" class="btn-close" aria-label="Fechar">Fechar</button>
-            </div>
-            <div class="modal-body">
-                <p class="ui-text">
-                    O backup guarda o <strong>banco de vozes</strong> dos seus amigos e o <strong>banco de dados</strong> do programa
-                    (histórico, transcrições e configurações). Gravações, cortes e modelos não entram, e as chaves de API também não.
-                    <span id="backup-privacy"></span>
-                </p>
-                <p class="ui-text-small">Uma cópia automática é feita a cada 7 dias ao abrir o programa (as 4 últimas são mantidas).</p>
-                <div class="form-group">
-                    <label for="backup-folder-input">Pasta dos backups (de preferência em outro disco)</label>
-                    <div class="key-row">
-                        <input type="text" id="backup-folder-input" placeholder="Ex.: E:\\Backups\\BanidoStudio" autocomplete="off">
-                        <button type="button" id="backup-folder-save" class="btn-secondary">Salvar pasta</button>
-                    </div>
-                </div>
-                <div class="ui-row-wrap">
-                    <button type="button" id="backup-create" class="btn-primary">Fazer backup agora</button>
-                    <button type="button" id="backup-import-btn" class="btn-secondary">Importar backup de um arquivo .zip...</button>
-                    <input type="file" id="backup-import-file" accept=".zip" hidden>
-                </div>
-                <div id="backup-msg" class="backup-msg" role="status"></div>
-                <div id="backup-list">Carregando...</div>
-                <div id="backup-preview" class="backup-preview"></div>
-            </div>`;
-        document.body.appendChild(modal);
-        $("backup-close").addEventListener("click", closeModal);
-        $("backup-create").addEventListener("click", createBackup);
-        $("backup-folder-save").addEventListener("click", saveFolder);
-        $("backup-import-btn").addEventListener("click", () => $("backup-import-file").click());
-        $("backup-import-file").addEventListener("change", importFile);
+    }
+
+    function bindDom() {
+        if (bound) return;
+        const createBtn = $("backup-create");
+        if (!createBtn) return;
+        bound = true;
+        createBtn.addEventListener("click", createBackup);
+        $("backup-import-btn")?.addEventListener("click", () => $("backup-import-file")?.click());
+        $("backup-import-file")?.addEventListener("change", importFile);
+        $("backup-folder-input")?.addEventListener("input", () => {
+            clearFolderError();
+            window.BanidoSettings?.updateDirtyState?.();
+        });
     }
 
     function setMsg(text, isError) {
         const el = $("backup-msg");
+        if (!el) return;
         el.textContent = text || "";
         el.classList.toggle("is-error", Boolean(isError));
     }
 
-    function openModal() {
-        openDialogModal($("backup-modal"));
-        $("backup-preview").style.display = "none";
+    async function load() {
+        bindDom();
+        const previewBox = $("backup-preview");
+        if (previewBox) previewBox.style.display = "none";
+        clearFolderError();
         setMsg("");
-        refresh();
+        await refresh();
     }
-
-    function closeModal() { closeDialog($("backup-modal")); }
 
     async function refresh() {
         try {
             const st = await apiJson("/api/backup/status", "GET", undefined, { cache: "no-store" });
-            $("backup-folder-input").value = st.folder;
-            $("backup-privacy").textContent = st.privacy_notice || "";
-            renderList(st.backups);
+            baselineFolder = st.folder || "";
+            const input = $("backup-folder-input");
+            if (input) input.value = baselineFolder;
+            const privacy = $("backup-privacy");
+            if (privacy) privacy.textContent = st.privacy_notice || "";
+            renderList(st.backups || []);
         } catch (e) {
-            $("backup-list").textContent = "Não foi possível ler os backups: " + e.message;
+            const list = $("backup-list");
+            if (list) list.textContent = "Não foi possível ler os backups: " + e.message;
         }
+        window.BanidoSettings?.updateDirtyState?.();
+    }
+
+    function getDirtyCount() {
+        const input = $("backup-folder-input");
+        if (!input) return 0;
+        return input.value.trim() !== baselineFolder.trim() ? 1 : 0;
+    }
+
+    function reset() {
+        const input = $("backup-folder-input");
+        if (input) input.value = baselineFolder;
+        clearFolderError();
+        setMsg("");
     }
 
     function renderList(items) {
@@ -132,12 +119,21 @@
     }
 
     async function saveFolder() {
+        const input = $("backup-folder-input");
+        if (!input) return { ok: true };
+        clearFolderError();
         try {
-            const r = await post("/api/backup/folder", { folder: $("backup-folder-input").value });
-            setMsg("Pasta salva: " + r.folder);
-            renderList(r.backups);
+            const r = await post("/api/backup/folder", { folder: input.value });
+            baselineFolder = r.folder || "";
+            input.value = baselineFolder;
+            setMsg("Pasta salva: " + baselineFolder);
+            renderList(r.backups || []);
+            return { ok: true };
         } catch (e) {
+            input.classList.add("is-invalid");
+            input.setAttribute("aria-invalid", "true");
             setMsg(e.message, true);
+            return { ok: false, message: e.message };
         }
     }
 
@@ -222,5 +218,13 @@
         }
     }
 
-    document.addEventListener("DOMContentLoaded", buildDom);
+    window.BanidoBackupSettings = {
+        load,
+        getDirtyCount,
+        hasChanges: () => getDirtyCount() > 0,
+        reset,
+        saveFolder,
+    };
+
+    document.addEventListener("DOMContentLoaded", bindDom);
 })();
