@@ -328,6 +328,7 @@ function createSidebarEnv(initialStorage = {}) {
 
 def test_metadata_search_filters_sort_and_empty_states():
     utils_js = (JS_DIR / "utils.js").read_text(encoding="utf-8")
+    api_js = (JS_DIR / "api.js").read_text(encoding="utf-8")
     videos_js = (JS_DIR / "videos.js").read_text(encoding="utf-8")
     script = (
         _SIDEBAR_DOM_HARNESS
@@ -343,6 +344,8 @@ def test_metadata_search_filters_sort_and_empty_states():
         + "function revokeAllPreviewUrls() {}\n"
         + "function showToast() {}\n"
         + "function reportLoadError() {}\n"
+        + api_js
+        + "\n"
         + utils_js
         + "\n"
         + videos_js
@@ -580,6 +583,7 @@ def test_metadata_search_filters_sort_and_empty_states():
 
 def test_sidebar_filters_persistence_and_save_game_live_refresh():
     utils_js = (JS_DIR / "utils.js").read_text(encoding="utf-8")
+    api_js = (JS_DIR / "api.js").read_text(encoding="utf-8")
     videos_js = (JS_DIR / "videos.js").read_text(encoding="utf-8")
     script = (
         _SIDEBAR_DOM_HARNESS
@@ -602,6 +606,8 @@ def test_sidebar_filters_persistence_and_save_game_live_refresh():
         function reportLoadError() {}
         function renderGameHistoryChips() {}
         """
+        + api_js
+        + "\n"
         + utils_js
         + "\n"
         + videos_js

@@ -94,7 +94,7 @@ def test_preview_speaker_audio_supports_clip_index_and_legacy_fallback(tmp_path,
             "segments": [],
         },
     }
-    monkeypatch.setattr(voices_router, "get_video_by_id", lambda vid: new_video if vid == 10 else None)
+    monkeypatch.setattr(voices_router, "get_video_data_fields", lambda vid, fields: {**new_video, "has_data": True} if vid == 10 else None)
 
     client = TestClient(app_main.app, headers={"X-Banido-Token": app_main.API_AUTH_TOKEN})
     r0 = client.get("/api/speakers/preview/10/Voz_1?clip_index=0")
@@ -128,7 +128,7 @@ def test_preview_speaker_audio_supports_clip_index_and_legacy_fallback(tmp_path,
             ],
         },
     }
-    monkeypatch.setattr(voices_router, "get_video_by_id", lambda vid: legacy_video if vid == 11 else None)
+    monkeypatch.setattr(voices_router, "get_video_data_fields", lambda vid, fields: {**legacy_video, "has_data": True} if vid == 11 else None)
     extracted_ranges.clear()
     r_leg0 = client.get("/api/speakers/preview/11/Voz_2?clip_index=0")
     r_leg1 = client.get("/api/speakers/preview/11/Voz_2?clip_index=1")
@@ -148,7 +148,7 @@ def test_harvest_friend_samples_includes_video_provenance(tmp_path, monkeypatch)
         lambda clf, chunk, sr: np.ones(16, dtype=np.float32),
     )
 
-    def fake_run_silent(cmd, capture_output=True):
+    def fake_run_silent(cmd, capture_output=True, timeout=None):
         out_path = Path(cmd[-1])
         _write_wav(out_path, seconds=2.5)
         return type("Res", (), {"returncode": 0, "stdout": "", "stderr": ""})()

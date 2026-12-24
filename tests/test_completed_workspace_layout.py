@@ -48,6 +48,7 @@ def test_css_suporta_barra_recolhida_e_quebra_responsiva():
 
 def test_fluxo_completo_recolhimento_logs_sob_demanda_e_estados_no_node():
     utils_js = (STATIC_JS / "utils.js").read_text(encoding="utf-8")
+    api_js = (STATIC_JS / "api.js").read_text(encoding="utf-8")
     videos_js = (STATIC_JS / "videos.js").read_text(encoding="utf-8")
     events_js = (STATIC_JS / "events.js").read_text(encoding="utf-8")
     guide_js = (STATIC / "guide.js").read_text(encoding="utf-8")
@@ -283,6 +284,8 @@ function closeDialog() {}
 function copyWithFeedback() {}
 function updateActiveModelDropdown() {}
 """
+        + api_js
+        + "\n"
         + utils_js
         + "\n"
         + videos_js

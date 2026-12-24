@@ -432,7 +432,7 @@ def test_cancel_normalize_batch_e_reset_video_aguardam_wait_antes_de_cleanup(mon
     monkeypatch.setattr(processing_router, "get_all_videos", lambda: [])
     monkeypatch.setattr(processing_router, "get_job_by_id", lambda jid: None)
     monkeypatch.setattr(processing_router, "finish_job_record", lambda *a, **k: None)
-    monkeypatch.setattr(processing_router, "get_video_by_id", lambda vid: {"id": vid, "file_path": "/tmp/a.mkv"})
+    monkeypatch.setattr(processing_router, "get_video_by_id", lambda vid, **kw: {"id": vid, "file_path": "/tmp/a.mkv"})
     monkeypatch.setattr(processing_router, "has_video_data", lambda vid: False)
     monkeypatch.setattr(processing_router, "reset_video_status", lambda *a, **k: None)
 
@@ -470,7 +470,7 @@ def test_cancelamento_concorrente_com_reconcile_nao_causa_corrida(monkeypatch):
     monkeypatch.setattr(processing_router, "get_all_videos", lambda: [])
     monkeypatch.setattr(processing_router, "get_job_by_id", lambda jid: None)
     monkeypatch.setattr(processing_router, "finish_job_record", lambda *a, **k: None)
-    monkeypatch.setattr(processing_router, "get_video_by_id", lambda vid: None)
+    monkeypatch.setattr(processing_router, "get_video_by_id", lambda vid, **kw: None)
     monkeypatch.setattr(processing_router, "has_video_data", lambda vid: False)
     monkeypatch.setattr(processing_router, "reset_video_status", lambda *a, **k: None)
 

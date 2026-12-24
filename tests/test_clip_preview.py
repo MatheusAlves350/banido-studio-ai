@@ -66,7 +66,7 @@ def _setup_preview_fixture(monkeypatch, tmp_path, *, build_real_mp4: bool = Fals
         },
     )
     if not build_real_mp4:
-        def _fake_proxy(_mkv, _s, _e, out_mp4: Path) -> bool:
+        def _fake_proxy(_mkv, _s, _e, out_mp4: Path, **_opcoes) -> bool:
             out_mp4.parent.mkdir(parents=True, exist_ok=True)
             out_mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"A" * 4096)
             return True
@@ -201,6 +201,7 @@ const sandbox = {
     Promise,
     AbortController,
     encodeURIComponent,
+    URLSearchParams,
     setInterval,
     clearInterval,
     BANIDO_API_TOKEN: "tok-secret",

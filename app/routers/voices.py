@@ -135,7 +135,8 @@ def preview_speaker_audio(
     if clip_index < 0:
         raise HTTPException(status_code=400, detail="Índice de trecho inválido.")
 
-    video = get_video_data_fields(video_id, ("speaker_samples", "segments"))
+    is_host = speaker_tag.strip().lower() == HOST_SPEAKER_NAME.strip().lower()
+    video = get_video_data_fields(video_id, ("segments",) if is_host else ("speaker_samples",))
     if not video or not video.get("has_data"):
         raise HTTPException(status_code=404, detail="Vídeo ou transcrição não encontrados")
 
@@ -144,7 +145,12 @@ def preview_speaker_audio(
         raise HTTPException(status_code=404, detail="Arquivo MKV não encontrado no disco")
 
     data = video["data"]
-    is_host = speaker_tag.strip().lower() == HOST_SPEAKER_NAME.strip().lower()
+    # Só lê os segmentos (campo grande) quando o trecho pedido não está em speaker_samples
+    info = ({} if is_host else (data.get("speaker_samples") or {}).get(speaker_tag)) or {}
+    has_saved = info.get("start") is not None and info.get("end") is not None
+    if not is_host and not info.get("candidates") and not (clip_index == 0 and has_saved):
+        seg_video = get_video_data_fields(video_id, ("segments",))
+        data = {**data, "segments": (seg_video["data"].get("segments") or []) if seg_video else []}
     candidates = _get_speaker_preview_candidates(data, speaker_tag, is_host=is_host)
     if not candidates:
         raise HTTPException(status_code=404, detail=f"Nenhum trecho de áudio encontrado para '{speaker_tag}'")

@@ -120,6 +120,7 @@ function createFakeEnv() {
             },
             setAttribute(k, v) { attrs.set(k, String(v)); },
             getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+            getBoundingClientRect() { return { top: 0, left: 0, width: 0, height: 0, bottom: 0, right: 0 }; },
             hasAttribute(k) { return attrs.has(k); },
             removeAttribute(k) { attrs.delete(k); },
             addEventListener(type, fn) {
@@ -409,6 +410,7 @@ def test_single_flight_under_4s_latency_for_all_pollers():
     state_js = (JS_DIR / "state.js").read_text(encoding="utf-8")
     status_js = (JS_DIR / "status.js").read_text(encoding="utf-8")
     utils_js = (JS_DIR / "utils.js").read_text(encoding="utf-8")
+    api_js = (JS_DIR / "api.js").read_text(encoding="utf-8")
     videos_js = (JS_DIR / "videos.js").read_text(encoding="utf-8")
     cut_batch_js = (JS_DIR / "cut_batch.js").read_text(encoding="utf-8")
     fila_js = (STATIC_DIR / "fila.js").read_text(encoding="utf-8")
@@ -477,6 +479,8 @@ async function apiJson(url) {
         + "\n"
         + state_js
         + "\n"
+        + api_js
+        + "\n"
         + utils_js
         + "\n"
         + status_js
@@ -525,6 +529,7 @@ async function apiJson(url) {
 def test_videos_stale_response_guard_stop_helper_and_cut_batch_hidden_button():
     state_js = (JS_DIR / "state.js").read_text(encoding="utf-8")
     utils_js = (JS_DIR / "utils.js").read_text(encoding="utf-8")
+    api_js = (JS_DIR / "api.js").read_text(encoding="utf-8")
     videos_js = (JS_DIR / "videos.js").read_text(encoding="utf-8")
     processing_js = (JS_DIR / "processing.js").read_text(encoding="utf-8")
     cut_batch_js = (JS_DIR / "cut_batch.js").read_text(encoding="utf-8")
@@ -593,6 +598,8 @@ global.fetch = (url, opts) => {
 """
         + "\n"
         + state_js
+        + "\n"
+        + api_js
         + "\n"
         + utils_js
         + "\n"
