@@ -29,6 +29,21 @@ PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 QUNS_RUNNING_D3D_FULL_SCREEN = 3
 
+FILE_READ_ATTRIBUTES = 0x00000080
+FILE_SHARE_READ = 0x00000001
+OPEN_EXISTING = 3
+FILE_ATTRIBUTE_NORMAL = 0x00000080
+ERROR_SHARING_VIOLATION = 32
+_WINDOWS_TICK = 10_000_000
+_SEC_TO_UNIX_EPOCH = 11_644_473_600
+_UWP_HOST_PROCESS = "applicationframehost.exe"
+_UWP_CORE_WINDOW_CLASS = "Windows.UI.Core.CoreWindow"
+_ENUM_WINDOWS_PROC = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)(
+    ctypes.c_int,
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+)
+
 _FULLSCREEN_IGNORED_PROCESSES = frozenset({
     # Shell e sistema do Windows
     "explorer.exe",
@@ -114,6 +129,28 @@ class _MONITORINFO(ctypes.Structure):
     ]
 
 
+class _FILETIME(ctypes.Structure):
+    _fields_ = [
+        ("dwLowDateTime", ctypes.c_uint32),
+        ("dwHighDateTime", ctypes.c_uint32),
+    ]
+
+
+class _BY_HANDLE_FILE_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("dwFileAttributes", ctypes.c_uint32),
+        ("ftCreationTime", _FILETIME),
+        ("ftLastAccessTime", _FILETIME),
+        ("ftLastWriteTime", _FILETIME),
+        ("dwVolumeSerialNumber", ctypes.c_uint32),
+        ("nFileSizeHigh", ctypes.c_uint32),
+        ("nFileSizeLow", ctypes.c_uint32),
+        ("nNumberOfLinks", ctypes.c_uint32),
+        ("nFileIndexHigh", ctypes.c_uint32),
+        ("nFileIndexLow", ctypes.c_uint32),
+    ]
+
+
 def _configure_win32_fn(
     fn: Any,
     argtypes: list[Any] | None = None,
@@ -134,11 +171,99 @@ def lower_current_process_priority() -> bool:
     """Coloca o processo atual em prioridade abaixo do normal para priorizar o jogo/sistema."""
     try:
         if os.name == "nt":
-            handle = ctypes.windll.kernel32.GetCurrentProcess()
-            return bool(ctypes.windll.kernel32.SetPriorityClass(handle, BELOW_NORMAL_PRIORITY_CLASS))
+            kernel32 = ctypes.windll.kernel32
+            get_current_process = _configure_win32_fn(
+                kernel32.GetCurrentProcess,
+                argtypes=[],
+                restype=ctypes.c_void_p,
+            )
+            set_priority_class = _configure_win32_fn(
+                kernel32.SetPriorityClass,
+                argtypes=[ctypes.c_void_p, ctypes.c_uint32],
+                restype=ctypes.c_int,
+            )
+            handle = get_current_process()
+            return bool(set_priority_class(handle, BELOW_NORMAL_PRIORITY_CLASS))
     except Exception:
         return False
     return False
+
+
+def _filetime_to_unix_timestamp(ft: _FILETIME) -> float | None:
+    """Converte FILETIME (intervalos de 100ns desde 1601-01-01 UTC) para timestamp Unix."""
+    ticks = (int(ft.dwHighDateTime) << 32) | int(ft.dwLowDateTime)
+    if ticks <= 0:
+        return None
+    return (ticks / _WINDOWS_TICK) - _SEC_TO_UNIX_EPOCH
+
+
+def _probe_windows_active_obs_file(file_path: Path, *, now: float, recent_sec: float) -> bool:
+    """
+    Sonda um arquivo candidato de vídeo no Windows via CreateFileW sem leitura de conteúdo
+    e sem FILE_SHARE_WRITE:
+    - ERROR_SHARING_VIOLATION indica handle de escrita ativo (ex.: OBS gravando em NTFS).
+    - Se abrir com sucesso, consulta metadados ativos via GetFileInformationByHandle
+      (ignorando o cache de diretório do NTFS) e fecha o handle em `finally`.
+    """
+    try:
+        kernel32 = ctypes.windll.kernel32
+        create_file = _configure_win32_fn(
+            kernel32.CreateFileW,
+            argtypes=[
+                ctypes.c_wchar_p,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.c_void_p,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.c_void_p,
+            ],
+            restype=ctypes.c_void_p,
+        )
+        get_last_error = _configure_win32_fn(
+            kernel32.GetLastError,
+            argtypes=[],
+            restype=ctypes.c_uint32,
+        )
+        get_file_info = _configure_win32_fn(
+            kernel32.GetFileInformationByHandle,
+            argtypes=[ctypes.c_void_p, ctypes.c_void_p],
+            restype=ctypes.c_int,
+        )
+        close_handle = _configure_win32_fn(
+            kernel32.CloseHandle,
+            argtypes=[ctypes.c_void_p],
+            restype=ctypes.c_int,
+        )
+
+        handle = create_file(
+            str(file_path),
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ,
+            None,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            None,
+        )
+        if not handle or handle in (-1, INVALID_HANDLE_VALUE):
+            return int(get_last_error()) == ERROR_SHARING_VIOLATION
+
+        try:
+            file_info = _BY_HANDLE_FILE_INFORMATION()
+            if get_file_info(handle, ctypes.byref(file_info)):
+                live_mtime = _filetime_to_unix_timestamp(file_info.ftLastWriteTime)
+                if live_mtime is not None:
+                    live_age = now - live_mtime
+                    if -2.0 <= live_age <= recent_sec:
+                        return True
+        finally:
+            try:
+                close_handle(handle)
+            except Exception:
+                pass
+        return False
+    except Exception:
+        return False
 
 
 def detect_active_obs_recording(
@@ -192,6 +317,11 @@ def detect_active_obs_recording(
                         except Exception:
                             if entry_path == excluded_resolved:
                                 continue
+
+                    if os.name == "nt" and _probe_windows_active_obs_file(
+                        entry_path, now=cur_now, recent_sec=recent_sec
+                    ):
+                        return entry.name
 
                     try:
                         age = cur_now - entry.stat(follow_symlinks=False).st_mtime
@@ -323,6 +453,58 @@ def _get_windows_process_name(pid: int) -> str | None:
     return _enumerate_windows_processes().get(pid)
 
 
+def _resolve_uwp_child_process_name(hwnd: Any, host_pid: int) -> str | None:
+    """
+    Para janelas hospedadas por `applicationframehost.exe`, enumera janelas filhas
+    procurando `Windows.UI.Core.CoreWindow` com PID diferente do host e retorna
+    o nome real do executável filho (em minúsculas), ou None.
+    """
+    try:
+        user32 = ctypes.windll.user32
+        enum_child_windows = _configure_win32_fn(
+            user32.EnumChildWindows,
+            argtypes=[ctypes.c_void_p, _ENUM_WINDOWS_PROC, ctypes.c_void_p],
+            restype=ctypes.c_int,
+        )
+        get_class_name = _configure_win32_fn(
+            user32.GetClassNameW,
+            argtypes=[ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int],
+            restype=ctypes.c_int,
+        )
+        get_window_pid = _configure_win32_fn(
+            user32.GetWindowThreadProcessId,
+            argtypes=[ctypes.c_void_p, ctypes.c_void_p],
+            restype=ctypes.c_uint32,
+        )
+
+        found_pid: int | None = None
+
+        def _on_child(child_hwnd: Any, _lparam: Any) -> int:
+            nonlocal found_pid
+            try:
+                class_buf = ctypes.create_unicode_buffer(256)
+                class_len = get_class_name(child_hwnd, class_buf, len(class_buf))
+                if not class_len or class_buf.value != _UWP_CORE_WINDOW_CLASS:
+                    return 1
+                child_pid = ctypes.c_uint32(0)
+                get_window_pid(child_hwnd, ctypes.byref(child_pid))
+                pid_val = int(child_pid.value)
+                if pid_val > 0 and pid_val != host_pid:
+                    found_pid = pid_val
+                    return 0
+            except Exception:
+                return 1
+            return 1
+
+        callback = _ENUM_WINDOWS_PROC(_on_child)
+        enum_child_windows(hwnd, callback, 0)
+        if found_pid is None:
+            return None
+        return _get_windows_process_name(found_pid)
+    except Exception:
+        return None
+
+
 def _detect_windows_borderless_fullscreen() -> bool:
     """
     Verifica se a janela em primeiro plano cobre integralmente o monitor e pertence
@@ -382,9 +564,14 @@ def _detect_windows_borderless_fullscreen() -> bool:
 
         pid = ctypes.c_uint32(0)
         get_window_pid(hwnd, ctypes.byref(pid))
-        proc_name = _get_windows_process_name(int(pid.value))
+        top_pid = int(pid.value)
+        proc_name = _get_windows_process_name(top_pid)
         if not proc_name:
             return False
+        if proc_name == _UWP_HOST_PROCESS:
+            proc_name = _resolve_uwp_child_process_name(hwnd, top_pid)
+            if not proc_name:
+                return False
         if proc_name in _FULLSCREEN_IGNORED_PROCESSES or f"{proc_name}.exe" in _FULLSCREEN_IGNORED_PROCESSES:
             return False
         return True
@@ -402,8 +589,13 @@ def detect_windows_fullscreen_game() -> bool:
     if os.name != "nt":
         return False
     try:
+        query_notification_state = _configure_win32_fn(
+            ctypes.windll.shell32.SHQueryUserNotificationState,
+            argtypes=[ctypes.c_void_p],
+            restype=ctypes.c_int32,
+        )
         state = ctypes.c_int(0)
-        hr = ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
+        hr = query_notification_state(ctypes.byref(state))
         if hr == 0 and state.value == QUNS_RUNNING_D3D_FULL_SCREEN:
             return True
     except Exception:
