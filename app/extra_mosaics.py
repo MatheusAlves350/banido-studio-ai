@@ -98,10 +98,6 @@ def _grayscale_difference(ga: Image.Image, gb: Image.Image) -> float:
     return ImageStat.Stat(ImageChops.difference(ga, gb)).mean[0] / 255.0
 
 
-def _frame_difference(a: Path, b: Path) -> float:
-    return _grayscale_difference(_load_grayscale(a), _load_grayscale(b))
-
-
 def detect_scene_changes(video_path: Path, duration: float, work_dir: Path) -> list[tuple[float, float]]:
     """
     Amostra quadros pequenos (64x36) em intervalos regulares, por saltos do FFmpeg (sem decodificar o

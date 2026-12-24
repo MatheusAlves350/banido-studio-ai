@@ -102,14 +102,6 @@ def reapply_edits(
     return applied, updated
 
 
-def apply_edits(segments: list[dict[str, Any]], edits: dict[str, dict[str, Any]]) -> int:
-    """Reaplica as correções salvas depois de uma nova transcrição. Retorna quantas foram aplicadas.
-
-    Cada correção procura a fala com o mesmo instante de início (tolerância de meio segundo)."""
-    applied, _ = reapply_edits(segments, edits)
-    return applied
-
-
 def _words(text: str) -> list[str]:
     return _WORD_RE.findall(text or "")
 

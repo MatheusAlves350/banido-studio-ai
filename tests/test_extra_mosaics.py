@@ -77,8 +77,8 @@ def test_diferenca_entre_quadros(tmp_path):
     Image.new("RGB", (64, 36), (0, 0, 0)).save(a)
     Image.new("RGB", (64, 36), (255, 255, 255)).save(b)
     Image.new("RGB", (64, 36), (0, 0, 0)).save(c)
-    assert em._frame_difference(a, b) > 0.9
-    assert em._frame_difference(a, c) < 0.01
+    assert em._grayscale_difference(em._load_grayscale(a), em._load_grayscale(b)) > 0.9
+    assert em._grayscale_difference(em._load_grayscale(a), em._load_grayscale(c)) < 0.01
 
 
 def test_get_mosaic_workers_respeita_env_e_valida_faixa(monkeypatch):
@@ -111,7 +111,7 @@ def test_detect_scene_changes_decodifica_cada_quadro_uma_unica_vez_e_mantem_pont
         frame_paths.append(p)
 
     expected = [
-        (times[k], em._frame_difference(frame_paths[k - 1], frame_paths[k]))
+        (times[k], em._grayscale_difference(em._load_grayscale(frame_paths[k - 1]), em._load_grayscale(frame_paths[k])))
         for k in range(1, len(times))
     ]
 
@@ -153,7 +153,7 @@ def test_detect_scene_changes_com_quadro_ausente_no_meio_mantem_pontuacao_exata(
 
     times = [em.SCENE_SAMPLE_STEP * (i + 1) for i in range(7)]
     expected = [
-        (times[k], em._frame_difference(raw_frames[k - 1], raw_frames[k]))
+        (times[k], em._grayscale_difference(em._load_grayscale(raw_frames[k - 1]), em._load_grayscale(raw_frames[k])))
         for k in range(1, len(times))
         if raw_frames[k] is not None and raw_frames[k - 1] is not None
     ]
