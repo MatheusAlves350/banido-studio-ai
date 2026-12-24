@@ -329,3 +329,217 @@ def test_permission_error_retorna_409_e_erro_amigavel(obs_dir, monkeypatch):
 
     resp_undo = client.post("/api/obs/undo", json={"confirm": True})
     assert resp_undo.status_code == 409
+
+
+def _setup_obs_completo(tmp_path, monkeypatch, *, scene_name="Minha_Live.json", profile_dir="MeuPerfil",
+                        profile_display="Meu Perfil", basic_ini_text="", use_global_ini=False):
+    base = tmp_path / "obs-studio"
+    scenes = base / "basic" / "scenes"
+    profiles = base / "basic" / "profiles"
+    scenes.mkdir(parents=True)
+    (profiles / profile_dir).mkdir(parents=True)
+
+    scene_file = scenes / scene_name
+    scene_file.write_text(json.dumps(CENA, ensure_ascii=False), encoding="utf-8")
+    basic_ini = profiles / profile_dir / "basic.ini"
+    basic_ini.write_bytes(basic_ini_text.encode("utf-8"))
+
+    ini_name = "global.ini" if use_global_ini else "user.ini"
+    (base / ini_name).write_text(
+        f"[Basic]\nSceneCollectionFile={scene_file.stem}\nProfile={profile_display}\nProfileDir={profile_dir}\n",
+        encoding="utf-8-sig",
+    )
+
+    monkeypatch.setattr(obs_fixer, "OBS_SCENES_DIR", scenes)
+    monkeypatch.setattr(obs_fixer, "OBS_PROFILES_DIR", profiles)
+    monkeypatch.setattr(obs_fixer, "OBS_USER_INI", base / "user.ini")
+    monkeypatch.setattr(obs_fixer, "OBS_GLOBAL_INI", base / "global.ini")
+    monkeypatch.setattr(obs_fixer, "OBS_BACKUP_DIR", tmp_path / "backups")
+    monkeypatch.setattr(obs_fixer, "_is_obs_running", lambda: False)
+    return base, scene_file, basic_ini
+
+
+def test_global_ini_resolve_cena_e_perfil_sem_fallback_alfabetico(tmp_path, monkeypatch):
+    base, scene_file, basic_ini = _setup_obs_completo(
+        tmp_path,
+        monkeypatch,
+        scene_name="Z_Colecao_Ativa.json",
+        profile_dir="Z_Perfil_Ativo",
+        profile_display="Perfil Ativo",
+        basic_ini_text="[Output]\nMode=Advanced\n\n[AdvOut]\nRecTracks=1\n",
+        use_global_ini=True,
+    )
+    # Cria arquivos que venceriam por ordem alfabética se global.ini fosse ignorado
+    (base / "basic" / "scenes" / "A_Primeira.json").write_text(json.dumps(CENA), encoding="utf-8")
+    (base / "basic" / "profiles" / "A_Outro").mkdir(parents=True)
+    (base / "basic" / "profiles" / "A_Outro" / "basic.ini").write_text("[AdvOut]\nRecTracks=63\n", encoding="utf-8")
+    assert not (base / "user.ini").exists()
+
+    assert obs_fixer.get_active_scene_file() == scene_file
+    nome, caminho = obs_fixer.get_active_profile_info()
+    assert nome == "Perfil Ativo"
+    assert caminho == basic_ini
+    assert obs_fixer.get_active_profile_ini() == basic_ini
+
+
+def test_rectracks_leitura_previa_e_aplicacao_6_2_1_preservando_basic_ini(tmp_path, monkeypatch):
+    ini_original = (
+        "; Comentario do usuario\r\n"
+        "[General]\r\n"
+        "Name=Meu Perfil\r\n"
+        "\r\n"
+        "[Output]\r\n"
+        "Mode=Advanced\r\n"
+        "\r\n"
+        "[AdvOut]\r\n"
+        "Encoder=obs_nvenc_h264_tex\r\n"
+        "RecFormat2=mkv\r\n"
+        "RecTracks=1\r\n"
+        "RecBitrate=12000\r\n"
+    )
+    _base, _scene, basic_ini = _setup_obs_completo(
+        tmp_path, monkeypatch, basic_ini_text=ini_original
+    )
+
+    estado = obs_panel.read_state()
+    assert estado["profile_name"] == "Meu Perfil"
+    assert estado["rec_tracks_now"] == 1
+    assert estado["rec_tracks_new"] == 63
+    assert estado["simple_mode_warning"] is None
+    assert any(d["key"] == "profile_rec_tracks" for d in estado["diff"])
+
+    # Layout 6 faixas -> RecTracks=63
+    prev6 = obs_panel.preview("6", None, True)
+    assert prev6["rec_tracks_now"] == 1 and prev6["rec_tracks_new"] == 63
+    obs_panel.apply("6", None, True, estado["base_hash"], confirm=True)
+    texto6 = basic_ini.read_bytes().decode("utf-8")
+    assert "RecTracks=63\r\n" in texto6
+    assert "; Comentario do usuario\r\n" in texto6
+    assert "Encoder=obs_nvenc_h264_tex\r\n" in texto6
+    assert "RecFormat2=mkv\r\n" in texto6
+    assert "RecBitrate=12000\r\n" in texto6
+    assert "Mode=Advanced\r\n" in texto6
+
+    # Layout 2 faixas -> RecTracks=3
+    prev2 = obs_panel.preview("2", None, True)
+    assert prev2["rec_tracks_now"] == 63 and prev2["rec_tracks_new"] == 3
+    obs_panel.apply("2", None, True, prev2["base_hash"], confirm=True)
+    assert "RecTracks=3\r\n" in basic_ini.read_bytes().decode("utf-8")
+
+    # Layout 1 faixa -> RecTracks=1
+    prev1 = obs_panel.preview("1", None, True)
+    assert prev1["rec_tracks_now"] == 3 and prev1["rec_tracks_new"] == 1
+    obs_panel.apply("1", None, True, prev1["base_hash"], confirm=True)
+    assert "RecTracks=1\r\n" in basic_ini.read_bytes().decode("utf-8")
+
+
+def test_rectype_ffmpeg_usa_ffaudiomixes(tmp_path, monkeypatch):
+    ini_ffmpeg = "[Output]\nMode=Advanced\n\n[AdvOut]\nRecType=FFmpeg\nFFAudioMixes=1\n"
+    _base, _scene, basic_ini = _setup_obs_completo(
+        tmp_path, monkeypatch, basic_ini_text=ini_ffmpeg
+    )
+    estado = obs_panel.read_state()
+    assert estado["profile"]["tracks_key"] == "FFAudioMixes"
+    assert estado["rec_tracks_now"] == 1 and estado["rec_tracks_new"] == 63
+    obs_panel.apply("6", None, True, estado["base_hash"], confirm=True)
+    texto = basic_ini.read_text(encoding="utf-8")
+    assert "FFAudioMixes=63\n" in texto
+    assert "RecType=FFmpeg\n" in texto
+
+
+def test_modo_simples_retorna_aviso_sem_modificar_mode(tmp_path, monkeypatch):
+    ini_simples = "[Output]\nMode=Simple\n\n[SimpleOutput]\nVBitrate=6000\n\n[AdvOut]\nRecTracks=1\n"
+    _base, _scene, basic_ini = _setup_obs_completo(
+        tmp_path, monkeypatch, basic_ini_text=ini_simples
+    )
+
+    estado = obs_panel.read_state()
+    assert estado["simple_mode_warning"]
+    assert "Modo Simples" in estado["simple_mode_warning"]
+    assert "Avançado" in estado["simple_mode_warning"]
+
+    prev = obs_panel.preview("6", None, True)
+    assert prev["simple_mode_warning"] == estado["simple_mode_warning"]
+
+    res = obs_panel.apply("6", None, True, estado["base_hash"], confirm=True)
+    assert res["changed"] is True
+    assert res["simple_mode_warning"]
+    texto = basic_ini.read_text(encoding="utf-8")
+    assert "Mode=Simple\n" in texto
+    assert "VBitrate=6000\n" in texto
+    assert "RecTracks=63\n" in texto
+
+
+def test_base_hash_detecta_alteracao_externa_no_basic_ini(tmp_path, monkeypatch):
+    _base, _scene, basic_ini = _setup_obs_completo(
+        tmp_path, monkeypatch, basic_ini_text="[Output]\nMode=Advanced\n\n[AdvOut]\nRecTracks=1\n"
+    )
+    estado = obs_panel.read_state()
+    basic_ini.write_text("[Output]\nMode=Advanced\n\n[AdvOut]\nRecTracks=3\n", encoding="utf-8")
+    with pytest.raises(obs_panel.ObsPanelError) as exc:
+        obs_panel.apply("6", None, True, estado["base_hash"], confirm=True)
+    assert exc.value.status == 409 and "mudou" in str(exc.value)
+
+
+@pytest.mark.parametrize("erro_cls", [PermissionError, OSError])
+def test_backup_conjunto_rollback_em_falha_no_basic_ini_e_undo(tmp_path, monkeypatch, erro_cls):
+    ini_original = "[Output]\nMode=Advanced\n\n[AdvOut]\nRecTracks=1\n"
+    _base, scene_file, basic_ini = _setup_obs_completo(
+        tmp_path, monkeypatch, basic_ini_text=ini_original
+    )
+    cena_original = scene_file.read_text(encoding="utf-8")
+
+    # 1) Falha ao gravar basic.ini reverte a cena imediatamente e retorna 409
+    real_write = obs_fixer.atomic_write_text
+
+    def falhar_no_basic_ini(target, text, encoding="utf-8"):
+        if target == basic_ini:
+            raise erro_cls("falha simulada no basic.ini")
+        return real_write(target, text, encoding)
+
+    monkeypatch.setattr(obs_fixer, "atomic_write_text", falhar_no_basic_ini)
+    with pytest.raises(obs_panel.ObsPanelError) as exc:
+        obs_panel.apply("6", None, True, "", confirm=True)
+    assert exc.value.status == 409
+    assert scene_file.read_text(encoding="utf-8") == cena_original
+    assert basic_ini.read_text(encoding="utf-8") == ini_original
+
+    # 2) Aplicação bem-sucedida cria backup conjunto e undo restaura ambos
+    monkeypatch.setattr(obs_fixer, "atomic_write_text", real_write)
+    res = obs_panel.apply("6", None, True, "", confirm=True)
+    assert res["changed"] is True
+    assert (obs_fixer.OBS_BACKUP_DIR / res["backup"]).is_file()
+    assert (obs_fixer.OBS_BACKUP_DIR / res["profile_backup"]).is_file()
+    assert scene_file.read_text(encoding="utf-8") != cena_original
+    assert "RecTracks=63\n" in basic_ini.read_text(encoding="utf-8")
+
+    obs_panel.undo(confirm=True)
+    assert scene_file.read_text(encoding="utf-8") == cena_original
+    assert basic_ini.read_text(encoding="utf-8") == ini_original
+
+
+def test_colecao_com_colchetes_mantem_can_undo_e_restaura_cena_e_perfil(tmp_path, monkeypatch):
+    ini_original = "[Output]\nMode=Advanced\n\n[AdvOut]\nRecTracks=1\n"
+    _base, scene_file, basic_ini = _setup_obs_completo(
+        tmp_path,
+        monkeypatch,
+        scene_name="Jogos [4K].json",
+        profile_dir="Perfil [4K]",
+        profile_display="Perfil [4K]",
+        basic_ini_text=ini_original,
+        use_global_ini=True,
+    )
+    cena_original = scene_file.read_text(encoding="utf-8")
+
+    estado_inicial = obs_panel.read_state()
+    assert estado_inicial["scene_name"] == "Jogos [4K].json"
+    assert estado_inicial["can_undo"] is False
+
+    res = obs_panel.apply("6", None, True, estado_inicial["base_hash"], confirm=True)
+    assert res["changed"] is True
+    assert obs_panel.read_state()["can_undo"] is True
+
+    obs_panel.undo(confirm=True)
+    assert scene_file.read_text(encoding="utf-8") == cena_original
+    assert basic_ini.read_text(encoding="utf-8") == ini_original
+
