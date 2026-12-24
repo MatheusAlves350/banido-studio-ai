@@ -1,77 +1,104 @@
-async function pollServerStatus() {
-    const statusText = document.getElementById("connection-status");
-    const pulseDot = document.getElementById("server-pulse-dot");
-    try {
-        const st = await apiJson("/api/status");
+let statusPollInFlight = null;
 
-        if (st.config) {
-            studioConfig = { ...studioConfig, ...st.config };
-            const obsLabel = document.getElementById("sidebar-obs-label");
-            if (obsLabel && studioConfig.obs_dir) {
-                obsLabel.textContent = "Gravações";
-                obsLabel.title = studioConfig.obs_dir;
-            }
-            const gpuBadge = document.getElementById("badge-gpu-label");
-            if (gpuBadge && studioConfig.gpu) {
-                gpuBadge.textContent = studioConfig.gpu;
-            }
-            const pathsBox = document.getElementById("instance-paths-info");
-            if (pathsBox) {
-                pathsBox.innerHTML =
-                    `<div><strong>Anfitrião:</strong> ${escapeHtml(studioConfig.host_name || "Host")} (${escapeHtml(studioConfig.group_name || "Banido Studio")})</div>` +
-                    `<div><strong>Gravações (.mkv):</strong> ${escapeHtml(studioConfig.obs_dir || "")}</div>` +
-                    `<div><strong>Cortes:</strong> ${escapeHtml(studioConfig.clips_dir || "")}</div>` +
-                    `<div><strong>Banco de Vozes:</strong> ${escapeHtml(studioConfig.voice_bank_dir || "")}</div>` +
-                    `<div><strong>Temporários:</strong> ${escapeHtml(studioConfig.temp_dir || "")}</div>`;
-            }
-        }
+function pollServerStatus() {
+    if (statusPollInFlight) return statusPollInFlight;
+    statusPollInFlight = (async () => {
+        const statusText = document.getElementById("connection-status");
+        const pulseDot = document.getElementById("server-pulse-dot");
+        try {
+            const st = await apiJson("/api/status");
 
-        document.getElementById("history-count-badge").innerText = st.total_jobs ?? 0;
-
-        isBatchAudioRunning = Boolean(st.batch_audio_active);
-        const btnBatch = document.getElementById("btn-normalize-batch");
-        const batchStatusEl = document.getElementById("batch-audio-status");
-        if (btnBatch && batchStatusEl) {
-            if (isBatchAudioRunning && st.batch_job) {
-                const bj = st.batch_job;
-                const bpct = Math.round((bj.progress_pct || 0) * 100);
-                btnBatch.innerText = `Cancelar ajuste em lote (${bpct}%)`;
-                btnBatch.classList.add("is-error");
-                btnBatch.classList.remove("is-ok");
-                batchStatusEl.style.display = "block";
-                batchStatusEl.innerText = `${bj.last_step || "Processando lote..."} (${formatDuration(bj.elapsed_sec)})`;
-                loadVideos(false);
-            } else {
-                btnBatch.innerText = "Ajustar volume de todas";
-                btnBatch.classList.add("is-ok");
-                btnBatch.classList.remove("is-error");
-                batchStatusEl.style.display = "none";
-                if (wasBatchAudioRunning) {
-                    loadVideos(true);
-                    if (activeVideoId) fetchVideoDetails(activeVideoId, true);
+            if (st.config) {
+                studioConfig = { ...studioConfig, ...st.config };
+                const obsLabel = document.getElementById("sidebar-obs-label");
+                if (obsLabel && studioConfig.obs_dir) {
+                    obsLabel.textContent = "Gravações";
+                    obsLabel.title = studioConfig.obs_dir;
+                }
+                const gpuBadge = document.getElementById("badge-gpu-label");
+                if (gpuBadge && studioConfig.gpu) {
+                    gpuBadge.textContent = studioConfig.gpu;
+                }
+                const pathsBox = document.getElementById("instance-paths-info");
+                if (pathsBox) {
+                    pathsBox.innerHTML =
+                        `<div><strong>Anfitrião:</strong> ${escapeHtml(studioConfig.host_name || "Host")} (${escapeHtml(studioConfig.group_name || "Banido Studio")})</div>` +
+                        `<div><strong>Gravações (.mkv):</strong> ${escapeHtml(studioConfig.obs_dir || "")}</div>` +
+                        `<div><strong>Cortes:</strong> ${escapeHtml(studioConfig.clips_dir || "")}</div>` +
+                        `<div><strong>Banco de Vozes:</strong> ${escapeHtml(studioConfig.voice_bank_dir || "")}</div>` +
+                        `<div><strong>Temporários:</strong> ${escapeHtml(studioConfig.temp_dir || "")}</div>`;
                 }
             }
-        }
-        wasBatchAudioRunning = isBatchAudioRunning;
 
-        if (st.active_count > 0) {
-            const j = st.active_jobs[0];
-            pulseDot.style.backgroundColor = "var(--accent-gold)";
-            pulseDot.style.boxShadow = "0 0 10px var(--accent-gold)";
-            statusText.style.color = "var(--accent-gold)";
-            statusText.innerText = `Processando (${formatDuration(j.elapsed_sec)})`;
-        } else {
-            pulseDot.style.backgroundColor = "var(--success)";
-            pulseDot.style.boxShadow = "0 0 8px var(--success)";
-            statusText.style.color = "var(--text-secondary)";
-            statusText.innerText = "Pronto";
+            const historyBadge = document.getElementById("history-count-badge");
+            if (historyBadge) {
+                historyBadge.innerText = st.total_jobs ?? 0;
+            }
+
+            isBatchAudioRunning = Boolean(st.batch_audio_active);
+            const btnBatch = document.getElementById("btn-normalize-batch");
+            const batchStatusEl = document.getElementById("batch-audio-status");
+            if (btnBatch && batchStatusEl) {
+                if (isBatchAudioRunning && st.batch_job) {
+                    const bj = st.batch_job;
+                    const bpct = Math.round((bj.progress_pct || 0) * 100);
+                    btnBatch.innerText = `Cancelar ajuste em lote (${bpct}%)`;
+                    btnBatch.classList.add("is-error");
+                    btnBatch.classList.remove("is-ok");
+                    batchStatusEl.style.display = "block";
+                    batchStatusEl.innerText = `${bj.last_step || "Processando lote..."} (${formatDuration(bj.elapsed_sec)})`;
+                    loadVideos(false);
+                } else {
+                    btnBatch.innerText = "Ajustar volume de todas";
+                    btnBatch.classList.add("is-ok");
+                    btnBatch.classList.remove("is-error");
+                    batchStatusEl.style.display = "none";
+                    if (wasBatchAudioRunning) {
+                        loadVideos(true);
+                        if (activeVideoId) fetchVideoDetails(activeVideoId, true);
+                    }
+                }
+            }
+            wasBatchAudioRunning = isBatchAudioRunning;
+
+            if (st.active_count > 0) {
+                const j = st.active_jobs[0];
+                if (pulseDot) {
+                    pulseDot.style.backgroundColor = "var(--accent-gold)";
+                    pulseDot.style.boxShadow = "0 0 10px var(--accent-gold)";
+                }
+                if (statusText) {
+                    statusText.style.color = "var(--accent-gold)";
+                    statusText.innerText = `Processando (${formatDuration(j.elapsed_sec)})`;
+                }
+            } else {
+                if (pulseDot) {
+                    pulseDot.style.backgroundColor = "var(--success)";
+                    pulseDot.style.boxShadow = "0 0 8px var(--success)";
+                }
+                if (statusText) {
+                    statusText.style.color = "var(--text-secondary)";
+                    statusText.innerText = "Pronto";
+                }
+            }
+
+            if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+                window.dispatchEvent(new CustomEvent("banido:status", { detail: st }));
+            }
+        } catch (e) {
+            if (pulseDot) {
+                pulseDot.style.backgroundColor = "var(--danger)";
+                pulseDot.style.boxShadow = "0 0 10px var(--danger)";
+            }
+            if (statusText) {
+                statusText.style.color = "var(--danger)";
+                statusText.innerText = "Desconectado: abra o Iniciar_Banido_Studio.bat";
+            }
+        } finally {
+            statusPollInFlight = null;
         }
-    } catch (e) {
-        pulseDot.style.backgroundColor = "var(--danger)";
-        pulseDot.style.boxShadow = "0 0 10px var(--danger)";
-        statusText.style.color = "var(--danger)";
-        statusText.innerText = "Desconectado: abra o Iniciar_Banido_Studio.bat";
-    }
+    })();
+    return statusPollInFlight;
 }
 
 function updateActiveModelDropdown(preferredModel = null) {

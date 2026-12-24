@@ -109,13 +109,12 @@
 
     // Faixa na tela quando um processamento termina (o mesmo aviso, para quem não vê o balão do Windows).
     let wasBusy = false;
-    async function watchJobEnd() {
-        let st;
-        try {
-            st = await apiJson("/api/status");
-        } catch (_) { return; }
+    async function handleStatusUpdate(st) {
+        if (!st || typeof st !== "object") return;
         const busy = (st.active_count || 0) > 0;
-        if (wasBusy && !busy) {
+        const justFinished = wasBusy && !busy;
+        wasBusy = busy;
+        if (justFinished) {
             try {
                 const h = await apiJson("/api/history?limit=1");
                 if (typeof dismissToast === "function") dismissToast("load-error-job-end");
@@ -125,11 +124,19 @@
             } catch (e) {
                 console.error("Erro ao consultar resultado do processamento:", e);
                 if (typeof reportLoadError === "function") {
-                    reportLoadError("job-end", "o resultado do processamento", watchJobEnd);
+                    reportLoadError("job-end", "o resultado do processamento", () => {
+                        wasBusy = true;
+                        handleStatusUpdate({ active_count: 0 });
+                    });
                 }
             }
         }
-        wasBusy = busy;
+    }
+
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        window.addEventListener("banido:status", (ev) => {
+            handleStatusUpdate(ev && ev.detail);
+        });
     }
 
     function banner(text, kind) {
@@ -189,6 +196,6 @@
         });
         $("btn-clear-discord-webhook")?.addEventListener("click", clearWebhook);
         $("btn-test-notify")?.addEventListener("click", sendTest);
-        setInterval(watchJobEnd, 5000);
+        $("btn-open-settings")?.addEventListener("click", loadState);
     });
 })();

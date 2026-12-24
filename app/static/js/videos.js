@@ -902,6 +902,83 @@ async function openTechnicalLog() {
     }
 }
 
+let videoPollTargetId = null;
+let videoPollInFlight = false;
+let videoPollGeneration = 0;
+
+function stopVideoPolling() {
+    if (pollInterval) {
+        clearTimeout(pollInterval);
+        pollInterval = null;
+    }
+    videoPollTargetId = null;
+    videoPollGeneration += 1;
+}
+
+function scheduleVideoPoll(videoId, generation, delayMs = 1500) {
+    if (pollInterval) {
+        clearTimeout(pollInterval);
+        pollInterval = null;
+    }
+    if (
+        videoPollTargetId !== videoId ||
+        videoId !== activeVideoId ||
+        videoPollGeneration !== generation ||
+        (typeof document !== "undefined" && document.hidden)
+    ) {
+        return;
+    }
+    pollInterval = setTimeout(() => {
+        runVideoPollTick(videoId, generation);
+    }, delayMs);
+}
+
+async function runVideoPollTick(videoId, generation) {
+    pollInterval = null;
+    if (
+        videoPollTargetId !== videoId ||
+        videoId !== activeVideoId ||
+        videoPollGeneration !== generation ||
+        (typeof document !== "undefined" && document.hidden)
+    ) {
+        return;
+    }
+    if (videoPollInFlight) return;
+    videoPollInFlight = true;
+    try {
+        await fetchVideoDetails(videoId, false);
+        if (videoPollTargetId === videoId && videoId === activeVideoId && videoPollGeneration === generation) {
+            await fetchVideoLogs(videoId);
+        }
+    } finally {
+        videoPollInFlight = false;
+        scheduleVideoPoll(videoId, generation, 1500);
+    }
+}
+
+function startVideoPolling(videoId) {
+    if (videoId !== activeVideoId) return;
+    if (videoPollTargetId === videoId && (pollInterval !== null || videoPollInFlight)) {
+        return;
+    }
+    videoPollTargetId = videoId;
+    const gen = ++videoPollGeneration;
+    scheduleVideoPoll(videoId, gen, 1500);
+}
+
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+            if (pollInterval) {
+                clearTimeout(pollInterval);
+                pollInterval = null;
+            }
+        } else if (videoPollTargetId !== null && videoPollTargetId === activeVideoId) {
+            runVideoPollTick(videoPollTargetId, videoPollGeneration);
+        }
+    });
+}
+
 async function selectVideo(videoId) {
     const prevVideoId = activeVideoId;
     activeVideoId = videoId;
@@ -928,10 +1005,7 @@ async function selectVideo(videoId) {
     document.getElementById("empty-state").style.display = "none";
     document.getElementById("video-workspace").style.display = "block";
 
-    if (pollInterval) {
-        clearInterval(pollInterval);
-        pollInterval = null;
-    }
+    stopVideoPolling();
     if (typeof resetBatchCutState === "function") resetBatchCutState();
 
     lastRawLogText = "";
@@ -1134,28 +1208,10 @@ async function fetchVideoDetails(videoId, includeData = true) {
             // Expandir console automaticamente durante execução
             setConsoleExpanded(true);
 
-            if (!pollInterval) {
-                let pollInFlight = false;
-                pollInterval = setInterval(async () => {
-                    if (videoId !== activeVideoId) {
-                        clearInterval(pollInterval);
-                        pollInterval = null;
-                        return;
-                    }
-                    if (pollInFlight) return;
-                    pollInFlight = true;
-                    try {
-                        await fetchVideoDetails(videoId, false);
-                        if (videoId === activeVideoId) await fetchVideoLogs(videoId);
-                    } finally {
-                        pollInFlight = false;
-                    }
-                }, 1500);
-            }
+            startVideoPolling(videoId);
         } else {
-            if (pollInterval) {
-                clearInterval(pollInterval);
-                pollInterval = null;
+            if (videoPollTargetId !== null || pollInterval !== null) {
+                stopVideoPolling();
                 await fetchVideoLogs(videoId);
                 if (videoId !== activeVideoId) return;
                 pollServerStatus();

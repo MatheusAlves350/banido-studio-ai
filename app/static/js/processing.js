@@ -179,10 +179,7 @@ async function resetProcessing(skipConfirm = false) {
     try {
         if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
         await apiJson(`/api/reset/${activeVideoId}`, { method: "POST" });
-        if (pollInterval) {
-            clearInterval(pollInterval);
-            pollInterval = null;
-        }
+        stopVideoPolling();
         await fetchVideoDetails(activeVideoId, true);
         await fetchVideoLogs(activeVideoId);
         await loadVideos(true);

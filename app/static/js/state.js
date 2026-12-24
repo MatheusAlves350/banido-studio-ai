@@ -65,12 +65,50 @@ async function loadModelCatalog(refresh = false) {
     fillModelSelect(document.getElementById("select-nvidia-default-model"), NVIDIA_MODELS);
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-    setupEventListeners();
-    loadSettings(true);
-    loadGameHistory();
-    loadVideos(true);
-    pollServerStatus();
-    statusHeartbeat = setInterval(pollServerStatus, 3000);
-});
+let statusHeartbeatActive = false;
+
+function stopStatusHeartbeat() {
+    if (statusHeartbeat) {
+        clearTimeout(statusHeartbeat);
+        statusHeartbeat = null;
+    }
+}
+
+function scheduleStatusHeartbeat(delayMs = 3000) {
+    stopStatusHeartbeat();
+    if (!statusHeartbeatActive || (typeof document !== "undefined" && document.hidden)) return;
+    statusHeartbeat = setTimeout(runStatusHeartbeat, delayMs);
+}
+
+async function runStatusHeartbeat() {
+    stopStatusHeartbeat();
+    if (!statusHeartbeatActive || (typeof document !== "undefined" && document.hidden)) return;
+    try {
+        await pollServerStatus();
+    } finally {
+        scheduleStatusHeartbeat(3000);
+    }
+}
+
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+        if (!statusHeartbeatActive) return;
+        if (document.hidden) {
+            stopStatusHeartbeat();
+        } else {
+            runStatusHeartbeat();
+        }
+    });
+
+    document.addEventListener("DOMContentLoaded", () => {
+        setupEventListeners();
+        loadSettings(true);
+        loadGameHistory();
+        loadVideos(true);
+        statusHeartbeatActive = true;
+        if (!document.hidden) {
+            runStatusHeartbeat();
+        }
+    });
+}
 
