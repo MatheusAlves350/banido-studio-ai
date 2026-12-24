@@ -5,6 +5,7 @@ from pydantic import BaseModel
 
 from app.database import (
     get_video_by_id,
+    get_video_data_fields,
     get_video_validation_metadata,
     save_video_result,
     update_video_info,
@@ -129,8 +130,8 @@ class ThumbnailRequest(BaseModel):
 @router.get("/api/thumbnails/{video_id}")
 def get_thumbnails(video_id: int):
     """Última sugestão de miniaturas salva para o vídeo (B6)."""
-    video = get_video_by_id(video_id)
-    if not video or not video.get("data"):
+    video = get_video_data_fields(video_id, ("thumbnails",))
+    if not video or not video.get("has_data"):
         raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
     return sanitize_thumbnails(video["data"].get("thumbnails"))
 
@@ -194,8 +195,8 @@ def get_ollama_status():
 
 @router.get("/api/claude-prompt/{video_id}")
 def get_claude_prompt(video_id: int):
-    video = get_video_by_id(video_id)
-    if not video or not video.get("data"):
+    video = get_video_data_fields(video_id, ("raw_transcript_prompt",))
+    if not video or not video.get("has_data"):
         raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
     raw_prompt = video["data"].get("raw_transcript_prompt", "")
     full_prompt = generate_claude_web_prompt(raw_prompt)

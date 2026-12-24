@@ -3,7 +3,7 @@ import sqlite3
 import json
 import threading
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -691,6 +691,136 @@ def get_video_by_id(video_id: int, include_data: bool = True) -> dict[str, Any] 
 
     conn.close()
     return res
+
+
+_ALLOWED_VIDEO_DATA_FIELDS = frozenset({
+    "chapters",
+    "highlights",
+    "thumbnails",
+    "raw_transcript_prompt",
+    "speaker_samples",
+    "segments",
+})
+
+
+def get_video_data_fields(video_id: int, fields: Sequence[str]) -> dict[str, Any] | None:
+    """Consulta metadados básicos do vídeo e apenas os subcampos pedidos de `video_data.data_json`.
+
+    Usa `json_extract` e `json_type` no SQLite para evitar desserializar arrays grandes
+    (como `segments` e `hype_scores`) e omite a consulta desnecessária a `job_history`.
+    Recorre ao `json.loads` completo se o SQLite levantar `sqlite3.OperationalError`
+    (ex.: ambiente sem extensão JSON1 ou JSON malformado).
+    """
+    if isinstance(fields, str):
+        raise ValueError("`fields` deve ser uma sequência de nomes de campos, não uma string.")
+
+    requested: list[str] = []
+    seen: set[str] = set()
+    for field in fields:
+        if not isinstance(field, str) or field not in _ALLOWED_VIDEO_DATA_FIELDS:
+            raise ValueError(f"Campo não permitido em video_data: {field!r}")
+        if field not in seen:
+            seen.add(field)
+            requested.append(field)
+
+    select_parts = [
+        "v.id",
+        "v.file_path",
+        "v.duration_sec",
+        "v.mtime",
+        """CASE
+                    WHEN vd.data_json IS NOT NULL
+                         AND TRIM(vd.data_json) != ''
+                         AND json_type(vd.data_json) = 'object'
+                    THEN EXISTS (SELECT 1 FROM json_each(vd.data_json))
+                    ELSE 0
+                END AS has_data""",
+    ]
+    for field in requested:
+        select_parts.append(f"json_type(vd.data_json, '$.{field}') AS {field}__type")
+        select_parts.append(f"json_extract(vd.data_json, '$.{field}') AS {field}__val")
+
+    sql = f"""
+            SELECT
+                {", ".join(select_parts)}
+            FROM videos v
+            LEFT JOIN video_data vd ON vd.video_id = v.id
+            WHERE v.id = ?
+            """
+
+    conn = get_connection()
+    c = conn.cursor()
+    try:
+        try:
+            c.execute(sql, (video_id,))
+            row = c.fetchone()
+            if not row:
+                return None
+
+            data: dict[str, Any] = {}
+            for field in requested:
+                field_type = row[f"{field}__type"]
+                if field_type is None:
+                    continue
+                raw_val = row[f"{field}__val"]
+                if field_type == "null":
+                    data[field] = None
+                elif field_type == "true":
+                    data[field] = True
+                elif field_type == "false":
+                    data[field] = False
+                elif field_type in ("array", "object"):
+                    if isinstance(raw_val, str):
+                        data[field] = json.loads(raw_val)
+                    else:
+                        data[field] = raw_val
+                else:
+                    data[field] = raw_val
+
+            return {
+                "id": row["id"],
+                "file_path": row["file_path"],
+                "duration_sec": row["duration_sec"],
+                "mtime": row["mtime"],
+                "has_data": bool(row["has_data"]),
+                "data": data,
+            }
+        except sqlite3.OperationalError:
+            c.execute("""
+            SELECT v.id, v.file_path, v.duration_sec, v.mtime, vd.data_json
+            FROM videos v
+            LEFT JOIN video_data vd ON vd.video_id = v.id
+            WHERE v.id = ?
+            """, (video_id,))
+            row = c.fetchone()
+            if not row:
+                return None
+
+            full_data: dict[str, Any] = {}
+            raw_json = row["data_json"]
+            if raw_json:
+                try:
+                    loaded = json.loads(raw_json)
+                    if isinstance(loaded, dict):
+                        full_data = loaded
+                except (ValueError, TypeError):
+                    full_data = {}
+
+            data = {
+                field: full_data[field]
+                for field in requested
+                if field in full_data
+            }
+            return {
+                "id": row["id"],
+                "file_path": row["file_path"],
+                "duration_sec": row["duration_sec"],
+                "mtime": row["mtime"],
+                "has_data": bool(full_data),
+                "data": data,
+            }
+    finally:
+        conn.close()
 
 
 _VALIDATION_METADATA_KEYS = (

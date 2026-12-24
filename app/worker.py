@@ -111,8 +111,8 @@ def _resolve_temp_job_dir(video_id: int) -> Path:
     return temp_job_dir
 
 
-def _load_video_and_path(video_id: int) -> tuple[dict[str, Any], Path]:
-    video = get_video_by_id(video_id)
+def _load_video_and_path(video_id: int, include_data: bool = False) -> tuple[dict[str, Any], Path]:
+    video = get_video_by_id(video_id, include_data=include_data)
     if not video:
         raise RuntimeError(f"Vídeo #{video_id} não encontrado no banco de dados.")
     mkv_path = Path(video["file_path"])
@@ -536,7 +536,7 @@ def _run_video_pipeline(
     t_start: float,
     report: ReportFn,
 ) -> None:
-    video, mkv_path = _load_video_and_path(video_id)
+    video, mkv_path = _load_video_and_path(video_id, include_data=(mode == "ai_only"))
 
     mosaics_dir = DATABASE_DIR / "mosaics"
     mosaics_dir.mkdir(parents=True, exist_ok=True)

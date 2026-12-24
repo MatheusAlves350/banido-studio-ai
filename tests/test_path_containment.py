@@ -73,6 +73,18 @@ def test_media_rename_e_export_chapters_rejeitam_caminhos_fora_de_obs_dir(tmp_pa
             "data": {"chapters": [{"timestamp": "00:00:00", "title": "Início"}]},
         },
     )
+    monkeypatch.setattr(
+        media,
+        "get_video_data_fields",
+        lambda vid, fields: {
+            "id": vid,
+            "file_path": str(outside_mkv),
+            "duration_sec": 60.0,
+            "mtime": 0.0,
+            "has_data": True,
+            "data": {"chapters": [{"timestamp": "00:00:00", "title": "Início"}]},
+        },
+    )
 
     with pytest.raises(HTTPException) as err_rename:
         media.rename_video(1, media.RenameRequest(title="Novo", game_name="Jogo"))

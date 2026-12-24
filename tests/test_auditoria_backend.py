@@ -404,8 +404,20 @@ def test_ai_router_busy_and_empty_data(monkeypatch):
 
     client = TestClient(m.app, headers={"X-Banido-Token": m.API_AUTH_TOKEN})
 
-    # data == {} (retorno padrão de get_video_by_id quando data_json está vazio) deve dar 404
+    # data == {} (retorno padrão quando data_json está vazio) deve dar 404
     monkeypatch.setattr(rai, "get_video_by_id", lambda vid: {"id": vid, "data": {}})
+    monkeypatch.setattr(
+        rai,
+        "get_video_data_fields",
+        lambda vid, fields: {
+            "id": vid,
+            "file_path": "",
+            "duration_sec": 0.0,
+            "mtime": 0.0,
+            "has_data": False,
+            "data": {},
+        },
+    )
     monkeypatch.setattr(rai, "_ensure_not_busy", lambda *a, **k: None)
     assert client.get("/api/ai/estimate/1").status_code == 404
     assert client.get("/api/validate-metadata/1").status_code == 404

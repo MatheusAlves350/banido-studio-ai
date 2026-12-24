@@ -409,7 +409,7 @@ def reconcile_worker_processes():
                 _cleanup_orphan_audio_norm_temps()
             continue
 
-        video = get_video_by_id(vid)
+        video = get_video_by_id(vid, include_data=False)
         if video and video.get("status") == "processing":
             err_msg = f"Processo worker encerrou abruptamente ({crash_summary or f'código {ret}'}). Verifique o log."
             if has_video_data(vid):

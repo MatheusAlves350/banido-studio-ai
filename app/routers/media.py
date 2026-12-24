@@ -12,7 +12,7 @@ from app.config import (
     TEMP_DIR
 )
 from app.database import (
-    get_video_by_id, update_video_paths_after_rename
+    get_video_by_id, get_video_data_fields, update_video_paths_after_rename
 )
 from app.ai.validator import probe_video_format
 from app.ai.youtube import build_chapters_text
@@ -163,7 +163,7 @@ class CutRequest(BaseModel):
 @router.post("/api/cut")
 def cut_highlight(req: CutRequest):
     _ensure_not_busy(req.video_id, "exportar cortes deste vídeo")
-    video = get_video_by_id(req.video_id)
+    video = get_video_by_id(req.video_id, include_data=False)
     if not video:
         raise HTTPException(status_code=404, detail="Vídeo não encontrado")
 
@@ -269,8 +269,8 @@ class EmbedChaptersRequest(BaseModel):
 @router.post("/api/embed-chapters/{video_id}")
 def embed_chapters(video_id: int, req: EmbedChaptersRequest):
     _ensure_not_busy(video_id, "embutir capítulos neste MKV")
-    video = get_video_by_id(video_id)
-    if not video or not video.get("data"):
+    video = get_video_data_fields(video_id, ("chapters", "highlights"))
+    if not video or not video.get("has_data"):
         raise HTTPException(status_code=404, detail="Vídeo ou dados de capítulos não encontrados")
 
     mode = (req.mode or "both").strip().lower()
@@ -291,8 +291,8 @@ def embed_chapters(video_id: int, req: EmbedChaptersRequest):
 
 
 def _chapters_text_for_video(video_id: int):
-    video = get_video_by_id(video_id)
-    if not video or not video.get("data") or not video["data"].get("chapters"):
+    video = get_video_data_fields(video_id, ("chapters",))
+    if not video or not video.get("has_data") or not video["data"].get("chapters"):
         raise HTTPException(status_code=404, detail="Esta gravação ainda não tem capítulos. Analise o vídeo com a IA primeiro.")
     text = build_chapters_text(video["data"]["chapters"], duration_sec=video.get("duration_sec"))
     count = len(text.splitlines())
