@@ -13,6 +13,7 @@ from app import security
 STATIC_DIR = Path(__file__).resolve().parent.parent / "app" / "static"
 STYLE_CSS = STATIC_DIR / "style.css"
 UPDATER_CSS = STATIC_DIR / "updater.css"
+DIAGNOSTICS_JS = STATIC_DIR / "diagnostics.js"
 
 
 def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
@@ -209,3 +210,43 @@ def test_login_page_html_contrast_focus_visible_and_isolation():
     assert _contrast_ratio(border_rgb, form_rgb) >= 3.0
     assert _contrast_ratio(border_rgb, input_bg_rgb) >= 3.0
     assert _contrast_ratio(focus_rgb, form_rgb) >= 3.0
+
+
+def test_diagnostics_sidebar_button_inherits_btn_settings_border():
+    js = DIAGNOSTICS_JS.read_text(encoding="utf-8")
+    header = re.search(r'if\s*\(\s*footer\s*&&\s*!\$\("btn-open-diagnostics"\)\s*\)\s*\{', js)
+    assert header is not None, "Bloco de criação de #btn-open-diagnostics não encontrado em diagnostics.js"
+
+    depth = 1
+    idx = header.end()
+    while idx < len(js) and depth > 0:
+        if js[idx] == "{":
+            depth += 1
+        elif js[idx] == "}":
+            depth -= 1
+        idx += 1
+    assert depth == 0, "Chaves desbalanceadas no bloco de #btn-open-diagnostics em diagnostics.js"
+    block = js[header.end() : idx - 1]
+
+    assert 'b.id = "btn-open-diagnostics";' in block
+    assert 'b.className = "btn-settings";' in block
+    assert "borderColor" not in block
+    assert "border-color" not in block
+    assert "style.border" not in block
+    assert "rgba(" not in block
+
+    css = STYLE_CSS.read_text(encoding="utf-8")
+    hover_block = _extract_block(
+        css,
+        ".btn-secondary:hover:not(:disabled), .btn-settings:hover, .btn-cut:hover:not(:disabled), .btn-close:hover",
+    )
+    assert "border-color: var(--muted);" in hover_block
+
+    dark_vars, light_vars = _load_theme_vars()
+    for theme_name, theme_vars in (("dark", dark_vars), ("light", light_vars)):
+        muted_rgb = _hex_to_rgb(_resolve_var("--muted", theme_vars))
+        sidebar_rgb = _hex_to_rgb(_resolve_var("--bg-sidebar", theme_vars))
+        ratio_hover = _contrast_ratio(muted_rgb, sidebar_rgb)
+        assert ratio_hover >= 3.0, (
+            f"{theme_name} .btn-settings:hover --muted vs --bg-sidebar: {ratio_hover:.2f}:1 (< 3.0:1)"
+        )
