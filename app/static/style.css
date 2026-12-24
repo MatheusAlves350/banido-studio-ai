@@ -559,6 +559,48 @@ button:disabled { cursor: default; opacity: 0.5; }
 /* ---------- Etapas 1 e 2 ---------- */
 
 .action-bar { display: flex; flex-direction: column; gap: 16px; }
+.action-bar.is-collapsed { padding: 12px 16px; gap: 0; }
+.setup-summary-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+}
+.setup-summary-info {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+    flex: 1 1 260px;
+    min-width: 0;
+}
+.setup-summary-title {
+    font-size: 0.84375rem;
+    font-weight: 600;
+    color: var(--text);
+}
+.setup-summary-meta {
+    font-size: 0.8125rem;
+    color: var(--muted);
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.setup-summary-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+.setup-form-body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+.action-bar.has-summary:not(.is-collapsed) .setup-form-body {
+    padding-top: 14px;
+    border-top: 1px solid var(--line-soft);
+}
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field-label { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 0.84375rem; }
 .field-hint { font-size: 0.78125rem; color: var(--faint); }
@@ -733,10 +775,14 @@ progress.progress-bar::-moz-progress-bar {
 
 /* ---------- Log técnico ---------- */
 
+.console-card.is-collapsed { padding: 12px 16px; }
+.console-card.is-collapsed .console-header { margin-bottom: 0; }
+.console-card.is-collapsed .autoscroll-label,
+.console-card.is-collapsed #btn-copy-log { display: none; }
 .console-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
-.console-title-wrap { display: flex; align-items: center; gap: 10px; }
+.console-title-wrap { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
 .console-title-wrap h3 { margin: 0; }
-.console-meta-badge { font-size: 0.75rem; color: var(--muted); }
+.console-meta-badge { font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
 .console-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .autoscroll-label { display: inline-flex; align-items: center; gap: 6px; font-size: 0.78125rem; color: var(--muted); }
 .console-output {

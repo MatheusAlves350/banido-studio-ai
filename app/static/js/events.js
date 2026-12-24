@@ -173,6 +173,18 @@ function setupEventListeners() {
     document.getElementById("btn-resume-paused")?.addEventListener("click", resumePausedProcessing);
     document.getElementById("btn-normalize-batch").addEventListener("click", toggleBatchAudioNormalize);
     document.getElementById("btn-reanalyze-ai").addEventListener("click", reanalyzeAiOnly);
+    document.getElementById("btn-summary-reanalyze-ai")?.addEventListener("click", reanalyzeAiOnly);
+    document.getElementById("btn-toggle-setup")?.addEventListener("click", () => {
+        if (typeof setSetupExpanded === "function") {
+            const expanded = typeof isSetupExpandedForCompleted !== "undefined" ? isSetupExpandedForCompleted : false;
+            setSetupExpanded(!expanded);
+        }
+    });
+    document.getElementById("btn-summary-view-log")?.addEventListener("click", () => {
+        if (typeof openTechnicalLog === "function") {
+            openTechnicalLog();
+        }
+    });
     document.getElementById("btn-retry-ai-only").addEventListener("click", reanalyzeAiOnly);
     document.getElementById("btn-reset-process").addEventListener("click", resetProcessing);
     document.getElementById("btn-retry-process").addEventListener("click", () => resetProcessing(true));
@@ -181,18 +193,44 @@ function setupEventListeners() {
     document.getElementById("btn-show-log-from-err").addEventListener("click", () => {
         const cc = document.getElementById("console-card");
         const co = document.getElementById("console-output");
-        cc.style.display = "block";
-        co.style.display = "block";
-        document.getElementById("btn-toggle-console-body")?.setAttribute("aria-expanded", "true");
-        scrollIntoViewRespectingMotion(cc);
+        if (cc) cc.style.display = "block";
+        if (typeof setConsoleExpanded === "function") {
+            setConsoleExpanded(true);
+        } else {
+            if (co) co.style.display = "block";
+            document.getElementById("btn-toggle-console-body")?.setAttribute("aria-expanded", "true");
+        }
+        if (
+            typeof activeVideoId !== "undefined" &&
+            activeVideoId &&
+            typeof fetchVideoLogs === "function" &&
+            (typeof logsLoadedForVideoId === "undefined" || logsLoadedForVideoId !== activeVideoId)
+        ) {
+            fetchVideoLogs(activeVideoId, { forceLoad: true });
+        }
+        if (cc) scrollIntoViewRespectingMotion(cc);
     });
 
     // Console controls
     document.getElementById("btn-toggle-console-body").addEventListener("click", (e) => {
         const out = document.getElementById("console-output");
-        const opening = out.style.display === "none";
-        out.style.display = opening ? "block" : "none";
-        e.currentTarget.setAttribute("aria-expanded", opening ? "true" : "false");
+        const opening = out ? out.style.display === "none" : true;
+        if (typeof setConsoleExpanded === "function") {
+            setConsoleExpanded(opening);
+        } else {
+            if (out) out.style.display = opening ? "block" : "none";
+            e.currentTarget.setAttribute("aria-expanded", opening ? "true" : "false");
+        }
+        if (
+            opening &&
+            typeof activeVideoId !== "undefined" &&
+            activeVideoId &&
+            typeof fetchVideoLogs === "function" &&
+            (typeof logsLoadedForVideoId === "undefined" || logsLoadedForVideoId !== activeVideoId)
+        ) {
+            if (out) out.textContent = "Carregando log...";
+            fetchVideoLogs(activeVideoId, { forceLoad: true });
+        }
     });
     document.getElementById("btn-copy-log").addEventListener("click", (e) => {
         copyWithFeedback(e.currentTarget, lastRawLogText || "", { okLabel: "Log copiado!" });

@@ -1,3 +1,9 @@
+let activeVideoStatus = null;
+let activeVideoLatestJob = undefined;
+let isSetupExpandedForCompleted = false;
+let isConsoleExpanded = false;
+let logsLoadedForVideoId = null;
+
 async function loadVideos(sync = true) {
     try {
         const res = await fetch(`/api/videos?sync=${sync ? "1" : "0"}`);
@@ -187,7 +193,12 @@ async function saveVideoGameAndContext(saveDefaultContext = false) {
             gameHistory = d.games;
             renderGameHistoryChips();
         }
-        if (reqVideoId === activeVideoId) showStatus("Salvo");
+        if (reqVideoId === activeVideoId) {
+            showStatus("Salvo");
+            if (activeVideoStatus === "completed") {
+                updateSetupSummaryBar(idx !== -1 ? allVideos[idx] : null);
+            }
+        }
     } catch (e) {
         console.error("Erro ao salvar jogo/contexto:", e);
         if (reqVideoId === activeVideoId) showStatus("Erro ao salvar");
@@ -426,9 +437,145 @@ function syncGameSelectorInput(gameName, sessionContext = "") {
     highlightMatchingGameChip(clean);
 }
 
+function formatConsoleJobBadge(j) {
+    const statusMap = {
+        running: "Em andamento",
+        completed: "Concluído",
+        error: "Erro",
+        cancelled: "Cancelado",
+        interrupted: "Interrompido"
+    };
+    const stLabel = statusMap[j.status] || String(j.status || "").toUpperCase();
+    const pidTxt = j.pid ? ` • PID ${j.pid}` : "";
+    return `Processamento #${j.id}: ${stLabel}${pidTxt}, ${formatDuration(j.elapsed_sec)}, ${j.model || j.engine}`;
+}
+
+function updateSetupSummaryBar(v) {
+    const metaEl = document.getElementById("setup-summary-meta");
+    if (!metaEl) return;
+    const gameFromInput = (document.getElementById("custom-game-input")?.value || "").trim();
+    const ctxFromInput = (document.getElementById("session-context-input")?.value || "").trim();
+    const gameName = ((v && (v.game_name || (v.data && v.data.main_game))) || gameFromInput || "").trim();
+    const sessionCtx = ((v && v.session_context) || ctxFromInput || "").trim();
+    const parts = [];
+    parts.push(gameName ? `Jogo: ${gameName}` : "Jogo não informado");
+    if (sessionCtx) {
+        parts.push(`Contexto: ${sessionCtx}`);
+    }
+    const audioNormalized = v ? Boolean(v.audio_normalized) : false;
+    parts.push(audioNormalized ? "Volume ajustado" : "Volume original");
+    metaEl.textContent = parts.join(" · ");
+}
+
+function setSetupExpanded(expanded) {
+    const setupSection = document.getElementById("step-setup");
+    const formBody = document.getElementById("setup-form-body");
+    const toggleBtn = document.getElementById("btn-toggle-setup");
+    const isCompleted = activeVideoStatus === "completed";
+    const shouldExpand = !isCompleted || Boolean(expanded);
+    isSetupExpandedForCompleted = isCompleted ? Boolean(expanded) : false;
+
+    if (setupSection && setupSection.classList) {
+        setupSection.classList.toggle("is-collapsed", isCompleted && !shouldExpand);
+    }
+    if (formBody) {
+        formBody.style.display = shouldExpand ? "" : "none";
+    }
+    if (toggleBtn) {
+        toggleBtn.setAttribute("aria-expanded", shouldExpand ? "true" : "false");
+        toggleBtn.textContent = shouldExpand ? "Ocultar configuração" : "Reconfigurar";
+    }
+}
+
+function setConsoleExpanded(expanded) {
+    const consoleCard = document.getElementById("console-card");
+    const consoleOut = document.getElementById("console-output");
+    const toggleBtn = document.getElementById("btn-toggle-console-body");
+    const open = Boolean(expanded);
+    isConsoleExpanded = open;
+
+    if (consoleCard && consoleCard.classList) {
+        consoleCard.classList.toggle("is-collapsed", !open);
+    }
+    if (consoleOut) {
+        consoleOut.style.display = open ? "block" : "none";
+    }
+    if (toggleBtn) {
+        toggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
+        toggleBtn.textContent = open ? "Ocultar log" : "Mostrar log";
+    }
+}
+
+function applyWorkspaceLayoutForStatus(v) {
+    const isCompleted = Boolean(v && v.status === "completed");
+    const setupSection = document.getElementById("step-setup");
+    const summaryBar = document.getElementById("setup-summary-bar");
+    const viewLogBtn = document.getElementById("btn-summary-view-log");
+    const consoleCard = document.getElementById("console-card");
+    const resultsContainer = document.getElementById("results-container");
+    const progressContainer = document.getElementById("progress-container");
+
+    if (setupSection && setupSection.classList) {
+        setupSection.classList.toggle("has-summary", isCompleted);
+    }
+    if (summaryBar) {
+        summaryBar.style.display = isCompleted ? "" : "none";
+    }
+    if (isCompleted) {
+        updateSetupSummaryBar(v);
+        if (viewLogBtn) {
+            const hasNoJob = Object.prototype.hasOwnProperty.call(v, "latest_job") && v.latest_job === null;
+            viewLogBtn.style.display = hasNoJob ? "none" : "";
+        }
+        setSetupExpanded(isSetupExpandedForCompleted);
+    } else {
+        setSetupExpanded(true);
+    }
+
+    if (
+        consoleCard &&
+        resultsContainer &&
+        progressContainer &&
+        consoleCard.parentNode &&
+        typeof consoleCard.parentNode.insertBefore === "function"
+    ) {
+        if (isCompleted) {
+            if (resultsContainer.nextSibling !== consoleCard) {
+                consoleCard.parentNode.insertBefore(consoleCard, resultsContainer.nextSibling);
+            }
+        } else {
+            if (progressContainer.nextSibling !== consoleCard) {
+                consoleCard.parentNode.insertBefore(consoleCard, progressContainer.nextSibling);
+            }
+        }
+    }
+}
+
+async function openTechnicalLog() {
+    const consoleCard = document.getElementById("console-card");
+    const consoleOut = document.getElementById("console-output");
+    if (!consoleCard) return;
+
+    setConsoleExpanded(true);
+    if (activeVideoId && logsLoadedForVideoId !== activeVideoId) {
+        if (consoleOut) consoleOut.textContent = "Carregando log...";
+        await fetchVideoLogs(activeVideoId, { forceLoad: true });
+    } else {
+        consoleCard.style.display = "block";
+    }
+    if (consoleCard.style.display !== "none" && typeof scrollIntoViewRespectingMotion === "function") {
+        scrollIntoViewRespectingMotion(consoleCard, { block: "start" });
+    }
+}
+
 async function selectVideo(videoId) {
     const prevVideoId = activeVideoId;
     activeVideoId = videoId;
+    activeVideoStatus = null;
+    activeVideoLatestJob = undefined;
+    isSetupExpandedForCompleted = false;
+    isConsoleExpanded = false;
+    logsLoadedForVideoId = null;
     revokeAllPreviewUrls();
     syncActiveVideoListSelection(prevVideoId, videoId);
 
@@ -461,42 +608,78 @@ async function selectVideo(videoId) {
     if (typeof refreshTokenEstimate === "function") refreshTokenEstimate();
 }
 
-async function fetchVideoLogs(videoId) {
+async function fetchVideoLogs(videoId, options = {}) {
     if (videoId !== activeVideoId) return;
+    const forceLoad = Boolean(options && options.forceLoad);
     const consoleCard = document.getElementById("console-card");
     const consoleOut = document.getElementById("console-output");
     const jobBadge = document.getElementById("console-job-badge");
-    const autoScroll = document.getElementById("chk-autoscroll").checked;
+    const autoScrollEl = document.getElementById("chk-autoscroll");
+    const autoScroll = Boolean(autoScrollEl && autoScrollEl.checked);
+    const viewLogBtn = document.getElementById("btn-summary-view-log");
+
+    const shouldLoadLines = Boolean(
+        forceLoad ||
+        isConsoleExpanded ||
+        activeVideoStatus === "processing" ||
+        activeVideoStatus === "error"
+    );
+
+    if (!shouldLoadLines && activeVideoStatus === "completed") {
+        if (activeVideoLatestJob) {
+            if (consoleCard) consoleCard.style.display = "block";
+            if (viewLogBtn) viewLogBtn.style.display = "";
+            if (jobBadge) jobBadge.innerText = formatConsoleJobBadge(activeVideoLatestJob);
+            setConsoleExpanded(false);
+            if (consoleOut && logsLoadedForVideoId !== videoId) {
+                consoleOut.textContent = "Clique em “Mostrar log” para carregar o log técnico.";
+            }
+            return;
+        }
+        if (activeVideoLatestJob === null) {
+            if (consoleCard) consoleCard.style.display = "none";
+            if (viewLogBtn) viewLogBtn.style.display = "none";
+            return;
+        }
+    }
 
     try {
-        const res = await fetch(`/api/logs/video/${videoId}?tail=250`);
+        const tailParam = shouldLoadLines ? 250 : 1;
+        const res = await fetch(`/api/logs/video/${videoId}?tail=${tailParam}`);
         if (videoId !== activeVideoId) return;
         const d = await res.json().catch(() => ({}));
         if (videoId !== activeVideoId) return;
         if (!res.ok) return;
         if (!d.has_job) {
-            consoleCard.style.display = "none";
+            if (consoleCard) consoleCard.style.display = "none";
+            if (viewLogBtn && activeVideoStatus === "completed") viewLogBtn.style.display = "none";
             return;
         }
 
-        consoleCard.style.display = "block";
-        const j = d.job;
-        const statusMap = {
-            running: "Em andamento",
-            completed: "Concluído",
-            error: "Erro",
-            cancelled: "Cancelado",
-            interrupted: "Interrompido"
-        };
-        const stLabel = statusMap[j.status] || String(j.status || "").toUpperCase();
-        const pidTxt = j.pid ? ` • PID ${j.pid}` : "";
-        jobBadge.innerText = `Processamento #${j.id}: ${stLabel}${pidTxt}, ${formatDuration(j.elapsed_sec)}, ${j.model || j.engine}`;
+        if (consoleCard) consoleCard.style.display = "block";
+        if (viewLogBtn && activeVideoStatus === "completed") viewLogBtn.style.display = "";
+        if (d.job) {
+            activeVideoLatestJob = d.job;
+            if (jobBadge) jobBadge.innerText = formatConsoleJobBadge(d.job);
+        }
 
-        if (d.log_text !== lastRawLogText) {
-            lastRawLogText = d.log_text || "";
-            consoleOut.innerHTML = colorizeLogHtml(lastRawLogText);
-            if (autoScroll) {
-                consoleOut.scrollTop = consoleOut.scrollHeight;
+        if (!shouldLoadLines) {
+            setConsoleExpanded(false);
+            if (consoleOut && logsLoadedForVideoId !== videoId) {
+                consoleOut.textContent = "Clique em “Mostrar log” para carregar o log técnico.";
+            }
+            return;
+        }
+
+        const nextLogText = d.log_text || "";
+        if (nextLogText !== lastRawLogText || logsLoadedForVideoId !== videoId) {
+            lastRawLogText = nextLogText;
+            logsLoadedForVideoId = videoId;
+            if (consoleOut) {
+                consoleOut.innerHTML = colorizeLogHtml(lastRawLogText);
+                if (autoScroll) {
+                    consoleOut.scrollTop = consoleOut.scrollHeight;
+                }
             }
         }
     } catch (e) {
@@ -515,6 +698,14 @@ async function fetchVideoDetails(videoId, includeData = true) {
         // Se estávamos em polling leve (includeData=false) e o vídeo acabou de concluir, busca os dados completos uma vez
         if (!includeData && v.status === "completed") {
             return fetchVideoDetails(videoId, true);
+        }
+
+        const prevStatus = activeVideoStatus;
+        activeVideoStatus = v.status;
+        activeVideoLatestJob = Object.prototype.hasOwnProperty.call(v, "latest_job") ? v.latest_job : undefined;
+        if (prevStatus === "processing" && v.status === "completed") {
+            isSetupExpandedForCompleted = false;
+            isConsoleExpanded = false;
         }
 
         // Sincronizar item na barra lateral sem recarregar tudo
@@ -600,8 +791,7 @@ async function fetchVideoDetails(videoId, includeData = true) {
             }
 
             // Expandir console automaticamente durante execução
-            document.getElementById("console-output").style.display = "block";
-            document.getElementById("btn-toggle-console-body")?.setAttribute("aria-expanded", "true");
+            setConsoleExpanded(true);
 
             if (!pollInterval) {
                 let pollInFlight = false;
@@ -653,6 +843,8 @@ async function fetchVideoDetails(videoId, includeData = true) {
                 resultsContainer.style.display = "block";
                 btnReanalyze.style.display = "inline-block";
                 btnReset.style.display = "inline-block";
+                setConsoleExpanded(isConsoleExpanded);
+                applyWorkspaceLayoutForStatus(v);
                 renderCompletedVideo(v);
             } else if (v.status === "error") {
                 progressContainer.style.display = "none";
@@ -661,8 +853,8 @@ async function fetchVideoDetails(videoId, includeData = true) {
                 btnReanalyze.style.display = "none";
                 btnReset.style.display = "inline-block";
                 showFriendlyError("O processamento falhou:", v);
-                document.getElementById("console-output").style.display = "block";
-                document.getElementById("btn-toggle-console-body")?.setAttribute("aria-expanded", "true");
+                setConsoleExpanded(true);
+                applyWorkspaceLayoutForStatus(v);
             } else {
                 // unprocessed
                 progressContainer.style.display = "none";
@@ -676,7 +868,12 @@ async function fetchVideoDetails(videoId, includeData = true) {
                 } else {
                     errorContainer.style.display = "none";
                 }
+                applyWorkspaceLayoutForStatus(v);
             }
+        }
+
+        if (v.status === "processing") {
+            applyWorkspaceLayoutForStatus(v);
         }
     } catch (e) {
         console.error("Erro ao obter detalhes:", e);
