@@ -236,6 +236,13 @@ function GbLivresDe([string]$caminho) {
     return $null
 }
 
+function PastaDadosParaDisco([string]$deviceId) {
+    if ($deviceId -ieq $env:SystemDrive) {
+        return (Join-Path $InstalacaoPadrao 'data')
+    }
+    return (Join-Path ($deviceId + '\') 'BanidoStudio\data')
+}
+
 # Escolha da pasta de dados sem precisar digitar caminho:
 #   numero da lista (Enter = 1, o disco com mais espaco), letra do disco (ex.: E), P = janela de pastas,
 #   ou, se preferir, um caminho completo.
@@ -247,13 +254,14 @@ function EscolherPastaDados($discos) {
             $i++
             $marca = ''
             if ($i -eq 1) { $marca = '   <- recomendado (mais espaco livre)' }
-            Write-Host ('    [{0}] Disco {1}   {2,7:N1} GB livres{3}' -f $i, $d.DeviceID, ($d.FreeSpace / 1GB), $marca)
+            $pastaSug = PastaDadosParaDisco $d.DeviceID
+            Write-Host ('    [{0}] Disco {1} ({2})   {3,7:N1} GB livres{4}' -f $i, $d.DeviceID, $pastaSug, ($d.FreeSpace / 1GB), $marca)
         }
         Write-Host '    [P] Escolher outra pasta (abre uma janela)'
         $r = Perguntar 'Digite o numero e aperte Enter (apenas Enter = opcao 1)' '1'
 
         if ($r -match '^\d+$' -and [int]$r -ge 1 -and [int]$r -le $discos.Count) {
-            return (Join-Path ($discos[[int]$r - 1].DeviceID + '\') 'BanidoStudio\data')
+            return (PastaDadosParaDisco $discos[[int]$r - 1].DeviceID)
         }
         if ($r -match '^[pP]$') {
             try {
@@ -263,7 +271,7 @@ function EscolherPastaDados($discos) {
                 $dlg.ShowNewFolderButton = $true
                 if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
                     $p = $dlg.SelectedPath
-                    if ($p.TrimEnd('\') -match '^[A-Za-z]:$') { $p = Join-Path $p 'BanidoStudio\data' }
+                    if ($p.TrimEnd('\') -match '^[A-Za-z]:$') { $p = PastaDadosParaDisco ($p.TrimEnd('\')) }
                     return $p
                 }
             } catch { Write-Host '    Nao consegui abrir a janela de pastas.' -ForegroundColor Yellow }
@@ -271,12 +279,12 @@ function EscolherPastaDados($discos) {
         }
         if ($r -match '^[A-Za-z]:?\\?$') {
             $letra = $r.Substring(0, 1).ToUpper()
-            return ($letra + ':\BanidoStudio\data')
+            return (PastaDadosParaDisco ($letra + ':'))
         }
         if ([IO.Path]::IsPathRooted($r)) { return $r }
         Write-Host "    Nao entendi '$r'. Digite o NUMERO da lista (por exemplo: 1)." -ForegroundColor Yellow
     }
-    if ($discos.Count -gt 0) { return (Join-Path ($discos[0].DeviceID + '\') 'BanidoStudio\data') }
+    if ($discos.Count -gt 0) { return (PastaDadosParaDisco $discos[0].DeviceID) }
     return (Join-Path $CodigoDir 'data')
 }
 
@@ -378,6 +386,41 @@ function EncerrarPythonDaInstalacao {
     }
 }
 
+# Guarda obrigatoria antes de robocopy /MIR: impede apagar raiz de disco, $InstallDir ou pasta de dados do usuario.
+function ValidarDestinoEspelho([string]$destino) {
+    if ([string]::IsNullOrWhiteSpace($destino)) {
+        throw 'Destino do espelho vazio. Operacao robocopy /MIR cancelada por seguranca.'
+    }
+    $destNorm = [IO.Path]::GetFullPath($destino).TrimEnd('\')
+    $rootNorm = [IO.Path]::GetPathRoot($destNorm).TrimEnd('\')
+    $installNorm = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
+    if ([string]::IsNullOrWhiteSpace($destNorm) -or ($destNorm -ieq $rootNorm) -or ($destNorm -match '^[A-Za-z]:$')) {
+        throw "Destino do espelho ($destNorm) aponta para raiz de disco. Operacao robocopy /MIR cancelada por seguranca."
+    }
+    if ($destNorm -ieq $installNorm) {
+        throw "Destino do espelho ($destNorm) coincide com a pasta de instalacao. Operacao robocopy /MIR cancelada por seguranca."
+    }
+    $candidatosDados = @()
+    if ($DadosDir) { $candidatosDados += $DadosDir }
+    $envExistente = LerEnv (Join-Path $destino '.env') 'BANIDO_BASE_DIR'
+    if ($envExistente) { $candidatosDados += $envExistente }
+    $extrasXd = @()
+    foreach ($cand in $candidatosDados) {
+        if ([string]::IsNullOrWhiteSpace($cand) -or -not [IO.Path]::IsPathRooted($cand)) { continue }
+        try {
+            $dadosNorm = [IO.Path]::GetFullPath($cand).TrimEnd('\')
+        } catch { continue }
+        if ($destNorm -ieq $dadosNorm) {
+            throw "Destino do espelho ($destNorm) coincide com a pasta de dados do usuario ($dadosNorm). Operacao robocopy /MIR cancelada por seguranca."
+        }
+        if ($dadosNorm.StartsWith($destNorm + '\', [StringComparison]::OrdinalIgnoreCase) -and
+            ($dadosNorm -ine (Join-Path $destNorm 'data'))) {
+            $extrasXd += $dadosNorm
+        }
+    }
+    return $extrasXd
+}
+
 function LerEnv([string]$arq, [string]$chave) {
     if (-not (Test-Path $arq)) { return $null }
     foreach ($l in (Get-Content $arq -Encoding UTF8)) {
@@ -448,9 +491,10 @@ try {
     if ((Resolve-Path $FonteDir).Path -ne (Resolve-Path $InstallDir -ErrorAction SilentlyContinue).Path -and
         (Resolve-Path $FonteDir).Path -ne $CodigoDir) {
         EncerrarPythonDaInstalacao
-        # /E copia subpastas; nada e apagado no destino (a pasta data fica intacta).
+        $xdExtrasDados = @(ValidarDestinoEspelho $CodigoDir)
+        # /MIR sincroniza removendo arquivos obsoletos no destino, preservando dados, .env, .venv e caches via /XD e /XF.
         $buildExcluir = Join-Path $FonteDir 'installer\build'
-        & robocopy $FonteDir $CodigoDir /E /R:3 /W:2 /NFL /NDL /NJH /NJS /NP /XD .git .github .venv venv data __pycache__ .pytest_cache .mypy_cache .ruff_cache .hypothesis $buildExcluir /XF .env | Out-Null
+        & robocopy $FonteDir $CodigoDir /MIR /R:3 /W:2 /NFL /NDL /NJH /NJS /NP /XD .git .github .venv venv data __pycache__ .pytest_cache .mypy_cache .ruff_cache .hypothesis $buildExcluir $xdExtrasDados /XF .env | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "robocopy falhou (codigo $LASTEXITCODE)" }
         $global:LASTEXITCODE = 0
     }
@@ -475,6 +519,7 @@ try {
         $discos = @(DiscosFixos | Sort-Object FreeSpace -Descending)
 
         $escolha = if ($DadosDir) { $DadosDir } else { EscolherPastaDados $discos }
+        if ($escolha.TrimEnd('\') -match '^[A-Za-z]:$') { $escolha = PastaDadosParaDisco ($escolha.TrimEnd('\')) }
         if (-not [IO.Path]::IsPathRooted($escolha)) { throw "Informe um caminho completo (ex.: E:\BanidoStudio\data). Recebi: $escolha" }
         New-Item -ItemType Directory -Force -Path $escolha | Out-Null
         $teste = Join-Path $escolha '.teste_escrita'

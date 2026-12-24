@@ -438,3 +438,82 @@ def test_instalador_valida_codigo_saida_import_torch_e_oferece_vcredist():
     assert "throw " in bloco_final
 
 
+def test_inno_setup_limpa_pasta_fonte_com_install_delete():
+    iss = (RAIZ / "installer" / "banido_studio.iss").read_text(encoding="utf-8")
+    secao = re.search(r"\[InstallDelete\](.*?)\[Files\]", iss, re.DOTALL)
+    assert secao, "Secao [InstallDelete] deve existir antes de [Files]"
+    assert 'Type: filesandordirs; Name: "{app}\\fonte"' in secao.group(1)
+
+
+def test_robocopy_usa_mir_com_guarda_de_destino_e_protecao_de_dados():
+    ps1 = (RAIZ / "installer" / "Instalar.ps1").read_text(encoding="ascii")
+    m_guarda = re.search(r"function ValidarDestinoEspelho\b.*?\n\}", ps1, re.DOTALL)
+    assert m_guarda, "function ValidarDestinoEspelho nao encontrada"
+    corpo = m_guarda.group(0)
+    assert "GetPathRoot" in corpo
+    assert "$InstallDir" in corpo
+    assert "$DadosDir" in corpo
+    assert "BANIDO_BASE_DIR" in corpo
+    assert "throw " in corpo
+
+    idx_guarda = ps1.index("ValidarDestinoEspelho $CodigoDir")
+    idx_robo = ps1.index("& robocopy $FonteDir $CodigoDir")
+    assert idx_guarda < idx_robo
+
+    m_robo = re.search(r"& robocopy \$FonteDir \$CodigoDir[^\r\n]+", ps1)
+    assert m_robo
+    cmd = m_robo.group(0)
+    assert " /MIR " in cmd
+    assert " /E " not in cmd
+    for pasta in (".git", ".github", ".venv", "venv", "data", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis"):
+        assert pasta in cmd, f"Pasta protegida ausente em /XD: {pasta}"
+    assert "/XF .env" in cmd
+
+
+def test_sugestao_pasta_dados_usa_localappdata_para_disco_do_sistema_e_testa_escrita():
+    iss = (RAIZ / "installer" / "banido_studio.iss").read_text(encoding="utf-8")
+    assert "function PastaDadosPadrao(): String;" in iss
+    assert "ExpandConstant('{localappdata}\\BanidoStudio\\data')" in iss
+    assert "DadosPage.Values[0] := PastaDadosPadrao();" in iss
+    assert "function TestarEscritaPasta(Pasta: String): Boolean;" in iss
+    assert "if not TestarEscritaPasta(Pasta) then" in iss
+
+    ps1 = (RAIZ / "installer" / "Instalar.ps1").read_text(encoding="ascii")
+    m_fn = re.search(r"function PastaDadosParaDisco\b.*?\n\}", ps1, re.DOTALL)
+    assert m_fn, "function PastaDadosParaDisco nao encontrada"
+    corpo = m_fn.group(0)
+    assert "$env:SystemDrive" in corpo
+    assert "Join-Path $InstalacaoPadrao 'data'" in corpo
+    assert "PastaDadosParaDisco" in ps1.split("function EscolherPastaDados", 1)[1]
+
+
+def test_inno_setup_sanitiza_caminho_raiz_em_dados_dir():
+    iss = (RAIZ / "installer" / "banido_studio.iss").read_text(encoding="utf-8")
+    m_san = re.search(r"function SanitizarDadosDir\b.*?end;", iss, re.DOTALL)
+    assert m_san, "function SanitizarDadosDir nao encontrada"
+    corpo = m_san.group(0)
+    assert "Limpo[Length(Limpo)] = '\\'" in corpo
+    assert "(Length(Limpo) = 2) and (Limpo[2] = ':')" in corpo
+    assert "':\\BanidoStudio\\data'" in corpo
+
+    m_dados = re.search(r"function DadosDir\(Param: String\): String;.*?end;", iss, re.DOTALL)
+    assert m_dados
+    assert "SanitizarDadosDir(DadosPage.Values[0])" in m_dados.group(0)
+    assert "RemoveBackslash(DadosPage.Values[0])" not in m_dados.group(0)
+
+
+def test_inno_setup_verifica_shellexec_e_tenta_reabrir_na_falha_de_atualizacao():
+    iss = (RAIZ / "installer" / "banido_studio.iss").read_text(encoding="utf-8")
+    m_step = re.search(r"procedure CurStepChanged\(CurStep: TSetupStep\);.*$", iss, re.DOTALL)
+    assert m_step, "procedure CurStepChanged nao encontrada"
+    corpo = m_step.group(0)
+    assert corpo.count("LaunchOk := ShellExec('', ExpandConstant('{app}\\Banido_Studio.bat'") == 2
+    assert corpo.count("if not LaunchOk then") == 2
+    assert "IntToStr(LaunchErr)" in corpo
+    assert "if IsAtualizacao and FileExists(LauncherPath) then" in corpo
+    # O ramo else (falha) nao pode marcar InstalacaoPsOk := True.
+    ramo_falha = corpo.split("else\n  begin", 1)[1]
+    assert "InstalacaoPsOk := True" not in ramo_falha
+    assert "instalacao.log" in ramo_falha
+
+

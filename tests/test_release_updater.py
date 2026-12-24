@@ -217,3 +217,32 @@ def test_check_devolve_a_lista_de_mudancas():
 def test_painel_mostra_a_lista_de_mudancas():
     js = (Path(__file__).resolve().parent.parent / "app" / "static" / "updater.js").read_text(encoding="utf-8")
     assert "upd-changes" in js and "info.changes" in js
+
+
+def test_launch_installer_nao_suprime_caixas_de_alerta(monkeypatch, tmp_path: Path):
+    chamadas: list[tuple[list[str], dict]] = []
+
+    def fake_popen(args, **kwargs):
+        chamadas.append((list(args), kwargs))
+        return object()
+
+    monkeypatch.setattr(ru.subprocess, "Popen", fake_popen)
+    exe = tmp_path / "BanidoStudio-Setup.exe"
+    ru.launch_installer(exe)
+
+    assert len(chamadas) == 1
+    args, kwargs = chamadas[0]
+    assert args == [str(exe), "/SILENT", "/NORESTART", "/ATUALIZACAO=1"]
+    assert "/SUPPRESSMSGBOXES" not in args
+    assert kwargs["close_fds"] is True
+
+
+def test_updater_js_exibe_aviso_progressivo_com_instalacao_log_na_reconexao():
+    js = (Path(__file__).resolve().parent.parent / "app" / "static" / "updater.js").read_text(encoding="utf-8")
+    assert "RECONNECT_WARN_MS" in js
+    assert "reconnectWarnTimer" in js
+    assert "instalacao.log" in js
+    assert "Área de Trabalho" in js
+    assert 'setUpdFeedback(warnMsg, "warn")' in js
+    assert "waitForServerAndReload(15 * 60 * 1000" in js
+
