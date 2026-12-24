@@ -1,5 +1,4 @@
 """Pipeline de transcrição: processa cada bloco e junta o resultado."""
-import os
 import gc
 import json
 import time
@@ -18,6 +17,7 @@ from app.audio_pipeline import (
     build_balanced_mix_array,
     SegmentedAudioExtractor, analyze_segmented_hype
 )
+from app.win_fs import safe_replace_windows
 from app.transcription.audio_tracks import (
     _mic_segment_is_real,
     _track_has_speech,
@@ -421,7 +421,7 @@ def run_transcription_pipeline(
                     "host_count": host_count,
                     "discord_count": discord_count
                 }, ensure_ascii=False), encoding="utf-8")
-                os.replace(str(ckpt_tmp), str(ckpt_path))
+                safe_replace_windows(ckpt_tmp, ckpt_path)
             except Exception:
                 pass
 
@@ -468,7 +468,7 @@ def run_transcription_pipeline(
             "speaker_samples": speaker_samples,
             "has_isolated_mic": has_isolated_mic
         }, ensure_ascii=False), encoding="utf-8")
-        os.replace(str(fck_tmp), str(final_ckpt_path))
+        safe_replace_windows(fck_tmp, final_ckpt_path)
         print(f"[CHECKPOINT] Checkpoint completo pós-SpeechBrain salvo em {final_ckpt_path.name}.", flush=True)
     except Exception as fck_save_err:
         print(f"[CHECKPOINT] Aviso ao salvar transcription_checkpoint: {fck_save_err}", flush=True)
@@ -833,7 +833,7 @@ def _run_parallel_segmented_pipeline(
                     "host_count": host_count,
                     "discord_count": discord_count
                 }, ensure_ascii=False), encoding="utf-8")
-                os.replace(str(ckpt_tmp), str(ckpt_path))
+                safe_replace_windows(ckpt_tmp, ckpt_path)
             except Exception:
                 pass
 
@@ -946,7 +946,7 @@ def _run_parallel_segmented_pipeline(
             "speaker_samples": speaker_samples,
             "has_isolated_mic": has_isolated_mic
         }, ensure_ascii=False), encoding="utf-8")
-        os.replace(str(fck_tmp), str(final_ckpt_path))
+        safe_replace_windows(fck_tmp, final_ckpt_path)
         print(f"[CHECKPOINT] Checkpoint completo pós-SpeechBrain salvo em {final_ckpt_path.name}.", flush=True)
     except Exception as fck_save_err:
         print(f"[CHECKPOINT] Aviso ao salvar transcription_checkpoint: {fck_save_err}", flush=True)

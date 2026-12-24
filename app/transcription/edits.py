@@ -12,6 +12,7 @@ from typing import Any
 from collections.abc import Iterable
 
 from app.config import DATABASE_DIR
+from app.win_fs import safe_replace_windows
 
 EDITS_DIR = DATABASE_DIR / "transcript_edits"
 MAX_TEXT_LEN = 1000
@@ -44,7 +45,7 @@ def save_edits(video_id: int, edits: dict[str, dict[str, Any]], directory: Path 
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps({"edits": edits}, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(path)
+    safe_replace_windows(tmp, path)
 
 
 def segment_matches(seg: dict[str, Any], start: float) -> bool:

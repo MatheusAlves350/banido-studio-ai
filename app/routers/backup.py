@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from app import backup
+from app.win_fs import safe_replace_windows
 from app.worker_control import (
     ACTIVE_PROCESSES, AUDIO_NORM_CHECK_CACHE, PROCESS_LOCK, RESTORE_RWLOCK, reconcile_worker_processes,
 )
@@ -81,7 +82,7 @@ async def backup_import(request: Request):
             info = backup.verify_backup(tmp)
         except backup.BackupError as e:
             raise HTTPException(status_code=400, detail=str(e))
-        tmp.replace(final)
+        safe_replace_windows(tmp, final)
     finally:
         tmp.unlink(missing_ok=True)
     info["name"] = final.name

@@ -16,6 +16,7 @@ from pathlib import Path
 from app.win_subproc import run_silent
 
 from app.config import PROJECT_ROOT
+from app.win_fs import safe_replace_windows, safe_unlink_windows
 
 ENV_PATH = PROJECT_ROOT / ".env"
 SETUP_DONE_KEY = "setup_done"
@@ -106,10 +107,10 @@ def upsert_env(updates: dict[str, str], path: Path | None = None) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write("\n".join(out) + "\n")
-        os.replace(tmp_name, env_path)
+        safe_replace_windows(tmp_name, env_path)
     except Exception:
         try:
-            os.unlink(tmp_name)
+            safe_unlink_windows(tmp_name, missing_ok=True)
         except OSError:
             pass
         raise

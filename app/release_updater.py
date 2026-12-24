@@ -18,6 +18,7 @@ from typing import Any
 from collections.abc import Callable
 
 from app.config import PROJECT_ROOT
+from app.win_fs import safe_replace_windows
 
 ASSET_NAME = "BanidoStudio-Setup.exe"
 SHA256_ASSET_NAME = ASSET_NAME + ".sha256"
@@ -242,7 +243,7 @@ def download_installer(
         )
     if progress:
         progress("Instalador conferido (SHA-256 igual ao publicado).")
-    os.replace(part, dest)
+    safe_replace_windows(part, dest)
     return dest
 
 

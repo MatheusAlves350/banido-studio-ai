@@ -7,6 +7,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from app.config import BASE_DIR
+from app.win_fs import safe_replace_windows, safe_unlink_windows
 from app.win_subproc import run_silent
 
 
@@ -127,7 +128,7 @@ def _read_obs_basic_setting(key: str) -> str:
 
 
 def atomic_write_bytes(target: Path, content: bytes) -> None:
-    """Grava bytes em arquivo temporário na pasta do destino e substitui atomicamente com os.replace."""
+    """Grava bytes em arquivo temporário na pasta do destino e substitui atomicamente com safe_replace_windows."""
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp")
     tmp_path = Path(tmp_name)
@@ -138,7 +139,7 @@ def atomic_write_bytes(target: Path, content: bytes) -> None:
             f.write(content)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp_path, target)
+        safe_replace_windows(tmp_path, target)
     except BaseException:
         if not closed:
             try:
@@ -146,7 +147,7 @@ def atomic_write_bytes(target: Path, content: bytes) -> None:
             except OSError:
                 pass
         try:
-            tmp_path.unlink(missing_ok=True)
+            safe_unlink_windows(tmp_path, missing_ok=True)
         except OSError:
             pass
         raise

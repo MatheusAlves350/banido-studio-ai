@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import DATABASE_DIR
+from app.win_fs import safe_replace_windows
 
 DEFAULT_GOOGLE_MODEL = "gemini-2.5-flash-lite"
 DEFAULT_NVIDIA_MODEL = "mistralai/mistral-large-4-1t-a52b"
@@ -84,7 +85,7 @@ def _write_disk_cache() -> None:
         merged.update(_CACHE)
         tmp_path = CACHE_FILE.with_suffix(".json.tmp")
         tmp_path.write_text(json.dumps(merged), encoding="utf-8")
-        tmp_path.replace(CACHE_FILE)
+        safe_replace_windows(tmp_path, CACHE_FILE)
     except Exception:
         pass  # só otimização: sem disco, o cache em memória continua valendo
 
