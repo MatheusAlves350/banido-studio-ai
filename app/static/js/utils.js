@@ -982,4 +982,172 @@ function createLabeledField({
     return { wrapper, label: labelEl, control, hint: hintEl, id: controlId };
 }
 
+const STATUS_INDICATOR_LABELS = {
+    ok: "Tudo certo",
+    warn: "Atenção",
+    error: "Precisa resolver",
+};
+
+const _STATUS_ICON_SHAPES = {
+    ok: "square-check",
+    warn: "triangle-alert",
+    error: "circle-x",
+};
+
+function _normalizeStatusKind(status) {
+    return status === "ok" || status === "warn" || status === "error" ? status : "";
+}
+
+function createStatusIconSvg(status) {
+    if (typeof document === "undefined") return null;
+    const kind = _normalizeStatusKind(status);
+    if (!kind) return null;
+
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "status-indicator-icon");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("width", "14");
+    svg.setAttribute("height", "14");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    svg.setAttribute("data-status-shape", _STATUS_ICON_SHAPES[kind]);
+
+    const addEl = (tag, attrs) => {
+        const node = document.createElementNS(ns, tag);
+        for (const [k, v] of Object.entries(attrs)) {
+            node.setAttribute(k, v);
+        }
+        svg.appendChild(node);
+    };
+
+    if (kind === "ok") {
+        addEl("rect", {
+            x: "2",
+            y: "2",
+            width: "12",
+            height: "12",
+            rx: "2.5",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.6",
+        });
+        addEl("path", {
+            d: "M5 8.2 7.2 10.4 11.2 5.8",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.6",
+            "stroke-linecap": "round",
+            "stroke-linejoin": "round",
+        });
+    } else if (kind === "warn") {
+        addEl("path", {
+            d: "M8 1.8 14.5 13.5H1.5Z",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.6",
+            "stroke-linejoin": "round",
+        });
+        addEl("path", {
+            d: "M8 6.1v3.3",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.6",
+            "stroke-linecap": "round",
+        });
+        addEl("circle", {
+            cx: "8",
+            cy: "11.5",
+            r: "0.95",
+            fill: "currentColor",
+        });
+    } else {
+        addEl("circle", {
+            cx: "8",
+            cy: "8",
+            r: "6.2",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.6",
+        });
+        addEl("path", {
+            d: "M5.6 5.6 10.4 10.4M10.4 5.6 5.6 10.4",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.6",
+            "stroke-linecap": "round",
+        });
+    }
+
+    return svg;
+}
+
+function createStatusIndicator(status, { label = "", className = "" } = {}) {
+    if (typeof document === "undefined") return null;
+    const kind = _normalizeStatusKind(status) || "warn";
+    const resolvedLabel = label || STATUS_INDICATOR_LABELS[kind] || "";
+
+    const el = document.createElement("span");
+    el.className = className
+        ? `status-indicator is-${kind} ${className}`
+        : `status-indicator is-${kind}`;
+    el.dataset.status = kind;
+
+    const icon = createStatusIconSvg(kind);
+    if (icon) el.appendChild(icon);
+
+    const textEl = document.createElement("span");
+    textEl.className = "status-indicator-label";
+    textEl.textContent = resolvedLabel;
+    el.appendChild(textEl);
+
+    return el;
+}
+
+function updateStatusBadge(el, { status = "", text = "", statusLabel = "" } = {}) {
+    if (!el || typeof document === "undefined") return;
+    const kind = _normalizeStatusKind(status);
+
+    el.style.color = "";
+    el.classList.remove("is-ok", "is-warn", "is-error", "has-status");
+
+    if (!kind) {
+        delete el.dataset.status;
+        el.textContent = text;
+        return;
+    }
+
+    el.classList.add(`is-${kind}`, "has-status");
+    el.dataset.status = kind;
+
+    const nodes = [];
+    const icon = createStatusIconSvg(kind);
+    if (icon) nodes.push(icon);
+
+    if (text) {
+        const valueEl = document.createElement("span");
+        valueEl.className = "status-badge-value";
+        valueEl.textContent = text;
+        nodes.push(valueEl);
+    }
+
+    const resolvedLabel = statusLabel || STATUS_INDICATOR_LABELS[kind] || "";
+    if (resolvedLabel) {
+        if (text) {
+            const sep = document.createElement("span");
+            sep.className = "status-badge-sep";
+            sep.setAttribute("aria-hidden", "true");
+            sep.textContent = " · ";
+            nodes.push(sep);
+        }
+        const labelEl = document.createElement("span");
+        labelEl.className = "status-indicator-label";
+        labelEl.textContent = resolvedLabel;
+        nodes.push(labelEl);
+    }
+
+    el.replaceChildren(...nodes);
+}
+
+
 

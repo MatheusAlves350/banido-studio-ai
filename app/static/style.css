@@ -143,7 +143,6 @@ em { font-style: italic; }
     .modal-card {
         border-color: CanvasText;
     }
-    .setup-dot,
     .pulse-dot,
     .brand-tally {
         forced-color-adjust: none;
@@ -248,7 +247,9 @@ button:disabled { cursor: default; opacity: 0.5; }
 .btn-link:hover { color: var(--text); }
 
 .tag-badge {
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     padding: 2px 8px;
     border-radius: var(--r-tag);
     background: var(--panel-2);
@@ -256,7 +257,65 @@ button:disabled { cursor: default; opacity: 0.5; }
     color: var(--muted);
     font-size: 0.75rem;
     font-weight: 500;
+    line-height: 1.35;
     white-space: nowrap;
+    max-width: 100%;
+    vertical-align: middle;
+}
+.tag-badge.has-status {
+    flex-wrap: wrap;
+    white-space: normal;
+    font-weight: 600;
+}
+
+.status-indicator {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: var(--r-tag);
+    border: 1px solid var(--line);
+    background: var(--panel-2);
+    color: var(--muted);
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.3;
+    max-width: 100%;
+}
+.status-indicator-icon {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    display: inline-block;
+    color: currentColor;
+}
+.status-indicator-label {
+    min-width: 0;
+}
+.status-badge-value {
+    font-variant-numeric: tabular-nums;
+}
+.status-badge-sep {
+    opacity: 0.75;
+}
+.status-indicator.is-ok {
+    color: var(--ok);
+    background: color-mix(in oklab, var(--ok) 8%, var(--panel));
+    border-color: color-mix(in oklab, var(--ok) 45%, transparent);
+    border-style: solid;
+}
+.status-indicator.is-warn {
+    color: var(--warn);
+    background: color-mix(in oklab, var(--warn) 8%, var(--panel));
+    border-color: color-mix(in oklab, var(--warn) 55%, transparent);
+    border-style: dashed;
+}
+.status-indicator.is-error {
+    color: var(--err);
+    background: color-mix(in oklab, var(--err) 8%, var(--panel));
+    border-color: color-mix(in oklab, var(--err) 60%, transparent);
+    border-style: solid;
+    border-width: 2px;
 }
 
 .status-badge {
@@ -474,11 +533,10 @@ button:disabled { cursor: default; opacity: 0.5; }
 .setup-summary.is-error { color: var(--err); }
 .setup-summary.is-ok { color: var(--ok); }
 .setup-items { list-style: none; display: grid; gap: 2px; }
-.setup-item { display: grid; grid-template-columns: 14px 1fr; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line-soft); }
+.setup-item { display: block; padding: 10px 0; border-top: 1px solid var(--line-soft); }
 .setup-item:first-child { border-top: none; }
-.setup-dot { width: 9px; height: 9px; border-radius: 50%; margin-top: 6px; background: var(--ok); }
-.setup-item.is-warn .setup-dot { background: var(--warn); }
-.setup-item.is-error .setup-dot { background: var(--err); }
+.setup-body { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; }
+.setup-status { margin-bottom: 2px; }
 .setup-title { font-weight: 600; font-size: 0.84375rem; }
 .setup-item.is-ok .setup-title { font-weight: 500; color: var(--muted); }
 .setup-detail { font-size: 0.78125rem; color: var(--faint); word-break: break-word; }
@@ -1534,22 +1592,53 @@ dialog.tour-card:is(:popover-open, .\:popover-open, [open]) { display: block; }
 .tag-badge.is-error {
     color: var(--err);
     background: color-mix(in oklab, var(--err) 8%, var(--panel));
-    border-color: color-mix(in oklab, var(--err) 40%, transparent);
+    border-color: color-mix(in oklab, var(--err) 60%, transparent);
+    border-style: solid;
+    border-width: 2px;
 }
 .tag-badge.is-ok {
     color: var(--ok);
     background: color-mix(in oklab, var(--ok) 8%, var(--panel));
-    border-color: color-mix(in oklab, var(--ok) 40%, transparent);
+    border-color: color-mix(in oklab, var(--ok) 45%, transparent);
+    border-style: solid;
 }
 .tag-badge.is-warn {
     color: var(--warn);
     background: color-mix(in oklab, var(--warn) 8%, var(--panel));
-    border-color: color-mix(in oklab, var(--warn) 40%, transparent);
+    border-color: color-mix(in oklab, var(--warn) 55%, transparent);
+    border-style: dashed;
 }
 .tag-badge.is-accent {
     color: var(--accent);
     background: color-mix(in oklab, var(--accent) 8%, var(--panel));
     border-color: color-mix(in oklab, var(--accent) 40%, transparent);
+}
+
+@media (forced-colors: active) {
+    .status-indicator,
+    .tag-badge.has-status {
+        color: CanvasText;
+        background: Canvas;
+        border-color: CanvasText;
+    }
+    .status-indicator.is-ok,
+    .tag-badge.is-ok {
+        border-style: dotted;
+        border-width: 1px;
+    }
+    .status-indicator.is-warn,
+    .tag-badge.is-warn {
+        border-style: dashed;
+        border-width: 1px;
+    }
+    .status-indicator.is-error,
+    .tag-badge.is-error {
+        border-style: solid;
+        border-width: 2px;
+    }
+    .status-indicator-icon {
+        color: CanvasText;
+    }
 }
 .backup-preview {
     display: none;
