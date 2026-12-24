@@ -1,11 +1,28 @@
 import os
 import sqlite3
 import json
+import threading
 import time
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 from app.config import DB_PATH, SETTINGS_JSON_PATH, LOGS_DIR
+
+
+_wal_lock = threading.Lock()
+_wal_initialized_paths: set[str] = set()
+
+_settings_json_lock = threading.Lock()
+_settings_json_cache: dict[str, tuple[int, int, dict[str, Any]]] = {}
+
+_SETTING_ENV_MAP: dict[str, str] = {
+    "google_api_key": "GOOGLE_API_KEY",
+    "nvidia_api_key": "NVIDIA_API_KEY",
+    "google_model": "BANIDO_GOOGLE_MODEL",
+    "nvidia_model": "BANIDO_NVIDIA_MODEL",
+    "ai_provider": "BANIDO_AI_PROVIDER",
+}
 
 
 def now_str() -> str:
@@ -13,11 +30,21 @@ def now_str() -> str:
 
 
 def get_connection() -> sqlite3.Connection:
+    db_resolved = str(Path(DB_PATH).resolve())
     conn = sqlite3.connect(str(DB_PATH), timeout=30.0)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL;")
-    conn.execute("PRAGMA synchronous=NORMAL;")
-    conn.execute("PRAGMA busy_timeout=30000;")
+    try:
+        with _wal_lock:
+            need_wal = db_resolved not in _wal_initialized_paths
+        if need_wal:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            with _wal_lock:
+                _wal_initialized_paths.add(db_resolved)
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA busy_timeout=30000;")
+    except Exception:
+        conn.close()
+        raise
     return conn
 
 
@@ -137,11 +164,73 @@ def startup_maintenance():
     reset_interrupted_tasks()
 
 
+def _invalidate_settings_json_cache(path: Path | str | None = None) -> None:
+    target = Path(SETTINGS_JSON_PATH if path is None else path)
+    resolved = str(target.resolve())
+    with _settings_json_lock:
+        _settings_json_cache.pop(resolved, None)
+
+
+def _update_settings_json_cache(path: Path | str, data: dict[str, Any]) -> None:
+    target = Path(path)
+    resolved = str(target.resolve())
+    try:
+        st = target.stat()
+    except OSError:
+        with _settings_json_lock:
+            _settings_json_cache.pop(resolved, None)
+        return
+    with _settings_json_lock:
+        _settings_json_cache[resolved] = (st.st_mtime_ns, st.st_size, dict(data))
+
+
+def _load_settings_json_cached() -> dict[str, Any]:
+    path = Path(SETTINGS_JSON_PATH)
+    resolved = str(path.resolve())
+    try:
+        st = path.stat()
+    except OSError:
+        with _settings_json_lock:
+            _settings_json_cache.pop(resolved, None)
+        return {}
+
+    with _settings_json_lock:
+        cached = _settings_json_cache.get(resolved)
+        if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+            return cached[2]
+
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            try:
+                st_after = os.fstat(f.fileno())
+                mtime_ns, size = st_after.st_mtime_ns, st_after.st_size
+            except (OSError, AttributeError, ValueError):
+                mtime_ns, size = st.st_mtime_ns, st.st_size
+    except Exception:
+        with _settings_json_lock:
+            _settings_json_cache.pop(resolved, None)
+        return {}
+
+    if not isinstance(data, dict):
+        with _settings_json_lock:
+            _settings_json_cache.pop(resolved, None)
+        return {}
+
+    with _settings_json_lock:
+        _settings_json_cache[resolved] = (mtime_ns, size, data)
+    return data
+
+
 def sync_settings_from_file():
     if SETTINGS_JSON_PATH.exists():
         try:
             with open(SETTINGS_JSON_PATH, "r", encoding="utf-8") as f:
                 data = json.load(f)
+            if isinstance(data, dict):
+                _update_settings_json_cache(SETTINGS_JSON_PATH, data)
+            else:
+                _invalidate_settings_json_cache(SETTINGS_JSON_PATH)
             conn = get_connection()
             c = conn.cursor()
             for k, v in data.items():
@@ -150,6 +239,7 @@ def sync_settings_from_file():
             conn.commit()
             conn.close()
         except Exception as e:
+            _invalidate_settings_json_cache(SETTINGS_JSON_PATH)
             print(f"Erro ao ler settings.json: {e}")
 
 
@@ -167,43 +257,64 @@ def save_setting(key: str, value: str):
     try:
         with open(SETTINGS_JSON_PATH, "w", encoding="utf-8") as f:
             json.dump(all_settings, f, indent=4, ensure_ascii=False)
+        _update_settings_json_cache(SETTINGS_JSON_PATH, all_settings)
     except Exception as e:
+        _invalidate_settings_json_cache(SETTINGS_JSON_PATH)
         print(f"Erro ao salvar settings.json: {e}")
 
 
+def get_settings(
+    keys: Iterable[str],
+    defaults: Mapping[str, str] | None = None,
+    conn: sqlite3.Connection | None = None,
+) -> dict[str, str]:
+    unique_keys = list(dict.fromkeys(keys))
+    if not unique_keys:
+        return {}
+
+    owns_conn = conn is None
+    active_conn = get_connection() if owns_conn else conn
+    assert active_conn is not None
+    try:
+        placeholders = ",".join("?" for _ in unique_keys)
+        rows = active_conn.execute(
+            f"SELECT key, value FROM settings WHERE key IN ({placeholders})",
+            unique_keys,
+        ).fetchall()
+    finally:
+        if owns_conn:
+            active_conn.close()
+
+    db_values = {r["key"]: r["value"] for r in rows}
+    json_data: dict[str, Any] | None = None
+    result: dict[str, str] = {}
+
+    for key in unique_keys:
+        db_val = db_values.get(key)
+        if db_val:
+            result[key] = db_val
+            continue
+
+        if json_data is None:
+            json_data = _load_settings_json_cached()
+        if key in json_data and json_data[key]:
+            result[key] = json_data[key]
+            continue
+
+        env_name = _SETTING_ENV_MAP.get(key)
+        if env_name:
+            env_val = (os.getenv(env_name) or "").strip()
+            if env_val:
+                result[key] = env_val
+                continue
+
+        result[key] = defaults.get(key, "") if defaults is not None else ""
+
+    return result
+
+
 def get_setting(key: str, default: str = "") -> str:
-    conn = get_connection()
-    c = conn.cursor()
-    c.execute("SELECT value FROM settings WHERE key = ?", (key,))
-    row = c.fetchone()
-    conn.close()
-
-    if row and row["value"]:
-        return row["value"]
-
-    if SETTINGS_JSON_PATH.exists():
-        try:
-            with open(SETTINGS_JSON_PATH, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if key in data and data[key]:
-                return data[key]
-        except Exception:
-            pass
-
-    env_map = {
-        "google_api_key": "GOOGLE_API_KEY",
-        "nvidia_api_key": "NVIDIA_API_KEY",
-        "google_model": "BANIDO_GOOGLE_MODEL",
-        "nvidia_model": "BANIDO_NVIDIA_MODEL",
-        "ai_provider": "BANIDO_AI_PROVIDER",
-    }
-    env_name = env_map.get(key)
-    if env_name:
-        env_val = (os.getenv(env_name) or "").strip()
-        if env_val:
-            return env_val
-
-    return default
+    return get_settings((key,), defaults={key: default})[key]
 
 
 def reset_interrupted_tasks():

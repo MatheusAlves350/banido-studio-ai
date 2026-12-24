@@ -15,17 +15,19 @@ Tudo que toca o Windows ou o worker entra por parâmetro, para os testes rodarem
 """
 import ctypes as ctypes
 import os as os
+import sqlite3
 import threading
 import time
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
-from collections.abc import Callable
 
 from fastapi import HTTPException
 
-from app import notifications
+from app import database, notifications
 from app.database import (
-    get_connection, get_job_by_id, get_setting, get_video_by_id, now_str, save_setting,
+    get_connection, get_job_by_id, get_setting, get_settings, get_video_by_id, now_str, save_setting,
 )
 from app.friendly_errors import friendly_text
 from app.win_power import PowerActionResult, WakeHoldController, execute_power_action
@@ -47,56 +49,83 @@ K_POWER_ERROR = "queue_power_error"
 K_ROUND_START = "queue_round_started_at"  # quando a rodada atual começou (now_str); separa itens de rodadas antigas
 
 _lock = threading.Lock()
+_schema_lock = threading.Lock()
+_initialized_db_paths: set[str] = set()
+
+_SNAPSHOT_SETTING_KEYS = (K_START_AT, K_AFTER, K_POWER_OK, K_POWER_ACTION, K_POWER_DEADLINE, K_ACTIVE, K_POWER_ERROR)
+_TICK_SETTING_KEYS = (K_POWER_ACTION, K_POWER_DEADLINE, K_START_AT, K_ACTIVE, K_ROUND_START, K_AFTER)
 
 
-def ensure_table() -> None:
-    conn = get_connection()
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS process_queue (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            video_id INTEGER NOT NULL,
-            position INTEGER NOT NULL,
-            status TEXT NOT NULL DEFAULT 'waiting',
-            engine TEXT DEFAULT 'gemini',
-            model TEXT DEFAULT '',
-            normalize_audio INTEGER DEFAULT 0,
-            separate_tracks INTEGER,
-            job_id INTEGER,
-            error TEXT DEFAULT '',
-            added_at TEXT,
-            finished_at TEXT
-        )
-    """)
-    conn.commit()
-    conn.close()
+def ensure_table(conn: sqlite3.Connection | None = None) -> None:
+    db_key = str(Path(database.DB_PATH).resolve())
+    with _schema_lock:
+        if db_key in _initialized_db_paths:
+            return
+        owns_conn = conn is None
+        active_conn = get_connection() if owns_conn else conn
+        assert active_conn is not None
+        try:
+            active_conn.execute("""
+                CREATE TABLE IF NOT EXISTS process_queue (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    video_id INTEGER NOT NULL,
+                    position INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'waiting',
+                    engine TEXT DEFAULT 'gemini',
+                    model TEXT DEFAULT '',
+                    normalize_audio INTEGER DEFAULT 0,
+                    separate_tracks INTEGER,
+                    job_id INTEGER,
+                    error TEXT DEFAULT '',
+                    added_at TEXT,
+                    finished_at TEXT
+                )
+            """)
+            active_conn.commit()
+            _initialized_db_paths.add(db_key)
+        finally:
+            if owns_conn:
+                active_conn.close()
 
 
 # ---------------------------------------------------------------- leitura
 
-def list_items() -> list[dict[str, Any]]:
-    ensure_table()
-    conn = get_connection()
+def _list_items(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    ensure_table(conn=conn)
     rows = conn.execute("""
         SELECT q.*, v.filename AS filename
         FROM process_queue q LEFT JOIN videos v ON v.id = q.video_id
         ORDER BY q.position, q.id
     """).fetchall()
-    conn.close()
     return [dict(r) for r in rows]
 
 
-def settings_snapshot() -> dict[str, Any]:
+def list_items() -> list[dict[str, Any]]:
+    conn = get_connection()
+    try:
+        return _list_items(conn)
+    finally:
+        conn.close()
+
+
+def _settings_snapshot_from_values(vals: Mapping[str, str]) -> dict[str, Any]:
+    after = vals.get(K_AFTER, "none")
     return {
-        "start_at": get_setting(K_START_AT, ""),
-        "after": get_setting(K_AFTER, "none") if get_setting(K_AFTER, "none") in POWER_ACTIONS else "none",
-        "power_confirmed": get_setting(K_POWER_OK, "") == "1",
+        "start_at": vals.get(K_START_AT, ""),
+        "after": after if after in POWER_ACTIONS else "none",
+        "power_confirmed": vals.get(K_POWER_OK, "") == "1",
         "default_start_time": DEFAULT_START_TIME,
     }
 
 
-def pending_power(now: float | None = None) -> dict[str, Any] | None:
-    action = get_setting(K_POWER_ACTION, "")
-    deadline = get_setting(K_POWER_DEADLINE, "")
+def settings_snapshot() -> dict[str, Any]:
+    vals = get_settings((K_START_AT, K_AFTER, K_POWER_OK), defaults={K_AFTER: "none"})
+    return _settings_snapshot_from_values(vals)
+
+
+def _pending_power_from_values(vals: Mapping[str, str], now: float | None = None) -> dict[str, Any] | None:
+    action = vals.get(K_POWER_ACTION, "")
+    deadline = vals.get(K_POWER_DEADLINE, "")
     if not action or not deadline:
         return None
     try:
@@ -107,16 +136,26 @@ def pending_power(now: float | None = None) -> dict[str, Any] | None:
     return {"action": action, "seconds_left": max(0, int(deadline_f - now))}
 
 
+def pending_power(now: float | None = None) -> dict[str, Any] | None:
+    vals = get_settings((K_POWER_ACTION, K_POWER_DEADLINE))
+    return _pending_power_from_values(vals, now=now)
+
+
 def snapshot() -> dict[str, Any]:
-    items = list_items()
+    conn = get_connection()
+    try:
+        items = _list_items(conn)
+        vals = get_settings(_SNAPSHOT_SETTING_KEYS, defaults={K_AFTER: "none"}, conn=conn)
+    finally:
+        conn.close()
     for it in items:
         it["error_friendly"] = friendly_text(it["error"]) if it.get("error") else ""
     return {
         "items": items,
-        "settings": settings_snapshot(),
-        "pending_power": pending_power(),
-        "power_error": get_setting(K_POWER_ERROR, ""),
-        "active": get_setting(K_ACTIVE, "") == "1",
+        "settings": _settings_snapshot_from_values(vals),
+        "pending_power": _pending_power_from_values(vals),
+        "power_error": vals.get(K_POWER_ERROR, ""),
+        "active": vals.get(K_ACTIVE, "") == "1",
     }
 
 
@@ -291,23 +330,31 @@ def _format_power_error(action: str, result: PowerActionResult) -> str:
 
 # ---------------------------------------------------------------- agendador
 
-def _finish_running_items(active_video_ids) -> None:
-    conn = get_connection()
-    rows = conn.execute("SELECT * FROM process_queue WHERE status = ?", (RUNNING,)).fetchall()
-    for r in rows:
-        if r["video_id"] in active_video_ids:
-            continue
-        job = get_job_by_id(r["job_id"]) if r["job_id"] else None
-        ok = bool(job and job.get("status") == "completed")
-        erro = ""
-        if not ok:
-            erro = (job or {}).get("error_detail") or (job or {}).get("last_step") or "O processamento terminou sem concluir."
-        conn.execute(
-            "UPDATE process_queue SET status = ?, error = ?, finished_at = ? WHERE id = ?",
-            (DONE if ok else FAILED, erro, now_str(), r["id"]),
-        )
-    conn.commit()
-    conn.close()
+def _finish_running_items(active_video_ids: Any, conn: sqlite3.Connection | None = None) -> None:
+    owns_conn = conn is None
+    active_conn = get_connection() if owns_conn else conn
+    assert active_conn is not None
+    try:
+        rows = active_conn.execute("SELECT * FROM process_queue WHERE status = ?", (RUNNING,)).fetchall()
+        updated = False
+        for r in rows:
+            if r["video_id"] in active_video_ids:
+                continue
+            job = get_job_by_id(r["job_id"]) if r["job_id"] else None
+            ok = bool(job and job.get("status") == "completed")
+            erro = ""
+            if not ok:
+                erro = (job or {}).get("error_detail") or (job or {}).get("last_step") or "O processamento terminou sem concluir."
+            active_conn.execute(
+                "UPDATE process_queue SET status = ?, error = ?, finished_at = ? WHERE id = ?",
+                (DONE if ok else FAILED, erro, now_str(), r["id"]),
+            )
+            updated = True
+        if updated:
+            active_conn.commit()
+    finally:
+        if owns_conn:
+            active_conn.close()
 
 
 def tick(
@@ -321,7 +368,6 @@ def tick(
     """Um passo do agendador. Devolve o que fez (útil nos testes): idle, waiting_time, busy, started, finished, power."""
     from app import worker_control
     now = now or datetime.now()
-    ensure_table()
     launcher = launcher or worker_control.launch_worker_subprocess
     worker_control.reconcile_worker_processes()
     if active_video_ids:
@@ -331,102 +377,107 @@ def tick(
             ativos = set(worker_control.ACTIVE_PROCESSES.keys())
 
     with _lock:
-        _finish_running_items(ativos)
+        conn = get_connection()
+        try:
+            ensure_table(conn=conn)
+            _finish_running_items(ativos, conn=conn)
 
-        # Ação final já marcada: espera o prazo e confere se continua tudo parado.
-        acao = get_setting(K_POWER_ACTION, "")
-        if acao:
-            if ativos or any(i["status"] in (WAITING, RUNNING) for i in list_items()):
-                save_setting(K_POWER_ACTION, "")
-                save_setting(K_POWER_DEADLINE, "")
-                return "busy"
-            prazo = get_setting(K_POWER_DEADLINE, "")
-            try:
-                prazo_vencido = bool(prazo) and time.time() >= float(prazo)
-            except (TypeError, ValueError):
-                prazo_vencido = False
-            if prazo_vencido:
-                save_setting(K_POWER_ACTION, "")
-                save_setting(K_POWER_DEADLINE, "")
-                save_setting(K_AFTER, "none")
-                if before_power is not None:
-                    before_power()
-                power_fn = power if power is not None else execute_power_action
-                result = _invoke_power_action(power_fn, acao)
-                if not result.ok:
-                    msg = _format_power_error(acao, result)
-                    save_setting(K_POWER_ERROR, msg)
-                    print(f"[FILA] Falha ao executar ação de energia ({acao}): {msg}", flush=True)
-                    notifier("Banido Studio: falha na ação de energia", msg)
-                else:
-                    save_setting(K_POWER_ERROR, "")
-                return "power"
-            return "waiting_power"
+            cfg = get_settings(_TICK_SETTING_KEYS, defaults={K_AFTER: "none"}, conn=conn)
 
-        if ativos:
-            return "busy"
-
-        itens = list_items()
-        aguardando = [i for i in itens if i["status"] == WAITING]
-        if aguardando:
-            start_at = get_setting(K_START_AT, "")
-            if start_at:
-                try:
-                    if now < datetime.strptime(start_at, "%Y-%m-%d %H:%M"):
-                        return "waiting_time"
-                except ValueError:
-                    pass
-                save_setting(K_START_AT, "")
-            item = aguardando[0]
-            video = get_video_by_id(item["video_id"], include_data=False) or {}
-            try:
-                resp = launcher(
-                    video_id=item["video_id"], mode="full",
-                    manual_game=video.get("game_name") or "", engine=item["engine"] or "gemini",
-                    custom_model=item["model"] or "", extra_context=video.get("session_context") or "",
-                    normalize_audio=bool(item["normalize_audio"]),
-                    separate_tracks=None if item["separate_tracks"] is None else bool(item["separate_tracks"]),
-                    notify_end=False,
-                )
-            except HTTPException as e:
-                if e.status_code == 409:
+            # Ação final já marcada: espera o prazo e confere se continua tudo parado.
+            acao = cfg[K_POWER_ACTION]
+            if acao:
+                if ativos or any(i["status"] in (WAITING, RUNNING) for i in _list_items(conn)):
+                    save_setting(K_POWER_ACTION, "")
+                    save_setting(K_POWER_DEADLINE, "")
                     return "busy"
-                resp = {"error": str(e.detail)}
-            except Exception as e:
-                resp = {"error": str(e)}
-            conn = get_connection()
-            if resp.get("job_id") and not resp.get("already_running"):
-                conn.execute("UPDATE process_queue SET status = ?, job_id = ? WHERE id = ?",
-                             (RUNNING, resp["job_id"], item["id"]))
-            else:
-                conn.execute("UPDATE process_queue SET status = ?, error = ?, finished_at = ? WHERE id = ?",
-                             (FAILED, resp.get("error") or resp.get("message") or "Não foi possível iniciar.", now_str(), item["id"]))
-            conn.commit()
-            conn.close()
-            return "started"
+                prazo = cfg[K_POWER_DEADLINE]
+                try:
+                    prazo_vencido = bool(prazo) and time.time() >= float(prazo)
+                except (TypeError, ValueError):
+                    prazo_vencido = False
+                if prazo_vencido:
+                    save_setting(K_POWER_ACTION, "")
+                    save_setting(K_POWER_DEADLINE, "")
+                    save_setting(K_AFTER, "none")
+                    if before_power is not None:
+                        before_power()
+                    power_fn = power if power is not None else execute_power_action
+                    result = _invoke_power_action(power_fn, acao)
+                    if not result.ok:
+                        msg = _format_power_error(acao, result)
+                        save_setting(K_POWER_ERROR, msg)
+                        print(f"[FILA] Falha ao executar ação de energia ({acao}): {msg}", flush=True)
+                        notifier("Banido Studio: falha na ação de energia", msg)
+                    else:
+                        save_setting(K_POWER_ERROR, "")
+                    return "power"
+                return "waiting_power"
 
-        # Fila vazia: se havia uma rodada em andamento, ela acabou.
-        if get_setting(K_ACTIVE, "") == "1":
-            save_setting(K_ACTIVE, "")
-            inicio = get_setting(K_ROUND_START, "")
-            desta_rodada = [i for i in itens if not inicio or (i.get("finished_at") or "") >= inicio]
-            feitos = sum(1 for i in desta_rodada if i["status"] == DONE)
-            falhas = sum(1 for i in desta_rodada if i["status"] == FAILED)
-            if feitos + falhas == 0:
-                # A fila foi esvaziada à mão (itens removidos antes de começar): nada rodou,
-                # então não há o que avisar e o PC NÃO pode suspender nem desligar.
-                save_setting(K_AFTER, "none")
-                return "idle"
-            depois = get_setting(K_AFTER, "none")
-            texto = f"{feitos} vídeo(s) concluído(s) e {falhas} com falha."
-            if depois in ("sleep", "shutdown"):
-                nome = "suspender" if depois == "sleep" else "desligar"
-                texto += f" O PC vai {nome} em 1 minuto. Para cancelar, abra o Banido Studio e use o botão Cancelar."
-                save_setting(K_POWER_ACTION, depois)
-                save_setting(K_POWER_DEADLINE, str(time.time() + POWER_GRACE_SEC))
-            notifier("Banido Studio: fila concluída", texto)
-            return "finished"
-        return "idle"
+            if ativos:
+                return "busy"
+
+            itens = _list_items(conn)
+            aguardando = [i for i in itens if i["status"] == WAITING]
+            if aguardando:
+                start_at = cfg[K_START_AT]
+                if start_at:
+                    try:
+                        if now < datetime.strptime(start_at, "%Y-%m-%d %H:%M"):
+                            return "waiting_time"
+                    except ValueError:
+                        pass
+                    save_setting(K_START_AT, "")
+                item = aguardando[0]
+                video = get_video_by_id(item["video_id"], include_data=False) or {}
+                try:
+                    resp = launcher(
+                        video_id=item["video_id"], mode="full",
+                        manual_game=video.get("game_name") or "", engine=item["engine"] or "gemini",
+                        custom_model=item["model"] or "", extra_context=video.get("session_context") or "",
+                        normalize_audio=bool(item["normalize_audio"]),
+                        separate_tracks=None if item["separate_tracks"] is None else bool(item["separate_tracks"]),
+                        notify_end=False,
+                    )
+                except HTTPException as e:
+                    if e.status_code == 409:
+                        return "busy"
+                    resp = {"error": str(e.detail)}
+                except Exception as e:
+                    resp = {"error": str(e)}
+                if resp.get("job_id") and not resp.get("already_running"):
+                    conn.execute("UPDATE process_queue SET status = ?, job_id = ? WHERE id = ?",
+                                 (RUNNING, resp["job_id"], item["id"]))
+                else:
+                    conn.execute("UPDATE process_queue SET status = ?, error = ?, finished_at = ? WHERE id = ?",
+                                 (FAILED, resp.get("error") or resp.get("message") or "Não foi possível iniciar.", now_str(), item["id"]))
+                conn.commit()
+                return "started"
+
+            # Fila vazia: se havia uma rodada em andamento, ela acabou.
+            if cfg[K_ACTIVE] == "1":
+                save_setting(K_ACTIVE, "")
+                inicio = cfg[K_ROUND_START]
+                desta_rodada = [i for i in itens if not inicio or (i.get("finished_at") or "") >= inicio]
+                feitos = sum(1 for i in desta_rodada if i["status"] == DONE)
+                falhas = sum(1 for i in desta_rodada if i["status"] == FAILED)
+                if feitos + falhas == 0:
+                    # A fila foi esvaziada à mão (itens removidos antes de começar): nada rodou,
+                    # então não há o que avisar e o PC NÃO pode suspender nem desligar.
+                    save_setting(K_AFTER, "none")
+                    return "idle"
+                depois = cfg[K_AFTER]
+                texto = f"{feitos} vídeo(s) concluído(s) e {falhas} com falha."
+                if depois in ("sleep", "shutdown"):
+                    nome = "suspender" if depois == "sleep" else "desligar"
+                    texto += f" O PC vai {nome} em 1 minuto. Para cancelar, abra o Banido Studio e use o botão Cancelar."
+                    save_setting(K_POWER_ACTION, depois)
+                    save_setting(K_POWER_DEADLINE, str(time.time() + POWER_GRACE_SEC))
+                notifier("Banido Studio: fila concluída", texto)
+                return "finished"
+            return "idle"
+        finally:
+            conn.close()
 
 
 _scheduler_started = False
