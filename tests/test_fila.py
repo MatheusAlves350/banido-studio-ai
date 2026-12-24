@@ -30,7 +30,7 @@ def fila_limpa():
     conn.commit()
     conn.close()
     for k in (qm.K_START_AT, qm.K_AFTER, qm.K_POWER_OK, qm.K_ACTIVE, qm.K_POWER_DEADLINE, qm.K_POWER_ACTION,
-              qm.K_ROUND_START):
+              qm.K_POWER_ERROR, qm.K_ROUND_START):
         save_setting(k, "")
     yield
 
@@ -238,3 +238,114 @@ def test_api_da_fila(tmp_path, monkeypatch):
     assert client.post("/api/queue/add", json={"video_ids": [v], "after": "shutdown"}).status_code == 400
     assert client.post("/api/queue/cancel").json()["items"] == []
     assert client.get("/api/queue").json()["pending_power"] is None
+
+
+def test_falha_na_acao_de_energia_limpa_estado_registra_erro_e_notifica_uma_vez(tmp_path):
+    from app.win_power import PowerActionResult
+
+    v = _novo_video(tmp_path)
+    qm.add_to_queue([v], after="sleep", confirm_power=True)
+    lanc, avisos, chamadas_power = Lancador(), [], []
+    _tick(lanc)
+    finish_job_record(qm.list_items()[0]["job_id"], status="completed")
+    assert _tick(lanc, notifier=lambda t, x: avisos.append((t, x))) == "finished"
+    avisos.clear()
+
+    save_setting(qm.K_POWER_DEADLINE, str(time.time() - 1))
+
+    def falha_energia(acao: str) -> PowerActionResult:
+        chamadas_power.append(acao)
+        return PowerActionResult(
+            ok=False,
+            action=acao,
+            reason="O Windows bloqueou a suspensão por política de grupo.",
+            error_code=1300,
+        )
+
+    assert _tick(lanc, power=falha_energia, notifier=lambda t, x: avisos.append((t, x))) == "power"
+    assert chamadas_power == ["sleep"]
+    assert qm.pending_power() is None
+    assert qm.settings_snapshot()["after"] == "none"
+
+    snap = qm.snapshot()
+    assert "política de grupo" in snap["power_error"]
+    assert "1300" in snap["power_error"]
+    assert len(avisos) == 1
+    assert "energia" in avisos[0][0].lower()
+    assert "política de grupo" in avisos[0][1]
+
+    # Próximo tick não tenta novamente nem notifica em loop
+    assert _tick(lanc, power=falha_energia, notifier=lambda t, x: avisos.append((t, x))) == "idle"
+    assert chamadas_power == ["sleep"]
+    assert len(avisos) == 1
+
+    # Cancelar limpa o diagnóstico salvo
+    qm.cancel_power()
+    assert qm.snapshot()["power_error"] == ""
+
+
+def test_falha_booleana_de_power_registra_erro_e_nova_fila_limpa_diagnostico(tmp_path):
+    v = _novo_video(tmp_path)
+    qm.add_to_queue([v], after="shutdown", confirm_power=True)
+    lanc, avisos = Lancador(), []
+    _tick(lanc)
+    finish_job_record(qm.list_items()[0]["job_id"], status="completed")
+    _tick(lanc)
+    save_setting(qm.K_POWER_DEADLINE, str(time.time() - 1))
+
+    assert _tick(lanc, power=lambda _a: False, notifier=lambda t, x: avisos.append((t, x))) == "power"
+    assert len(avisos) == 1
+    assert "desligar" in qm.snapshot()["power_error"].lower()
+
+    # Iniciar nova fila limpa o erro anterior
+    w = _novo_video(tmp_path)
+    qm.add_to_queue([w])
+    assert qm.snapshot()["power_error"] == ""
+
+
+def test_agendador_ativa_retencao_em_waiting_time_e_libera_ao_sair():
+    from app import win_power
+
+    chamadas: list[int] = []
+    wake_hold = win_power.WakeHoldController(setter=lambda f: chamadas.append(f) or 1)
+    estados = iter(["waiting_time", "waiting_time", "started", "busy", "idle", "waiting_time", "power"])
+
+    for esperado in ("waiting_time", "waiting_time", "started", "busy", "idle", "waiting_time", "power"):
+        assert qm._scheduler_step(wake_hold, tick_fn=lambda: next(estados)) == esperado
+
+    esperado_flags = [
+        win_power.ES_CONTINUOUS | win_power.ES_SYSTEM_REQUIRED,  # entrou em waiting_time
+        win_power.ES_CONTINUOUS,                                  # iniciou a fila (started)
+        win_power.ES_CONTINUOUS | win_power.ES_SYSTEM_REQUIRED,  # entrou em waiting_time novamente
+        win_power.ES_CONTINUOUS,                                  # entrou em ação de energia (power)
+    ]
+    assert chamadas == esperado_flags
+    assert wake_hold.active is False
+
+
+def test_agendador_libera_retencao_antes_de_executar_power(tmp_path):
+    from app import win_power
+
+    eventos: list[str] = []
+    wake_hold = win_power.WakeHoldController(
+        setter=lambda f: eventos.append("acquire" if f & win_power.ES_SYSTEM_REQUIRED else "release") or 1
+    )
+    wake_hold.acquire()
+    assert eventos == ["acquire"]
+
+    v = _novo_video(tmp_path)
+    qm.add_to_queue([v], after="sleep", confirm_power=True)
+    lanc = Lancador()
+    _tick(lanc)
+    finish_job_record(qm.list_items()[0]["job_id"], status="completed")
+    _tick(lanc)
+    save_setting(qm.K_POWER_DEADLINE, str(time.time() - 1))
+
+    assert _tick(
+        lanc,
+        power=lambda acao: eventos.append(f"power:{acao}") or True,
+        before_power=wake_hold.release,
+    ) == "power"
+    assert eventos == ["acquire", "release", "power:sleep"]
+    assert wake_hold.active is False
+
