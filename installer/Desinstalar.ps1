@@ -17,7 +17,66 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$InstallDir = $InstallDir.TrimEnd('\')
+
+function NormalizarCaminho([string]$caminho) {
+    if ([string]::IsNullOrWhiteSpace($caminho)) { return '' }
+    $c = $caminho.Trim().Replace('/', '\')
+    if ($c -match '^[A-Za-z]:$') { $c += '\' }
+    $full = [IO.Path]::GetFullPath($c)
+    $raiz = [IO.Path]::GetPathRoot($full)
+    if ($raiz -and $full.Equals($raiz, [StringComparison]::OrdinalIgnoreCase)) {
+        if ($full -match '^[A-Za-z]:$') { return $full + '\' }
+        return $full
+    }
+    return $full.TrimEnd('\')
+}
+
+function PrefixoDiretorio([string]$dir) {
+    $norm = NormalizarCaminho $dir
+    if (-not $norm) { return '' }
+    if ($norm.EndsWith('\')) { return $norm }
+    return $norm + '\'
+}
+
+function EhRaizDeUnidade([string]$caminho) {
+    if ([string]::IsNullOrWhiteSpace($caminho)) { return $false }
+    $norm = NormalizarCaminho $caminho
+    $raiz = [IO.Path]::GetPathRoot($norm)
+    if ([string]::IsNullOrWhiteSpace($raiz)) { return $false }
+    return $norm.Equals($raiz, [StringComparison]::OrdinalIgnoreCase)
+}
+
+function CaminhosIguais([string]$a, [string]$b) {
+    if ([string]::IsNullOrWhiteSpace($a) -or [string]::IsNullOrWhiteSpace($b)) { return $false }
+    return (NormalizarCaminho $a).Equals((NormalizarCaminho $b), [StringComparison]::OrdinalIgnoreCase)
+}
+
+function CaminhoDentroDe([string]$caminho, [string]$dirBase) {
+    if ([string]::IsNullOrWhiteSpace($caminho) -or [string]::IsNullOrWhiteSpace($dirBase)) { return $false }
+    $cNorm = NormalizarCaminho $caminho
+    $prefixo = PrefixoDiretorio $dirBase
+    if (-not $prefixo) { return $false }
+    return $cNorm.StartsWith($prefixo, [StringComparison]::OrdinalIgnoreCase)
+}
+
+function ResolverCaminhoDados([string]$valorEnv, [string]$dirCodigo) {
+    if ([string]::IsNullOrWhiteSpace($valorEnv)) {
+        return NormalizarCaminho (Join-Path $dirCodigo 'data')
+    }
+    $bruto = $valorEnv.Trim().Replace('/', '\')
+    if ($bruto -match '^~($|\\)') {
+        $homeDir = [Environment]::GetFolderPath('UserProfile')
+        if ($bruto.Length -eq 1) { $bruto = $homeDir }
+        else { $bruto = Join-Path $homeDir $bruto.Substring(2) }
+    }
+    if ($bruto -match '^[A-Za-z]:$') { $bruto += '\' }
+    if ([IO.Path]::IsPathRooted($bruto) -and ($bruto -match '^[A-Za-z]:\\' -or $bruto.StartsWith('\\'))) {
+        return NormalizarCaminho $bruto
+    }
+    return NormalizarCaminho (Join-Path $dirCodigo $bruto)
+}
+
+$InstallDir = NormalizarCaminho $InstallDir
 
 # Roda a partir de uma copia em %TEMP% para poder apagar a propria pasta de instalacao.
 if (-not $DaTemp) {
@@ -44,11 +103,27 @@ function Remover([string]$caminho) {
 }
 
 function LerEnv([string]$arq, [string]$chave) {
-    if (-not (Test-Path $arq)) { return $null }
-    foreach ($l in (Get-Content $arq -Encoding UTF8)) {
+    if (-not (Test-Path -LiteralPath $arq)) { return $null }
+    foreach ($l in (Get-Content -LiteralPath $arq -Encoding UTF8)) {
         if ($l -match "^\s*$chave\s*=\s*(.*)$") { return $Matches[1].Trim().Trim('"').Trim("'") }
     }
     return $null
+}
+
+function LimparCodigoPreservandoDados([string]$dirAtual, [string]$dirCodigo, [string]$dirDados) {
+    if (-not (Test-Path -LiteralPath $dirAtual)) { return }
+    if (CaminhosIguais $dirDados $dirCodigo) { return }
+    $envProtegido = NormalizarCaminho (Join-Path $dirCodigo '.env')
+    foreach ($item in @(Get-ChildItem -LiteralPath $dirAtual -Force)) {
+        $caminhoItem = NormalizarCaminho $item.FullName
+        if (CaminhosIguais $caminhoItem $envProtegido) { continue }
+        if (CaminhosIguais $caminhoItem $dirDados) { continue }
+        if ($item.PSIsContainer -and (CaminhoDentroDe $dirDados $caminhoItem)) {
+            LimparCodigoPreservandoDados $caminhoItem $dirCodigo $dirDados
+            continue
+        }
+        Remover $item.FullName
+    }
 }
 
 try {
@@ -57,12 +132,12 @@ try {
         exit 0
     }
 
-    $codigo = Join-Path $InstallDir 'codigo'
+    $codigo = NormalizarCaminho (Join-Path $InstallDir 'codigo')
     $envFile = Join-Path $codigo '.env'
-    $dados = LerEnv $envFile 'BANIDO_BASE_DIR'
-    if ($dados -and [IO.Path]::IsPathRooted($dados)) { $dados = [IO.Path]::GetFullPath($dados) }
-    else { $dados = Join-Path $codigo 'data' }
-    $dadosDentro = $dados.StartsWith($InstallDir + '\', [StringComparison]::OrdinalIgnoreCase)
+    $dadosBruto = LerEnv $envFile 'BANIDO_BASE_DIR'
+    $dados = ResolverCaminhoDados $dadosBruto $codigo
+    $prefixoInstall = PrefixoDiretorio $InstallDir
+    $dadosDentro = (CaminhosIguais $dados $InstallDir) -or (CaminhoDentroDe $dados $InstallDir)
 
     $apagarDados = $false
     if (-not $Quieto) {
@@ -82,24 +157,28 @@ try {
     Write-Host 'Encerrando processos do Banido Studio...'
     Get-Process -ErrorAction SilentlyContinue | Where-Object {
         $p = $null; try { $p = $_.Path } catch {}
-        $p -and $p.StartsWith($InstallDir + '\', [StringComparison]::OrdinalIgnoreCase)
+        $p -and $prefixoInstall -and $p.StartsWith($prefixoInstall, [StringComparison]::OrdinalIgnoreCase)
     } | ForEach-Object { try { Stop-Process -Id $_.Id -Force -ErrorAction Stop } catch {} }
     Start-Sleep -Seconds 2
 
     Write-Host 'Removendo atalho...'
     $desktop = [Environment]::GetFolderPath('Desktop')
-    $instalacaoPadrao = Join-Path $env:LOCALAPPDATA 'BanidoStudio'
-    if ($InstallDir.TrimEnd('\') -ieq $instalacaoPadrao.TrimEnd('\')) {
+    $instalacaoPadrao = NormalizarCaminho (Join-Path $env:LOCALAPPDATA 'BanidoStudio')
+    if (CaminhosIguais $InstallDir $instalacaoPadrao) {
         Remover (Join-Path $desktop 'Banido Studio AI.lnk')
     } else {
-        $folha = Split-Path $InstallDir -Leaf
-        Remover (Join-Path $desktop ('Banido Studio AI (' + $folha + ').lnk'))
+        if (-not (EhRaizDeUnidade $InstallDir)) {
+            $folha = Split-Path $InstallDir -Leaf
+            if ($folha -and $folha -notmatch '[\\/:*?<>|"]') {
+                Remover (Join-Path $desktop ('Banido Studio AI (' + $folha + ').lnk'))
+            }
+        }
         $lnkPadrao = Join-Path $desktop 'Banido Studio AI.lnk'
         if (Test-Path -LiteralPath $lnkPadrao) {
             try {
                 $shell = New-Object -ComObject WScript.Shell
                 $alvo = $shell.CreateShortcut($lnkPadrao).TargetPath
-                if ($alvo -ieq (Join-Path $InstallDir 'Banido_Studio.bat')) { Remover $lnkPadrao }
+                if ($alvo -and (CaminhosIguais $alvo (Join-Path $InstallDir 'Banido_Studio.bat'))) { Remover $lnkPadrao }
             } catch {}
         }
     }
@@ -109,8 +188,7 @@ try {
     foreach ($f in 'Banido_Studio.bat', 'instalacao.log') { Remover (Join-Path $InstallDir $f) }
 
     if ($apagarDados) {
-        $raiz = [IO.Path]::GetPathRoot($dados)
-        if ($dados.TrimEnd('\') -ieq $raiz.TrimEnd('\') -or $dados.Length -lt 8) {
+        if ((EhRaizDeUnidade $dados) -or $dados.Length -lt 8) {
             Write-Host "Por seguranca, nao apago $dados (parece uma pasta raiz). Apague manualmente se quiser." -ForegroundColor Yellow
         } else {
             Write-Host "Apagando dados em $dados ..."
@@ -120,15 +198,19 @@ try {
     } else {
         # Mantem o .env (aponta para a pasta de dados) e a pasta de dados se estiver dentro da instalacao.
         if (Test-Path -LiteralPath $codigo) {
-            Get-ChildItem -LiteralPath $codigo -Force | Where-Object {
-                $_.Name -ne '.env' -and -not ($dadosDentro -and $_.FullName -ieq $dados)
-            } | ForEach-Object { Remover $_.FullName }
+            if (CaminhosIguais $dados $codigo) {
+                Write-Host "Pasta de dados coincide com $codigo; arquivos em codigo foram preservados." -ForegroundColor Yellow
+            } else {
+                LimparCodigoPreservandoDados $codigo $codigo $dados
+            }
         }
         Write-Host "Dados mantidos em: $dados" -ForegroundColor Green
     }
 
-    # Remove a pasta de instalacao se ficou vazia.
-    try { if (-not (Get-ChildItem -LiteralPath $InstallDir -Force)) { Remove-Item -LiteralPath $InstallDir -Force } } catch {}
+    # Remove a pasta de instalacao se ficou vazia (nunca tenta remover raiz de unidade).
+    if (-not (EhRaizDeUnidade $InstallDir)) {
+        try { if (-not (Get-ChildItem -LiteralPath $InstallDir -Force)) { Remove-Item -LiteralPath $InstallDir -Force } } catch {}
+    }
 
     Write-Host ''
     Write-Host 'DESINSTALACAO CONCLUIDA.' -ForegroundColor Green
