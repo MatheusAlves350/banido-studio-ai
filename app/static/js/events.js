@@ -23,15 +23,36 @@ function setupEventListeners() {
 
     document.getElementById("btn-refresh").addEventListener("click", () => loadVideos(true));
     const videoSearchInput = document.getElementById("video-search");
+    const btnClearVideoSearch = document.getElementById("btn-clear-video-search");
+    const syncClearSearchBtn = () => {
+        if (btnClearVideoSearch && videoSearchInput) {
+            btnClearVideoSearch.hidden = !videoSearchInput.value;
+        }
+    };
     if (videoSearchInput) {
         let videoSearchTimer = null;
+        syncClearSearchBtn();
         videoSearchInput.addEventListener("input", () => {
+            syncClearSearchBtn();
             clearTimeout(videoSearchTimer);
             videoSearchTimer = setTimeout(() => {
                 videoSearchTimer = null;
                 filterVideos();
             }, 150);
         });
+        if (btnClearVideoSearch) {
+            btnClearVideoSearch.addEventListener("click", () => {
+                clearTimeout(videoSearchTimer);
+                videoSearchTimer = null;
+                videoSearchInput.value = "";
+                syncClearSearchBtn();
+                filterVideos();
+                if (typeof videoSearchInput.focus === "function") videoSearchInput.focus();
+            });
+        }
+    }
+    if (typeof setupSidebarFilters === "function") {
+        setupSidebarFilters();
     }
 
     const gameInput = document.getElementById("custom-game-input");

@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=9">
+    <link rel="stylesheet" href="/static/style.css?v=10">
     <link rel="stylesheet" href="/static/updater.css?v=3">
     <link rel="stylesheet" href="/static/setup.css?v=4">
 </head>
@@ -27,13 +27,37 @@
                 </div>
             </div>
 
-            <div class="sidebar-search">
-                <label class="sr-only" for="video-search">Buscar gravação</label>
-                <input type="search" id="video-search" placeholder="Buscar gravação">
+            <div class="sidebar-controls">
+                <div class="sidebar-search">
+                    <label class="sr-only" for="video-search">Buscar gravação, jogo ou contexto</label>
+                    <input type="search" id="video-search" placeholder="Buscar gravação, jogo ou contexto">
+                    <button type="button" id="btn-clear-video-search" class="sidebar-search-clear" aria-label="Limpar busca" title="Limpar busca" hidden>&times;</button>
+                </div>
+
+                <div class="status-filter-pills" id="video-status-filters" role="group" aria-label="Filtrar por status">
+                    <button type="button" class="filter-pill is-active" data-status="all" aria-pressed="true">Todos</button>
+                    <button type="button" class="filter-pill" data-status="unprocessed" aria-pressed="false">Não processado</button>
+                    <button type="button" class="filter-pill" data-status="processing" aria-pressed="false">Processando</button>
+                    <button type="button" class="filter-pill" data-status="completed" aria-pressed="false">Pronto</button>
+                    <button type="button" class="filter-pill" data-status="error" aria-pressed="false">Erro</button>
+                </div>
+
+                <div class="sidebar-select-row">
+                    <select id="video-game-filter" aria-label="Filtrar por jogo">
+                        <option value="all">Todos os jogos</option>
+                    </select>
+                    <select id="video-sort" aria-label="Ordenar gravações">
+                        <option value="recent">Mais recentes</option>
+                        <option value="oldest">Mais antigos</option>
+                        <option value="duration_desc">Maior duração</option>
+                        <option value="size_desc">Maior tamanho</option>
+                        <option value="name_asc">Nome A-Z</option>
+                    </select>
+                </div>
             </div>
 
             <div class="sidebar-header">
-                <span id="sidebar-obs-label">Gravações</span>
+                <span class="sidebar-header-title"><span id="sidebar-obs-label">Gravações</span> <span id="sidebar-video-count" class="sidebar-count"></span></span>
                 <button type="button" id="btn-refresh" class="btn-link" title="Procurar gravações novas na pasta do OBS">Atualizar lista</button>
             </div>
 
@@ -672,10 +696,10 @@
 
     <script src="/static/js/api.js?v=1"></script>
     <script src="/static/js/state.js?v=3"></script>
-    <script src="/static/js/utils.js?v=3"></script>
-    <script src="/static/js/events.js?v=4"></script>
+    <script src="/static/js/utils.js?v=4"></script>
+    <script src="/static/js/events.js?v=5"></script>
     <script src="/static/js/status.js?v=2"></script>
-    <script src="/static/js/videos.js?v=4"></script>
+    <script src="/static/js/videos.js?v=5"></script>
     <script src="/static/js/transcript.js?v=2"></script>
     <script src="/static/js/transcript_edit.js?v=3"></script>
     <script src="/static/js/speakers.js?v=2"></script>
