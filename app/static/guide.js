@@ -8,8 +8,6 @@
     // ------------------------------------------------------------------
     // Primeiros passos
     // ------------------------------------------------------------------
-    const STATUS_TEXT = { ok: "Tudo certo", warn: "Atenção", error: "Precisa resolver" };
-
     function setSetupCheckVisible(visible) {
         const section = $("setup-check") || document.querySelector(".setup-check");
         if (section) section.hidden = !visible;
@@ -41,7 +39,7 @@
         const summary = $("setup-summary");
         const items = data.items || [];
         const order = { error: 0, warn: 1, ok: 2 };
-        const sorted = items.toSorted((a, b) => order[a.status] - order[b.status]);
+        const sorted = items.toSorted((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9));
         const pending = items.filter(i => i.status !== "ok");
 
         if (data.errors > 0) {
@@ -57,20 +55,51 @@
             summary.className = "setup-summary is-ok";
         }
 
-        list.innerHTML = sorted.map(i => `
-            <li class="setup-item is-${escapeHtml(i.status)}">
-                <span class="setup-dot" aria-hidden="true"></span>
-                <div class="setup-body">
-                    <div class="setup-title"><span class="sr-only">${escapeHtml(STATUS_TEXT[i.status] || "")}: </span>${escapeHtml(i.title)}</div>
-                    ${i.detail ? `<div class="setup-detail">${escapeHtml(i.detail)}</div>` : ""}
-                    ${i.status !== "ok" && i.fix ? `<div class="setup-fix">${escapeHtml(i.fix)}</div>` : ""}
-                    ${i.status !== "ok" && i.action === "open-settings" ? `<button type="button" class="btn-secondary btn-sm setup-action" data-action="open-settings">Abrir configurações</button>` : ""}
-                </div>
-            </li>`).join("");
+        const nodes = sorted.map((i) => {
+            const status = i.status === "ok" || i.status === "warn" || i.status === "error" ? i.status : "warn";
+            const li = document.createElement("li");
+            li.className = `setup-item is-${status}`;
 
-        list.querySelectorAll('[data-action="open-settings"]').forEach(b => {
-            b.addEventListener("click", () => $("btn-open-settings")?.click());
+            const body = document.createElement("div");
+            body.className = "setup-body";
+
+            const indicator = createStatusIndicator(status, { className: "setup-status" });
+            if (indicator) body.appendChild(indicator);
+
+            const titleEl = document.createElement("div");
+            titleEl.className = "setup-title";
+            titleEl.textContent = i.title || "";
+            body.appendChild(titleEl);
+
+            if (i.detail) {
+                const detailEl = document.createElement("div");
+                detailEl.className = "setup-detail";
+                detailEl.textContent = i.detail;
+                body.appendChild(detailEl);
+            }
+
+            if (status !== "ok" && i.fix) {
+                const fixEl = document.createElement("div");
+                fixEl.className = "setup-fix";
+                fixEl.textContent = i.fix;
+                body.appendChild(fixEl);
+            }
+
+            if (status !== "ok" && i.action === "open-settings") {
+                const actionBtn = document.createElement("button");
+                actionBtn.type = "button";
+                actionBtn.className = "btn-secondary btn-sm setup-action";
+                actionBtn.dataset.action = "open-settings";
+                actionBtn.textContent = "Abrir configurações";
+                actionBtn.addEventListener("click", () => $("btn-open-settings")?.click());
+                body.appendChild(actionBtn);
+            }
+
+            li.appendChild(body);
+            return li;
         });
+
+        list.replaceChildren(...nodes);
     }
 
     // ------------------------------------------------------------------
