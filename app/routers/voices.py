@@ -25,10 +25,12 @@ from app.voice_bank_cleanup import (
 )
 from app.worker_control import (
     ACTIVE_PROCESSES,
-    SPEAKER_CONFIRM_LOCK,
+    RESTORE_RWLOCK,
+    VOICE_BANK_LOCK,
     _ensure_not_busy,
     _run_voice_harvest_subprocess,
     _run_voice_rebuild_subprocess,
+    get_video_lock,
     reconcile_worker_processes,
 )
 
@@ -113,83 +115,103 @@ def confirm_speaker(req: SpeakerConfirmRequest):
     if not clean_name:
         raise HTTPException(status_code=400, detail="Informe um nome válido para o participante.")
 
-    # Lock protege cliques simultâneos em vários cards sem sobrescrever confirmações vizinhas
-    with SPEAKER_CONFIRM_LOCK:
-        # A espera pelo lock pode ser longa (outra confirmação extrai amostras de voz);
-        # nesse meio tempo o vídeo pode ter entrado em processamento.
-        _ensure_not_busy(req.video_id, "confirmar vozes neste vídeo")
-        video = get_video_by_id(req.video_id)
-        if not video or "data" not in video:
-            raise HTTPException(status_code=404, detail="Vídeo não encontrado")
+    # Três fases sob RESTORE_RWLOCK compartilhado para nunca segurar o lock por vídeo
+    # durante o subprocesso de voz (até 240s) nem manter get_video_lock e VOICE_BANK_LOCK juntos.
+    with RESTORE_RWLOCK.read_lock():
+        # Fase 1: valida estado do vídeo e captura snapshot dos segmentos sob o lock por vídeo
+        with get_video_lock(req.video_id):
+            _ensure_not_busy(req.video_id, "confirmar vozes neste vídeo")
+            video = get_video_by_id(req.video_id)
+            if not video or "data" not in video:
+                raise HTTPException(status_code=404, detail="Vídeo não encontrado")
 
-        ai_data = video["data"]
-        segments = ai_data.get("segments", [])
-        tag_lower = req.speaker_tag.strip().lower()
+            mkv_path = security.resolve_contained_path(video.get("file_path"), config.OBS_RECORDINGS_DIR)
+            if mkv_path is None:
+                raise HTTPException(status_code=400, detail="Caminho do vídeo fora da pasta de gravações permitida.")
+            srt_candidate = Path(video["srt_path"]) if video.get("srt_path") else mkv_path.with_suffix(".srt")
+            srt_path = security.resolve_contained_path(srt_candidate, config.OBS_RECORDINGS_DIR)
+            if srt_path is None:
+                raise HTTPException(status_code=400, detail="Caminho da legenda fora da pasta de gravações permitida.")
 
-        updated_count = 0
-        for seg in segments:
-            c_tag = str(seg.get("cluster_tag", "")).strip().lower()
-            spk = str(seg.get("speaker", "")).strip().lower()
-            if c_tag == tag_lower or spk == tag_lower:
-                if not seg.get("cluster_tag"):
-                    seg["cluster_tag"] = req.speaker_tag
-                seg["speaker"] = clean_name
-                updated_count += 1
+            snapshot_segments = [dict(seg) for seg in video["data"].get("segments", [])]
 
-        mkv_path = security.resolve_contained_path(video.get("file_path"), config.OBS_RECORDINGS_DIR)
-        if mkv_path is None:
-            raise HTTPException(status_code=400, detail="Caminho do vídeo fora da pasta de gravações permitida.")
-        srt_candidate = Path(video["srt_path"]) if video.get("srt_path") else mkv_path.with_suffix(".srt")
-        srt_path = security.resolve_contained_path(srt_candidate, config.OBS_RECORDINGS_DIR)
-        if srt_path is None:
-            raise HTTPException(status_code=400, detail="Caminho da legenda fora da pasta de gravações permitida.")
-        export_srt_file(segments, srt_path)
-
+        # Fase 2: coleta embeddings no banco de vozes sem bloquear edições de transcrição
         harvest_res: dict[str, Any] = {}
-        try:
-            harvest_res = _run_voice_harvest_subprocess(
-                mode="friend",
-                mkv_path=mkv_path,
-                segments=segments,
-                speaker_tag=req.speaker_tag,
-                friend_name=clean_name,
-                max_samples=3
+        with VOICE_BANK_LOCK:
+            try:
+                harvest_res = _run_voice_harvest_subprocess(
+                    mode="friend",
+                    mkv_path=mkv_path,
+                    segments=snapshot_segments,
+                    speaker_tag=req.speaker_tag,
+                    friend_name=clean_name,
+                    max_samples=3
+                )
+            except Exception as e:
+                print(f"[VOZES] Erro no harvest manual isolado: {e}")
+
+        # Fase 3: readquire o lock por vídeo, recarrega estado atualizado do SQLite,
+        # aplica a renomeação preservando edições concorrentes, exporta .srt e salva.
+        with get_video_lock(req.video_id):
+            # Se um processamento começou durante a extração das amostras, ele vai
+            # regravar o resultado; salvar aqui apagaria o trabalho dele.
+            _ensure_not_busy(req.video_id, "confirmar vozes neste vídeo")
+            video = get_video_by_id(req.video_id)
+            if not video or "data" not in video:
+                raise HTTPException(status_code=404, detail="Vídeo não encontrado")
+
+            ai_data = video["data"]
+            segments = ai_data.get("segments", [])
+            tag_lower = req.speaker_tag.strip().lower()
+
+            updated_count = 0
+            for seg in segments:
+                c_tag = str(seg.get("cluster_tag", "")).strip().lower()
+                spk = str(seg.get("speaker", "")).strip().lower()
+                if c_tag == tag_lower or spk == tag_lower:
+                    if not seg.get("cluster_tag"):
+                        seg["cluster_tag"] = req.speaker_tag
+                    seg["speaker"] = clean_name
+                    updated_count += 1
+
+            mkv_path = security.resolve_contained_path(video.get("file_path"), config.OBS_RECORDINGS_DIR)
+            if mkv_path is None:
+                raise HTTPException(status_code=400, detail="Caminho do vídeo fora da pasta de gravações permitida.")
+            srt_candidate = Path(video["srt_path"]) if video.get("srt_path") else mkv_path.with_suffix(".srt")
+            srt_path = security.resolve_contained_path(srt_candidate, config.OBS_RECORDINGS_DIR)
+            if srt_path is None:
+                raise HTTPException(status_code=400, detail="Caminho da legenda fora da pasta de gravações permitida.")
+
+            if not isinstance(ai_data.get("speaker_mapping"), dict):
+                ai_data["speaker_mapping"] = {}
+            ai_data["speaker_mapping"][req.speaker_tag] = f"{clean_name} (Confirmado manualmente)"
+
+            # Atualizar imediatamente speaker_samples para o card da interface refletir ✅ Confirmado na hora
+            samples_dict = ai_data.get("speaker_samples")
+            if isinstance(samples_dict, dict) and req.speaker_tag in samples_dict and isinstance(samples_dict[req.speaker_tag], dict):
+                samples_dict[req.speaker_tag]["known"] = True
+                samples_dict[req.speaker_tag]["confirmed_manually"] = True
+                samples_dict[req.speaker_tag]["confirmed_name"] = clean_name
+                samples_dict[req.speaker_tag]["avg_confidence"] = 1.0
+
+            ai_data["raw_transcript_prompt"] = format_transcript_for_ai(
+                segments,
+                ai_data.get("hype_scores", []),
+                manual_game=ai_data.get("main_game", video.get("game_name", "")),
+                known_friends=list_known_voice_names(exclude_host=False),
+                extra_context=video.get("session_context", "")
             )
-        except Exception as e:
-            print(f"[VOZES] Erro no harvest manual isolado: {e}")
+            ai_data["youtube_description"] = build_youtube_description(ai_data)
 
-        if not isinstance(ai_data.get("speaker_mapping"), dict):
-            ai_data["speaker_mapping"] = {}
-        ai_data["speaker_mapping"][req.speaker_tag] = f"{clean_name} (Confirmado manualmente)"
-
-        # Atualizar imediatamente speaker_samples para o card da interface refletir ✅ Confirmado na hora
-        samples_dict = ai_data.get("speaker_samples")
-        if isinstance(samples_dict, dict) and req.speaker_tag in samples_dict and isinstance(samples_dict[req.speaker_tag], dict):
-            samples_dict[req.speaker_tag]["known"] = True
-            samples_dict[req.speaker_tag]["confirmed_manually"] = True
-            samples_dict[req.speaker_tag]["confirmed_name"] = clean_name
-            samples_dict[req.speaker_tag]["avg_confidence"] = 1.0
-
-        ai_data["raw_transcript_prompt"] = format_transcript_for_ai(
-            segments,
-            ai_data.get("hype_scores", []),
-            manual_game=ai_data.get("main_game", video.get("game_name", "")),
-            known_friends=list_known_voice_names(exclude_host=False),
-            extra_context=video.get("session_context", "")
-        )
-        ai_data["youtube_description"] = build_youtube_description(ai_data)
-
-        # Se um processamento começou durante a extração das amostras, ele vai
-        # regravar o resultado; salvar aqui apagaria o trabalho dele.
-        _ensure_not_busy(req.video_id, "confirmar vozes neste vídeo")
-        save_video_result(
-            video_id=req.video_id,
-            game_name=video.get("game_name", ""),
-            duration=video.get("duration_sec", 0.0),
-            mosaic_path=video.get("mosaic_path", ""),
-            srt_path=str(srt_path),
-            ai_data=ai_data
-        )
+            export_srt_file(segments, srt_path)
+            save_video_result(
+                video_id=req.video_id,
+                game_name=video.get("game_name", ""),
+                duration=video.get("duration_sec", 0.0),
+                mosaic_path=video.get("mosaic_path", ""),
+                srt_path=str(srt_path),
+                ai_data=ai_data
+            )
 
     return {
         "success": True,
@@ -203,7 +225,7 @@ def confirm_speaker(req: SpeakerConfirmRequest):
 def harvest_host_samples(video_id: int):
     _ensure_not_busy(video_id, "salvar amostras vocais deste vídeo")
 
-    with SPEAKER_CONFIRM_LOCK:
+    with RESTORE_RWLOCK.read_lock(), VOICE_BANK_LOCK:
         _ensure_not_busy(video_id, "salvar amostras vocais deste vídeo")
         video = get_video_by_id(video_id)
         if not video or not video.get("data"):
@@ -242,7 +264,7 @@ def rebuild_voice_bank(req: VoiceBankRebuildRequest | None = Body(default=None))
         if not friend_target:
             raise HTTPException(status_code=400, detail="Nome de amigo inválido.")
 
-    with SPEAKER_CONFIRM_LOCK:
+    with RESTORE_RWLOCK.read_lock(), VOICE_BANK_LOCK:
         _ensure_no_active_process("recalcular o banco de vozes")
         try:
             rebuild_res = _run_voice_rebuild_subprocess(friend_name=friend_target)
@@ -282,7 +304,7 @@ def cleanup_voice_bank_friend(req: VoiceBankCleanupRequest):
     if not clean_friend:
         raise HTTPException(status_code=400, detail="Informe uma pasta de amigo válida.")
 
-    with SPEAKER_CONFIRM_LOCK:
+    with RESTORE_RWLOCK.read_lock(), VOICE_BANK_LOCK:
         _ensure_no_active_process("limpar amostras de voz")
         try:
             cleanup_res = execute_voice_bank_cleanup(
