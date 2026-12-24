@@ -72,6 +72,8 @@ async def csrf_and_token_guard(request: Request, call_next):
     needs_token = path.startswith("/api/") or (path == "/logout" and method == "POST")
     if needs_token:
         provided = request.headers.get("X-Banido-Token", "")
+        if not provided and method in ("GET", "HEAD") and path.startswith("/api/video/preview/"):
+            provided = request.query_params.get("token", "")
         if not provided or not secrets.compare_digest(provided.encode("utf-8"), API_AUTH_TOKEN.encode("utf-8")):
             return JSONResponse(
                 status_code=403,

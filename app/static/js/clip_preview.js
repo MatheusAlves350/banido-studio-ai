@@ -1,15 +1,50 @@
 // C1: pré-visualização do corte antes de exportar.
 // A prévia é uma cópia leve (360p) gerada sob demanda pelo servidor; o arquivo original nunca é alterado.
-const CLIP_PREVIEW_FRAME_SEC = 1 / 30;   // aproximação de um quadro (gravações de 30 fps ou mais)
+const CLIP_PREVIEW_DEFAULT_FPS = 30;     // fallback quando o FPS de origem não está disponível
 const CLIP_PREVIEW_EDGE_SEC = 5;         // folga para testar as bordas
 const CLIP_PREVIEW_MAX_SEC = 120;        // limite do servidor por prévia
+const CLIP_PREVIEW_MIN_DURATION_SEC = 1; // duração mínima de um corte
+const CLIP_PREVIEW_SHUTTLE_RATES = [1, 1.5, 2, 4];
+
+function _parsePreviewFps(val) {
+    const n = typeof val === "number" ? val : Number.parseFloat(String(val ?? "").trim());
+    if (!Number.isFinite(n) || n <= 0 || n > 1000) return null;
+    return Math.round(n * 100) / 100;
+}
+
+function _formatPreviewFps(fps) {
+    const rounded = Math.round(fps * 100) / 100;
+    return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+}
+
+function _formatPreviewTimecode(sec) {
+    const safe = Math.max(0, Number.isFinite(sec) ? sec : 0);
+    const totalHundredths = Math.floor(safe * 100 + 1e-6);
+    const hundredths = totalHundredths % 100;
+    const totalSec = Math.floor(totalHundredths / 100);
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(hundredths).padStart(2, "0")}`;
+}
+
+function _isTextInputTarget(el) {
+    if (!el || typeof el !== "object") return false;
+    const tag = String(el.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    return Boolean(el.isContentEditable);
+}
 
 function openClipPreview(opts) {
     const { videoId, title, totalDurationSec = 0, onApply, suggestion } = opts;
     let startSec = opts.startSec;
     let endSec = opts.endSec;
-    let windowStart = 0;
-    let objUrl = null;
+    let fps = _parsePreviewFps(opts.fps) || CLIP_PREVIEW_DEFAULT_FPS;
+    let frameStepSec = 1 / fps;
+
+    const cap = () => (totalDurationSec > 0 ? totalDurationSec : Infinity);
+    let windowStart = Math.max(0, startSec - CLIP_PREVIEW_EDGE_SEC);
+    let windowEnd = Math.min(cap(), Math.max(windowStart + 2, endSec + CLIP_PREVIEW_EDGE_SEC));
 
     const dialog = document.createElement("dialog");
     dialog.className = "app-dialog modal-card clip-preview-card";
@@ -28,23 +63,65 @@ function openClipPreview(opts) {
     header.append(h, btnClose);
 
     const body = document.createElement("div");
-    body.className = "modal-body";
+    body.className = "modal-body clip-preview-body";
 
     const video = document.createElement("video");
     video.controls = true;
     video.className = "clip-preview-video";
     video.preload = "none";
 
-    const status = document.createElement("p");
-    status.className = "field-hint";
-    status.textContent = "Escolha uma das prévias abaixo. A prévia é uma cópia leve e fica só no disco temporário.";
+    // Barra de timecode, FPS e posição ao vivo do playhead
+    const metaRow = document.createElement("div");
+    metaRow.className = "clip-preview-meta-row";
 
-    const rangeLabel = document.createElement("p");
+    const metaLeft = document.createElement("div");
+    metaLeft.className = "clip-preview-meta-left";
+
+    const rangeLabel = document.createElement("span");
     rangeLabel.className = "clip-preview-range";
 
+    const fpsBadge = document.createElement("span");
+    fpsBadge.className = "clip-preview-fps-badge";
+    fpsBadge.textContent = `${_formatPreviewFps(fps)} fps`;
+
+    metaLeft.append(rangeLabel, fpsBadge);
+
+    const playheadReadout = document.createElement("span");
+    playheadReadout.className = "clip-preview-playhead-time";
+    playheadReadout.textContent = _formatPreviewTimecode(startSec);
+
+    metaRow.append(metaLeft, playheadReadout);
+
+    // Linha do tempo interativa (scrubber + faixa de recorte + alças + playhead)
     const timeline = document.createElement("div");
     timeline.className = "clip-preview-timeline";
-    timeline.setAttribute("aria-label", "Linha do tempo das falas no trecho da prévia");
+    timeline.setAttribute("aria-label", "Linha do tempo interativa da pré-visualização");
+
+    const speechLayer = document.createElement("div");
+    speechLayer.className = "clip-preview-speech-layer";
+
+    const selectionBand = document.createElement("div");
+    selectionBand.className = "clip-preview-selection";
+
+    const startHandle = document.createElement("div");
+    startHandle.className = "clip-preview-handle is-start";
+    startHandle.setAttribute("role", "slider");
+    startHandle.setAttribute("tabindex", "0");
+    startHandle.setAttribute("aria-label", "Início do corte");
+    startHandle.title = "Arraste para ajustar o início";
+
+    const endHandle = document.createElement("div");
+    endHandle.className = "clip-preview-handle is-end";
+    endHandle.setAttribute("role", "slider");
+    endHandle.setAttribute("tabindex", "0");
+    endHandle.setAttribute("aria-label", "Fim do corte");
+    endHandle.title = "Arraste para ajustar o fim";
+
+    const playheadEl = document.createElement("div");
+    playheadEl.className = "clip-preview-playhead";
+    playheadEl.setAttribute("aria-hidden", "true");
+
+    timeline.append(speechLayer, selectionBand, startHandle, endHandle, playheadEl);
 
     const mkBtn = (label, onClick, extra = "btn-tweak") => {
         const b = document.createElement("button");
@@ -55,35 +132,82 @@ function openClipPreview(opts) {
         return b;
     };
 
-    const cap = () => (totalDurationSec > 0 ? totalDurationSec : Infinity);
+    const setFps = (nextVal) => {
+        const parsed = _parsePreviewFps(nextVal);
+        if (!parsed) return;
+        fps = parsed;
+        frameStepSec = 1 / fps;
+        fpsBadge.textContent = `${_formatPreviewFps(fps)} fps`;
+    };
+
+    const getVideoSpan = () => {
+        if (video.duration && Number.isFinite(video.duration) && video.duration > 0) {
+            return video.duration;
+        }
+        return Math.max(2, windowEnd - windowStart);
+    };
+
+    const getWindowBounds = () => {
+        const w0 = windowStart;
+        const w1 = w0 + getVideoSpan();
+        return [w0, w1];
+    };
+
     const moveStart = (d) => {
-        startSec = Math.min(endSec - 1, Math.max(0, startSec + d));
+        startSec = Math.min(endSec - CLIP_PREVIEW_MIN_DURATION_SEC, Math.max(0, startSec + d));
         refresh();
     };
     const moveEnd = (d) => {
-        endSec = Math.max(startSec + 1, Math.min(cap(), endSec + d));
+        endSec = Math.max(startSec + CLIP_PREVIEW_MIN_DURATION_SEC, Math.min(cap(), endSec + d));
+        refresh();
+    };
+    const markStartAtCurrent = () => {
+        const currentAbs = windowStart + (Number.isFinite(video.currentTime) ? video.currentTime : 0);
+        startSec = Math.min(endSec - CLIP_PREVIEW_MIN_DURATION_SEC, Math.max(0, currentAbs));
+        refresh();
+    };
+    const markEndAtCurrent = () => {
+        const currentAbs = windowStart + (Number.isFinite(video.currentTime) ? video.currentTime : 0);
+        endSec = Math.max(startSec + CLIP_PREVIEW_MIN_DURATION_SEC, Math.min(cap(), currentAbs));
         refresh();
     };
 
     const startRow = document.createElement("div");
-    startRow.className = "highlight-tweak-row";
-    startRow.append("Início:",
-        mkBtn("-1s", () => moveStart(-1)), mkBtn("-1 quadro", () => moveStart(-CLIP_PREVIEW_FRAME_SEC)),
-        mkBtn("+1 quadro", () => moveStart(CLIP_PREVIEW_FRAME_SEC)), mkBtn("+1s", () => moveStart(1)),
-        mkBtn("Início = ponto atual", () => {
-            if (video.src) { startSec = Math.min(endSec - 1, windowStart + video.currentTime); refresh(); }
-        }));
+    startRow.className = "highlight-tweak-row clip-preview-tweak-row";
+    const startLbl = document.createElement("span");
+    startLbl.className = "clip-preview-row-label";
+    startLbl.textContent = "Início:";
+    const btnStartNow = mkBtn("Início = ponto atual", () => {
+        if (video.src) markStartAtCurrent();
+    }, "btn-tweak clip-preview-mark-btn");
+    startRow.append(
+        startLbl,
+        mkBtn("-1s", () => moveStart(-1)),
+        mkBtn("-1 quadro", () => moveStart(-frameStepSec)),
+        mkBtn("+1 quadro", () => moveStart(frameStepSec)),
+        mkBtn("+1s", () => moveStart(1)),
+        btnStartNow
+    );
+
     const endRow = document.createElement("div");
-    endRow.className = "highlight-tweak-row";
-    endRow.append("Fim:",
-        mkBtn("-1s", () => moveEnd(-1)), mkBtn("-1 quadro", () => moveEnd(-CLIP_PREVIEW_FRAME_SEC)),
-        mkBtn("+1 quadro", () => moveEnd(CLIP_PREVIEW_FRAME_SEC)), mkBtn("+1s", () => moveEnd(1)),
-        mkBtn("Fim = ponto atual", () => {
-            if (video.src) { endSec = Math.max(startSec + 1, windowStart + video.currentTime); refresh(); }
-        }));
+    endRow.className = "highlight-tweak-row clip-preview-tweak-row";
+    const endLbl = document.createElement("span");
+    endLbl.className = "clip-preview-row-label";
+    endLbl.textContent = "Fim:";
+    const btnEndNow = mkBtn("Fim = ponto atual", () => {
+        if (video.src) markEndAtCurrent();
+    }, "btn-tweak clip-preview-mark-btn");
+    endRow.append(
+        endLbl,
+        mkBtn("-1s", () => moveEnd(-1)),
+        mkBtn("-1 quadro", () => moveEnd(-frameStepSec)),
+        mkBtn("+1 quadro", () => moveEnd(frameStepSec)),
+        mkBtn("+1s", () => moveEnd(1)),
+        btnEndNow
+    );
 
     const loadRow = document.createElement("div");
-    loadRow.className = "highlight-tweak-row";
+    loadRow.className = "highlight-tweak-row clip-preview-load-row";
     const loadBtns = [];
     const addLoad = (label, getRange) => {
         const b = mkBtn(label, () => loadPreview(getRange()), "btn-secondary btn-sm");
@@ -94,8 +218,33 @@ function openClipPreview(opts) {
     addLoad("Testar o fim (5 s antes e depois)", () => [endSec - CLIP_PREVIEW_EDGE_SEC, endSec + CLIP_PREVIEW_EDGE_SEC]);
     addLoad("Ver o trecho todo", () => [startSec - CLIP_PREVIEW_EDGE_SEC, endSec + CLIP_PREVIEW_EDGE_SEC]);
 
+    // Legenda compacta de atalhos de teclado
+    const shortcutsBar = document.createElement("div");
+    shortcutsBar.className = "clip-preview-shortcuts";
+    shortcutsBar.setAttribute("aria-label", "Atalhos de teclado da pré-visualização");
+    [
+        ["Espaço", "Reproduzir"],
+        ["I", "Início"],
+        ["O", "Fim"],
+        ["J / K / L", "Velocidade"],
+        ["← / →", "1 quadro (Shift: 1s)"],
+    ].forEach(([keys, desc]) => {
+        const item = document.createElement("span");
+        item.className = "clip-preview-shortcut-item";
+        const kbd = document.createElement("kbd");
+        kbd.textContent = keys;
+        const txt = document.createElement("span");
+        txt.textContent = desc;
+        item.append(kbd, txt);
+        shortcutsBar.appendChild(item);
+    });
+
+    const status = document.createElement("p");
+    status.className = "field-hint clip-preview-status";
+    status.textContent = "Escolha uma das prévias abaixo. A prévia é uma cópia leve e fica só no disco temporário.";
+
     const notice = document.createElement("p");
-    notice.className = "field-hint";
+    notice.className = "field-hint clip-preview-notice";
     notice.textContent = "Aviso: sem a opção de corte exato, o corte real começa no quadro-chave anterior e pode ter 1 ou 2 segundos a mais no início. A prévia mostra o ponto pedido.";
 
     const footer = document.createElement("div");
@@ -103,6 +252,296 @@ function openClipPreview(opts) {
 
     let closed = false;
     let loadSeq = 0;
+    let activeAbortController = null;
+    let lastSpeechBoundsKey = "";
+
+    // Estado do modo shuttle (J / K / L)
+    let shuttleDir = 0; // -1 reverso, 0 normal/parado, 1 avançando
+    let shuttleRateIdx = 0;
+    let reverseTimer = null;
+
+    function stopShuttle(resetRate = true) {
+        if (reverseTimer !== null) {
+            clearInterval(reverseTimer);
+            reverseTimer = null;
+        }
+        shuttleDir = 0;
+        shuttleRateIdx = 0;
+        if (resetRate) {
+            try { video.playbackRate = 1; } catch (_) {}
+        }
+    }
+
+    function abortActiveFetch() {
+        if (activeAbortController) {
+            try { activeAbortController.abort(); } catch (_) {}
+            activeAbortController = null;
+        }
+    }
+
+    // Estado de arraste na linha do tempo
+    let dragMode = null; // "start" | "end" | "seek" | null
+    let dragPointerId = null;
+
+    function clientXToAbsTime(clientX) {
+        const rect = typeof timeline.getBoundingClientRect === "function"
+            ? timeline.getBoundingClientRect()
+            : { left: 0, width: 1 };
+        const width = rect.width > 0 ? rect.width : 1;
+        const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / width));
+        const [w0, w1] = getWindowBounds();
+        return w0 + ratio * Math.max(1, w1 - w0);
+    }
+
+    function applyDragAt(clientX) {
+        const [w0, w1] = getWindowBounds();
+        const t = clientXToAbsTime(clientX);
+        if (dragMode === "start") {
+            const minStart = Math.max(0, w0);
+            const maxStart = Math.min(w1, endSec - CLIP_PREVIEW_MIN_DURATION_SEC);
+            if (maxStart >= minStart) {
+                startSec = Math.max(minStart, Math.min(maxStart, t));
+            }
+            refresh();
+        } else if (dragMode === "end") {
+            const minEnd = Math.max(w0, startSec + CLIP_PREVIEW_MIN_DURATION_SEC);
+            const maxEnd = Math.min(cap(), w1);
+            if (maxEnd >= minEnd) {
+                endSec = Math.max(minEnd, Math.min(maxEnd, t));
+            }
+            refresh();
+        } else if (dragMode === "seek") {
+            stopShuttle(true);
+            const rel = Math.max(0, Math.min(getVideoSpan(), t - w0));
+            try { video.currentTime = rel; } catch (_) {}
+            updatePlayhead();
+        }
+    }
+
+    function stopTimelineDrag() {
+        if (dragMode === null) return;
+        dragMode = null;
+        dragPointerId = null;
+        if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+            window.removeEventListener("pointermove", onWindowPointerMove);
+            window.removeEventListener("pointerup", onWindowPointerUp);
+            window.removeEventListener("pointercancel", onWindowPointerUp);
+        }
+    }
+
+    function onWindowPointerMove(e) {
+        if (dragMode === null) return;
+        if (dragPointerId !== null && e.pointerId !== undefined && e.pointerId !== dragPointerId) return;
+        applyDragAt(e.clientX);
+    }
+
+    function onWindowPointerUp(e) {
+        if (dragMode === null) return;
+        if (dragPointerId !== null && e.pointerId !== undefined && e.pointerId !== dragPointerId) return;
+        stopTimelineDrag();
+    }
+
+    function startTimelineDrag(mode, e) {
+        if (e.button !== undefined && e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        dragMode = mode;
+        dragPointerId = e.pointerId ?? null;
+        applyDragAt(e.clientX);
+        if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+            window.addEventListener("pointermove", onWindowPointerMove);
+            window.addEventListener("pointerup", onWindowPointerUp);
+            window.addEventListener("pointercancel", onWindowPointerUp);
+        }
+    }
+
+    startHandle.addEventListener("pointerdown", (e) => startTimelineDrag("start", e));
+    endHandle.addEventListener("pointerdown", (e) => startTimelineDrag("end", e));
+    timeline.addEventListener("pointerdown", (e) => {
+        if (e.target === startHandle || e.target === endHandle) return;
+        startTimelineDrag("seek", e);
+    });
+
+    function updatePlayhead() {
+        const [w0, w1] = getWindowBounds();
+        const span = Math.max(1, w1 - w0);
+        const rel = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+        const abs = w0 + rel;
+        const pct = Math.max(0, Math.min(100, ((abs - w0) / span) * 100));
+        playheadEl.style.left = `${pct}%`;
+        playheadReadout.textContent = _formatPreviewTimecode(abs);
+    }
+
+    function drawTimeline(w0, w1) {
+        const span = Math.max(1, w1 - w0);
+        const boundsKey = `${w0.toFixed(2)}_${w1.toFixed(2)}`;
+        if (boundsKey !== lastSpeechBoundsKey) {
+            lastSpeechBoundsKey = boundsKey;
+            speechLayer.replaceChildren();
+            (typeof activeSegments !== "undefined" ? activeSegments : []).forEach(seg => {
+                if (seg.end < w0 || seg.start > w1) return;
+                const el = document.createElement("span");
+                el.className = "clip-preview-speech";
+                el.title = `${formatSecondsToHHMMSS(seg.start)} [${seg.speaker || "Discord"}] ${seg.text || ""}`;
+                const leftPct = Math.max(0, ((seg.start - w0) / span) * 100);
+                const widthPct = Math.max(0.4, ((Math.min(seg.end, w1) - Math.max(seg.start, w0)) / span) * 100);
+                el.style.left = `${leftPct}%`;
+                el.style.width = `${widthPct}%`;
+                speechLayer.appendChild(el);
+            });
+        }
+
+        const selStart = Math.max(w0, startSec);
+        const selEnd = Math.min(w1, endSec);
+        if (selEnd > selStart) {
+            selectionBand.hidden = false;
+            selectionBand.style.left = `${((selStart - w0) / span) * 100}%`;
+            selectionBand.style.width = `${((selEnd - selStart) / span) * 100}%`;
+        } else {
+            selectionBand.hidden = true;
+        }
+
+        const startInWindow = startSec >= w0 && startSec <= w1;
+        startHandle.hidden = !startInWindow;
+        if (startInWindow) {
+            startHandle.style.left = `${((startSec - w0) / span) * 100}%`;
+            startHandle.setAttribute("aria-valuemin", String(Math.round(Math.max(0, w0))));
+            startHandle.setAttribute("aria-valuemax", String(Math.round(Math.min(w1, endSec - CLIP_PREVIEW_MIN_DURATION_SEC))));
+            startHandle.setAttribute("aria-valuenow", String(Math.round(startSec)));
+            startHandle.setAttribute("aria-valuetext", formatSecondsToHHMMSS(startSec));
+        }
+
+        const endInWindow = endSec >= w0 && endSec <= w1;
+        endHandle.hidden = !endInWindow;
+        if (endInWindow) {
+            endHandle.style.left = `${((endSec - w0) / span) * 100}%`;
+            endHandle.setAttribute("aria-valuemin", String(Math.round(Math.max(w0, startSec + CLIP_PREVIEW_MIN_DURATION_SEC))));
+            endHandle.setAttribute("aria-valuemax", String(Math.round(Math.min(cap(), w1))));
+            endHandle.setAttribute("aria-valuenow", String(Math.round(endSec)));
+            endHandle.setAttribute("aria-valuetext", formatSecondsToHHMMSS(endSec));
+        }
+
+        updatePlayhead();
+    }
+
+    function refresh() {
+        const durSec = Math.max(CLIP_PREVIEW_MIN_DURATION_SEC, Math.round(endSec - startSec));
+        rangeLabel.textContent = `${formatSecondsToHHMMSS(startSec)} até ${formatSecondsToHHMMSS(endSec)} (${durSec} s)`;
+        const [w0, w1] = getWindowBounds();
+        drawTimeline(w0, w1);
+    }
+
+    video.addEventListener("loadedmetadata", refresh);
+    video.addEventListener("timeupdate", updatePlayhead);
+    video.addEventListener("seeked", updatePlayhead);
+
+    dialog.addEventListener("keydown", (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (_isTextInputTarget(e.target)) return;
+
+        const key = e.key || "";
+        const lower = key.toLowerCase();
+
+        if (e.code === "Space" || key === " ") {
+            e.preventDefault();
+            stopShuttle(true);
+            if (video.paused) {
+                video.play().catch(() => {});
+            } else {
+                video.pause();
+            }
+            return;
+        }
+
+        if (lower === "i") {
+            e.preventDefault();
+            markStartAtCurrent();
+            return;
+        }
+
+        if (lower === "o") {
+            e.preventDefault();
+            markEndAtCurrent();
+            return;
+        }
+
+        if (lower === "k") {
+            e.preventDefault();
+            stopShuttle(true);
+            video.pause();
+            return;
+        }
+
+        if (lower === "l") {
+            e.preventDefault();
+            if (reverseTimer !== null) {
+                clearInterval(reverseTimer);
+                reverseTimer = null;
+            }
+            if (shuttleDir !== 1 || video.paused) {
+                shuttleDir = 1;
+                shuttleRateIdx = 0;
+            } else {
+                shuttleRateIdx = Math.min(CLIP_PREVIEW_SHUTTLE_RATES.length - 1, shuttleRateIdx + 1);
+            }
+            video.playbackRate = CLIP_PREVIEW_SHUTTLE_RATES[shuttleRateIdx];
+            video.play().catch(() => {});
+            return;
+        }
+
+        if (lower === "j") {
+            e.preventDefault();
+            if (shuttleDir === 1 && shuttleRateIdx > 0) {
+                shuttleRateIdx -= 1;
+                video.playbackRate = CLIP_PREVIEW_SHUTTLE_RATES[shuttleRateIdx];
+                return;
+            }
+            if (reverseTimer !== null) {
+                clearInterval(reverseTimer);
+                reverseTimer = null;
+            }
+            video.pause();
+            video.playbackRate = 1;
+            if (shuttleDir !== -1) {
+                shuttleDir = -1;
+                shuttleRateIdx = 0;
+            } else {
+                shuttleRateIdx = Math.min(CLIP_PREVIEW_SHUTTLE_RATES.length - 1, shuttleRateIdx + 1);
+            }
+            const revRate = CLIP_PREVIEW_SHUTTLE_RATES[shuttleRateIdx];
+            const stepBack = () => {
+                const nextTime = Math.max(0, (Number.isFinite(video.currentTime) ? video.currentTime : 0) - 0.1 * revRate);
+                video.currentTime = nextTime;
+                updatePlayhead();
+                if (nextTime <= 0) stopShuttle(true);
+            };
+            stepBack();
+            if (shuttleDir === -1) {
+                reverseTimer = setInterval(stepBack, 100);
+            }
+            return;
+        }
+
+        if (key === "ArrowLeft" || key === "ArrowRight") {
+            e.preventDefault();
+            const dir = key === "ArrowRight" ? 1 : -1;
+            const delta = (e.shiftKey ? 1 : frameStepSec) * dir;
+            if (e.target === startHandle) {
+                moveStart(delta);
+                return;
+            }
+            if (e.target === endHandle) {
+                moveEnd(delta);
+                return;
+            }
+            stopShuttle(true);
+            video.pause();
+            const span = getVideoSpan();
+            const cur = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+            video.currentTime = Math.max(0, Math.min(span, cur + delta));
+            updatePlayhead();
+        }
+    });
 
     function close() {
         closeDialog(dialog);
@@ -111,44 +550,22 @@ function openClipPreview(opts) {
     dialog.addEventListener("close", () => {
         closed = true;
         loadSeq += 1;
-        if (objUrl) {
-            try { URL.revokeObjectURL(objUrl); } catch (_) {}
-            objUrl = null;
-        }
+        abortActiveFetch();
+        stopShuttle(true);
+        stopTimelineDrag();
+        try { video.pause(); } catch (_) {}
+        try { video.playbackRate = 1; } catch (_) {}
+        video.removeAttribute("src");
+        video.src = "";
+        try { video.load(); } catch (_) {}
         dialog.remove();
     });
 
-    function drawTimeline(w0, w1) {
-        timeline.replaceChildren();
-        const span = Math.max(1, w1 - w0);
-        const place = (el, a, b) => {
-            el.style.left = `${Math.max(0, (a - w0) / span * 100)}%`;
-            el.style.width = `${Math.max(0.4, (Math.min(b, w1) - Math.max(a, w0)) / span * 100)}%`;
-            timeline.appendChild(el);
-        };
-        (typeof activeSegments !== "undefined" ? activeSegments : []).forEach(seg => {
-            if (seg.end < w0 || seg.start > w1) return;
-            const el = document.createElement("span");
-            el.className = "clip-preview-speech";
-            el.title = `${formatSecondsToHHMMSS(seg.start)} [${seg.speaker || "Discord"}] ${seg.text || ""}`;
-            place(el, seg.start, seg.end);
-        });
-        [[startSec, "início"], [endSec, "fim"]].forEach(([t, name]) => {
-            if (t < w0 || t > w1) return;
-            const el = document.createElement("span");
-            el.className = "clip-preview-marker";
-            el.title = `Marca de ${name}`;
-            place(el, t, t);
-        });
-    }
-
-    function refresh() {
-        rangeLabel.textContent = `${formatSecondsToHHMMSS(startSec)} até ${formatSecondsToHHMMSS(endSec)} (${Math.max(1, Math.round(endSec - startSec))} s)`;
-        drawTimeline(windowStart, windowStart + (video.duration && isFinite(video.duration) ? video.duration : CLIP_PREVIEW_EDGE_SEC * 2));
-    }
-
     async function loadPreview([a, b]) {
         const seq = ++loadSeq;
+        abortActiveFetch();
+        stopShuttle(true);
+
         a = Math.max(0, a);
         b = Math.min(cap(), Math.max(a + 2, b));
         if (b - a > CLIP_PREVIEW_MAX_SEC) {
@@ -157,32 +574,48 @@ function openClipPreview(opts) {
         } else {
             status.textContent = "Gerando a prévia, isso leva alguns segundos...";
         }
+
         loadBtns.forEach(x => { x.disabled = true; });
+        const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+        activeAbortController = controller;
+
+        const baseUrl = `/api/video/preview/${videoId}?start=${a.toFixed(2)}&end=${b.toFixed(2)}`;
+        const apiToken = typeof BANIDO_API_TOKEN === "string" ? BANIDO_API_TOKEN : "";
+        const streamUrl = apiToken ? `${baseUrl}&token=${encodeURIComponent(apiToken)}` : baseUrl;
+
         try {
-            const res = await fetch(`/api/video/preview/${videoId}?start=${a.toFixed(2)}&end=${b.toFixed(2)}`);
+            const fetchOpts = { headers: { Range: "bytes=0-0" } };
+            if (controller) fetchOpts.signal = controller.signal;
+            const res = await fetch(baseUrl, fetchOpts);
             if (!res.ok) {
                 const err = await res.json().catch(() => ({}));
                 throw new Error(err.detail || `HTTP ${res.status}`);
             }
-            const blob = await res.blob();
-            if (closed || !dialog.open || seq !== loadSeq) return;
-            const nextUrl = URL.createObjectURL(blob);
-            if (closed || !dialog.open || seq !== loadSeq) {
-                try { URL.revokeObjectURL(nextUrl); } catch (_) {}
-                return;
+            const headerFps = res.headers && typeof res.headers.get === "function" ? res.headers.get("X-Video-Fps") : null;
+            if (res.body && typeof res.body.cancel === "function") {
+                res.body.cancel().catch(() => {});
             }
-            if (objUrl) { try { URL.revokeObjectURL(objUrl); } catch (_) {} }
-            objUrl = nextUrl;
+            if (closed || !dialog.open || seq !== loadSeq) return;
+            if (headerFps) setFps(headerFps);
+
             windowStart = a;
-            video.src = objUrl;
-            video.onloadedmetadata = refresh;
+            windowEnd = b;
+            lastSpeechBoundsKey = "";
+            video.preload = "auto";
+            video.playbackRate = 1;
+            video.src = streamUrl;
+            refresh();
             status.textContent = `Prévia de ${formatSecondsToHHMMSS(a)} a ${formatSecondsToHHMMSS(b)}.`;
             video.play().catch(() => {});
         } catch (e) {
+            if (e && e.name === "AbortError") return;
             if (!closed && seq === loadSeq) {
                 status.textContent = "Não foi possível gerar a prévia: " + e.message;
             }
         } finally {
+            if (activeAbortController === controller) {
+                activeAbortController = null;
+            }
             if (!closed && seq === loadSeq) {
                 loadBtns.forEach(x => { x.disabled = false; });
             }
@@ -204,7 +637,7 @@ function openClipPreview(opts) {
 
     btnClose.addEventListener("click", close);
 
-    body.append(video, status, rangeLabel, timeline, startRow, endRow, loadRow, notice);
+    body.append(video, metaRow, timeline, startRow, endRow, loadRow, shortcutsBar, status, notice);
     dialog.append(header, body, footer);
     document.body.appendChild(dialog);
     openDialogModal(dialog);

@@ -1,4 +1,4 @@
-function renderHighlights(videoId, highlights, totalDurationSec = 0) {
+function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 0) {
     const grid = document.getElementById("highlights-grid");
     grid.replaceChildren();
     resetBatchCards();
@@ -80,6 +80,7 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0) {
         tweakRow.appendChild(endGrp);
         tweakRow.appendChild(mkBtn("Pré-visualizar", () => openClipPreview({
             videoId, title: clipTitle, startSec, endSec, totalDurationSec,
+            fps: videoFps || undefined,
             suggestion: h.suggestion,
             onApply: (s, e) => { startSec = s; endSec = e; updateRangeLabel(); }
         })));
@@ -285,6 +286,7 @@ function previewManualCut() {
         title: (document.getElementById("manual-cut-title")?.value || "").trim() || "Corte manual",
         startSec, endSec,
         totalDurationSec: (video && video.duration_sec) || 0,
+        fps: video?.video_info?.fps || undefined,
         onApply: (s, e) => {
             if (startInp) startInp.value = formatSecondsToHHMMSS(s);
             if (endInp) endInp.value = formatSecondsToHHMMSS(e);
