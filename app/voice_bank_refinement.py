@@ -21,6 +21,8 @@ from app.voice_bank import (
     _segment_sample_quality,
 )
 
+MAX_CLUSTERING_STABLE_SEGMENTS = 500
+
 
 def _sim_2dp(val: float) -> float:
     return round(float(val), 2)
@@ -112,12 +114,92 @@ def _log_unknown_cluster_diag(
     print(f"[VOZES] Diagnóstico {tag}{seg_txt}: " + " | ".join(parts), flush=True)
 
 
+def _stable_pair_rank_key(
+    idx: int,
+    segments: list[dict[str, Any]],
+    min_sub_sim: dict[int, float],
+) -> tuple[float, float, float, int]:
+    """Ordena candidatos estáveis por melhor duração + consistência interna, com idx como desempate determinístico."""
+    seg = segments[idx]
+    dur = max(0.0, float(seg["end"]) - float(seg["start"]))
+    sub_sim = float(min_sub_sim.get(idx, 1.0))
+    dur_score = min(dur, 8.0) / 8.0
+    combined = dur_score + sub_sim
+    return (-combined, -dur, -sub_sim, idx)
+
+
+def _subsample_stable_pairs(
+    stable_pairs: list[tuple[int, np.ndarray]],
+    segments: list[dict[str, Any]],
+    min_sub_sim: dict[int, float],
+    max_samples: int,
+) -> list[tuple[int, np.ndarray]]:
+    """Subamostra pares estáveis em baldes temporais uniformes preservando cobertura do vídeo e ordem original."""
+    if max_samples <= 0 or len(stable_pairs) <= max_samples:
+        return stable_pairs
+
+    starts = [float(segments[idx]["start"]) for idx, _ in stable_pairs]
+    t_min = min(starts)
+    t_max = max(starts)
+    span = t_max - t_min
+
+    if span <= 0.0:
+        ranked = sorted(
+            enumerate(stable_pairs),
+            key=lambda item: _stable_pair_rank_key(item[1][0], segments, min_sub_sim),
+        )
+        chosen = sorted(ranked[:max_samples], key=lambda item: item[0])
+        return [pair for _, pair in chosen]
+
+    num_buckets = max_samples
+    buckets: list[list[tuple[int, tuple[int, np.ndarray]]]] = [[] for _ in range(num_buckets)]
+    for pos, (pair, start_t) in enumerate(zip(stable_pairs, starts)):
+        b_idx = int(((start_t - t_min) / span) * num_buckets)
+        if b_idx >= num_buckets:
+            b_idx = num_buckets - 1
+        elif b_idx < 0:
+            b_idx = 0
+        buckets[b_idx].append((pos, pair))
+
+    non_empty_buckets: list[list[tuple[int, tuple[int, np.ndarray]]]] = []
+    for bucket in buckets:
+        if bucket:
+            bucket.sort(key=lambda item: _stable_pair_rank_key(item[1][0], segments, min_sub_sim))
+            non_empty_buckets.append(bucket)
+
+    selected: list[tuple[int, tuple[int, np.ndarray]]] = []
+    bucket_offsets = [0] * len(non_empty_buckets)
+    active = list(range(len(non_empty_buckets)))
+
+    while len(selected) < max_samples and active:
+        remaining = max_samples - len(selected)
+        if remaining >= len(active):
+            next_active: list[int] = []
+            for b_i in active:
+                off = bucket_offsets[b_i]
+                selected.append(non_empty_buckets[b_i][off])
+                off += 1
+                bucket_offsets[b_i] = off
+                if off < len(non_empty_buckets[b_i]):
+                    next_active.append(b_i)
+            active = next_active
+        else:
+            candidates = [non_empty_buckets[b_i][bucket_offsets[b_i]] for b_i in active]
+            candidates.sort(key=lambda item: _stable_pair_rank_key(item[1][0], segments, min_sub_sim))
+            selected.extend(candidates[:remaining])
+            break
+
+    selected.sort(key=lambda item: item[0])
+    return [pair for _, pair in selected]
+
+
 def _select_stable_pairs(
     segments: list[dict[str, Any]],
     unmatched_indices: list[int],
     extracted_embs: dict[int, np.ndarray],
     min_sub_sim: dict[int, float],
     noisy_windows: set[int],
+    max_samples: int = MAX_CLUSTERING_STABLE_SEGMENTS,
 ) -> list[tuple[int, np.ndarray]]:
     all_stable_pairs = [
         (idx, extracted_embs[idx]) for idx in unmatched_indices
@@ -147,6 +229,15 @@ def _select_stable_pairs(
         ]
         if len(fallback_pairs) >= 2:
             stable_pairs = fallback_pairs
+
+    if max_samples > 0 and len(stable_pairs) > max_samples:
+        total_before = len(stable_pairs)
+        stable_pairs = _subsample_stable_pairs(stable_pairs, segments, min_sub_sim, max_samples)
+        print(
+            f"[VOZES] Subamostragem estratificada: {len(stable_pairs)} de {total_before} "
+            f"trechos estáveis selecionados para agrupamento (teto={max_samples}).",
+            flush=True,
+        )
     return stable_pairs
 
 
@@ -180,7 +271,10 @@ def _cluster_unmatched_segments(
                 distance_threshold=0.45,
             )
             raw_labels = clustering.fit_predict(stable_vecs)
-            counts = Counter(raw_labels)
+            embs_by_label: dict[int, list[np.ndarray]] = {}
+            for lbl, vec in zip(raw_labels, stable_vecs):
+                embs_by_label.setdefault(int(lbl), []).append(vec)
+            counts = Counter({lbl: len(vecs) for lbl, vecs in embs_by_label.items()})
 
             min_cluster_segs = 3 if len(stable_pairs) >= 30 else 2
             top_clusters = [c for c, cnt in counts.most_common(12) if cnt >= min_cluster_segs]
@@ -191,7 +285,7 @@ def _cluster_unmatched_segments(
             raw_centroids: dict[int, np.ndarray] = {}
             raw_sizes: dict[int, int] = {}
             for c in top_clusters:
-                c_embs = [stable_vecs[i] for i, lbl in enumerate(raw_labels) if lbl == c]
+                c_embs = embs_by_label[c]
                 c_vec = _normalize_vec(np.mean(c_embs, axis=0))
                 if c_vec is None:
                     continue
