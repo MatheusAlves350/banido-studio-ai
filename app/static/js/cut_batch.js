@@ -62,6 +62,16 @@ async function startBatchCut() {
         return { start_sec: r.startSec, end_sec: r.endSec, title: c.title };
     });
     try {
+        const cutOpts = typeof getCutExportOptions === "function"
+            ? getCutExportOptions()
+            : {
+                orientation: "16_9",
+                container: "mkv",
+                vertical_layout: "center_crop",
+                cam_corner: "top_left",
+                keep_all_tracks: Boolean(document.getElementById("chk-keep-all-tracks")?.checked),
+                exact_cut: Boolean(document.getElementById("chk-exact-cut")?.checked),
+            };
         const res = await fetch("/api/cut/batch", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -69,8 +79,12 @@ async function startBatchCut() {
                 video_id: reqVideoId,
                 items,
                 boost_discord: true,
-                keep_all_tracks: Boolean(document.getElementById("chk-keep-all-tracks")?.checked),
-                exact_cut: Boolean(document.getElementById("chk-exact-cut")?.checked)
+                keep_all_tracks: cutOpts.keep_all_tracks,
+                exact_cut: cutOpts.exact_cut,
+                orientation: cutOpts.orientation,
+                container: cutOpts.container,
+                vertical_layout: cutOpts.vertical_layout,
+                cam_corner: cutOpts.cam_corner
             })
         });
         const data = await res.json().catch(() => ({}));

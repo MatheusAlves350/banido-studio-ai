@@ -384,24 +384,67 @@
                                     <button type="button" id="btn-manual-cut-export" class="btn-secondary btn-sm">Exportar corte</button>
                                 </div>
                                 <p id="manual-cut-feedback" class="inline-feedback" role="status" hidden></p>
-                                <div class="cut-options">
-                                    <div class="check-line">
-                                        <label class="check-row" for="chk-keep-all-tracks">
-                                            <input type="checkbox" id="chk-keep-all-tracks">
-                                            <span>Manter todas as faixas de áudio nos cortes</span>
-                                        </label>
-                                        <button type="button" class="help" popovertarget="help-keep-all-tracks" popovertargetaction="toggle" interestfor="help-keep-all-tracks" aria-label="Mais sobre manter todas as faixas de áudio" aria-expanded="false">?</button>
-                                        <div id="help-keep-all-tracks" class="help-popover" popover="hint" role="tooltip">Marque se você vai editar o corte depois (ex.: no DaVinci ou Premiere) e quer o microfone, o Discord e o jogo em faixas separadas. Desmarcado, o corte sai com um único áudio já mixado.</div>
+                                <div class="cut-options" id="cut-options-box">
+                                    <div class="cut-format-bar">
+                                        <div class="cut-selector-group">
+                                            <span class="cut-selector-label" id="cut-orientation-label">Orientação</span>
+                                            <div class="cut-seg-group" role="group" aria-labelledby="cut-orientation-label">
+                                                <button type="button" class="cut-seg-btn is-active" data-cut-orientation="16_9" aria-pressed="true">Horizontal 16:9</button>
+                                                <button type="button" class="cut-seg-btn" data-cut-orientation="9_16" aria-pressed="false">Vertical 9:16</button>
+                                            </div>
+                                        </div>
+                                        <div class="cut-selector-group">
+                                            <span class="cut-selector-label" id="cut-container-label">Formato</span>
+                                            <div class="cut-seg-group" role="group" aria-labelledby="cut-container-label">
+                                                <button type="button" class="cut-seg-btn is-active" data-cut-container="mkv" aria-pressed="true">MKV</button>
+                                                <button type="button" class="cut-seg-btn" data-cut-container="mp4" aria-pressed="false">MP4</button>
+                                            </div>
+                                        </div>
                                     </div>
-                                    <div class="check-line">
-                                        <label class="check-row" for="chk-exact-cut">
-                                            <input type="checkbox" id="chk-exact-cut">
-                                            <span>Corte exato no quadro (início preciso)</span>
-                                        </label>
-                                        <button type="button" class="help" popovertarget="help-exact-cut" popovertargetaction="toggle" interestfor="help-exact-cut" aria-label="Mais sobre corte exato no quadro" aria-expanded="false">?</button>
-                                        <div id="help-exact-cut" class="help-popover" popover="hint" role="tooltip">Refaz a imagem do corte para começar exatamente no segundo escolhido. Fica mais lento e usa um pouco mais de espaço. Desmarcado, o corte é feito sem perda de qualidade, mas pode começar 1 ou 2 segundos antes.</div>
+                                    <div class="vertical-layout-options" id="vertical-layout-options" hidden>
+                                        <div class="vertical-preset-list" role="group" aria-label="Enquadramento vertical 9:16">
+                                            <button type="button" class="vertical-preset-btn is-active" data-vertical-layout="center_crop" aria-pressed="true">
+                                                <span class="preset-icon preset-icon-center" aria-hidden="true"><span></span></span>
+                                                <span>Corte central</span>
+                                            </button>
+                                            <button type="button" class="vertical-preset-btn" data-vertical-layout="blur_pad" aria-pressed="false">
+                                                <span class="preset-icon preset-icon-blur" aria-hidden="true"><span></span></span>
+                                                <span>Fundo desfocado</span>
+                                            </button>
+                                            <button type="button" class="vertical-preset-btn" data-vertical-layout="split_screen" aria-pressed="false">
+                                                <span class="preset-icon preset-icon-split" aria-hidden="true"><span></span><span></span></span>
+                                                <span>Tela dividida</span>
+                                            </button>
+                                        </div>
+                                        <div class="cam-corner-field" id="cam-corner-wrap" hidden>
+                                            <label for="select-cam-corner">Posição da câmera:</label>
+                                            <select id="select-cam-corner">
+                                                <option value="top_left" selected>Canto superior esquerdo</option>
+                                                <option value="top_right">Canto superior direito</option>
+                                                <option value="bottom_left">Canto inferior esquerdo</option>
+                                                <option value="bottom_right">Canto inferior direito</option>
+                                            </select>
+                                        </div>
                                     </div>
-                                    <span class="field-hint">Sem o corte exato, o corte começa no quadro-chave anterior e pode ter 1 ou 2 segundos a mais.</span>
+                                    <div class="cut-checks-row">
+                                        <div class="check-line" id="keep-all-tracks-line">
+                                            <label class="check-row" for="chk-keep-all-tracks">
+                                                <input type="checkbox" id="chk-keep-all-tracks">
+                                                <span>Manter todas as faixas de áudio nos cortes <span class="cut-opt-note" id="keep-all-tracks-note"></span></span>
+                                            </label>
+                                            <button type="button" class="help" popovertarget="help-keep-all-tracks" popovertargetaction="toggle" interestfor="help-keep-all-tracks" aria-label="Mais sobre manter todas as faixas de áudio" aria-expanded="false">?</button>
+                                            <div id="help-keep-all-tracks" class="help-popover" popover="hint" role="tooltip">Marque se você vai editar o corte depois (ex.: no DaVinci ou Premiere) e quer o microfone, o Discord e o jogo em faixas separadas. Disponível em MKV; em MP4 o corte sai sempre com um único áudio AAC estéreo mixado.</div>
+                                        </div>
+                                        <div class="check-line" id="exact-cut-line">
+                                            <label class="check-row" for="chk-exact-cut">
+                                                <input type="checkbox" id="chk-exact-cut">
+                                                <span>Corte exato no quadro (início preciso) <span class="cut-opt-note" id="exact-cut-note"></span></span>
+                                            </label>
+                                            <button type="button" class="help" popovertarget="help-exact-cut" popovertargetaction="toggle" interestfor="help-exact-cut" aria-label="Mais sobre corte exato no quadro" aria-expanded="false">?</button>
+                                            <div id="help-exact-cut" class="help-popover" popover="hint" role="tooltip">Refaz a imagem do corte para começar exatamente no segundo escolhido. Em 16:9, deixar desmarcado mantém a qualidade original sem recodificar (-c:v copy). Em 9:16, o corte exato é aplicado automaticamente.</div>
+                                        </div>
+                                    </div>
+                                    <span class="field-hint" id="cut-options-hint">Em 16:9 MKV sem corte exato, o vídeo é copiado sem perda de qualidade e pode começar 1 ou 2 segundos antes (no quadro-chave anterior).</span>
                                 </div>
                                 <div class="manual-cut-bar batch-cut-bar">
                                     <span class="manual-cut-label">Lote</span>

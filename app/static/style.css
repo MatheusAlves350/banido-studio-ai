@@ -1150,7 +1150,136 @@ progress.progress-bar::-moz-progress-bar {
 .manual-cut-bar input { width: 150px; }
 .manual-cut-bar input.grow { flex: 1; min-width: 180px; }
 .cut-sep { color: var(--faint); font-size: 0.78125rem; }
-.cut-options { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.cut-options {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    margin-bottom: 14px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: var(--r-ctrl);
+}
+.cut-format-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 18px;
+}
+.cut-selector-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+.cut-selector-label {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--text);
+}
+.cut-seg-group {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 3px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--r-ctrl);
+}
+.cut-seg-btn {
+    padding: 5px 11px;
+    background: transparent;
+    border: 1px solid var(--line-control);
+    border-radius: 4px;
+    color: var(--muted);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    cursor: pointer;
+}
+.cut-seg-btn:hover { color: var(--text); border-color: var(--muted); }
+.cut-seg-btn.is-active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 600;
+}
+.vertical-layout-options {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line-soft);
+}
+.vertical-layout-options[hidden] { display: none; }
+.vertical-preset-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.vertical-preset-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 11px;
+    background: var(--panel);
+    border: 1px solid var(--line-control);
+    border-radius: var(--r-ctrl);
+    color: var(--muted);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    cursor: pointer;
+}
+.vertical-preset-btn:hover { color: var(--text); border-color: var(--muted); }
+.vertical-preset-btn.is-active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--text);
+    font-weight: 600;
+}
+.preset-icon {
+    display: inline-flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    width: 16px;
+    height: 26px;
+    padding: 2px;
+    border: 1px solid var(--line-control);
+    border-radius: 2px;
+    gap: 2px;
+    flex-shrink: 0;
+}
+.vertical-preset-btn.is-active .preset-icon { border-color: var(--accent); }
+.preset-icon-center > span { width: 100%; height: 10px; background: var(--muted); border-radius: 1px; }
+.preset-icon-blur { background: color-mix(in oklab, var(--muted) 22%, transparent); }
+.preset-icon-blur > span { width: 100%; height: 10px; background: var(--text); opacity: 0.7; border-radius: 1px; }
+.preset-icon-split { justify-content: space-between; }
+.preset-icon-split > span:first-child { width: 100%; height: 8px; background: var(--muted); opacity: 0.7; border-radius: 1px; }
+.preset-icon-split > span:last-child { width: 100%; height: 11px; background: var(--muted); border-radius: 1px; }
+.vertical-preset-btn.is-active .preset-icon > span { background: var(--accent); }
+.cam-corner-field {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.8125rem;
+    color: var(--muted);
+}
+.cam-corner-field[hidden] { display: none; }
+.cam-corner-field select { width: auto; min-width: 185px; }
+.cut-checks-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 18px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line-soft);
+}
+.check-line.is-disabled .check-row { opacity: 0.6; cursor: not-allowed; }
+.cut-opt-note { color: var(--muted); font-size: 0.75rem; }
 
 .highlights-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 12px; }
 .highlight-card {
@@ -1466,6 +1595,7 @@ dialog.modal-card[open] {
     font-weight: 600;
     color: var(--accent);
 }
+.clip-preview-video-vertical { width: auto; max-width: 280px; aspect-ratio: 9 / 16; max-height: 52vh; margin-inline: auto; display: block; }
 .clip-preview-timeline {
     position: relative;
     height: 40px;
