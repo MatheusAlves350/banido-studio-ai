@@ -99,11 +99,13 @@ def _resolve_temp_job_dir(video_id: int) -> Path:
     temp_job_dir = TEMP_DIR / f"video_{video_id}_work"
     legacy_job_dir = LEGACY_TEMP_DIR / f"video_{video_id}_work"
     has_current = (
-        (temp_job_dir / "whisper_checkpoint.json").exists()
+        (temp_job_dir / "whisper_checkpoint.jsonl").exists()
+        or (temp_job_dir / "whisper_checkpoint.json").exists()
         or (temp_job_dir / "transcription_checkpoint.json").exists()
     )
     has_legacy = (
-        (legacy_job_dir / "whisper_checkpoint.json").exists()
+        (legacy_job_dir / "whisper_checkpoint.jsonl").exists()
+        or (legacy_job_dir / "whisper_checkpoint.json").exists()
         or (legacy_job_dir / "transcription_checkpoint.json").exists()
     )
     if not has_current and has_legacy:
