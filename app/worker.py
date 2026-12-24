@@ -1,11 +1,13 @@
-import sys
-import os
-import time
-import shutil
 import argparse
-import traceback
+from collections.abc import Callable
 from datetime import datetime
+import os
 from pathlib import Path
+import shutil
+import sys
+import time
+import traceback
+from typing import Any
 
 # Garantir UTF-8 no Windows
 os.environ["PYTHONIOENCODING"] = "utf-8"
@@ -90,6 +92,603 @@ class TimestampedLogWriter:
             pass
 
 
+ReportFn = Callable[[str, float], None]
+
+
+def _resolve_temp_job_dir(video_id: int) -> Path:
+    temp_job_dir = TEMP_DIR / f"video_{video_id}_work"
+    legacy_job_dir = LEGACY_TEMP_DIR / f"video_{video_id}_work"
+    has_current = (
+        (temp_job_dir / "whisper_checkpoint.json").exists()
+        or (temp_job_dir / "transcription_checkpoint.json").exists()
+    )
+    has_legacy = (
+        (legacy_job_dir / "whisper_checkpoint.json").exists()
+        or (legacy_job_dir / "transcription_checkpoint.json").exists()
+    )
+    if not has_current and has_legacy:
+        return legacy_job_dir
+    return temp_job_dir
+
+
+def _load_video_and_path(video_id: int) -> tuple[dict[str, Any], Path]:
+    video = get_video_by_id(video_id)
+    if not video:
+        raise RuntimeError(f"Vídeo #{video_id} não encontrado no banco de dados.")
+    mkv_path = Path(video["file_path"])
+    if not mkv_path.exists():
+        raise RuntimeError(f"Arquivo MKV não encontrado no disco: {mkv_path}")
+    return video, mkv_path
+
+
+def _run_normalize_audio(job_id: int, video_id: int, t_start: float, report: ReportFn) -> None:
+    _video, mkv_path = _load_video_and_path(video_id)
+    had_data = has_video_data(video_id)
+    res = normalize_mkv_audio_lossless(mkv_path, progress_callback=report, force=False)
+    if not res.get("success"):
+        raise RuntimeError(res.get("error", "Falha ao normalizar áudio do MKV."))
+
+    set_video_audio_normalized(
+        video_id,
+        normalized=True,
+        size_gb=res.get("size_gb"),
+        mtime=res.get("mtime"),
+    )
+    total_elapsed = time.time() - t_start
+    if res.get("skipped"):
+        done_msg = f"Áudio já estava normalizado ({res.get('norm_tag', 'YouTube Gold')})!"
+    else:
+        done_msg = f"Áudio YouTube Gold normalizado em {int(total_elapsed // 60)}m {int(total_elapsed % 60)}s! (Vídeo 100% lossless)"
+
+    reset_video_status(video_id, done_msg, restore_completed=had_data)
+    finish_job_record(job_id, status="completed", last_step=done_msg)
+    print("========================================================================", flush=True)
+    print(f"✅ [SUCESSO] {done_msg}", flush=True)
+    print("========================================================================", flush=True)
+
+
+def _normalize_batch_item(job_id: int, idx: int, total: int, video: dict[str, Any]) -> tuple[str, str | None]:
+    vid = video["id"]
+    vpath = Path(video["file_path"])
+    vname = video["filename"]
+    base_pct = (idx - 1) / float(total)
+    span_pct = 1.0 / float(total)
+
+    if not vpath.exists():
+        print(f"[AUDIO LOTE] ({idx}/{total}) Arquivo ausente, pulando: {vname}", flush=True)
+        return "skipped", None
+
+    # Checagem rápida de tag já normalizada
+    try:
+        info = inspect_mkv_audio_norm(vpath)
+    except Exception as insp_err:
+        msg_e = f"{vname}: {insp_err}"
+        print(f"[AUDIO LOTE] ({idx}/{total}) ⚠️ Erro ao ler arquivo (pulado): {msg_e}", flush=True)
+        return "error", msg_e
+
+    if info.get("is_normalized"):
+        set_video_audio_normalized(vid, normalized=True)
+        print(f"[AUDIO LOTE] ({idx}/{total}) ✅ Já normalizado, pulando: {vname}", flush=True)
+        update_job_step(job_id, f"[{idx}/{total}] Já normalizado: {vname}", min(0.99, idx / float(total)))
+        return "skipped", None
+
+    had_data = has_video_data(vid)
+    print(f"\n[AUDIO LOTE] ({idx}/{total}) 🔊 Normalizando: {vname} ({video.get('size_gb', 0)} GB)", flush=True)
+    update_video_progress(vid, f"Lote [{idx}/{total}]: Normalizando áudio YouTube Gold...", 0.05, "processing")
+
+    def batch_cb(sub_msg: str, sub_pct: float, _vid=vid, _idx=idx, _vname=vname, _base=base_pct, _span=span_pct):
+        update_video_progress(_vid, f"Lote [{_idx}/{total}]: {sub_msg}", sub_pct, "processing")
+        update_job_step(job_id, f"[{_idx}/{total}] {_vname} — {sub_msg}", min(0.99, _base + sub_pct * _span))
+
+    res = normalize_mkv_audio_lossless(vpath, progress_callback=batch_cb, force=False)
+    if res.get("success"):
+        set_video_audio_normalized(vid, normalized=True, size_gb=res.get("size_gb"), mtime=res.get("mtime"))
+        reset_video_status(vid, "Áudio YouTube Gold normalizado (100% lossless)!", restore_completed=had_data)
+        return ("skipped" if res.get("skipped") else "ok"), None
+
+    err_txt = res.get("error", "Erro desconhecido")
+    print(f"[AUDIO LOTE] ({idx}/{total}) ❌ Falha em {vname}: {err_txt}", flush=True)
+    reset_video_status(vid, f"Aviso na normalização de áudio: {err_txt[:140]}", restore_completed=had_data)
+    return "error", f"{vname}: {err_txt}"
+
+
+def _run_normalize_batch(job_id: int, t_start: float) -> None:
+    videos = get_all_videos()
+    total = len(videos)
+    if total == 0:
+        done_msg = f"Nenhum vídeo encontrado em {OBS_RECORDINGS_DIR}."
+        finish_job_record(job_id, status="completed", last_step=done_msg)
+        return
+
+    print(f"[AUDIO LOTE] Iniciando varredura e normalização em lote de {total} vídeo(s)...", flush=True)
+    ok_count = 0
+    skipped_count = 0
+    err_list: list[str] = []
+
+    for idx, video in enumerate(videos, 1):
+        status, err_msg = _normalize_batch_item(job_id, idx, total, video)
+        if status == "ok":
+            ok_count += 1
+        elif status == "skipped":
+            skipped_count += 1
+        elif err_msg:
+            err_list.append(err_msg)
+
+    total_elapsed = time.time() - t_start
+    done_msg = (
+        f"Lote concluído em {int(total_elapsed // 60)}m {int(total_elapsed % 60)}s! "
+        f"Normalizados: {ok_count} | Já prontos/pulados: {skipped_count} | Avisos/Erros: {len(err_list)}"
+    )
+    print("========================================================================", flush=True)
+    print(f"✅ [SUCESSO] {done_msg}", flush=True)
+    if err_list:
+        print("[AVISO] Arquivos com erro/bloqueio (demais foram concluídos):", flush=True)
+        for e_item in err_list:
+            print(f"  - {e_item}", flush=True)
+    print("========================================================================", flush=True)
+    finish_job_record(job_id, status="completed", last_step=done_msg, error_detail="; ".join(err_list)[:500])
+
+
+def _prepare_single_pass_audio(mkv_path: Path) -> tuple[dict[str, Any], Path | None, float | None]:
+    single_pass_prep = prepare_single_pass_norm(mkv_path)
+    if single_pass_prep.get("should_run"):
+        print(
+            "[AUDIO NORM] ⚡ Passada Única ativada: o MKV YouTube Gold será gerado "
+            "EM PARALELO durante a extração do Whisper (zero reprocessamento no final)!",
+            flush=True,
+        )
+        return single_pass_prep, single_pass_prep["temp_mkv"], time.time()
+    if single_pass_prep.get("already_normalized"):
+        print("[AUDIO NORM] ✅ Vídeo já está normalizado (YouTube Gold); etapa de áudio será pulada.", flush=True)
+    else:
+        print(
+            f"[AUDIO NORM] ⚠️ Passada Única indisponível ({single_pass_prep.get('error', 'motivo desconhecido')}); "
+            f"seguindo com a transcrição normalmente.",
+            flush=True,
+        )
+    return single_pass_prep, None, None
+
+
+def _reapply_manual_subtitle_edits(video_id: int, segments: list[dict[str, Any]], srt_path: Path) -> None:
+    try:  # reaplica correções manuais da legenda (A6) feitas numa transcrição anterior
+        from app.transcription.edits import load_edits, reapply_edits, save_edits
+        from app.transcription.srt import export_srt_file as _export_srt
+
+        saved_edits = load_edits(video_id)
+        if not saved_edits:
+            return
+        applied, updated_edits = reapply_edits(segments, saved_edits)
+        if updated_edits != saved_edits:
+            save_edits(video_id, updated_edits)
+        if applied:
+            _export_srt(segments, srt_path)
+    except Exception as e:
+        print(f"[LEGENDA] Não foi possível reaplicar as correções manuais: {e}", flush=True)
+
+
+def _prepare_video_inputs(
+    *,
+    mode: str,
+    video_id: int,
+    video: dict[str, Any],
+    mkv_path: Path,
+    mosaic_jpg: Path,
+    srt_path: Path,
+    temp_job_dir: Path,
+    effective_game: str,
+    effective_context: str,
+    normalize_audio: bool,
+    separate_tracks: bool | None,
+    report: ReportFn,
+) -> dict[str, Any]:
+    if mode == "ai_only":
+        existing_data = video.get("data") or {}
+        segments = existing_data.get("segments") or []
+        if not segments:
+            raise RuntimeError("Este vídeo ainda não possui transcrição salva. Execute o Processamento Completo primeiro.")
+        if not mosaic_jpg.exists():
+            report("Gerando Mosaico Visual 4x4 (16 cenas HD)...", 0.20)
+            generate_video_mosaic(mkv_path, mosaic_jpg)
+        return {
+            "segments": segments,
+            "hype_scores": existing_data.get("hype_scores") or [],
+            "speaker_samples": existing_data.get("speaker_samples") or {},
+            "duration_sec": video.get("duration_sec") or 0.0,
+            "single_pass_prep": None,
+            "single_pass_norm_mkv": None,
+            "single_pass_t0": None,
+        }
+
+    # 1. Gerar Mosaico Visual 4x4 (reaproveita se já gerado em checkpoint anterior)
+    has_prior_ckpt = (
+        (temp_job_dir / "extract_meta.json").exists()
+        or (temp_job_dir / "transcription_checkpoint.json").exists()
+    )
+    if mosaic_jpg.exists() and has_prior_ckpt:
+        print(f"[CHECKPOINT] Reaproveitando Mosaico Visual existente ({mosaic_jpg.name})!", flush=True)
+    else:
+        report("Etapa 1/4: Gerando Mosaico Visual 4x4 (16 cenas HD)...", 0.04)
+        print(f"[MOSAICO] Extraindo 16 frames HD distribuídos de '{mkv_path.name}'...", flush=True)
+        generate_video_mosaic(mkv_path, mosaic_jpg)
+
+    # 1.5 Preparar Passada Única de normalização de áudio (evita reler/reprocessar o MKV no final!)
+    single_pass_prep = None
+    norm_output_target = None
+    single_pass_t0 = None
+    if normalize_audio:
+        single_pass_prep, norm_output_target, single_pass_t0 = _prepare_single_pass_audio(mkv_path)
+
+    # 2. Transcrição Completa + Telemetria + Vozes (+ Normalização em Passada Única se ativa)
+    temp_job_dir.mkdir(parents=True, exist_ok=True)
+    trans_res = run_transcription_pipeline(
+        mkv_path,
+        temp_job_dir,
+        srt_path,
+        progress_callback=report,
+        manual_game=effective_game,
+        extra_context=effective_context,
+        norm_output_mkv=norm_output_target,
+        separate_tracks=separate_tracks,
+    )
+    segments = trans_res["segments"]
+    _reapply_manual_subtitle_edits(video_id, segments, srt_path)
+    single_pass_norm_mkv = (
+        Path(trans_res["single_pass_norm_mkv"]) if trans_res.get("single_pass_norm_mkv") else None
+    )
+    return {
+        "segments": segments,
+        "hype_scores": trans_res["hype_scores"],
+        "speaker_samples": trans_res["speaker_samples"],
+        "duration_sec": trans_res["duration"],
+        "single_pass_prep": single_pass_prep,
+        "single_pass_norm_mkv": single_pass_norm_mkv,
+        "single_pass_t0": single_pass_t0,
+    }
+
+
+def _run_ai_analysis(
+    *,
+    engine: str,
+    mode: str,
+    custom_model: str,
+    transcript_for_ai: str,
+    mosaic_jpg: Path,
+    extra_mosaics: list[Path],
+    duration_sec: float,
+    report: ReportFn,
+    ai_data: dict[str, Any],
+) -> None:
+    if engine not in ("gemini", "nvidia", "ollama"):
+        print("[IA CLAUDE WEB] Pacote de prompt preparado para cópia manual no Claude Web!", flush=True)
+        return
+
+    mosaic_count = 1 + len(extra_mosaics)
+    missing_key_msg = ""
+    check_tokens = False
+    use_limit_hint = False
+
+    if engine == "gemini":
+        api_key = get_setting("google_api_key", "")
+        model_name = custom_model or get_setting("google_model", DEFAULT_GOOGLE_MODEL)
+        label = f"IA Gemini ({model_name})"
+        if not api_key:
+            missing_key_msg = (
+                "Chave da API Google Gemini não configurada. Legenda .SRT gerada; configure a chave ou use Claude Web."
+            )
+        check_tokens = True
+        use_limit_hint = True
+
+        def invoke_ai() -> dict[str, Any]:
+            return analyze_with_google_gemini(
+                api_key,
+                transcript_for_ai,
+                mosaic_jpg_path=mosaic_jpg,
+                model_name=model_name,
+                duration_sec=duration_sec,
+                progress_callback=report,
+                extra_mosaic_paths=extra_mosaics,
+            )
+
+    elif engine == "nvidia":
+        api_key = get_setting("nvidia_api_key", "")
+        model_name = custom_model or get_setting("nvidia_model", DEFAULT_NVIDIA_MODEL)
+        label = f"IA NVIDIA ({model_name})"
+        if not api_key:
+            missing_key_msg = (
+                "Chave da API NVIDIA NIM não configurada. Legenda .SRT gerada; configure a chave ou use Claude Web."
+            )
+        check_tokens = True
+        use_limit_hint = True
+
+        def invoke_ai() -> dict[str, Any]:
+            return analyze_with_nvidia_nim(
+                api_key,
+                transcript_for_ai,
+                model_name=model_name,
+                duration_sec=duration_sec,
+                progress_callback=report,
+            )
+
+    else:
+        model_name = custom_model or get_setting("ollama_model", "")
+        label = f"IA local Ollama ({model_name or 'sem modelo'})"
+
+        def invoke_ai() -> dict[str, Any]:
+            return OllamaProvider(model_name).analyze(
+                transcript_for_ai,
+                duration_sec=duration_sec,
+                progress_callback=report,
+            )
+
+    if missing_key_msg:
+        print(f"[AVISO IA] {missing_key_msg}", flush=True)
+        ai_data["ai_warning"] = missing_key_msg
+        return
+
+    if check_tokens:
+        aviso_limite = (
+            warn_if_over_limit(transcript_for_ai, engine, model_name, mosaic_count=mosaic_count)
+            if engine == "gemini"
+            else warn_if_over_limit(transcript_for_ai, engine, model_name)
+        )
+        if aviso_limite:
+            print(aviso_limite, flush=True)
+
+    try:
+        ai_res = invoke_ai()
+        ai_data.update(ai_res)
+        ai_data["ai_warning"] = ""
+    except Exception as ai_err:
+        hint = (
+            explain_ai_failure(str(ai_err), transcript_for_ai, engine, model_name, mosaic_count=mosaic_count)
+            if use_limit_hint
+            else ""
+        )
+        hint_suffix = f" {hint}" if hint else ""
+        err_txt = f"Falha na etapa da {label}: {ai_err}{hint_suffix}"
+        print(f"[AVISO IA] {err_txt}", flush=True)
+        if mode == "ai_only":
+            raise RuntimeError(err_txt) from ai_err
+        ai_data["ai_warning"] = err_txt
+
+
+def _finalize_post_ai_audio(
+    *,
+    video_id: int,
+    mkv_path: Path,
+    single_pass_prep: dict[str, Any] | None,
+    single_pass_norm_mkv: Path | None,
+    single_pass_t0: float | None,
+    report: ReportFn,
+) -> str:
+    def _norm_cb(sub_msg: str, sub_pct: float):
+        mapped_pct = 0.95 + min(0.04, float(sub_pct) * 0.04)
+        report(f"Áudio YouTube Gold: {sub_msg}", mapped_pct)
+
+    if single_pass_prep and single_pass_prep.get("already_normalized"):
+        set_video_audio_normalized(video_id, normalized=True)
+        print("[AUDIO NORM] ✅ Vídeo já estava normalizado (YouTube Gold); etapa pulada automaticamente.", flush=True)
+        return " | Áudio já normalizado"
+
+    if single_pass_norm_mkv and single_pass_norm_mkv.exists():
+        print("\n[AUDIO NORM] ⚡ Passada Única concluída em paralelo! Validando e substituindo MKV instantaneamente...", flush=True)
+        report("Validando e aplicando MKV YouTube Gold (Passada Única)...", 0.96)
+        norm_res = finalize_normalized_mkv(
+            mkv_path=mkv_path,
+            temp_mkv=single_pass_norm_mkv,
+            orig_info=single_pass_prep.get("orig_info") if single_pass_prep else None,
+            orig_size=single_pass_prep.get("orig_size") if single_pass_prep else None,
+            orig_atime=single_pass_prep.get("orig_atime") if single_pass_prep else None,
+            orig_mtime=single_pass_prep.get("orig_mtime") if single_pass_prep else None,
+            t_start=single_pass_t0,
+            progress_callback=_norm_cb,
+        )
+        if norm_res.get("success"):
+            set_video_audio_normalized(
+                video_id,
+                normalized=True,
+                size_gb=norm_res.get("size_gb"),
+                mtime=norm_res.get("mtime"),
+            )
+            return " | Áudio YouTube Gold (Passada Única)"
+        norm_err = norm_res.get("error", "Falha desconhecida")
+        print(f"[AUDIO NORM] ⚠️ Validação da Passada Única falhou (transcrição e IA preservadas): {norm_err}", flush=True)
+        return f" | Aviso áudio: {norm_err[:80]}"
+
+    if single_pass_prep and not single_pass_prep.get("should_run") and single_pass_prep.get("error"):
+        norm_err = single_pass_prep["error"]
+        print(f"[AUDIO NORM] ⚠️ Normalização pulada (transcrição e IA preservadas): {norm_err}", flush=True)
+        return f" | Aviso áudio: {norm_err[:80]}"
+
+    # Fallback (ex.: transcrição reaproveitada de checkpoint anterior onde o FFmpeg não rodou novamente)
+    print("\n[AUDIO NORM] Transcrição reaproveitada de checkpoint; executando normalização YouTube Gold (vídeo 100% lossless)...", flush=True)
+    report("Etapa Opcional: Normalizando áudio YouTube Gold (vídeo 100% lossless)...", 0.95)
+    norm_res = normalize_mkv_audio_lossless(mkv_path, progress_callback=_norm_cb, force=False)
+    if norm_res.get("success"):
+        set_video_audio_normalized(
+            video_id,
+            normalized=True,
+            size_gb=norm_res.get("size_gb"),
+            mtime=norm_res.get("mtime"),
+        )
+        if norm_res.get("skipped"):
+            print("[AUDIO NORM] ✅ Vídeo já estava normalizado (YouTube Gold); etapa pulada automaticamente.", flush=True)
+            return " | Áudio já normalizado"
+        return " | Áudio YouTube Gold normalizado"
+
+    norm_err = norm_res.get("error", "Falha desconhecida")
+    print(f"[AUDIO NORM] ⚠️ Normalização opcional não concluída (transcrição e IA preservadas): {norm_err}", flush=True)
+    return f" | Aviso áudio: {norm_err[:80]}"
+
+
+def _run_video_pipeline(
+    *,
+    job_id: int,
+    video_id: int,
+    mode: str,
+    manual_game: str,
+    engine: str,
+    custom_model: str,
+    extra_context: str,
+    normalize_audio: bool,
+    separate_tracks: bool | None,
+    temp_job_dir: Path,
+    t_start: float,
+    report: ReportFn,
+) -> None:
+    video, mkv_path = _load_video_and_path(video_id)
+
+    mosaics_dir = DATABASE_DIR / "mosaics"
+    mosaics_dir.mkdir(parents=True, exist_ok=True)
+    mosaic_jpg = mosaics_dir / f"{video_id}_mosaic.jpg"
+    srt_path = mkv_path.with_suffix(".srt")
+
+    effective_game = (manual_game or "").strip() or (video.get("game_name") or "").strip()
+    effective_context = (extra_context or "").strip() or (video.get("session_context") or "").strip()
+    if manual_game or extra_context:
+        update_video_game_and_context(
+            video_id=video_id,
+            game_name=manual_game.strip() if manual_game.strip() else None,
+            session_context=extra_context.strip() if extra_context is not None else None,
+            save_default_context=bool(manual_game.strip() and extra_context.strip()),
+        )
+
+    inputs = _prepare_video_inputs(
+        mode=mode,
+        video_id=video_id,
+        video=video,
+        mkv_path=mkv_path,
+        mosaic_jpg=mosaic_jpg,
+        srt_path=srt_path,
+        temp_job_dir=temp_job_dir,
+        effective_game=effective_game,
+        effective_context=effective_context,
+        normalize_audio=normalize_audio,
+        separate_tracks=separate_tracks,
+        report=report,
+    )
+    segments = inputs["segments"]
+    hype_scores = inputs["hype_scores"]
+    speaker_samples = inputs["speaker_samples"]
+    duration_sec = inputs["duration_sec"]
+
+    # 3. Preparar prompt e SALVAR CHECKPOINT NO SQLITE ANTES DA API DA IA
+    known_friends = list_known_voice_names(exclude_host=False)
+    transcript_for_ai = format_transcript_for_ai(
+        segments,
+        hype_scores,
+        manual_game=effective_game,
+        known_friends=known_friends,
+        extra_context=effective_context,
+    )
+
+    ai_data: dict[str, Any] = {
+        "main_game": manual_game or video.get("game_name") or "Gameplay",
+        "other_games": [],
+        "title_options": [f"{manual_game or GROUP_NAME} - Sessão com Amigos no Discord ({mkv_path.stem})"],
+        "session_summary": "Sessão gravada com amigos no Discord.",
+        "chapters": [{"timestamp": "00:00:00", "title": "Início da Gravação"}],
+        "topics": [],
+        "highlights": [],
+        "speaker_mapping": {},
+        "ai_warning": "",
+        "raw_transcript_prompt": transcript_for_ai,
+        "speaker_samples": speaker_samples,
+        "segments": segments,
+        "hype_scores": hype_scores,
+        "video_info": probe_video_format(mkv_path),
+    }
+    ai_data["youtube_description"] = build_youtube_description(ai_data)
+
+    if mode != "ai_only":
+        save_video_transcription_checkpoint(
+            video_id=video_id,
+            game_name=ai_data["main_game"],
+            duration=duration_sec,
+            mosaic_path=f"/mosaics/{mosaic_jpg.name}",
+            srt_path=str(srt_path),
+            ai_data=ai_data,
+            progress_msg=f"Transcrição e vozes salvas no banco! Consultando Diretor Criativo ({engine})...",
+            progress_pct=0.90,
+        )
+        print(
+            f"[CHECKPOINT] ✅ Transcrição ({len(segments)} falas), vozes e .SRT salvos no banco SQLite "
+            f"ANTES da chamada à API! Se a API falhar, nada será perdido.",
+            flush=True,
+        )
+
+    report(f"Etapa Final: Consultando Diretor Criativo de IA ({engine})...", 0.92)
+
+    # Mosaicos adicionais (por hora e em mudanças de cena) para sessões longas (B8); nunca derrubam o processo
+    extra_mosaics: list[Path] = []
+    if engine in ("gemini", "manual_claude") and mosaic_jpg.exists():
+        extra_mosaics = ensure_extra_mosaics(mkv_path, mosaic_jpg.parent, video_id, duration_sec)
+        if extra_mosaics:
+            print(f"[MOSAICO] {len(extra_mosaics)} mosaico(s) adicional(is): {', '.join(p.name for p in extra_mosaics)}", flush=True)
+
+    _run_ai_analysis(
+        engine=engine,
+        mode=mode,
+        custom_model=custom_model,
+        transcript_for_ai=transcript_for_ai,
+        mosaic_jpg=mosaic_jpg,
+        extra_mosaics=extra_mosaics,
+        duration_sec=duration_sec,
+        report=report,
+        ai_data=ai_data,
+    )
+
+    # Confere os destaques contra a fala: encaixa início/fim em frases e descarta trechos sem fala (B2)
+    if engine in ("gemini", "nvidia", "ollama") and ai_data.get("highlights"):
+        for line in check_highlights(ai_data, duration_sec) + rank_highlights(ai_data):
+            print(line, flush=True)
+
+    # 4. Deduções da IA mantidas APENAS como sugestão no painel (SEM auto-salvar amostras .WAV!)
+    if isinstance(ai_data.get("speaker_mapping"), dict) and ai_data["speaker_mapping"]:
+        print(
+            f"[VOZES] Sugestões de nomes da IA registradas ({len(ai_data['speaker_mapping'])} voz(es)) — "
+            f"nenhuma amostra .WAV foi salva automaticamente. Ouça os trechos no painel e confirme manualmente!",
+            flush=True,
+        )
+
+    # Recalcular descrição final do YouTube já com os integrantes finais (segments + speaker_mapping) e ffprobe
+    ai_data["youtube_description"] = build_youtube_description(ai_data)
+
+    # Persistir resultado completo no SQLite ANTES da etapa opcional de normalização de áudio
+    # (garante que a transcrição, vozes e análise da IA fiquem 100% salvas mesmo se faltar espaço em disco)
+    save_video_result(
+        video_id=video_id,
+        game_name=ai_data.get("main_game", manual_game or "Gameplay"),
+        duration=duration_sec,
+        mosaic_path=f"/mosaics/{mosaic_jpg.name}",
+        srt_path=str(srt_path),
+        ai_data=ai_data,
+        status_msg="Análise de IA concluída!",
+    )
+
+    audio_norm_suffix = ""
+    if mode == "full" and normalize_audio:
+        audio_norm_suffix = _finalize_post_ai_audio(
+            video_id=video_id,
+            mkv_path=mkv_path,
+            single_pass_prep=inputs["single_pass_prep"],
+            single_pass_norm_mkv=inputs["single_pass_norm_mkv"],
+            single_pass_t0=inputs["single_pass_t0"],
+            report=report,
+        )
+
+    total_elapsed = time.time() - t_start
+    done_msg = f"Concluído em {int(total_elapsed // 60)}m {int(total_elapsed % 60)}s!{audio_norm_suffix}"
+    if ai_data.get("ai_warning"):
+        done_msg += " (Legenda pronta; verifique aviso da IA)"
+
+    update_video_progress(video_id, done_msg, 1.0, "completed")
+    finish_job_record(job_id, status="completed", last_step=done_msg)
+    print("========================================================================", flush=True)
+    print(f"✅ [SUCESSO] Processamento finalizado com êxito em {total_elapsed:.1f}s!", flush=True)
+    print("========================================================================", flush=True)
+
+
 def run_worker(
     job_id: int,
     video_id: int,
@@ -110,14 +709,7 @@ def run_worker(
     sys.stdout = logger_stream
     sys.stderr = logger_stream
 
-    temp_job_dir = TEMP_DIR / f"video_{video_id}_work"
-    legacy_job_dir = LEGACY_TEMP_DIR / f"video_{video_id}_work"
-    if (
-        not (temp_job_dir / "whisper_checkpoint.json").exists()
-        and not (temp_job_dir / "transcription_checkpoint.json").exists()
-        and ((legacy_job_dir / "whisper_checkpoint.json").exists() or (legacy_job_dir / "transcription_checkpoint.json").exists())
-    ):
-        temp_job_dir = legacy_job_dir
+    temp_job_dir = _resolve_temp_job_dir(video_id)
     job_succeeded = False
     handled_failure = False  # erro tratado (o traceback já está no log): dispensa o relatório de queda
 
@@ -136,447 +728,25 @@ def run_worker(
         print(f"[SISTEMA] Worker iniciado (PID {os.getpid()}) | Modo: {mode} | Temp: {temp_job_dir}{prio_note}", flush=True)
 
         if mode == "normalize_audio":
-            video = get_video_by_id(video_id)
-            if not video:
-                raise RuntimeError(f"Vídeo #{video_id} não encontrado no banco de dados.")
-            mkv_path = Path(video["file_path"])
-            if not mkv_path.exists():
-                raise RuntimeError(f"Arquivo MKV não encontrado no disco: {mkv_path}")
-
-            had_data = has_video_data(video_id)
-            res = normalize_mkv_audio_lossless(mkv_path, progress_callback=report, force=False)
-            if not res.get("success"):
-                raise RuntimeError(res.get("error", "Falha ao normalizar áudio do MKV."))
-
-            set_video_audio_normalized(
-                video_id,
-                normalized=True,
-                size_gb=res.get("size_gb"),
-                mtime=res.get("mtime")
-            )
-            total_elapsed = time.time() - t_start
-            if res.get("skipped"):
-                done_msg = f"Áudio já estava normalizado ({res.get('norm_tag', 'YouTube Gold')})!"
-            else:
-                done_msg = f"Áudio YouTube Gold normalizado em {int(total_elapsed // 60)}m {int(total_elapsed % 60)}s! (Vídeo 100% lossless)"
-
-            reset_video_status(video_id, done_msg, restore_completed=had_data)
-            finish_job_record(job_id, status="completed", last_step=done_msg)
-            job_succeeded = True
-            print("========================================================================", flush=True)
-            print(f"✅ [SUCESSO] {done_msg}", flush=True)
-            print("========================================================================", flush=True)
-            return
-
-        if mode == "normalize_batch":
-            videos = get_all_videos()
-            total = len(videos)
-            if total == 0:
-                done_msg = f"Nenhum vídeo encontrado em {OBS_RECORDINGS_DIR}."
-                finish_job_record(job_id, status="completed", last_step=done_msg)
-                job_succeeded = True
-                return
-
-            print(f"[AUDIO LOTE] Iniciando varredura e normalização em lote de {total} vídeo(s)...", flush=True)
-            ok_count = 0
-            skipped_count = 0
-            err_list = []
-
-            for idx, v in enumerate(videos, 1):
-                vid = v["id"]
-                vpath = Path(v["file_path"])
-                vname = v["filename"]
-                base_pct = (idx - 1) / float(total)
-                span_pct = 1.0 / float(total)
-
-                if not vpath.exists():
-                    print(f"[AUDIO LOTE] ({idx}/{total}) Arquivo ausente, pulando: {vname}", flush=True)
-                    skipped_count += 1
-                    continue
-
-                # Checagem rápida de tag já normalizada
-                try:
-                    info = inspect_mkv_audio_norm(vpath)
-                    if info.get("is_normalized"):
-                        set_video_audio_normalized(vid, normalized=True)
-                        skipped_count += 1
-                        print(f"[AUDIO LOTE] ({idx}/{total}) ✅ Já normalizado, pulando: {vname}", flush=True)
-                        update_job_step(job_id, f"[{idx}/{total}] Já normalizado: {vname}", min(0.99, idx / float(total)))
-                        continue
-                except Exception as insp_err:
-                    msg_e = f"{vname}: {insp_err}"
-                    err_list.append(msg_e)
-                    print(f"[AUDIO LOTE] ({idx}/{total}) ⚠️ Erro ao ler arquivo (pulado): {msg_e}", flush=True)
-                    continue
-
-                had_data = has_video_data(vid)
-                print(f"\n[AUDIO LOTE] ({idx}/{total}) 🔊 Normalizando: {vname} ({v.get('size_gb', 0)} GB)", flush=True)
-                update_video_progress(vid, f"Lote [{idx}/{total}]: Normalizando áudio YouTube Gold...", 0.05, "processing")
-
-                def batch_cb(sub_msg: str, sub_pct: float, _vid=vid, _idx=idx, _vname=vname, _base=base_pct, _span=span_pct):
-                    update_video_progress(_vid, f"Lote [{_idx}/{total}]: {sub_msg}", sub_pct, "processing")
-                    update_job_step(job_id, f"[{_idx}/{total}] {_vname} — {sub_msg}", min(0.99, _base + sub_pct * _span))
-
-                res = normalize_mkv_audio_lossless(vpath, progress_callback=batch_cb, force=False)
-                if res.get("success"):
-                    set_video_audio_normalized(vid, normalized=True, size_gb=res.get("size_gb"), mtime=res.get("mtime"))
-                    if res.get("skipped"):
-                        skipped_count += 1
-                    else:
-                        ok_count += 1
-                    reset_video_status(vid, "Áudio YouTube Gold normalizado (100% lossless)!", restore_completed=had_data)
-                else:
-                    err_txt = res.get("error", "Erro desconhecido")
-                    err_list.append(f"{vname}: {err_txt}")
-                    print(f"[AUDIO LOTE] ({idx}/{total}) ❌ Falha em {vname}: {err_txt}", flush=True)
-                    reset_video_status(vid, f"Aviso na normalização de áudio: {err_txt[:140]}", restore_completed=had_data)
-
-            total_elapsed = time.time() - t_start
-            done_msg = (
-                f"Lote concluído em {int(total_elapsed // 60)}m {int(total_elapsed % 60)}s! "
-                f"Normalizados: {ok_count} | Já prontos/pulados: {skipped_count} | Avisos/Erros: {len(err_list)}"
-            )
-            print("========================================================================", flush=True)
-            print(f"✅ [SUCESSO] {done_msg}", flush=True)
-            if err_list:
-                print("[AVISO] Arquivos com erro/bloqueio (demais foram concluídos):", flush=True)
-                for e_item in err_list:
-                    print(f"  - {e_item}", flush=True)
-            print("========================================================================", flush=True)
-            finish_job_record(job_id, status="completed", last_step=done_msg, error_detail="; ".join(err_list)[:500])
-            job_succeeded = True
-            return
-
-        video = get_video_by_id(video_id)
-        if not video:
-            raise RuntimeError(f"Vídeo #{video_id} não encontrado no banco de dados.")
-
-        mkv_path = Path(video["file_path"])
-        if not mkv_path.exists():
-            raise RuntimeError(f"Arquivo MKV não encontrado no disco: {mkv_path}")
-
-        mosaics_dir = DATABASE_DIR / "mosaics"
-        mosaics_dir.mkdir(parents=True, exist_ok=True)
-        mosaic_jpg = mosaics_dir / f"{video_id}_mosaic.jpg"
-        srt_path = mkv_path.with_suffix(".srt")
-
-        effective_game = (manual_game or "").strip() or (video.get("game_name") or "").strip()
-        effective_context = (extra_context or "").strip() or (video.get("session_context") or "").strip()
-        if manual_game or extra_context:
-            update_video_game_and_context(
-                video_id=video_id,
-                game_name=manual_game.strip() if manual_game.strip() else None,
-                session_context=extra_context.strip() if extra_context is not None else None,
-                save_default_context=bool(manual_game.strip() and extra_context.strip())
-            )
-
-        single_pass_prep = None
-        single_pass_norm_mkv = None
-        single_pass_t0 = None
-
-        if mode == "ai_only":
-            existing_data = video.get("data") or {}
-            segments = existing_data.get("segments") or []
-            hype_scores = existing_data.get("hype_scores") or []
-            speaker_samples = existing_data.get("speaker_samples") or {}
-            duration_sec = video.get("duration_sec") or 0.0
-            if not segments:
-                raise RuntimeError("Este vídeo ainda não possui transcrição salva. Execute o Processamento Completo primeiro.")
-            if not mosaic_jpg.exists():
-                report("Gerando Mosaico Visual 4x4 (16 cenas HD)...", 0.20)
-                generate_video_mosaic(mkv_path, mosaic_jpg)
+            _run_normalize_audio(job_id, video_id, t_start, report)
+        elif mode == "normalize_batch":
+            _run_normalize_batch(job_id, t_start)
         else:
-            # 1. Gerar Mosaico Visual 4x4 (reaproveita se já gerado em checkpoint anterior)
-            has_prior_ckpt = (temp_job_dir / "extract_meta.json").exists() or (temp_job_dir / "transcription_checkpoint.json").exists()
-            if mosaic_jpg.exists() and has_prior_ckpt:
-                print(f"[CHECKPOINT] Reaproveitando Mosaico Visual existente ({mosaic_jpg.name})!", flush=True)
-            else:
-                report("Etapa 1/4: Gerando Mosaico Visual 4x4 (16 cenas HD)...", 0.04)
-                print(f"[MOSAICO] Extraindo 16 frames HD distribuídos de '{mkv_path.name}'...", flush=True)
-                generate_video_mosaic(mkv_path, mosaic_jpg)
-
-            # 1.5 Preparar Passada Única de normalização de áudio (evita reler/reprocessar o MKV no final!)
-            norm_output_target = None
-            if normalize_audio:
-                single_pass_prep = prepare_single_pass_norm(mkv_path)
-                if single_pass_prep.get("should_run"):
-                    norm_output_target = single_pass_prep["temp_mkv"]
-                    single_pass_t0 = time.time()
-                    print(
-                        "[AUDIO NORM] ⚡ Passada Única ativada: o MKV YouTube Gold será gerado "
-                        "EM PARALELO durante a extração do Whisper (zero reprocessamento no final)!",
-                        flush=True
-                    )
-                elif single_pass_prep.get("already_normalized"):
-                    print("[AUDIO NORM] ✅ Vídeo já está normalizado (YouTube Gold); etapa de áudio será pulada.", flush=True)
-                else:
-                    print(
-                        f"[AUDIO NORM] ⚠️ Passada Única indisponível ({single_pass_prep.get('error', 'motivo desconhecido')}); "
-                        f"seguindo com a transcrição normalmente.",
-                        flush=True
-                    )
-
-            # 2. Transcrição Completa + Telemetria + Vozes (+ Normalização em Passada Única se ativa)
-            temp_job_dir.mkdir(parents=True, exist_ok=True)
-            trans_res = run_transcription_pipeline(
-                mkv_path, temp_job_dir, srt_path,
-                progress_callback=report,
-                manual_game=effective_game,
-                extra_context=effective_context,
-                norm_output_mkv=norm_output_target,
+            _run_video_pipeline(
+                job_id=job_id,
+                video_id=video_id,
+                mode=mode,
+                manual_game=manual_game,
+                engine=engine,
+                custom_model=custom_model,
+                extra_context=extra_context,
+                normalize_audio=normalize_audio,
                 separate_tracks=separate_tracks,
+                temp_job_dir=temp_job_dir,
+                t_start=t_start,
+                report=report,
             )
-            segments = trans_res["segments"]
-            try:  # reaplica correções manuais da legenda (A6) feitas numa transcrição anterior
-                from app.transcription.edits import load_edits, reapply_edits, save_edits
-                from app.transcription.srt import export_srt_file as _export_srt
-                saved_edits = load_edits(video_id)
-                if saved_edits:
-                    applied, updated_edits = reapply_edits(segments, saved_edits)
-                    if updated_edits != saved_edits:
-                        save_edits(video_id, updated_edits)
-                    if applied:
-                        _export_srt(segments, srt_path)
-            except Exception as e:
-                print(f"[LEGENDA] Não foi possível reaplicar as correções manuais: {e}", flush=True)
-            hype_scores = trans_res["hype_scores"]
-            speaker_samples = trans_res["speaker_samples"]
-            duration_sec = trans_res["duration"]
-            if trans_res.get("single_pass_norm_mkv"):
-                single_pass_norm_mkv = Path(trans_res["single_pass_norm_mkv"])
-
-        # 3. Preparar prompt e SALVAR CHECKPOINT NO SQLITE ANTES DA API DA IA
-        known_friends = list_known_voice_names(exclude_host=False)
-        transcript_for_ai = format_transcript_for_ai(
-            segments, hype_scores,
-            manual_game=effective_game,
-            known_friends=known_friends,
-            extra_context=effective_context
-        )
-
-        ai_data = {
-            "main_game": manual_game or video.get("game_name") or "Gameplay",
-            "other_games": [],
-            "title_options": [f"{manual_game or GROUP_NAME} - Sessão com Amigos no Discord ({mkv_path.stem})"],
-            "session_summary": "Sessão gravada com amigos no Discord.",
-            "chapters": [{"timestamp": "00:00:00", "title": "Início da Gravação"}],
-            "topics": [],
-            "highlights": [],
-            "speaker_mapping": {},
-            "ai_warning": "",
-            "raw_transcript_prompt": transcript_for_ai,
-            "speaker_samples": speaker_samples,
-            "segments": segments,
-            "hype_scores": hype_scores,
-            "video_info": probe_video_format(mkv_path)
-        }
-        ai_data["youtube_description"] = build_youtube_description(ai_data)
-
-        if mode != "ai_only":
-            save_video_transcription_checkpoint(
-                video_id=video_id,
-                game_name=ai_data["main_game"],
-                duration=duration_sec,
-                mosaic_path=f"/mosaics/{mosaic_jpg.name}",
-                srt_path=str(srt_path),
-                ai_data=ai_data,
-                progress_msg=f"Transcrição e vozes salvas no banco! Consultando Diretor Criativo ({engine})...",
-                progress_pct=0.90
-            )
-            print(
-                f"[CHECKPOINT] ✅ Transcrição ({len(segments)} falas), vozes e .SRT salvos no banco SQLite "
-                f"ANTES da chamada à API! Se a API falhar, nada será perdido.",
-                flush=True
-            )
-
-        report(f"Etapa Final: Consultando Diretor Criativo de IA ({engine})...", 0.92)
-
-        # Mosaicos adicionais (por hora e em mudanças de cena) para sessões longas (B8); nunca derrubam o processo
-        extra_mosaics = []
-        if engine in ("gemini", "manual_claude") and mosaic_jpg.exists():
-            extra_mosaics = ensure_extra_mosaics(mkv_path, mosaic_jpg.parent, video_id, duration_sec)
-            if extra_mosaics:
-                print(f"[MOSAICO] {len(extra_mosaics)} mosaico(s) adicional(is): {', '.join(p.name for p in extra_mosaics)}", flush=True)
-
-        def _limit_hint(err: Exception, model_name: str) -> str:
-            hint = explain_ai_failure(str(err), transcript_for_ai, engine, model_name, mosaic_count=1 + len(extra_mosaics))
-            return f" {hint}" if hint else ""
-
-        google_key = get_setting("google_api_key", "")
-        nvidia_key = get_setting("nvidia_api_key", "")
-        google_model = custom_model or get_setting("google_model", DEFAULT_GOOGLE_MODEL)
-        nvidia_model = custom_model or get_setting("nvidia_model", DEFAULT_NVIDIA_MODEL)
-
-        if engine == "gemini":
-            if not google_key:
-                msg_warn = "Chave da API Google Gemini não configurada. Legenda .SRT gerada; configure a chave ou use Claude Web."
-                print(f"[AVISO IA] {msg_warn}", flush=True)
-                ai_data["ai_warning"] = msg_warn
-            else:
-                aviso_limite = warn_if_over_limit(transcript_for_ai, engine, google_model, mosaic_count=1 + len(extra_mosaics))
-                if aviso_limite:
-                    print(aviso_limite, flush=True)
-                try:
-                    ai_res = analyze_with_google_gemini(
-                        google_key, transcript_for_ai,
-                        mosaic_jpg_path=mosaic_jpg,
-                        model_name=google_model,
-                        duration_sec=duration_sec,
-                        progress_callback=report,
-                        extra_mosaic_paths=extra_mosaics
-                    )
-                    ai_data.update(ai_res)
-                    ai_data["ai_warning"] = ""
-                except Exception as ai_err:
-                    err_txt = f"Falha na etapa da IA Gemini ({google_model}): {ai_err}{_limit_hint(ai_err, google_model)}"
-                    print(f"[AVISO IA] {err_txt}", flush=True)
-                    if mode == "ai_only":
-                        raise RuntimeError(err_txt)
-                    ai_data["ai_warning"] = err_txt
-        elif engine == "nvidia":
-            if not nvidia_key:
-                msg_warn = "Chave da API NVIDIA NIM não configurada. Legenda .SRT gerada; configure a chave ou use Claude Web."
-                print(f"[AVISO IA] {msg_warn}", flush=True)
-                ai_data["ai_warning"] = msg_warn
-            else:
-                aviso_limite = warn_if_over_limit(transcript_for_ai, engine, nvidia_model)
-                if aviso_limite:
-                    print(aviso_limite, flush=True)
-                try:
-                    ai_res = analyze_with_nvidia_nim(
-                        nvidia_key, transcript_for_ai,
-                        model_name=nvidia_model,
-                        duration_sec=duration_sec,
-                        progress_callback=report
-                    )
-                    ai_data.update(ai_res)
-                    ai_data["ai_warning"] = ""
-                except Exception as ai_err:
-                    err_txt = f"Falha na etapa da IA NVIDIA ({nvidia_model}): {ai_err}{_limit_hint(ai_err, nvidia_model)}"
-                    print(f"[AVISO IA] {err_txt}", flush=True)
-                    if mode == "ai_only":
-                        raise RuntimeError(err_txt)
-                    ai_data["ai_warning"] = err_txt
-        elif engine == "ollama":
-            ollama_model = custom_model or get_setting("ollama_model", "")
-            try:
-                ai_res = OllamaProvider(ollama_model).analyze(
-                    transcript_for_ai, duration_sec=duration_sec, progress_callback=report
-                )
-                ai_data.update(ai_res)
-                ai_data["ai_warning"] = ""
-            except Exception as ai_err:
-                err_txt = f"Falha na etapa da IA local Ollama ({ollama_model or 'sem modelo'}): {ai_err}"
-                print(f"[AVISO IA] {err_txt}", flush=True)
-                if mode == "ai_only":
-                    raise RuntimeError(err_txt)
-                ai_data["ai_warning"] = err_txt
-        else:
-            print("[IA CLAUDE WEB] Pacote de prompt preparado para cópia manual no Claude Web!", flush=True)
-
-        # Confere os destaques contra a fala: encaixa início/fim em frases e descarta trechos sem fala (B2)
-        if engine in ("gemini", "nvidia", "ollama") and ai_data.get("highlights"):
-            for line in check_highlights(ai_data, duration_sec) + rank_highlights(ai_data):
-                print(line, flush=True)
-
-        # Refaz descrição e tags já com a resolução/fps confirmados pelo ffprobe (tag "4K 60fps" só vale se confirmada)
-        ai_data["youtube_description"] = build_youtube_description(ai_data)
-
-        # 4. Deduções da IA mantidas APENAS como sugestão no painel (SEM auto-salvar amostras .WAV!)
-        if isinstance(ai_data.get("speaker_mapping"), dict) and ai_data["speaker_mapping"]:
-            print(
-                f"[VOZES] Sugestões de nomes da IA registradas ({len(ai_data['speaker_mapping'])} voz(es)) — "
-                f"nenhuma amostra .WAV foi salva automaticamente. Ouça os trechos no painel e confirme manualmente!",
-                flush=True
-            )
-
-        # Recalcular descrição final do YouTube já com os integrantes finais (segments + speaker_mapping)
-        ai_data["youtube_description"] = build_youtube_description(ai_data)
-
-        # Persistir resultado completo no SQLite ANTES da etapa opcional de normalização de áudio
-        # (garante que a transcrição, vozes e análise da IA fiquem 100% salvas mesmo se faltar espaço em disco)
-        save_video_result(
-            video_id=video_id,
-            game_name=ai_data.get("main_game", manual_game or "Gameplay"),
-            duration=duration_sec,
-            mosaic_path=f"/mosaics/{mosaic_jpg.name}",
-            srt_path=str(srt_path),
-            ai_data=ai_data,
-            status_msg="Análise de IA concluída!"
-        )
-
-        audio_norm_suffix = ""
-        if mode == "full" and normalize_audio:
-            def _norm_cb(sub_msg: str, sub_pct: float):
-                mapped_pct = 0.95 + min(0.04, float(sub_pct) * 0.04)
-                report(f"Áudio YouTube Gold: {sub_msg}", mapped_pct)
-
-            if single_pass_prep and single_pass_prep.get("already_normalized"):
-                set_video_audio_normalized(video_id, normalized=True)
-                print("[AUDIO NORM] ✅ Vídeo já estava normalizado (YouTube Gold); etapa pulada automaticamente.", flush=True)
-                audio_norm_suffix = " | Áudio já normalizado"
-            elif single_pass_norm_mkv and single_pass_norm_mkv.exists():
-                print("\n[AUDIO NORM] ⚡ Passada Única concluída em paralelo! Validando e substituindo MKV instantaneamente...", flush=True)
-                report("Validando e aplicando MKV YouTube Gold (Passada Única)...", 0.96)
-                norm_res = finalize_normalized_mkv(
-                    mkv_path=mkv_path,
-                    temp_mkv=single_pass_norm_mkv,
-                    orig_info=single_pass_prep.get("orig_info") if single_pass_prep else None,
-                    orig_size=single_pass_prep.get("orig_size") if single_pass_prep else None,
-                    orig_atime=single_pass_prep.get("orig_atime") if single_pass_prep else None,
-                    orig_mtime=single_pass_prep.get("orig_mtime") if single_pass_prep else None,
-                    t_start=single_pass_t0,
-                    progress_callback=_norm_cb
-                )
-                if norm_res.get("success"):
-                    set_video_audio_normalized(
-                        video_id,
-                        normalized=True,
-                        size_gb=norm_res.get("size_gb"),
-                        mtime=norm_res.get("mtime")
-                    )
-                    audio_norm_suffix = " | Áudio YouTube Gold (Passada Única)"
-                else:
-                    norm_err = norm_res.get("error", "Falha desconhecida")
-                    print(f"[AUDIO NORM] ⚠️ Validação da Passada Única falhou (transcrição e IA preservadas): {norm_err}", flush=True)
-                    audio_norm_suffix = f" | Aviso áudio: {norm_err[:80]}"
-            elif single_pass_prep and not single_pass_prep.get("should_run") and single_pass_prep.get("error"):
-                norm_err = single_pass_prep["error"]
-                print(f"[AUDIO NORM] ⚠️ Normalização pulada (transcrição e IA preservadas): {norm_err}", flush=True)
-                audio_norm_suffix = f" | Aviso áudio: {norm_err[:80]}"
-            else:
-                # Fallback (ex.: transcrição reaproveitada de checkpoint anterior onde o FFmpeg não rodou novamente)
-                print("\n[AUDIO NORM] Transcrição reaproveitada de checkpoint; executando normalização YouTube Gold (vídeo 100% lossless)...", flush=True)
-                report("Etapa Opcional: Normalizando áudio YouTube Gold (vídeo 100% lossless)...", 0.95)
-                norm_res = normalize_mkv_audio_lossless(mkv_path, progress_callback=_norm_cb, force=False)
-                if norm_res.get("success"):
-                    set_video_audio_normalized(
-                        video_id,
-                        normalized=True,
-                        size_gb=norm_res.get("size_gb"),
-                        mtime=norm_res.get("mtime")
-                    )
-                    if norm_res.get("skipped"):
-                        print("[AUDIO NORM] ✅ Vídeo já estava normalizado (YouTube Gold); etapa pulada automaticamente.", flush=True)
-                        audio_norm_suffix = " | Áudio já normalizado"
-                    else:
-                        audio_norm_suffix = " | Áudio YouTube Gold normalizado"
-                else:
-                    norm_err = norm_res.get("error", "Falha desconhecida")
-                    print(f"[AUDIO NORM] ⚠️ Normalização opcional não concluída (transcrição e IA preservadas): {norm_err}", flush=True)
-                    audio_norm_suffix = f" | Aviso áudio: {norm_err[:80]}"
-
-        total_elapsed = time.time() - t_start
-        done_msg = f"Concluído em {int(total_elapsed // 60)}m {int(total_elapsed % 60)}s!{audio_norm_suffix}"
-        if ai_data.get("ai_warning"):
-            done_msg += " (Legenda pronta; verifique aviso da IA)"
-
-        update_video_progress(video_id, done_msg, 1.0, "completed")
-        finish_job_record(job_id, status="completed", last_step=done_msg)
         job_succeeded = True
-        print("========================================================================", flush=True)
-        print(f"✅ [SUCESSO] Processamento finalizado com êxito em {total_elapsed:.1f}s!", flush=True)
-        print("========================================================================", flush=True)
 
     except Exception as e:
         handled_failure = True
@@ -589,10 +759,8 @@ def run_worker(
                     video_id,
                     f"Aviso (transcrição e .SRT preservados!): {str(e)[:140]}",
                     1.0,
-                    "completed"
+                    "completed",
                 )
-            elif mode == "normalize_audio":
-                update_video_progress(video_id, err_short, 0.0, "error")
             else:
                 update_video_progress(video_id, err_short, 0.0, "error")
         finish_job_record(job_id, status="error", last_step="Falhou com erro", error_detail=str(e))
