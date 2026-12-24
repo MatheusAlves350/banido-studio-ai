@@ -13,6 +13,7 @@ from app.config import (
 from app.database import (
     get_video_by_id, update_video_paths_after_rename
 )
+from app.ai.validator import probe_video_format
 from app.ai.youtube import build_chapters_text
 from app.lossless_media import (
     rename_mkv_and_srt, export_lossless_highlight, embed_chapters_into_mkv
@@ -93,6 +94,19 @@ def preview_highlight_audio(video_id: int, start: float = 0.0, end: float = 15.0
     return FileResponse(str(preview_wav), media_type="audio/wav", filename=preview_wav.name)
 
 
+def _preview_fps_header(mkv_path: Path) -> str:
+    """Lê o FPS de origem via ffprobe (com cache) e recorre a 30 quando indisponível."""
+    info = probe_video_format(mkv_path) or {}
+    raw_fps = info.get("fps")
+    try:
+        fps = float(raw_fps) if raw_fps is not None else 0.0
+    except (TypeError, ValueError):
+        fps = 0.0
+    if not math.isfinite(fps) or fps <= 0.0:
+        fps = 30.0
+    return f"{round(fps, 2):g}"
+
+
 @router.get("/api/video/preview/{video_id}")
 def preview_clip_video(video_id: int, start: float = 0.0, end: float = 15.0):
     """C1: prévia leve (360p, até 2 min) do trecho para conferir início e fim antes de exportar."""
@@ -110,7 +124,12 @@ def preview_clip_video(video_id: int, start: float = 0.0, end: float = 15.0):
         if not build_preview_proxy(mkv_path, s, e, preview_mp4):
             raise HTTPException(status_code=500, detail="Não foi possível gerar a prévia do trecho.")
         security.prune_directory(preview_dir)
-    return FileResponse(str(preview_mp4), media_type="video/mp4", filename=preview_mp4.name)
+    return FileResponse(
+        str(preview_mp4),
+        media_type="video/mp4",
+        filename=preview_mp4.name,
+        headers={"X-Video-Fps": _preview_fps_header(mkv_path)},
+    )
 
 
 class CutRequest(BaseModel):

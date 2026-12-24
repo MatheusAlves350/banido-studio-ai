@@ -959,8 +959,13 @@ function renderCompletedVideo(v) {
         titleInput.value = (data.title_options || []).length > 0 ? data.title_options[0] : "";
     }
 
+    const cachedVideo = allVideos.find(item => item.id === v.id);
+    if (cachedVideo && data.video_info && typeof data.video_info === "object") {
+        cachedVideo.video_info = data.video_info;
+    }
+
     renderSpeakers(v.id, data, v.known_friends || []);
-    renderHighlights(v.id, data.highlights || [], v.duration_sec || 0);
+    renderHighlights(v.id, data.highlights || [], v.duration_sec || 0, data.video_info?.fps || 0);
     renderChapters(data.chapters || []);
     renderTopics(data.topics || []);
     transcriptEdits = v.transcript_edits || {};
