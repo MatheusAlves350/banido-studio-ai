@@ -227,3 +227,28 @@ def test_segredos_muito_curtos_nao_corrompem_logs(ambiente, monkeypatch):
     limpo = pr.clean(texto)
     assert limpo == texto
     assert pr.scan_for_leaks({"logs/job_1.log": limpo}) == []
+
+
+def test_zip_preserva_versoes_nvidia_quatro_numeros_sem_disparar_report_blocked(ambiente, monkeypatch):
+    import app.diagnostics as diag
+
+    versoes_gpu = [
+        ("ctranslate2", "4.5.0"),
+        ("faster-whisper", "1.1.0"),
+        ("torch", "2.5.1+cu121"),
+        ("nvidia-cudnn-cu12", "9.1.0.70"),
+        ("nvidia-cublas-cu12", "12.1.3.1"),
+    ]
+    monkeypatch.setattr(pr, "gpu_library_versions", lambda: versoes_gpu)
+    monkeypatch.setattr(diag, "gpu_library_versions", lambda: versoes_gpu)
+
+    dados, _ = pr.build_problem_zip()
+    arquivos = _conteudo(dados)
+
+    assert "- nvidia-cudnn-cu12: 9.1.0.70" in arquivos["ambiente.txt"]
+    assert "- nvidia-cublas-cu12: 12.1.3.1" in arquivos["ambiente.txt"]
+    assert "nvidia-cudnn-cu12 `9.1.0.70`" in arquivos["diagnostico.txt"]
+    assert "nvidia-cublas-cu12 `12.1.3.1`" in arquivos["diagnostico.txt"]
+    assert "<IP>" not in arquivos["ambiente.txt"]
+    assert pr.scan_for_leaks(arquivos) == []
+

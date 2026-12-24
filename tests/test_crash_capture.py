@@ -132,3 +132,47 @@ def test_detecta_arquivos_pendentes_de_queda_abrupta(tmp_path):
     assert cc.has_pending_crash_files(21, tmp_path) is True
     cc.stop(success=True)
     assert cc.has_pending_crash_files(21, tmp_path) is False
+
+
+def test_collect_crash_info_preserva_logs_brutos_quando_escrita_falha(tmp_path, monkeypatch):
+    monkeypatch.setattr(cc, "windows_fault_module", lambda pid: None)
+    files = cc.crash_files(22, tmp_path)
+    files["crash"].write_text("pilha nativa preservada\n", encoding="utf-8")
+    files["resources"].write_text("[12:00:00] VRAM 7000/8188 MB | etapa: Whisper\n", encoding="utf-8")
+
+    def _falha_replace(_src, _dst):
+        raise OSError("disco cheio simulado")
+
+    monkeypatch.setattr(cc.os, "replace", _falha_replace)
+
+    info = cc.collect_crash_info(22, 3221226505, tmp_path, pid=999, stage="Whisper")
+    assert info["report_path"] is None
+    assert files["crash"].exists()
+    assert files["resources"].exists()
+    assert not files["report"].exists()
+    assert not list(tmp_path.glob(".*.tmp"))
+
+
+def test_windows_fault_module_usa_fallback_systemroot_quando_wevtutil_fora_do_path(tmp_path, monkeypatch):
+    system32 = tmp_path / "System32"
+    system32.mkdir()
+    wevtutil_exe = system32 / "wevtutil.exe"
+    wevtutil_exe.write_text("", encoding="utf-8")
+
+    chamadas: list[list[str]] = []
+
+    def _fake_run_quiet(cmd: list[str], timeout: int = 5) -> str:
+        chamadas.append(cmd)
+        return XML_EVENTO
+
+    monkeypatch.setattr(cc.os, "name", "nt")
+    monkeypatch.setattr(cc.shutil, "which", lambda _name: None)
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    monkeypatch.setattr(cc, "_run_quiet", _fake_run_quiet)
+
+    fault = cc.windows_fault_module(0x2A3C)
+    assert fault is not None
+    assert fault["module"] == "ucrtbase.dll"
+    assert len(chamadas) == 1
+    assert chamadas[0][0] == str(wevtutil_exe)
+

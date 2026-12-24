@@ -158,3 +158,53 @@ def test_build_diagnostic_report_usa_find_mkvpropedit_fora_do_path_e_exibe_cpu(m
     assert "**mkvpropedit:** OK" in md
     assert "**CPU:** AMD Ryzen 7 7800X3D (16 Threads)" in md
 
+
+def test_sanitize_log_text_nao_trunca_frase_apos_caminho_windows_sem_subpasta():
+    from app.diagnostics import sanitize_log_text
+
+    raw = "\n".join([
+        r"Erro ao abrir C:\Users\Joao no disco principal",
+        r"Falha em C:\Users\Joao e depois em D:\Videos\clipe.mkv",
+        r"Subpasta com espaço: C:\Users\Nome Sobrenome\Videos\gravacao.mkv",
+    ])
+
+    clean = sanitize_log_text(raw)
+    lines = clean.splitlines()
+    assert lines[0] == r"Erro ao abrir C:\Users\<USER> no disco principal"
+    assert lines[1] == r"Falha em C:\Users\<USER> e depois em D:\Videos\clipe.mkv"
+    assert lines[2] == r"Subpasta com espaço: C:\Users\<USER>\Videos\gravacao.mkv"
+    # Idempotência para scan_for_leaks
+    assert sanitize_log_text(clean) == clean
+
+
+def test_sanitize_log_text_preserva_versoes_quatro_numeros_e_mascara_ips_reais():
+    from app.diagnostics import sanitize_log_text
+
+    raw = "\n".join([
+        "- nvidia-cudnn-cu12: 9.1.0.70",
+        "- nvidia-cublas-cu12: 12.1.3.1",
+        "- **Bibliotecas de GPU:** ctranslate2 `4.5.0` | nvidia-cudnn-cu12 `9.1.0.70` | nvidia-cublas-cu12 `12.1.3.1`",
+        "Versão: 10.0.190.1 | driver 551.86.0.1 | octeto inválido 256.1.2.3",
+        "Falha de rede em 203.0.113.7 e 192.168.1.42 (locais 127.0.0.1 e 0.0.0.0)",
+        "- host: 198.51.100.23",
+    ])
+
+    clean = sanitize_log_text(raw)
+    assert "- nvidia-cudnn-cu12: 9.1.0.70" in clean
+    assert "- nvidia-cublas-cu12: 12.1.3.1" in clean
+    assert "nvidia-cudnn-cu12 `9.1.0.70`" in clean
+    assert "nvidia-cublas-cu12 `12.1.3.1`" in clean
+    assert "Versão: 10.0.190.1" in clean
+    assert "driver 551.86.0.1" in clean
+    assert "256.1.2.3" in clean
+    assert "203.0.113.7" not in clean
+    assert "192.168.1.42" not in clean
+    assert "198.51.100.23" not in clean
+    assert "127.0.0.1" in clean
+    assert "0.0.0.0" in clean
+    assert "Falha de rede em <IP> e <IP> (locais 127.0.0.1 e 0.0.0.0)" in clean
+    assert "- host: <IP>" in clean
+    # Idempotência para scan_for_leaks
+    assert sanitize_log_text(clean) == clean
+
+
