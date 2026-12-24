@@ -7,13 +7,13 @@
     const TEXTOS = {
         tourTitulo: "Como funciona, em 4 passos",
         passos: [
-            { alvo: "sidebar-obs-label", titulo: "Coloque as gravações na pasta do OBS",
+            { alvo: "sidebar-obs-label", alvoInicio: "how-step-1", titulo: "Coloque as gravações na pasta do OBS",
               texto: "As gravações que o OBS salva aparecem sozinhas na lista à esquerda. Se alguma não aparecer, clique em “Atualizar lista”." },
-            { alvo: "step-setup", titulo: "Escolha o jogo e clique em Processar",
+            { alvo: "step-setup", alvoInicio: "how-step-2", titulo: "Escolha o jogo e clique em Processar",
               texto: "Escolha uma gravação, diga qual jogo foi e clique em Processar. Pode deixar rodando e usar o PC para outras coisas." },
-            { alvo: "flow-steps", titulo: "Confirme os nomes das vozes",
+            { alvo: "flow-steps", alvoInicio: "how-step-3", titulo: "Confirme os nomes das vozes",
               texto: "Ouça cada trecho e diga quem está falando. Na próxima gravação o programa reconhece sozinho." },
-            { alvo: "flow-steps", titulo: "Copie o texto para o YouTube",
+            { alvo: "flow-steps", alvoInicio: "how-step-4", titulo: "Copie o texto para o YouTube",
               texto: "Na aba “Publicar” estão o título, a descrição, as tags, os capítulos e a miniatura, tudo pronto para copiar." },
         ],
         botoes: { proximo: "Próximo", voltar: "Voltar", pular: "Pular o tour", fim: "Entendi, vamos começar", dica: "Entendi" },
@@ -90,6 +90,10 @@
         }
     }
 
+    function setupInicialAtivo() {
+        return visivel($("setup-inline-card")) || (!visivel($("video-workspace")) && !visivel($("how-steps")));
+    }
+
     function resolverAlvo(id) {
         if (!id) return null;
         const primary = $(id);
@@ -101,13 +105,19 @@
         return null;
     }
 
-    function passosVisiveis() {
-        return TEXTOS.passos.filter(p => resolverAlvo(p.alvo) !== null);
+    function resolverAlvoPasso(p) {
+        if (!p) return null;
+        return resolverAlvo(p.alvo) || (!visivel($("video-workspace")) ? resolverAlvo(p.alvoInicio) : null);
     }
 
-    function destacarEPosicionar(id, card) {
+    function passosVisiveis() {
+        if (setupInicialAtivo()) return [];
+        return TEXTOS.passos.filter(p => resolverAlvoPasso(p) !== null);
+    }
+
+    function destacarEPosicionar(alvo, card) {
         limparDestaque();
-        const el = resolverAlvo(id);
+        const el = typeof alvo === "string" ? resolverAlvo(alvo) : resolverAlvoPasso(alvo);
         if (el) {
             el.classList.add("tour-destaque");
             if (typeof scrollIntoViewRespectingMotion === "function") {
@@ -197,13 +207,14 @@
         if (supportsPop() && !card.matches(":popover-open")) {
             try { card.showPopover(); } catch (_) {}
         }
-        destacarEPosicionar(p.alvo, card);
+        destacarEPosicionar(p, card);
         if (moveFocus) {
             card.querySelector(".btn-primary[data-tour]")?.focus();
         }
     }
 
     function abrirTour({ moveFocus = true } = {}) {
+        if (setupInicialAtivo()) return;
         const ativos = passosVisiveis();
         if (!ativos.length) return;
         const ativo = document.activeElement;
@@ -273,7 +284,16 @@
         verificarTimer = setTimeout(verificar, 150);
     }
 
+    function sincronizarBotaoReabrir() {
+        const btn = $("btn-tour-de-novo");
+        if (!btn) return;
+        const bloqueado = setupInicialAtivo();
+        btn.disabled = bloqueado;
+        btn.title = bloqueado ? "Conclua ou pule a configuração inicial para abrir o tour." : "";
+    }
+
     function reiniciar() {
+        if (setupInicialAtivo()) return;
         gravarLS(K_TOUR, "");
         gravarLS(K_DICAS, "[]");
         removerDica();
@@ -290,6 +310,7 @@
         btn.textContent = TEXTOS.reabrir;
         btn.addEventListener("click", reiniciar);
         host.parentNode.insertBefore(btn, host.nextSibling);
+        sincronizarBotaoReabrir();
     }
 
     // Para os testes e para quem quiser abrir o tour por outro botão.
@@ -308,12 +329,15 @@
 
         const obsConfig = { attributes: true, attributeFilter: ["style", "hidden", "class"] };
         const obs = new MutationObserver((records) => {
-            if (tourAberto && passosAtivos[passo] && $("tour-card") && records.some(r => r.target === $("app-layout"))) {
-                destacarEPosicionar(passosAtivos[passo].alvo, $("tour-card"));
+            sincronizarBotaoReabrir();
+            if (tourAberto && setupInicialAtivo()) {
+                fecharTour(false);
+            } else if (tourAberto && passosAtivos[passo] && $("tour-card") && records.some(r => r.target === $("app-layout"))) {
+                destacarEPosicionar(passosAtivos[passo], $("tour-card"));
             }
             agendarVerificar();
         });
-        [$("empty-state"), $("video-workspace"), $("step-setup"), $("results-container"), $("app-layout")].forEach((el) => {
+        [$("empty-state"), $("setup-inline-card"), $("how-steps"), $("video-workspace"), $("step-setup"), $("results-container"), $("app-layout")].forEach((el) => {
             if (el) obs.observe(el, obsConfig);
         });
         document.querySelector(".tabs")?.addEventListener("click", agendarVerificar);
@@ -321,7 +345,7 @@
         $("btn-toggle-sidebar")?.addEventListener("click", () => {
             setTimeout(() => {
                 if (tourAberto && passosAtivos[passo] && $("tour-card")) {
-                    destacarEPosicionar(passosAtivos[passo].alvo, $("tour-card"));
+                    destacarEPosicionar(passosAtivos[passo], $("tour-card"));
                 }
             }, 40);
         });
