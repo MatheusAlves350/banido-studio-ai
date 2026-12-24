@@ -183,7 +183,7 @@ em { font-style: italic; }
 
 /* ---------- Controles base ---------- */
 
-input[type="text"], input[type="search"], input[type="password"], select, textarea {
+input[type="text"], input[type="search"], input[type="password"], input[type="number"], select, textarea {
     font: inherit;
     color: var(--text);
     background: var(--bg);
@@ -1022,8 +1022,7 @@ progress.progress-bar::-moz-progress-bar {
 dialog:modal {
     overscroll-behavior: contain;
 }
-dialog.app-dialog::backdrop,
-dialog.upd-dialog::backdrop {
+dialog.app-dialog::backdrop {
     overflow: hidden;
     overscroll-behavior: contain;
     background-color: rgba(0, 0, 0, 0);
@@ -1032,8 +1031,7 @@ dialog.upd-dialog::backdrop {
     transition-timing-function: ease-out;
     transition-behavior: allow-discrete;
 }
-dialog.app-dialog,
-dialog.upd-dialog {
+dialog.app-dialog {
     margin: auto;
     padding: 0;
     color: var(--text);
@@ -1044,20 +1042,17 @@ dialog.upd-dialog {
     transition-behavior: allow-discrete;
 }
 @media (prefers-reduced-motion: no-preference) {
-    dialog.app-dialog,
-    dialog.upd-dialog {
+    dialog.app-dialog {
         transform: scale(0.96);
     }
 }
 @media (prefers-reduced-motion: reduce) {
     dialog.app-dialog,
-    dialog.upd-dialog,
-    dialog.app-dialog::backdrop,
-    dialog.upd-dialog::backdrop {
+    dialog.app-dialog::backdrop {
         transition-duration: 0.1s;
     }
 }
-:is(dialog.app-dialog[open], dialog.upd-dialog[open]):where(:not([data-closing])) {
+dialog.app-dialog[open]:where(:not([data-closing])) {
     opacity: 1;
     @starting-style {
         opacity: 0;
@@ -1069,7 +1064,7 @@ dialog.upd-dialog {
         }
     }
 }
-:is(dialog.app-dialog[open], dialog.upd-dialog[open]):where(:not([data-closing]))::backdrop {
+dialog.app-dialog[open]:where(:not([data-closing]))::backdrop {
     background-color: rgba(0, 0, 0, 0.55);
     @starting-style {
         background-color: rgba(0, 0, 0, 0);
@@ -1269,7 +1264,7 @@ button[hidden] { display: none !important; }
 .fila-start-info { margin: 0 0 8px; font-size: 0.8125rem; color: var(--text); }
 .fila-power { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--err); border-radius: var(--r-ctrl); margin-bottom: 8px; }
 .fila-power[hidden] { display: none; }
-.fila-card input[type="time"] { color-scheme: dark; background: var(--panel-2); color: var(--text); border: 1px solid var(--line-control); border-radius: var(--r-ctrl); padding: 3px 6px; }
+.fila-card input[type="time"] { background: var(--panel-2); color: var(--text); border: 1px solid var(--line-control); border-radius: var(--r-ctrl); padding: 3px 6px; }
 
 /* ---------- Pacote de publicação (E2) ---------- */
 .pack-block textarea, .pack-block input[type="text"] { width: 100%; box-sizing: border-box; }

@@ -253,7 +253,7 @@ function showSummaryDialog({
             dialog.innerHTML = `
                 <div class="modal-header">
                     <h3 id="app-summary-title"></h3>
-                    <button type="button" id="app-summary-close-x" class="btn-close" aria-label="Fechar">✕</button>
+                    <button type="button" id="app-summary-close-x" class="btn-close" aria-label="Fechar">Fechar</button>
                 </div>
                 <div class="modal-body">
                     <p id="app-summary-lead" class="summary-dialog-lead"></p>

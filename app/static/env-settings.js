@@ -67,7 +67,7 @@
         modal.innerHTML = `
             <div class="modal-header">
                 <h3 id="env-title">Configurações avançadas</h3>
-                <button id="env-close" class="btn-close" type="button" aria-label="Fechar">✕</button>
+                <button id="env-close" class="btn-close" type="button" aria-label="Fechar">Fechar</button>
             </div>
             <div class="modal-body">
                 <p class="setup-intro">Aqui você muda o jeito que o programa trabalha. Se não tiver certeza, deixe como está: os valores atuais já funcionam. As chaves de API ficam na tela de Configurações.</p>

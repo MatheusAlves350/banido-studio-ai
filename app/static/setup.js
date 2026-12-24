@@ -32,7 +32,7 @@
         modal.innerHTML = `
             <div class="modal-header">
                 <h3 id="setup-title">Configuração inicial</h3>
-                <button id="setup-close" class="btn-close" type="button" aria-label="Fechar">✕</button>
+                <button id="setup-close" class="btn-close" type="button" aria-label="Fechar">Fechar</button>
             </div>
             <div class="modal-body">
                 <p class="setup-intro">Responda o essencial para o Banido Studio funcionar do seu jeito. Tudo pode ser mudado depois.</p>

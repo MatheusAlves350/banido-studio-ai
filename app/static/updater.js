@@ -53,8 +53,8 @@
                     <span id="upd-banner-detail"></span>
                 </div>
                 <div class="upd-banner-actions">
-                    <button type="button" class="upd-btn upd-btn-primary" id="upd-banner-open">Ver novidades e atualizar</button>
-                    <button type="button" class="upd-btn upd-btn-ghost" id="upd-banner-dismiss" title="Lembrar depois">Agora não</button>
+                    <button type="button" class="btn-primary btn-sm" id="upd-banner-open">Ver novidades e atualizar</button>
+                    <button type="button" class="btn-secondary btn-sm" id="upd-banner-dismiss" title="Lembrar depois">Agora não</button>
                 </div>`;
             main.insertBefore(banner, main.firstChild);
             banner.querySelector("#upd-banner-open").addEventListener("click", openModal);
@@ -80,15 +80,15 @@
         if (!document.getElementById("upd-modal")) {
             const modal = document.createElement("dialog");
             modal.id = "upd-modal";
-            modal.className = "upd-dialog upd-modal";
+            modal.className = "app-dialog modal-card";
             modal.setAttribute("closedby", "any");
             modal.setAttribute("aria-labelledby", "upd-modal-title");
             modal.innerHTML = `
-                <div class="upd-modal-head">
+                <div class="modal-header">
                     <h3 id="upd-modal-title">Atualizações</h3>
-                    <button type="button" class="upd-btn upd-btn-ghost" id="upd-close" aria-label="Fechar">Fechar</button>
+                    <button type="button" class="btn-close" id="upd-close" aria-label="Fechar">Fechar</button>
                 </div>
-                <div class="upd-modal-body">
+                <div class="modal-body">
                     <dl class="upd-facts">
                         <div><dt>Versão instalada</dt><dd id="upd-local"></dd></div>
                         <div><dt>Repositório</dt><dd><a id="upd-repo-link" target="_blank" rel="noopener"></a></dd></div>
@@ -111,11 +111,11 @@
                     </div>
                     <p id="upd-feedback" class="upd-feedback inline-feedback" role="status" hidden></p>
                 </div>
-                <div class="upd-modal-foot">
-                    <button type="button" class="upd-btn" id="upd-check">Verificar agora</button>
+                <div class="modal-footer">
+                    <button type="button" class="btn-secondary" id="upd-check">Verificar agora</button>
                     <span class="upd-spacer"></span>
-                    <button type="button" class="upd-btn upd-btn-primary" id="upd-apply" hidden>Atualizar agora</button>
-                    <button type="button" class="upd-btn upd-btn-primary" id="upd-restart" hidden>Reiniciar para concluir</button>
+                    <button type="button" class="btn-primary" id="upd-apply" hidden>Atualizar agora</button>
+                    <button type="button" class="btn-primary" id="upd-restart" hidden>Reiniciar para concluir</button>
                 </div>`;
             document.body.appendChild(modal);
             modal.querySelector("#upd-close").addEventListener("click", closeModal);

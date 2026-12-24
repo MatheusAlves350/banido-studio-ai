@@ -52,7 +52,7 @@
 .setup-sep { margin-top: 18px; border-top: 1px solid var(--border-color); padding-top: 16px; }
 .setup-optional { color: var(--text-secondary, var(--muted)); font-size: 0.75rem; font-weight: 400; }
 .setup-card small { display: block; margin-top: 6px; color: var(--text-secondary); line-height: 1.45; }
-.setup-card input[type="text"], .setup-card input[type="password"] { width: 100%; box-sizing: border-box; }
+.setup-card input[type="text"], .setup-card input[type="password"], .setup-card input[type="number"] { width: 100%; box-sizing: border-box; }
 .setup-feedback { margin: 14px 0 0; font-size: 0.8125rem; line-height: 1.45; }
 .setup-inline-card .setup-feedback { margin: 0; }
 .setup-feedback.is-error { color: var(--danger, var(--err)); }

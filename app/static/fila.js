@@ -65,8 +65,7 @@
                     <button type="button" id="fila-cancel" class="btn-secondary btn-sm">Tirar da fila o que não começou</button>
                 </div>
             </div>
-            <div class="modal-footer setup-footer">
-                <button type="button" id="fila-close2" class="btn-secondary">Fechar</button>
+            <div class="modal-footer">
                 <button type="button" id="fila-add" class="btn-primary">Adicionar à fila</button>
             </div>`;
         document.body.appendChild(modal);
@@ -107,7 +106,6 @@
         modal.querySelector("#fila-after-slot").replaceWith(afterField.wrapper);
 
         $("fila-close").addEventListener("click", close);
-        $("fila-close2").addEventListener("click", close);
         $("fila-add").addEventListener("click", addToQueue);
         $("fila-clear").addEventListener("click", () => act("/api/queue/clear"));
         $("fila-cancel").addEventListener("click", async () => {
