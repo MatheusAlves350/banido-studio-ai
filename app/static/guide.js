@@ -123,7 +123,7 @@
     // Etapas (1 jogo, 2 processar, 3 vozes, 4 publicar)
     // ------------------------------------------------------------------
     function isShown(el) {
-        return !!el && el.style.display !== "none" && el.offsetParent !== null;
+        return !!el && !el.hidden && el.style.display !== "none";
     }
 
     function pendingVoices() {
@@ -133,9 +133,10 @@
     }
 
     function computeSteps() {
+        const workspaceVisible = isShown($("video-workspace"));
         const game = ($("custom-game-input")?.value || "").trim();
-        const processing = isShown($("progress-container"));
-        const done = isShown($("results-container"));
+        const processing = workspaceVisible && isShown($("progress-container"));
+        const done = workspaceVisible && isShown($("results-container"));
         const voices = pendingVoices();
 
         const state = {
@@ -148,22 +149,41 @@
         return { state, current, voices, done };
     }
 
+    function syncClass(el, cls, expected) {
+        const shouldHave = Boolean(expected);
+        if (el.classList.contains(cls) !== shouldHave) {
+            el.classList.toggle(cls, shouldHave);
+        }
+    }
+
     function renderSteps() {
         const nav = $("flow-steps");
         if (!nav) return;
         const { state, current, voices } = computeSteps();
         nav.querySelectorAll(".flow-step").forEach(btn => {
             const n = Number(btn.dataset.step);
-            btn.classList.remove("is-done", "is-current", "is-locked", "is-running");
-            if (state[n] === "done") btn.classList.add("is-done");
-            if (state[n] === "locked") btn.classList.add("is-locked");
-            if (state[n] === "running") btn.classList.add("is-running");
-            if (n === current) btn.classList.add("is-current");
-            btn.setAttribute("aria-current", n === current ? "step" : "false");
-            btn.disabled = state[n] === "locked";
+            syncClass(btn, "is-done", state[n] === "done");
+            syncClass(btn, "is-locked", state[n] === "locked");
+            syncClass(btn, "is-running", state[n] === "running");
+            syncClass(btn, "is-current", n === current);
+
+            const nextAria = n === current ? "step" : "false";
+            if (btn.getAttribute("aria-current") !== nextAria) {
+                btn.setAttribute("aria-current", nextAria);
+            }
+
+            const nextDisabled = state[n] === "locked";
+            if (btn.disabled !== nextDisabled) {
+                btn.disabled = nextDisabled;
+            }
         });
         const count = $("tab-count-vozes");
-        if (count) count.textContent = voices > 0 ? String(voices) : "";
+        if (count) {
+            const nextCount = voices > 0 ? String(voices) : "";
+            if (count.textContent !== nextCount) {
+                count.textContent = nextCount;
+            }
+        }
     }
 
     function setupSteps() {
@@ -183,12 +203,33 @@
 
         let timer = null;
         const schedule = () => { clearTimeout(timer); timer = setTimeout(renderSteps, 120); };
-        const ws = $("video-workspace");
-        if (ws) {
-            new MutationObserver(schedule).observe(ws, {
-                subtree: true, childList: true, attributes: true, attributeFilter: ["style", "class"]
+        const isInsideFlowSteps = (node) => !!node && (node === nav || (typeof nav.contains === "function" && nav.contains(node)));
+        const onMutations = (records) => {
+            if (!Array.isArray(records) || !records.some((r) => !isInsideFlowSteps(r.target))) return;
+            schedule();
+        };
+
+        const observer = new MutationObserver(onMutations);
+        const styleObsConfig = { attributes: true, attributeFilter: ["style"] };
+        [$("video-workspace"), $("progress-container"), $("results-container")].forEach((el) => {
+            if (el) observer.observe(el, styleObsConfig);
+        });
+
+        const speakersGrid = $("speakers-grid");
+        if (speakersGrid) {
+            observer.observe(speakersGrid, { childList: true });
+        }
+
+        const quickGamesChips = $("quick-games-chips");
+        if (quickGamesChips) {
+            observer.observe(quickGamesChips, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ["class"],
             });
         }
+
         $("custom-game-input")?.addEventListener("input", schedule);
         renderSteps();
     }
