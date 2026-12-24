@@ -37,7 +37,10 @@
     async function loadState() {
         try {
             showState(await apiJson("/api/notify"));
-        } catch (_) {}
+        } catch (e) {
+            const fb = $("discord-webhook-feedback");
+            if (fb) fb.innerHTML = `<span class="text-error">${escapeHtml(formatApiError(e))}</span>`;
+        }
         window.BanidoSettings?.updateDirtyState?.();
     }
 
@@ -69,8 +72,8 @@
         } catch (e) {
             input.classList.add("is-invalid");
             input.setAttribute("aria-invalid", "true");
-            if (fb) fb.innerHTML = `<span class="text-error">${escapeHtml(e.message)}</span>`;
-            return { ok: false, message: e.message };
+            if (fb) fb.innerHTML = `<span class="text-error">${escapeHtml(formatApiError(e))}</span>`;
+            return { ok: false, message: formatApiError(e) };
         }
     }
 
@@ -86,7 +89,7 @@
             showState(await apiJson("/api/notify/webhook", "POST", { clear: true }));
             window.BanidoSettings?.updateDirtyState?.();
         } catch (e) {
-            $("discord-webhook-feedback").innerHTML = `<span class="text-error">${escapeHtml(e.message)}</span>`;
+            $("discord-webhook-feedback").innerHTML = `<span class="text-error">${escapeHtml(formatApiError(e))}</span>`;
         }
     }
 
@@ -100,7 +103,7 @@
             if (r.discord_configured) partes.push(r.discord ? "Discord enviado" : "o Discord não recebeu (confira o link)");
             fb.textContent = partes.join("; ") + ".";
         } catch (e) {
-            fb.innerHTML = `<span class="text-error">${escapeHtml(e.message)}</span>`;
+            fb.innerHTML = `<span class="text-error">${escapeHtml(formatApiError(e))}</span>`;
         }
     }
 
@@ -109,18 +112,22 @@
     async function watchJobEnd() {
         let st;
         try {
-            const res = await fetch("/api/status");
-            if (!res.ok) return;
-            st = await res.json();
+            st = await apiJson("/api/status");
         } catch (_) { return; }
         const busy = (st.active_count || 0) > 0;
         if (wasBusy && !busy) {
             try {
                 const h = await apiJson("/api/history?limit=1");
+                if (typeof dismissToast === "function") dismissToast("load-error-job-end");
                 const j = (h.jobs || [])[0];
                 if (j && j.status === "completed") banner(`Processamento concluído: ${j.filename}`, "ok");
                 else if (j && j.status === "error") banner(`O processamento falhou: ${j.filename}. ${j.error_friendly || ""}`, "error");
-            } catch (_) {}
+            } catch (e) {
+                console.error("Erro ao consultar resultado do processamento:", e);
+                if (typeof reportLoadError === "function") {
+                    reportLoadError("job-end", "o resultado do processamento", watchJobEnd);
+                }
+            }
         }
         wasBusy = busy;
     }

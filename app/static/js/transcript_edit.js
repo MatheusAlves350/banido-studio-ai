@@ -70,14 +70,11 @@ function startTranscriptEdit(row, seg, idx) {
         if (act === "save") payload.text = area.value;
         msg.textContent = "Salvando...";
         try {
-            const res = await fetch(url, {
+            const data = await apiJson(url, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload)
+                body: payload
             });
-            const data = await res.json().catch(() => ({}));
             if (reqVideoId !== activeVideoId) return;
-            if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
             transcriptEdits = data.edits || {};
             const e = getSegmentEdit(seg, idx);
             seg.text = typeof data.text === "string" ? data.text : (e ? e.text : (edit ? edit.original : area.value));
@@ -98,7 +95,7 @@ function startTranscriptEdit(row, seg, idx) {
             rebuildWithFocus();
             showGlossarySuggestions(data.glossary_suggestions || []);
         } catch (err) {
-            if (reqVideoId === activeVideoId) msg.textContent = "Erro: " + err.message;
+            if (reqVideoId === activeVideoId) msg.textContent = "Erro: " + formatApiError(err);
         }
     });
 }
@@ -119,13 +116,11 @@ function showGlossarySuggestions(terms) {
             btn.dataset.saving = "1";
             btn.setAttribute("aria-disabled", "true");
             try {
-                const cur = await (await fetch("/api/glossary")).json();
-                const res = await fetch("/api/glossary", {
+                const cur = await apiJson("/api/glossary");
+                await apiJson("/api/glossary", {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ text: [...(cur.terms || []), term].join("\n") })
+                    body: { text: [...(cur.terms || []), term].join("\n") }
                 });
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 if (typeof removeOrHideWithFocus === "function") {
                     removeOrHideWithFocus(btn, {
                         mode: "remove",
@@ -144,6 +139,7 @@ function showGlossarySuggestions(terms) {
                 delete btn.dataset.saving;
                 btn.removeAttribute("aria-disabled");
                 btn.textContent = "Erro ao salvar no glossário";
+                showToast("Erro ao salvar no glossário: " + formatApiError(err), { kind: "error" });
             }
         });
         el.appendChild(btn);

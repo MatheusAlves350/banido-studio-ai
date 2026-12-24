@@ -19,16 +19,14 @@ async function loadGlossaryEditor() {
     if (!box) return;
     clearGlossaryError();
     try {
-        const res = await fetch("/api/glossary");
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        const data = await apiJson("/api/glossary");
         box.value = (data.terms || []).join("\n");
         _glossaryBaseline = box.value;
         _glossaryStatusHint = `${data.count} de ${data.max_terms} termos.`;
         if (feedback) feedback.textContent = _glossaryStatusHint;
     } catch (e) {
         console.error("Erro ao carregar o glossário:", e);
-        if (feedback) feedback.innerHTML = `<span class="text-error">Erro ao carregar o glossário: ${escapeHtml(e.message)}</span>`;
+        if (feedback) feedback.innerHTML = `<span class="text-error">Erro ao carregar o glossário: ${escapeHtml(formatApiError(e))}</span>`;
     }
     window.BanidoSettings?.updateDirtyState?.();
 }
@@ -53,13 +51,10 @@ async function saveGlossaryEditor() {
     if (!box) return { ok: true };
     clearGlossaryError();
     try {
-        const res = await fetch("/api/glossary", {
+        const data = await apiJson("/api/glossary", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text: box.value })
+            body: { text: box.value }
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
         box.value = data.terms.join("\n");
         _glossaryBaseline = box.value;
         _glossaryStatusHint = `Salvo: ${data.count} de ${data.max_terms} termos. Vale a partir da próxima transcrição.`;
@@ -68,8 +63,8 @@ async function saveGlossaryEditor() {
     } catch (e) {
         box.classList.add("is-invalid");
         box.setAttribute("aria-invalid", "true");
-        if (feedback) feedback.innerHTML = `<span class="text-error">Erro ao salvar o glossário: ${escapeHtml(e.message)}</span>`;
-        return { ok: false, message: e.message };
+        if (feedback) feedback.innerHTML = `<span class="text-error">Erro ao salvar o glossário: ${escapeHtml(formatApiError(e))}</span>`;
+        return { ok: false, message: formatApiError(e) };
     }
 }
 

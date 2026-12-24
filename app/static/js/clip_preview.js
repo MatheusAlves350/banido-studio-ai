@@ -606,8 +606,7 @@ function openClipPreview(opts) {
             if (controller) fetchOpts.signal = controller.signal;
             const res = await fetch(baseUrl, fetchOpts);
             if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
-                throw new Error(err.detail || `HTTP ${res.status}`);
+                throw await apiErrorFromResponse(res);
             }
             const headerFps = res.headers && typeof res.headers.get === "function" ? res.headers.get("X-Video-Fps") : null;
             if (res.body && typeof res.body.cancel === "function") {
@@ -628,7 +627,7 @@ function openClipPreview(opts) {
         } catch (e) {
             if (e && e.name === "AbortError") return;
             if (!closed && seq === loadSeq) {
-                status.textContent = "Não foi possível gerar a prévia: " + e.message;
+                status.textContent = "Não foi possível gerar a prévia: " + formatApiError(e);
             }
         } finally {
             if (activeAbortController === controller) {

@@ -140,7 +140,7 @@
             showInlineFeedback("env-feedback", "");
         } catch (e) {
             body.textContent = "Não foi possível carregar as opções de pastas e transcrição.";
-            showInlineFeedback("env-feedback", e.message, "error");
+            showInlineFeedback("env-feedback", formatApiError(e), "error");
         }
         window.BanidoSettings?.updateDirtyState?.();
     }
@@ -166,7 +166,7 @@
             }
             showInlineFeedback("env-feedback", "");
         } catch (e) {
-            showInlineFeedback("env-feedback", e.message, "error");
+            showInlineFeedback("env-feedback", formatApiError(e), "error");
         } finally {
             pickingFolder = false;
             allPickButtons.forEach(el => { el.disabled = false; });
@@ -237,8 +237,8 @@
                 showInlineFeedback("env-feedback", msg, "error");
                 return { ok: false, message: msg };
             }
-            showInlineFeedback("env-feedback", e.message, "error");
-            return { ok: false, message: e.message };
+            showInlineFeedback("env-feedback", formatApiError(e), "error");
+            return { ok: false, message: formatApiError(e) };
         }
     }
 

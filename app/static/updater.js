@@ -260,7 +260,7 @@
             state.info = force ? await apiJson("/api/update/check", "POST") : await apiJson("/api/update/status");
             if (state.info.apply && state.info.apply.state === "running" && !state.pollTimer) pollProgress();
         } catch (e) {
-            state.info = { ...(state.info || {}), error: `Não foi possível verificar: ${e.message}` };
+            state.info = { ...(state.info || {}), error: `Não foi possível verificar: ${formatApiError(e)}` };
         } finally {
             if (force && btn) { btn.disabled = false; btn.textContent = "Verificar agora"; }
         }
@@ -299,7 +299,7 @@
             pollProgress();
         } catch (e) {
             state.applying = false;
-            setUpdFeedback(e.message, "error");
+            setUpdFeedback(formatApiError(e), "error");
             render();
         }
     }
@@ -345,7 +345,7 @@
                 if (errors >= MAX_ERRORS) {
                     clearInterval(state.pollTimer);
                     state.pollTimer = null;
-                    setUpdFeedback(`Não foi possível acompanhar o andamento: ${e.message || "falha de conexão"}`, "error");
+                    setUpdFeedback(`Não foi possível acompanhar o andamento: ${formatApiError(e)}`, "error");
                     const applyBtn = document.getElementById("upd-apply");
                     if (applyBtn) { applyBtn.disabled = false; applyBtn.textContent = "Atualizar agora"; }
                     const checkBtn = document.getElementById("upd-check");
@@ -372,7 +372,7 @@
                 setUpdFeedback("O servidor não voltou a tempo. Abra o Banido Studio de novo pelo atalho da Área de Trabalho.", "error");
             });
         } catch (e) {
-            setUpdFeedback(e.message, "error");
+            setUpdFeedback(formatApiError(e), "error");
         }
     }
 

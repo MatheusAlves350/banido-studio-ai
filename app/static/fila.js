@@ -259,8 +259,15 @@
     async function refresh() {
         try {
             snap = await apiJson("/api/queue");
+            if (typeof dismissToast === "function") dismissToast("load-error-queue");
             render();
-        } catch (_) {}
+        } catch (e) {
+            if ($("fila-modal")?.open) {
+                showInlineFeedback("fila-feedback", "Não consegui atualizar a fila: " + formatApiError(e), "error");
+            } else if (typeof reportLoadError === "function") {
+                reportLoadError("queue", "a fila de vídeos", refresh);
+            }
+        }
     }
 
     async function act(path) {
@@ -269,7 +276,7 @@
             showInlineFeedback("fila-feedback", "");
             render();
         } catch (e) {
-            showInlineFeedback("fila-feedback", e.message, "error");
+            showInlineFeedback("fila-feedback", formatApiError(e), "error");
         }
     }
 
@@ -311,7 +318,7 @@
             if (typeof loadVideos === "function") loadVideos(false);
             render();
         } catch (e) {
-            showInlineFeedback("fila-feedback", e.message, "error");
+            showInlineFeedback("fila-feedback", formatApiError(e), "error");
         } finally {
             $("fila-add").disabled = false;
         }

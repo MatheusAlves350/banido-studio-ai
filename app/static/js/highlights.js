@@ -291,8 +291,7 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 
                 const url = `/api/audio/preview/${videoId}?start=${startSec.toFixed(1)}&end=${endSec.toFixed(1)}&t=${Date.now()}`;
                 const res = await fetch(url);
                 if (!res.ok) {
-                    const err = await res.json().catch(() => ({}));
-                    throw new Error(err.detail || `HTTP ${res.status}`);
+                    throw await apiErrorFromResponse(res);
                 }
                 const blob = await res.blob();
                 const objUrl = URL.createObjectURL(blob);
@@ -303,7 +302,7 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 
                 btnPrev.textContent = "Ouvir de novo";
                 await audioPrev.play().catch(() => {});
             } catch (e) {
-                showToast("Não foi possível carregar prévia do momento: " + e.message, { kind: "error" });
+                showToast("Não foi possível carregar prévia do momento: " + formatApiError(e), { kind: "error" });
                 btnPrev.textContent = orig;
             } finally {
                 btnPrev.disabled = false;
@@ -357,10 +356,9 @@ async function exportManualCut() {
             btn.textContent = "Exportando...";
         }
         const cutOpts = getCutExportOptions();
-        const res = await fetch("/api/cut", {
+        const data = await apiJson("/api/cut", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
+            body: {
                 video_id: activeVideoId,
                 start_sec: startSec,
                 end_sec: endSec,
@@ -372,23 +370,16 @@ async function exportManualCut() {
                 container: cutOpts.container,
                 vertical_layout: cutOpts.vertical_layout,
                 cam_corner: cutOpts.cam_corner
-            })
+            }
         });
-        const data = await res.json().catch(() => ({}));
-        if (data.success) {
-            const clipsDir = studioConfig.clips_dir || "Cortes";
-            const savedTarget = data.clip_path || `${clipsDir}/${data.filename}`;
-            const verif = describeCutVerification(data.verification).replace(/\n+/g, " ").trim();
-            const fullMsg = `Corte exportado: ${savedTarget}${verif ? " — " + verif : ""}`;
-            showInlineFeedback("manual-cut-feedback", fullMsg, "ok");
-            showToast(fullMsg, { kind: "ok", persistent: true });
-        } else {
-            const errMsg = "Erro ao gerar corte manual: " + (data.detail || data.error || "Desconhecido");
-            showInlineFeedback("manual-cut-feedback", errMsg, "error");
-            showToast(errMsg, { kind: "error" });
-        }
+        const clipsDir = studioConfig.clips_dir || "Cortes";
+        const savedTarget = data.clip_path || `${clipsDir}/${data.filename}`;
+        const verif = describeCutVerification(data.verification).replace(/\n+/g, " ").trim();
+        const fullMsg = `Corte exportado: ${savedTarget}${verif ? " — " + verif : ""}`;
+        showInlineFeedback("manual-cut-feedback", fullMsg, "ok");
+        showToast(fullMsg, { kind: "ok", persistent: true });
     } catch (e) {
-        const errMsg = "Erro ao gerar corte manual: " + e;
+        const errMsg = "Erro ao gerar corte manual: " + formatApiError(e);
         showInlineFeedback("manual-cut-feedback", errMsg, "error");
         showToast(errMsg, { kind: "error" });
     } finally {
@@ -405,10 +396,9 @@ async function cutHighlight(btn, videoId, startSec, endSec, title) {
         btn.disabled = true;
 
         const cutOpts = getCutExportOptions();
-        const res = await fetch("/api/cut", {
+        const data = await apiJson("/api/cut", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
+            body: {
                 video_id: videoId,
                 start_sec: startSec,
                 end_sec: endSec,
@@ -420,19 +410,14 @@ async function cutHighlight(btn, videoId, startSec, endSec, title) {
                 container: cutOpts.container,
                 vertical_layout: cutOpts.vertical_layout,
                 cam_corner: cutOpts.cam_corner
-            })
+            }
         });
-        const data = await res.json().catch(() => ({}));
-        if (data.success) {
-            const clipsDir = studioConfig.clips_dir || "Cortes";
-            const savedTarget = data.clip_path || `${clipsDir}/${data.filename}`;
-            const verif = describeCutVerification(data.verification).replace(/\n+/g, " ").trim();
-            showToast(`Corte exportado: ${savedTarget}${verif ? " — " + verif : ""}`, { kind: "ok", persistent: true });
-        } else {
-            showToast("Erro ao gerar corte: " + (data.detail || data.error || "Desconhecido"), { kind: "error" });
-        }
+        const clipsDir = studioConfig.clips_dir || "Cortes";
+        const savedTarget = data.clip_path || `${clipsDir}/${data.filename}`;
+        const verif = describeCutVerification(data.verification).replace(/\n+/g, " ").trim();
+        showToast(`Corte exportado: ${savedTarget}${verif ? " — " + verif : ""}`, { kind: "ok", persistent: true });
     } catch (e) {
-        showToast("Erro ao cortar: " + e, { kind: "error" });
+        showToast("Erro ao gerar corte: " + formatApiError(e), { kind: "error" });
     } finally {
         btn.textContent = formatCutButtonLabel();
         btn.disabled = false;

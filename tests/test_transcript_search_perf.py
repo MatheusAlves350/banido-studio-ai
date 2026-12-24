@@ -501,6 +501,8 @@ global.fetch = async () => fetchResponses.shift();
 """
         + utils_js
         + "\n"
+        + (STATIC_JS / "api.js").read_text(encoding="utf-8")
+        + "\n"
         + transcript_js
         + "\n"
         + edit_js

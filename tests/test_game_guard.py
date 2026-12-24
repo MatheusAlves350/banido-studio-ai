@@ -5,6 +5,15 @@ import time
 from types import SimpleNamespace
 
 
+class _OsNT:
+    """os com name="nt" só para o módulo testado; mudar os.name global quebra o pathlib no Linux."""
+
+    name = "nt"
+
+    def __getattr__(self, attr):
+        return getattr(os, attr)
+
+
 def test_detect_active_obs_recording_ignores_old_hidden_and_excluded(tmp_path):
     from app.game_guard import detect_active_obs_recording
 
@@ -233,7 +242,7 @@ def test_list_running_process_names_win32_unicode_without_tasklist(monkeypatch):
         (202, "Ação_Jogo_Ü.exe"),
         (303, "obs64.exe"),
     ])
-    monkeypatch.setattr(gg.os, "name", "nt")
+    monkeypatch.setattr(gg, "os", _OsNT())
     monkeypatch.setattr(gg.ctypes, "windll", fake_windll, raising=False)
     monkeypatch.setattr(
         "subprocess.run",
@@ -249,7 +258,7 @@ def test_list_running_process_names_win32_invalid_handle_returns_empty(monkeypat
     from app import game_guard as gg
 
     fake_windll, closed = _make_win32_mock([], snapshot_handle=gg.INVALID_HANDLE_VALUE)
-    monkeypatch.setattr(gg.os, "name", "nt")
+    monkeypatch.setattr(gg, "os", _OsNT())
     monkeypatch.setattr(gg.ctypes, "windll", fake_windll, raising=False)
 
     assert gg._list_running_process_names() == set()
@@ -259,7 +268,7 @@ def test_list_running_process_names_win32_invalid_handle_returns_empty(monkeypat
 def test_detect_windows_fullscreen_game_d3d_and_borderless(monkeypatch):
     from app import game_guard as gg
 
-    monkeypatch.setattr(gg.os, "name", "nt")
+    monkeypatch.setattr(gg, "os", _OsNT())
 
     # 1. D3D exclusivo (QUNS_RUNNING_D3D_FULL_SCREEN = 3)
     fake_d3d, _ = _make_win32_mock([], quns_state=3, hwnd=0)
@@ -304,7 +313,7 @@ def test_detect_windows_fullscreen_game_d3d_and_borderless(monkeypatch):
 def test_detect_windows_fullscreen_game_ignores_shell_browsers_and_players(monkeypatch):
     from app import game_guard as gg
 
-    monkeypatch.setattr(gg.os, "name", "nt")
+    monkeypatch.setattr(gg, "os", _OsNT())
 
     for ignored in (
         r"C:\Windows\explorer.exe",
@@ -322,7 +331,7 @@ def test_detect_windows_fullscreen_game_ignores_shell_browsers_and_players(monke
 def test_detect_windows_fullscreen_game_handles_win32_errors_safely(monkeypatch):
     from app import game_guard as gg
 
-    monkeypatch.setattr(gg.os, "name", "nt")
+    monkeypatch.setattr(gg, "os", _OsNT())
     monkeypatch.setattr(gg.ctypes, "windll", SimpleNamespace(), raising=False)
     assert gg.detect_windows_fullscreen_game() is False
 
@@ -422,7 +431,7 @@ def test_detect_active_obs_recording_ntfs_sharing_violation_and_release(tmp_path
             CloseHandle=CloseHandle,
         )
     )
-    monkeypatch.setattr(gg.os, "name", "nt")
+    monkeypatch.setattr(gg, "os", _OsNT())
     monkeypatch.setattr(gg.ctypes, "windll", fake_windll, raising=False)
 
     # 1. Enquanto o OBS mantém o handle de escrita aberto -> ERROR_SHARING_VIOLATION detecta gravação ativa
@@ -488,7 +497,7 @@ def test_detect_active_obs_recording_ntfs_live_file_info_and_finally_close(tmp_p
             CloseHandle=CloseHandle,
         )
     )
-    monkeypatch.setattr(gg.os, "name", "nt")
+    monkeypatch.setattr(gg, "os", _OsNT())
     monkeypatch.setattr(gg.ctypes, "windll", fake_windll, raising=False)
 
     # Metadados ativos via GetFileInformationByHandle detectam escrita recente mesmo com st_mtime antigo
@@ -504,7 +513,7 @@ def test_detect_active_obs_recording_ntfs_live_file_info_and_finally_close(tmp_p
 def test_detect_windows_fullscreen_game_uwp_corewindow_game_and_ignored_apps(monkeypatch):
     from app import game_guard as gg
 
-    monkeypatch.setattr(gg.os, "name", "nt")
+    monkeypatch.setattr(gg, "os", _OsNT())
 
     # 1. Jogo UWP / Xbox Game Pass sob ApplicationFrameHost.exe -> pausa (True)
     fake_uwp_game, closed_game = _make_win32_mock(
@@ -595,7 +604,7 @@ def test_win32_x64_argtypes_and_restype_for_priority_and_notification_state(monk
     fake_windll.kernel32.GetCurrentProcess = GetCurrentProcess
     fake_windll.kernel32.SetPriorityClass = SetPriorityClass
 
-    monkeypatch.setattr(gg.os, "name", "nt")
+    monkeypatch.setattr(gg, "os", _OsNT())
     monkeypatch.setattr(gg.ctypes, "windll", fake_windll, raising=False)
 
     assert gg.lower_current_process_priority() is True

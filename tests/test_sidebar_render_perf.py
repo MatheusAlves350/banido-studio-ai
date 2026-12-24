@@ -521,6 +521,8 @@ def test_sidebar_in_place_updates_for_selection_and_polling():
         + "function renderCompletedVideo() {}\n"
         + utils_js
         + "\n"
+        + (JS_DIR / "api.js").read_text(encoding="utf-8")
+        + "\n"
         + videos_js
         + r"""
         (async () => {

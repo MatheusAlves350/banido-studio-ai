@@ -1,3 +1,5 @@
+import types
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -173,7 +175,8 @@ def test_api_setup_bloqueia_criacao_silenciosa_e_aceita_com_confirmacao(tmp_path
 def test_api_setup_pick_folder_retorna_409_quando_ocupado(monkeypatch):
     from app.routers import setup as rs
 
-    monkeypatch.setattr(rs.os, "name", "nt")
+    # Troca só o "os" visto pelo router: mudar os.name global quebra o pathlib no Linux.
+    monkeypatch.setattr(rs, "os", types.SimpleNamespace(name="nt"))
     monkeypatch.setattr(rs.security, "is_network_mode", lambda _host: False)
 
     def fake_busy(_title):

@@ -122,14 +122,12 @@
         params.set("redact_filenames", $("diag-redact-filenames").checked ? "true" : "false");
 
         try {
-            const res = await fetch(`/api/diagnostics/report?${params.toString()}`, { cache: "no-store" });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+            const data = await apiJson(`/api/diagnostics/report?${params.toString()}`, { cache: "no-store" });
             state.report = data;
             if (data.privacy_notice) $("diag-privacy-text").textContent = data.privacy_notice;
             box.value = data.report_markdown || "";
         } catch (e) {
-            box.value = `Não foi possível gerar o relatório: ${e.message}`;
+            box.value = `Não foi possível gerar o relatório: ${formatApiError(e)}`;
         }
     }
 
@@ -171,9 +169,7 @@
         try {
             const res = await fetch("/api/diagnostics/package", { cache: "no-store" });
             if (!res.ok) {
-                let detail = `HTTP ${res.status}`;
-                try { detail = (await res.json()).detail || detail; } catch (_) { /* resposta sem JSON */ }
-                throw new Error(detail);
+                throw await apiErrorFromResponse(res);
             }
             const blob = await res.blob();
             const match = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "");
@@ -187,7 +183,7 @@
             setTimeout(() => URL.revokeObjectURL(url), 1000);
         } catch (e) {
             if (typeof showInlineFeedback === "function") {
-                showInlineFeedback("diag-feedback", "Não foi possível gerar o relatório: " + e.message, "error");
+                showInlineFeedback("diag-feedback", "Não foi possível gerar o relatório: " + formatApiError(e), "error");
             }
         } finally {
             btn.disabled = false;

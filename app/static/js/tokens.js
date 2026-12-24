@@ -21,13 +21,8 @@ async function refreshTokenEstimate() {
     const model = modelSel ? modelSel.value : "";
     const videoId = activeVideoId;
     try {
-        const res = await fetch(`/api/ai/estimate/${videoId}?engine=${encodeURIComponent(engine)}&model=${encodeURIComponent(model)}`);
+        const d = await apiJson(`/api/ai/estimate/${videoId}?engine=${encodeURIComponent(engine)}&model=${encodeURIComponent(model)}`);
         if (videoId !== activeVideoId) return;
-        if (!res.ok) {
-            box.textContent = "";
-            return;
-        }
-        const d = await res.json();
         const pct = Math.round((d.total_tokens / d.limit_tokens) * 100);
         box.className = `field-hint token-estimate token-${d.level}`;
         box.textContent =
@@ -44,9 +39,7 @@ async function confirmTokenLimitIfNeeded(videoId, engine, model) {
     if (!videoId || engine === "manual_claude") return true;
     let d;
     try {
-        const res = await fetch(`/api/ai/estimate/${videoId}?engine=${encodeURIComponent(engine || "gemini")}&model=${encodeURIComponent(model || "")}`);
-        if (!res.ok) return true;
-        d = await res.json();
+        d = await apiJson(`/api/ai/estimate/${videoId}?engine=${encodeURIComponent(engine || "gemini")}&model=${encodeURIComponent(model || "")}`);
     } catch (_) {
         return true;
     }
