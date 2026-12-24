@@ -172,3 +172,86 @@ def execute_voice_bank_cleanup(
         "deleted_bytes": deleted_bytes,
         "remaining_plan": updated_friend,
     }
+
+
+def _validate_wav_filename(raw_name: str) -> str:
+    fname = str(raw_name or "").strip()
+    if (
+        not fname
+        or any(tok in fname for tok in ("..", "/", "\\", "\x00"))
+        or Path(fname).name != fname
+        or Path(fname).suffix.lower() != ".wav"
+    ):
+        raise ValueError(f"Nome de arquivo .wav inválido: '{raw_name}'.")
+    return fname
+
+
+def delete_voice_bank_samples(
+    friend_name: str,
+    filenames: list[str],
+) -> dict[str, Any]:
+    """
+    Exclui quaisquer arquivos .wav selecionados (inclusive os da lista mantida) dentro da pasta
+    de um amigo em vozes_amigos/, validando estritamente nome e contenção de caminho.
+    Se não restar nenhum .wav na pasta, remove embedding.npy, embeddings_bank.npy e profile_meta.json.
+    """
+    canonical = vb.resolve_canonical_friend_name(friend_name)
+    if not canonical or not vb.VOICE_BANK_DIR.exists():
+        raise ValueError("Informe uma pasta de amigo válida.")
+    if not filenames:
+        raise ValueError("Selecione ao menos um arquivo .wav para excluir.")
+
+    target_key = _normalize_name_key(canonical)
+    matched_dirs = [
+        d for d in vb.VOICE_BANK_DIR.iterdir()
+        if d.is_dir() and _normalize_name_key(d.name) == target_key
+    ]
+    if not matched_dirs:
+        raise FileNotFoundError(f"Pasta de voz não encontrada para '{canonical}'.")
+
+    friend_dir = matched_dirs[0]
+    friend_dir_resolved = friend_dir.resolve()
+    if friend_dir_resolved.parent != vb.VOICE_BANK_DIR.resolve():
+        raise ValueError("Pasta de amigo fora do banco de vozes.")
+
+    validated_targets: list[str] = []
+    seen: set[str] = set()
+    for raw_name in filenames:
+        fname = _validate_wav_filename(raw_name)
+        candidate = (friend_dir / fname).resolve()
+        if candidate.parent != friend_dir_resolved:
+            raise ValueError(f"Caminho de arquivo inválido: '{raw_name}'.")
+        if fname not in seen:
+            seen.add(fname)
+            validated_targets.append(fname)
+
+    deleted_files: list[str] = []
+    deleted_bytes = 0
+    for fname in validated_targets:
+        candidate = (friend_dir / fname).resolve()
+        if candidate.is_file():
+            try:
+                fsize = int(candidate.stat().st_size)
+            except Exception:
+                fsize = 0
+            candidate.unlink()
+            deleted_files.append(fname)
+            deleted_bytes += fsize
+
+    remaining_wavs = len(list(friend_dir.glob("*.wav")))
+    if remaining_wavs == 0:
+        for meta_name in ("embedding.npy", "embeddings_bank.npy", "profile_meta.json"):
+            p = friend_dir / meta_name
+            if p.is_file():
+                try:
+                    p.unlink()
+                except Exception:
+                    pass
+
+    return {
+        "friend": friend_dir.name,
+        "deleted_files": deleted_files,
+        "deleted_count": len(deleted_files),
+        "deleted_bytes": deleted_bytes,
+        "remaining_wavs": remaining_wavs,
+    }

@@ -1,28 +1,37 @@
-"""Rotas de vozes: prévia de falantes, confirmação e coleta de amostras."""
-from fastapi import APIRouter, Body, HTTPException
+"""Rotas de vozes: prévia de falantes, confirmação, desfazer, coleta e gerenciamento do banco."""
+import copy
 import re
+import time
+import uuid
 from pathlib import Path
 from typing import Any
+
+from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from app import config, security
-from app.friendly_errors import explain
 
-from app.config import (
-    TEMP_DIR, HOST_SPEAKER_NAME
-)
-from app.database import (
-    get_video_by_id, get_video_data_fields, save_video_result
-)
-from app.transcription.srt import export_srt_file
+from app import config, security
+from app import voice_bank as vb
+from app.friendly_errors import explain
 from app.ai.prompt import format_transcript_for_ai
 from app.ai.youtube import build_youtube_description
+from app.config import HOST_SPEAKER_NAME, TEMP_DIR
+from app.database import get_video_by_id, get_video_data_fields, save_video_result
+from app.transcription.srt import export_srt_file
 from app.voice_bank import (
-    list_known_voice_names, resolve_canonical_friend_name,
+    _segment_sample_quality,
+    delete_voice_profile,
     extract_speaker_preview_wav,
+    list_known_voice_names,
+    merge_voice_profiles,
+    rename_voice_profile,
+    resolve_canonical_friend_name,
 )
 from app.voice_bank_cleanup import (
-    plan_voice_bank_cleanup, execute_voice_bank_cleanup,
+    _validate_wav_filename,
+    delete_voice_bank_samples,
+    execute_voice_bank_cleanup,
+    plan_voice_bank_cleanup,
 )
 from app.worker_control import (
     ACTIVE_PROCESSES,
@@ -37,16 +46,96 @@ from app.worker_control import (
 
 router = APIRouter()
 
+MAX_PREVIEW_CANDIDATES = 5
+MAX_CONFIRM_HISTORY = 20
+_MISSING_SENTINEL = "__MISSING__"
+
+
+def _get_speaker_preview_candidates(
+    data: dict[str, Any],
+    speaker_tag: str,
+    is_host: bool = False,
+    max_clips: int = MAX_PREVIEW_CANDIDATES,
+) -> list[dict[str, Any]]:
+    """Retorna até `max_clips` trechos candidatos para prévia, com fallback para vídeos legados."""
+    samples = data.get("speaker_samples") or {}
+    segments = data.get("segments") or []
+
+    if not is_host and speaker_tag in samples:
+        info = samples[speaker_tag] or {}
+        raw_candidates = info.get("candidates")
+        if isinstance(raw_candidates, list) and raw_candidates:
+            valid = [
+                {
+                    "start": float(c["start"]),
+                    "end": float(c["end"]),
+                    "text": str(c.get("text", "")),
+                }
+                for c in raw_candidates
+                if isinstance(c, dict) and c.get("start") is not None and c.get("end") is not None
+            ]
+            if valid:
+                return valid[:max_clips]
+
+    # Fallback para vídeos legados (sem `candidates`) ou para o anfitrião
+    tag_low = speaker_tag.strip().lower()
+    matching = [
+        s for s in segments
+        if str(s.get("cluster_tag", "")).strip().lower() == tag_low
+        or str(s.get("speaker", "")).strip().lower() == tag_low
+    ]
+    clean_matching = [s for s in matching if not s.get("multi_speaker")]
+    ranked = sorted(clean_matching, key=lambda s: _segment_sample_quality(s), reverse=True)
+    if len(ranked) < max_clips:
+        seen_ids = {id(s) for s in ranked}
+        rest = sorted(
+            [s for s in matching if id(s) not in seen_ids],
+            key=lambda s: _segment_sample_quality(s),
+            reverse=True,
+        )
+        ranked.extend(rest)
+
+    out: list[dict[str, Any]] = []
+    if not is_host and speaker_tag in samples:
+        info = samples[speaker_tag] or {}
+        if info.get("start") is not None and info.get("end") is not None:
+            out.append({
+                "start": float(info["start"]),
+                "end": float(info["end"]),
+                "text": str(info.get("text", "")),
+            })
+
+    for seg in ranked:
+        if len(out) >= max_clips:
+            break
+        s_start = float(seg.get("start", 0.0))
+        s_end = float(seg.get("end", 0.0))
+        if any(abs(existing["start"] - s_start) < 0.05 and abs(existing["end"] - s_end) < 0.05 for existing in out):
+            continue
+        out.append({
+            "start": s_start,
+            "end": s_end,
+            "text": str(seg.get("text", "")),
+        })
+
+    return out[:max_clips]
+
 
 @router.get("/api/speakers/preview/{video_id}/{speaker_tag:path}")
-def preview_speaker_audio(video_id: int, speaker_tag: str):
+def preview_speaker_audio(
+    video_id: int,
+    speaker_tag: str,
+    clip_index: int = Query(default=0),
+):
     """
     Extrai (ou reutiliza em cache) um trecho limpo de 3s-12s da voz diretamente do MKV
     para o usuário ouvir no navegador antes de confirmar e salvar no Banco de Vozes.
+    Aceita `clip_index` (0..N-1) para alternar entre até 5 trechos candidatos.
     """
-    is_host = speaker_tag.strip().lower() == HOST_SPEAKER_NAME.strip().lower()
-    initial_fields = ("segments",) if is_host else ("speaker_samples",)
-    video = get_video_data_fields(video_id, initial_fields)
+    if clip_index < 0:
+        raise HTTPException(status_code=400, detail="Índice de trecho inválido.")
+
+    video = get_video_data_fields(video_id, ("speaker_samples", "segments"))
     if not video or not video.get("has_data"):
         raise HTTPException(status_code=404, detail="Vídeo ou transcrição não encontrados")
 
@@ -55,38 +144,20 @@ def preview_speaker_audio(video_id: int, speaker_tag: str):
         raise HTTPException(status_code=404, detail="Arquivo MKV não encontrado no disco")
 
     data = video["data"]
-    samples = data.get("speaker_samples") or {}
+    is_host = speaker_tag.strip().lower() == HOST_SPEAKER_NAME.strip().lower()
+    candidates = _get_speaker_preview_candidates(data, speaker_tag, is_host=is_host)
+    if not candidates:
+        raise HTTPException(status_code=404, detail=f"Nenhum trecho de áudio encontrado para '{speaker_tag}'")
+    if clip_index >= len(candidates):
+        raise HTTPException(status_code=404, detail=f"Trecho {clip_index + 1} não disponível para '{speaker_tag}'")
 
-    start_sec = None
-    end_sec = None
-
-    if not is_host and speaker_tag in samples:
-        info = samples[speaker_tag] or {}
-        if info.get("start") is not None and info.get("end") is not None:
-            start_sec = float(info["start"])
-            end_sec = float(info["end"])
-
-    if start_sec is None or end_sec is None:
-        if is_host:
-            segments = data.get("segments") or []
-        else:
-            seg_video = get_video_data_fields(video_id, ("segments",))
-            segments = (seg_video["data"].get("segments") or []) if seg_video else []
-        tag_low = speaker_tag.strip().lower()
-        matching = [
-            s for s in segments
-            if str(s.get("cluster_tag", "")).strip().lower() == tag_low
-            or str(s.get("speaker", "")).strip().lower() == tag_low
-        ]
-        if not matching:
-            raise HTTPException(status_code=404, detail=f"Nenhum trecho de áudio encontrado para '{speaker_tag}'")
-        best_seg = max(matching, key=lambda s: float(s.get("end", 0)) - float(s.get("start", 0)))
-        start_sec = float(best_seg["start"])
-        end_sec = float(best_seg["end"])
+    chosen = candidates[clip_index]
+    start_sec = float(chosen["start"])
+    end_sec = float(chosen["end"])
 
     safe_tag = re.sub(r"[^A-Za-z0-9_-]+", "_", speaker_tag.strip())[:40] or "voz"
     preview_dir = TEMP_DIR / "previews"
-    preview_wav = preview_dir / f"v{video_id}_{int(video.get('mtime') or 0)}_{safe_tag}_{int(start_sec)}.wav"
+    preview_wav = preview_dir / f"v{video_id}_{int(video.get('mtime') or 0)}_{safe_tag}_c{clip_index}_{int(start_sec)}.wav"
 
     if not preview_wav.exists() or preview_wav.stat().st_size <= 1000:
         ok = extract_speaker_preview_wav(mkv_path, start_sec, end_sec, preview_wav, is_host=is_host)
@@ -103,6 +174,21 @@ class SpeakerConfirmRequest(BaseModel):
     friend_name: str
 
 
+class SpeakerBatchAssignment(BaseModel):
+    speaker_tag: str
+    friend_name: str
+
+
+class SpeakerBatchConfirmRequest(BaseModel):
+    video_id: int
+    assignments: list[SpeakerBatchAssignment]
+
+
+class SpeakerUndoRequest(BaseModel):
+    video_id: int
+    receipt_id: str | None = None
+
+
 def _ensure_no_active_process(action_desc: str):
     """Recusa com 409 enquanto qualquer processamento estiver ativo."""
     reconcile_worker_processes()
@@ -113,128 +199,358 @@ def _ensure_no_active_process(action_desc: str):
         )
 
 
-@router.post("/api/speakers/confirm")
-def confirm_speaker(req: SpeakerConfirmRequest):
-    _ensure_not_busy(req.video_id, "confirmar vozes neste vídeo")
+def _resolve_video_paths(video: dict[str, Any]) -> tuple[Path, Path]:
+    """Caminhos do MKV e da legenda, sempre contidos na pasta de gravações."""
+    mkv_path = security.resolve_contained_path(video.get("file_path"), config.OBS_RECORDINGS_DIR)
+    if mkv_path is None:
+        raise HTTPException(status_code=400, detail="Caminho do vídeo fora da pasta de gravações permitida.")
+    srt_candidate = Path(video["srt_path"]) if video.get("srt_path") else mkv_path.with_suffix(".srt")
+    srt_path = security.resolve_contained_path(srt_candidate, config.OBS_RECORDINGS_DIR)
+    if srt_path is None:
+        raise HTTPException(status_code=400, detail="Caminho da legenda fora da pasta de gravações permitida.")
+    return mkv_path, srt_path
 
-    clean_name = resolve_canonical_friend_name(req.friend_name)
-    if not clean_name:
-        raise HTTPException(status_code=400, detail="Informe um nome válido para o participante.")
+
+def _apply_speaker_assignments(
+    video_id: int,
+    raw_assignments: list[tuple[str, str]],
+) -> dict[str, Any]:
+    """
+    Aplica uma ou mais confirmações de falantes em uma única operação,
+    exportando .srt, regenerando prompts/descrição e gravando recibo de desfazer uma única vez.
+    """
+    if not raw_assignments:
+        raise HTTPException(status_code=400, detail="Informe ao menos um falante para confirmar.")
+
+    validated: list[tuple[str, str]] = []
+    for raw_tag, raw_name in raw_assignments:
+        tag = str(raw_tag or "").strip()
+        if not tag:
+            raise HTTPException(status_code=400, detail="Identificador de falante inválido.")
+        clean_name = resolve_canonical_friend_name(raw_name)
+        if not clean_name:
+            raise HTTPException(status_code=400, detail="Informe um nome válido para o participante.")
+        validated.append((tag, clean_name))
+
+    _ensure_not_busy(video_id, "confirmar vozes neste vídeo")
 
     # Três fases sob RESTORE_RWLOCK compartilhado para nunca segurar o lock por vídeo
     # durante o subprocesso de voz (até 240s) nem manter get_video_lock e VOICE_BANK_LOCK juntos.
     with RESTORE_RWLOCK.read_lock():
-        # Fase 1: valida estado do vídeo e captura snapshot dos segmentos sob o lock por vídeo
-        with get_video_lock(req.video_id):
-            _ensure_not_busy(req.video_id, "confirmar vozes neste vídeo")
-            video = get_video_by_id(req.video_id)
+        # Fase 1: valida o estado e captura os segmentos
+        with get_video_lock(video_id):
+            _ensure_not_busy(video_id, "confirmar vozes neste vídeo")
+            video = get_video_by_id(video_id)
             if not video or "data" not in video:
                 raise HTTPException(status_code=404, detail="Vídeo não encontrado")
-
-            mkv_path = security.resolve_contained_path(video.get("file_path"), config.OBS_RECORDINGS_DIR)
-            if mkv_path is None:
-                raise HTTPException(status_code=400, detail="Caminho do vídeo fora da pasta de gravações permitida.")
-            srt_candidate = Path(video["srt_path"]) if video.get("srt_path") else mkv_path.with_suffix(".srt")
-            srt_path = security.resolve_contained_path(srt_candidate, config.OBS_RECORDINGS_DIR)
-            if srt_path is None:
-                raise HTTPException(status_code=400, detail="Caminho da legenda fora da pasta de gravações permitida.")
-
+            mkv_path, _ = _resolve_video_paths(video)
             snapshot_segments = [dict(seg) for seg in video["data"].get("segments", [])]
 
-        # Fase 2: coleta embeddings no banco de vozes sem bloquear edições de transcrição
-        harvest_res: dict[str, Any] = {}
-        harvest_ok = True
-        harvest_error: dict[str, Any] | None = None
+        # Fase 2: coleta as amostras de voz sem bloquear edições de transcrição
+        harvests: list[tuple[dict[str, Any], dict[str, Any] | None]] = []
         with VOICE_BANK_LOCK:
-            try:
-                harvest_res = _run_voice_harvest_subprocess(
-                    mode="friend",
-                    mkv_path=mkv_path,
-                    segments=snapshot_segments,
-                    speaker_tag=req.speaker_tag,
-                    friend_name=clean_name,
-                    max_samples=3
-                )
-            except Exception as e:
-                print(f"[VOZES] Erro no harvest manual isolado: {e}")
-                harvest_ok = False
-                raw_err = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
-                info = explain(raw_err)
-                if not info["known"]:
-                    info = explain(f"Erro ao salvar amostras de voz: {raw_err}")
-                    info["technical"] = raw_err
-                harvest_error = info
+            for speaker_tag, clean_name in validated:
+                res: dict[str, Any] = {}
+                error: dict[str, Any] | None = None
+                try:
+                    res = _run_voice_harvest_subprocess(
+                        mode="friend",
+                        mkv_path=mkv_path,
+                        segments=snapshot_segments,
+                        speaker_tag=speaker_tag,
+                        friend_name=clean_name,
+                        max_samples=3,
+                        video_id=video_id,
+                    )
+                except Exception as e:
+                    print(f"[VOZES] Erro no harvest manual isolado: {e}")
+                    raw_err = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+                    info = explain(raw_err)
+                    if not info["known"]:
+                        info = explain(f"Erro ao salvar amostras de voz: {raw_err}")
+                        info["technical"] = raw_err
+                    error = info
+                harvests.append((res, error))
 
-        # Fase 3: readquire o lock por vídeo, recarrega estado atualizado do SQLite,
-        # aplica a renomeação preservando edições concorrentes, exporta .srt e salva.
-        with get_video_lock(req.video_id):
-            # Se um processamento começou durante a extração das amostras, ele vai
-            # regravar o resultado; salvar aqui apagaria o trabalho dele.
-            _ensure_not_busy(req.video_id, "confirmar vozes neste vídeo")
-            video = get_video_by_id(req.video_id)
+        # Fase 3: recarrega o estado atual e aplica a renomeação
+        with get_video_lock(video_id):
+            _ensure_not_busy(video_id, "confirmar vozes neste vídeo")
+            video = get_video_by_id(video_id)
             if not video or "data" not in video:
                 raise HTTPException(status_code=404, detail="Vídeo não encontrado")
 
             ai_data = video["data"]
             segments = ai_data.get("segments", [])
-            tag_lower = req.speaker_tag.strip().lower()
 
-            updated_count = 0
-            for seg in segments:
-                c_tag = str(seg.get("cluster_tag", "")).strip().lower()
-                spk = str(seg.get("speaker", "")).strip().lower()
-                if c_tag == tag_lower or spk == tag_lower:
-                    if not seg.get("cluster_tag"):
-                        seg["cluster_tag"] = req.speaker_tag
-                    seg["speaker"] = clean_name
-                    updated_count += 1
-
-            mkv_path = security.resolve_contained_path(video.get("file_path"), config.OBS_RECORDINGS_DIR)
-            if mkv_path is None:
-                raise HTTPException(status_code=400, detail="Caminho do vídeo fora da pasta de gravações permitida.")
-            srt_candidate = Path(video["srt_path"]) if video.get("srt_path") else mkv_path.with_suffix(".srt")
-            srt_path = security.resolve_contained_path(srt_candidate, config.OBS_RECORDINGS_DIR)
-            if srt_path is None:
-                raise HTTPException(status_code=400, detail="Caminho da legenda fora da pasta de gravações permitida.")
+            mkv_path, srt_path = _resolve_video_paths(video)
 
             if not isinstance(ai_data.get("speaker_mapping"), dict):
                 ai_data["speaker_mapping"] = {}
-            ai_data["speaker_mapping"][req.speaker_tag] = f"{clean_name} (Confirmado manualmente)"
-
-            # Atualizar imediatamente speaker_samples para o card da interface refletir ✅ Confirmado na hora
             samples_dict = ai_data.get("speaker_samples")
-            if isinstance(samples_dict, dict) and req.speaker_tag in samples_dict and isinstance(samples_dict[req.speaker_tag], dict):
-                samples_dict[req.speaker_tag]["known"] = True
-                samples_dict[req.speaker_tag]["confirmed_manually"] = True
-                samples_dict[req.speaker_tag]["confirmed_name"] = clean_name
-                samples_dict[req.speaker_tag]["avg_confidence"] = 1.0
+
+            previous_segments_map: dict[int, dict[str, Any]] = {}
+            previous_speaker_samples: dict[str, Any] = {}
+            previous_speaker_mapping: dict[str, Any] = {}
+            saved_files_records: list[dict[str, Any]] = []
+            confirmed_items: list[dict[str, Any]] = []
+            total_updated_segments = 0
+            total_samples_saved = 0
+
+            for (speaker_tag, clean_name), (harvest_res, harvest_error) in zip(validated, harvests, strict=True):
+                tag_lower = speaker_tag.lower()
+                updated_count = 0
+
+                if speaker_tag not in previous_speaker_mapping:
+                    previous_speaker_mapping[speaker_tag] = (
+                        copy.deepcopy(ai_data["speaker_mapping"][speaker_tag])
+                        if speaker_tag in ai_data["speaker_mapping"]
+                        else _MISSING_SENTINEL
+                    )
+                if isinstance(samples_dict, dict) and speaker_tag not in previous_speaker_samples:
+                    previous_speaker_samples[speaker_tag] = (
+                        copy.deepcopy(samples_dict[speaker_tag])
+                        if speaker_tag in samples_dict
+                        else _MISSING_SENTINEL
+                    )
+
+                for seg_idx, seg in enumerate(segments):
+                    c_tag = str(seg.get("cluster_tag", "")).strip().lower()
+                    spk = str(seg.get("speaker", "")).strip().lower()
+                    if c_tag == tag_lower or spk == tag_lower:
+                        if seg_idx not in previous_segments_map:
+                            previous_segments_map[seg_idx] = {
+                                "index": seg_idx,
+                                "speaker": seg.get("speaker"),
+                                "cluster_tag": seg.get("cluster_tag"),
+                            }
+                        if not seg.get("cluster_tag"):
+                            seg["cluster_tag"] = speaker_tag
+                        seg["speaker"] = clean_name
+                        updated_count += 1
+
+                saved_list = list(harvest_res.get("samples_saved") or []) if isinstance(harvest_res, dict) else []
+                if saved_list:
+                    saved_files_records.append({
+                        "friend_name": str(harvest_res.get("friend") or clean_name),
+                        "filenames": saved_list,
+                    })
+                    total_samples_saved += len(saved_list)
+
+                ai_data["speaker_mapping"][speaker_tag] = f"{clean_name} (Confirmado manualmente)"
+
+                if isinstance(samples_dict, dict) and speaker_tag in samples_dict and isinstance(samples_dict[speaker_tag], dict):
+                    samples_dict[speaker_tag]["known"] = True
+                    samples_dict[speaker_tag]["confirmed_manually"] = True
+                    samples_dict[speaker_tag]["confirmed_name"] = clean_name
+                    samples_dict[speaker_tag]["avg_confidence"] = 1.0
+
+                total_updated_segments += updated_count
+                confirmed_items.append({
+                    "speaker_tag": speaker_tag,
+                    "friend_name": clean_name,
+                    "updated_segments": updated_count,
+                    "harvest": harvest_res,
+                    "harvest_ok": harvest_error is None,
+                    "harvest_error": harvest_error,
+                })
+
+            export_srt_file(segments, srt_path)
+
+            receipt = {
+                "id": uuid.uuid4().hex[:12],
+                "created_at": int(time.time()),
+                "assignments": [{"speaker_tag": t, "friend_name": n} for t, n in validated],
+                "previous_segments": [previous_segments_map[k] for k in sorted(previous_segments_map.keys())],
+                "previous_speaker_samples": previous_speaker_samples,
+                "previous_speaker_mapping": previous_speaker_mapping,
+                "saved_files": saved_files_records,
+            }
+            history = ai_data.get("speaker_confirm_history")
+            if not isinstance(history, list):
+                history = []
+            history.append(receipt)
+            ai_data["speaker_confirm_history"] = history[-MAX_CONFIRM_HISTORY:]
 
             ai_data["raw_transcript_prompt"] = format_transcript_for_ai(
                 segments,
                 ai_data.get("hype_scores", []),
                 manual_game=ai_data.get("main_game", video.get("game_name", "")),
                 known_friends=list_known_voice_names(exclude_host=False),
-                extra_context=video.get("session_context", "")
+                extra_context=video.get("session_context", ""),
             )
             ai_data["youtube_description"] = build_youtube_description(ai_data)
 
-            export_srt_file(segments, srt_path)
+            _ensure_not_busy(video_id, "confirmar vozes neste vídeo")
             save_video_result(
-                video_id=req.video_id,
+                video_id=video_id,
                 game_name=video.get("game_name", ""),
                 duration=video.get("duration_sec", 0.0),
                 mosaic_path=video.get("mosaic_path", ""),
                 srt_path=str(srt_path),
-                ai_data=ai_data
+                ai_data=ai_data,
             )
 
     return {
+        "receipt_id": receipt["id"],
+        "confirmed": confirmed_items,
+        "total_updated_segments": total_updated_segments,
+        "total_samples_saved": total_samples_saved,
+    }
+
+
+@router.post("/api/speakers/confirm")
+def confirm_speaker(req: SpeakerConfirmRequest):
+    result = _apply_speaker_assignments(req.video_id, [(req.speaker_tag, req.friend_name)])
+    item = result["confirmed"][0]
+    return {
         "success": True,
-        "friend_name": clean_name,
-        "updated_segments": updated_count,
-        "harvest": harvest_res,
-        "harvest_ok": harvest_ok,
-        "harvest_error": harvest_error,
+        "receipt_id": result["receipt_id"],
+        "friend_name": item["friend_name"],
+        "updated_segments": item["updated_segments"],
+        "harvest": item["harvest"],
+        "harvest_ok": item["harvest_ok"],
+        "harvest_error": item["harvest_error"],
+    }
+
+
+@router.post("/api/speakers/confirm-batch")
+def confirm_speakers_batch(req: SpeakerBatchConfirmRequest):
+    """Confirma múltiplos falantes em lote em uma única operação."""
+    pairs = [(a.speaker_tag, a.friend_name) for a in (req.assignments or [])]
+    result = _apply_speaker_assignments(req.video_id, pairs)
+    return {
+        "success": True,
+        **result,
+    }
+
+
+@router.post("/api/speakers/undo")
+def undo_speaker_confirmation(req: SpeakerUndoRequest):
+    """
+    Desfaz uma confirmação de falante (individual ou em lote):
+    restaura rótulos de segmentos, speaker_samples, reexporta .srt, exclui os .wav coletados
+    e reconstrói automaticamente os embeddings dos amigos afetados.
+    """
+    _ensure_no_active_process("desfazer confirmação de voz")
+    _ensure_not_busy(req.video_id, "desfazer confirmação de voz")
+
+    with RESTORE_RWLOCK.read_lock(), get_video_lock(req.video_id):
+        _ensure_no_active_process("desfazer confirmação de voz")
+        _ensure_not_busy(req.video_id, "desfazer confirmação de voz")
+
+        video = get_video_by_id(req.video_id)
+        if not video or "data" not in video:
+            raise HTTPException(status_code=404, detail="Vídeo não encontrado")
+
+        ai_data = video["data"]
+        history = ai_data.get("speaker_confirm_history")
+        if not isinstance(history, list) or not history:
+            raise HTTPException(status_code=404, detail="Nenhuma confirmação recente para desfazer.")
+
+        receipt_idx = None
+        if req.receipt_id:
+            for idx in range(len(history) - 1, -1, -1):
+                if isinstance(history[idx], dict) and history[idx].get("id") == req.receipt_id:
+                    receipt_idx = idx
+                    break
+            if receipt_idx is None:
+                raise HTTPException(status_code=404, detail="Recibo de confirmação não encontrado.")
+        else:
+            receipt_idx = len(history) - 1
+
+        receipt = history.pop(receipt_idx)
+        segments = ai_data.get("segments", [])
+
+        restored_segments = 0
+        for prev in receipt.get("previous_segments") or []:
+            idx = prev.get("index")
+            if isinstance(idx, int) and 0 <= idx < len(segments):
+                if prev.get("speaker") is None:
+                    segments[idx].pop("speaker", None)
+                else:
+                    segments[idx]["speaker"] = prev["speaker"]
+                if prev.get("cluster_tag") is None:
+                    segments[idx].pop("cluster_tag", None)
+                else:
+                    segments[idx]["cluster_tag"] = prev["cluster_tag"]
+                restored_segments += 1
+
+        samples_dict = ai_data.get("speaker_samples")
+        if isinstance(samples_dict, dict):
+            for tag, prev_val in (receipt.get("previous_speaker_samples") or {}).items():
+                if prev_val == _MISSING_SENTINEL:
+                    samples_dict.pop(tag, None)
+                else:
+                    samples_dict[tag] = prev_val
+
+        mapping_dict = ai_data.get("speaker_mapping")
+        if isinstance(mapping_dict, dict):
+            for tag, prev_val in (receipt.get("previous_speaker_mapping") or {}).items():
+                if prev_val == _MISSING_SENTINEL:
+                    mapping_dict.pop(tag, None)
+                else:
+                    mapping_dict[tag] = prev_val
+
+        _, srt_path = _resolve_video_paths(video)
+
+        export_srt_file(segments, srt_path)
+        ai_data["raw_transcript_prompt"] = format_transcript_for_ai(
+            segments,
+            ai_data.get("hype_scores", []),
+            manual_game=ai_data.get("main_game", video.get("game_name", "")),
+            known_friends=list_known_voice_names(exclude_host=False),
+            extra_context=video.get("session_context", ""),
+        )
+        ai_data["youtube_description"] = build_youtube_description(ai_data)
+
+        save_video_result(
+            video_id=req.video_id,
+            game_name=video.get("game_name", ""),
+            duration=video.get("duration_sec", 0.0),
+            mosaic_path=video.get("mosaic_path", ""),
+            srt_path=str(srt_path),
+            ai_data=ai_data,
+        )
+
+    with RESTORE_RWLOCK.read_lock(), VOICE_BANK_LOCK:
+        # Remover arquivos .wav recém-coletados e reconstruir embeddings dos amigos afetados
+        removed_files: list[dict[str, Any]] = []
+        affected_friends_to_rebuild: list[str] = []
+        seen_friends: set[str] = set()
+
+        for rec in receipt.get("saved_files") or []:
+            raw_friend = str(rec.get("friend_name") or "")
+            fnames = [str(f) for f in (rec.get("filenames") or []) if f]
+            clean_friend = resolve_canonical_friend_name(raw_friend)
+            if not clean_friend or not fnames:
+                continue
+            try:
+                del_res = delete_voice_bank_samples(clean_friend, fnames)
+                if del_res["deleted_files"]:
+                    removed_files.append({
+                        "friend_name": del_res["friend"],
+                        "filenames": del_res["deleted_files"],
+                    })
+                if del_res["remaining_wavs"] > 0 and del_res["friend"] not in seen_friends:
+                    seen_friends.add(del_res["friend"])
+                    affected_friends_to_rebuild.append(del_res["friend"])
+            except (FileNotFoundError, ValueError):
+                continue
+
+        rebuilt_friends: list[str] = []
+        for friend in affected_friends_to_rebuild:
+            try:
+                _run_voice_rebuild_subprocess(friend_name=friend)
+                rebuilt_friends.append(friend)
+            except Exception as e:
+                print(f"[VOZES] Aviso ao reconstruir embeddings após desfazer ({friend}): {e}")
+
+    return {
+        "success": True,
+        "receipt_id": receipt.get("id", ""),
+        "restored_segments": restored_segments,
+        "removed_files": removed_files,
+        "rebuilt_friends": rebuilt_friends,
     }
 
 
@@ -255,7 +571,8 @@ def harvest_host_samples(video_id: int):
                 mode="host",
                 mkv_path=mkv_path,
                 segments=segments,
-                max_samples=3
+                max_samples=3,
+                video_id=video_id,
             )
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Erro ao salvar amostras de {HOST_SPEAKER_NAME}: {e}")
@@ -300,6 +617,21 @@ class VoiceBankCleanupRequest(BaseModel):
     filenames: list[str] | None = None
 
 
+class VoiceBankDeleteSamplesRequest(BaseModel):
+    friend_name: str
+    filenames: list[str]
+
+
+class VoiceProfileRenameRequest(BaseModel):
+    old_name: str
+    new_name: str
+
+
+class VoiceProfileMergeRequest(BaseModel):
+    source_name: str
+    target_name: str
+
+
 @router.get("/api/speakers/cleanup-preview")
 def preview_voice_bank_cleanup(friend_name: str | None = None):
     """
@@ -337,4 +669,145 @@ def cleanup_voice_bank_friend(req: VoiceBankCleanupRequest):
         "success": True,
         "cleanup": cleanup_res,
         "plan": plan_voice_bank_cleanup(),
+    }
+
+
+@router.get("/api/speakers/bank/{friend_name}/sample/{filename:path}")
+def get_voice_bank_sample(friend_name: str, filename: str):
+    """Serve um arquivo .wav salvo em vozes_amigos/<friend_name>/<filename> para audição em linha."""
+    clean_friend = resolve_canonical_friend_name(friend_name)
+    if not clean_friend:
+        raise HTTPException(status_code=400, detail="Nome de perfil inválido.")
+    try:
+        clean_file = _validate_wav_filename(filename)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    bank_dir = vb.VOICE_BANK_DIR.resolve()
+    friend_dir = (vb.VOICE_BANK_DIR / clean_friend).resolve()
+    if friend_dir.parent != bank_dir or not friend_dir.is_dir():
+        raise HTTPException(status_code=404, detail=f"Perfil '{clean_friend}' não encontrado.")
+
+    candidate = (friend_dir / clean_file).resolve()
+    if candidate.parent != friend_dir:
+        raise HTTPException(status_code=400, detail="Caminho de arquivo inválido.")
+    if not candidate.is_file():
+        raise HTTPException(status_code=404, detail=f"Amostra '{clean_file}' não encontrada.")
+
+    return FileResponse(str(candidate), media_type="audio/wav", filename=candidate.name)
+
+
+@router.post("/api/speakers/bank/delete-samples")
+def delete_voice_bank_samples_route(req: VoiceBankDeleteSamplesRequest):
+    """
+    Exclui quaisquer amostras .wav selecionadas (inclusive mantidas) da pasta de um amigo
+    e reconstrói automaticamente embedding.npy e embeddings_bank.npy daquele perfil.
+    """
+    _ensure_no_active_process("excluir amostras de voz")
+
+    clean_friend = resolve_canonical_friend_name(req.friend_name)
+    if not clean_friend:
+        raise HTTPException(status_code=400, detail="Informe uma pasta de amigo válida.")
+
+    with RESTORE_RWLOCK.read_lock(), VOICE_BANK_LOCK:
+        _ensure_no_active_process("excluir amostras de voz")
+        try:
+            del_res = delete_voice_bank_samples(
+                friend_name=clean_friend,
+                filenames=req.filenames,
+            )
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+        rebuild_res: dict[str, Any] = {}
+        if del_res["deleted_count"] > 0 and del_res["remaining_wavs"] > 0:
+            try:
+                rebuild_res = _run_voice_rebuild_subprocess(friend_name=del_res["friend"])
+            except Exception as e:
+                raise HTTPException(status_code=500, detail=f"Amostras excluídas, mas erro ao recalcular embeddings: {e}")
+
+    return {
+        "success": True,
+        "deleted": del_res,
+        "rebuild": rebuild_res,
+        "plan": plan_voice_bank_cleanup(),
+        "known_friends": list_known_voice_names(exclude_host=False),
+    }
+
+
+@router.post("/api/speakers/profiles/rename")
+def rename_voice_profile_route(req: VoiceProfileRenameRequest):
+    """Renomeia uma pasta de perfil em vozes_amigos/."""
+    _ensure_no_active_process("renomear perfil de voz")
+
+    with RESTORE_RWLOCK.read_lock(), VOICE_BANK_LOCK:
+        _ensure_no_active_process("renomear perfil de voz")
+        try:
+            res = rename_voice_profile(req.old_name, req.new_name)
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except FileExistsError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    return {
+        "success": True,
+        "profile": res,
+        "plan": plan_voice_bank_cleanup(),
+        "known_friends": list_known_voice_names(exclude_host=False),
+    }
+
+
+@router.post("/api/speakers/profiles/merge")
+def merge_voice_profiles_route(req: VoiceProfileMergeRequest):
+    """Mescla amostras de um perfil em outro e reconstrói automaticamente os embeddings do destino."""
+    _ensure_no_active_process("mesclar perfis de voz")
+
+    with RESTORE_RWLOCK.read_lock(), VOICE_BANK_LOCK:
+        _ensure_no_active_process("mesclar perfis de voz")
+        try:
+            res = merge_voice_profiles(req.source_name, req.target_name)
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+        rebuild_res: dict[str, Any] = {}
+        if res["total_target_wavs"] > 0:
+            try:
+                rebuild_res = _run_voice_rebuild_subprocess(friend_name=res["target_name"])
+            except Exception as e:
+                raise HTTPException(status_code=500, detail=f"Perfis mesclados, mas erro ao recalcular embeddings: {e}")
+
+    return {
+        "success": True,
+        "merge": res,
+        "rebuild": rebuild_res,
+        "plan": plan_voice_bank_cleanup(),
+        "known_friends": list_known_voice_names(exclude_host=False),
+    }
+
+
+@router.delete("/api/speakers/profiles/{friend_name:path}")
+def delete_voice_profile_route(friend_name: str):
+    """Exclui definitivamente a pasta de um perfil em vozes_amigos/."""
+    _ensure_no_active_process("excluir perfil de voz")
+
+    with RESTORE_RWLOCK.read_lock(), VOICE_BANK_LOCK:
+        _ensure_no_active_process("excluir perfil de voz")
+        try:
+            res = delete_voice_profile(friend_name)
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    return {
+        "success": True,
+        "deleted": res,
+        "plan": plan_voice_bank_cleanup(),
+        "known_friends": list_known_voice_names(exclude_host=False),
     }

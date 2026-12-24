@@ -51,13 +51,17 @@ def list_known_voice_names(exclude_host: bool = False) -> list[str]:
     return names
 
 
-def resolve_canonical_friend_name(raw_name: str) -> str:
+def _sanitize_friend_folder_name(raw_name: str, auto_title: bool = True) -> str:
     """
-    Resolve o nome do amigo preservando EXATAMENTE a grafia da pasta já existente
-    em vozes_amigos/ (comparação sem diferenciar maiúsculas/acentos).
-    Bloqueia path traversal (., ..), caracteres inválidos e nomes reservados do Windows.
+    Valida e normaliza um nome de pasta para vozes_amigos/.
+    Rejeita imediatamente travessia de caminho (.., /, \\), caracteres nulos e nomes reservados do Windows.
     """
-    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "", str(raw_name or "")).strip()
+    raw_str = str(raw_name or "")
+    if not raw_str.strip():
+        return ""
+    if any(tok in raw_str for tok in ("..", "/", "\\", "\x00")):
+        return ""
+    cleaned = re.sub(r'[<>:"|?*\x00-\x1f]+', "", raw_str).strip()
     cleaned = re.sub(r"\s+", " ", cleaned)
     cleaned = cleaned.strip(". ")
     if not cleaned:
@@ -67,16 +71,9 @@ def resolve_canonical_friend_name(raw_name: str) -> str:
     if base_stem in WINDOWS_RESERVED_NAMES:
         return ""
 
-    target_key = _normalize_name_key(cleaned)
-    for existing in list_known_voice_names(exclude_host=False):
-        if _normalize_name_key(existing) == target_key:
-            return existing
-
-    # Se o usuário digitou tudo em minúsculas, capitaliza; caso contrário preserva grafia digitada
-    if cleaned == cleaned.lower():
+    if auto_title and cleaned == cleaned.lower():
         cleaned = cleaned.title()
 
-    # Validação final contra path traversal
     try:
         base_resolved = VOICE_BANK_DIR.resolve()
         cand_resolved = (VOICE_BANK_DIR / cleaned).resolve()
@@ -86,6 +83,139 @@ def resolve_canonical_friend_name(raw_name: str) -> str:
         return ""
 
     return cleaned
+
+
+def resolve_canonical_friend_name(raw_name: str) -> str:
+    """
+    Resolve o nome do amigo preservando EXATAMENTE a grafia da pasta já existente
+    em vozes_amigos/ (comparação sem diferenciar maiúsculas/acentos).
+    Bloqueia path traversal (., ..), caracteres inválidos e nomes reservados do Windows.
+    """
+    cleaned = _sanitize_friend_folder_name(raw_name, auto_title=True)
+    if not cleaned:
+        return ""
+
+    target_key = _normalize_name_key(cleaned)
+    for existing in list_known_voice_names(exclude_host=False):
+        if _normalize_name_key(existing) == target_key:
+            return existing
+
+    return cleaned
+
+
+def _find_existing_friend_dir(raw_name: str) -> Path:
+    """Localiza com segurança uma pasta existente em vozes_amigos/ ou lança ValueError/FileNotFoundError."""
+    canonical = resolve_canonical_friend_name(raw_name)
+    if not canonical:
+        raise ValueError("Nome de perfil de voz inválido.")
+    if not VOICE_BANK_DIR.exists():
+        raise FileNotFoundError(f"Perfil de voz '{canonical}' não encontrado.")
+    base_resolved = VOICE_BANK_DIR.resolve()
+    target_key = _normalize_name_key(canonical)
+    for d in VOICE_BANK_DIR.iterdir():
+        if d.is_dir() and _normalize_name_key(d.name) == target_key:
+            if d.resolve().parent != base_resolved:
+                raise ValueError("Caminho de perfil inválido.")
+            return d
+    raise FileNotFoundError(f"Perfil de voz '{canonical}' não encontrado.")
+
+
+def rename_voice_profile(old_name: str, new_name: str) -> dict[str, Any]:
+    """Renomeia uma pasta de perfil em vozes_amigos/ preservando todos os arquivos."""
+    import json
+    import uuid
+
+    src_dir = _find_existing_friend_dir(old_name)
+    sanitized_new = _sanitize_friend_folder_name(new_name, auto_title=False)
+    if not sanitized_new:
+        raise ValueError("Informe um novo nome válido para o perfil.")
+    if sanitized_new == sanitized_new.lower() and _normalize_name_key(sanitized_new) != _normalize_name_key(src_dir.name):
+        sanitized_new = sanitized_new.title()
+
+    if sanitized_new == src_dir.name:
+        raise ValueError("O novo nome é igual ao nome atual do perfil.")
+
+    base_resolved = VOICE_BANK_DIR.resolve()
+    dst_dir = VOICE_BANK_DIR / sanitized_new
+    if dst_dir.resolve().parent != base_resolved:
+        raise ValueError("Caminho de destino inválido.")
+
+    same_key = _normalize_name_key(sanitized_new) == _normalize_name_key(src_dir.name)
+    if not same_key:
+        for existing in VOICE_BANK_DIR.iterdir():
+            if existing.is_dir() and _normalize_name_key(existing.name) == _normalize_name_key(sanitized_new):
+                raise FileExistsError(f"Já existe um perfil chamado '{existing.name}'. Use Mesclar para unir as pastas.")
+
+    if same_key and src_dir.name.lower() == sanitized_new.lower():
+        # Renomeação em duas etapas para sistemas de arquivos case-insensitive (Windows)
+        tmp_dir = VOICE_BANK_DIR / f".rename_tmp_{uuid.uuid4().hex[:8]}"
+        src_dir.rename(tmp_dir)
+        tmp_dir.rename(dst_dir)
+    else:
+        src_dir.rename(dst_dir)
+
+    meta_file = dst_dir / "profile_meta.json"
+    if meta_file.is_file():
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            if isinstance(meta, dict):
+                meta["friend"] = dst_dir.name
+                meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
+    wav_count = len(list(dst_dir.glob("*.wav")))
+    return {
+        "old_name": src_dir.name,
+        "new_name": dst_dir.name,
+        "wav_count": wav_count,
+    }
+
+
+def merge_voice_profiles(source_name: str, target_name: str) -> dict[str, Any]:
+    """Mescla todas as amostras .wav de `source_name` em `target_name` e remove a pasta de origem."""
+    import shutil
+
+    src_dir = _find_existing_friend_dir(source_name)
+    dst_dir = _find_existing_friend_dir(target_name)
+    if src_dir.resolve() == dst_dir.resolve():
+        raise ValueError("Escolha dois perfis diferentes para mesclar.")
+
+    moved_files: list[str] = []
+    for wav_p in sorted(src_dir.glob("*.wav"), key=lambda p: p.name.lower()):
+        dest_wav = dst_dir / wav_p.name
+        if dest_wav.exists():
+            stem = wav_p.stem
+            suffix = wav_p.suffix
+            counter = 1
+            while dest_wav.exists():
+                dest_wav = dst_dir / f"{stem}_merged_{counter}{suffix}"
+                counter += 1
+        shutil.move(str(wav_p), str(dest_wav))
+        moved_files.append(dest_wav.name)
+
+    shutil.rmtree(src_dir)
+    total_target_wavs = len(list(dst_dir.glob("*.wav")))
+    return {
+        "source_name": src_dir.name,
+        "target_name": dst_dir.name,
+        "moved_files": moved_files,
+        "moved_count": len(moved_files),
+        "total_target_wavs": total_target_wavs,
+    }
+
+
+def delete_voice_profile(friend_name: str) -> dict[str, Any]:
+    """Remove definitivamente a pasta de um perfil em vozes_amigos/."""
+    import shutil
+
+    target_dir = _find_existing_friend_dir(friend_name)
+    wav_count = len(list(target_dir.glob("*.wav")))
+    shutil.rmtree(target_dir)
+    return {
+        "friend": target_dir.name,
+        "deleted_wavs": wav_count,
+    }
 
 
 def extract_speaker_preview_wav(
@@ -566,6 +696,7 @@ def _cli_main():
     parser.add_argument("--speaker-tag", default="")
     parser.add_argument("--friend-name", default="")
     parser.add_argument("--max-samples", type=int, default=3)
+    parser.add_argument("--video-id", type=int, default=None)
     parser.add_argument("--input-json", default="")
     parser.add_argument("--output-json", default="")
     args = parser.parse_args()
@@ -634,11 +765,16 @@ def _cli_main():
     segments = json.loads(Path(args.segments_json).read_text(encoding="utf-8"))
     if args.mode == "host":
         res = harvest_host_voice_samples_from_mkv(
-            Path(args.mkv), segments, max_samples=args.max_samples
+            Path(args.mkv), segments, max_samples=args.max_samples, video_id=args.video_id
         )
     else:
         res = harvest_friend_voice_samples_from_mkv(
-            Path(args.mkv), segments, args.speaker_tag, args.friend_name, max_samples=args.max_samples
+            Path(args.mkv),
+            segments,
+            args.speaker_tag,
+            args.friend_name,
+            max_samples=args.max_samples,
+            video_id=args.video_id,
         )
     print("BANIDO_HARVEST_JSON:" + json.dumps(res, ensure_ascii=False), flush=True)
 

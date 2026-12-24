@@ -151,12 +151,21 @@ def _save_embeddings_to_bank(friend_dir: Path, clean_name: str, collected_embs: 
     )
 
 
+def _build_sample_wav_path(friend_dir: Path, batch_ts: int, ts_tag: int, video_id: int | None, idx: int) -> Path:
+    prefix = f"amostra_v{int(video_id)}_" if video_id is not None else "amostra_"
+    candidate = friend_dir / f"{prefix}{batch_ts}_{ts_tag}s.wav"
+    if not candidate.exists():
+        return candidate
+    return friend_dir / f"{prefix}{batch_ts}_{ts_tag}s_{idx}.wav"
+
+
 def harvest_friend_voice_samples_from_mkv(
     mkv_path: Path,
     segments: list[dict],
     speaker_tag: str,
     friend_name: str,
-    max_samples: int = 3
+    max_samples: int = 3,
+    video_id: int | None = None,
 ) -> dict[str, Any]:
     """
     Versão ultrarrápida para confirmação manual na interface web:
@@ -190,7 +199,7 @@ def harvest_friend_voice_samples_from_mkv(
         for idx, seg in enumerate(selected):
             dur = max(1.0, float(seg["end"]) - float(seg["start"]))
             ts_tag = int(seg["start"])
-            out_wav = friend_dir / f"amostra_{batch_ts}_{ts_tag}s.wav"
+            out_wav = _build_sample_wav_path(friend_dir, batch_ts, ts_tag, video_id, idx)
             tmp_wav = tmp_dir / f"clip_{idx}.wav"
 
             cmd = [
@@ -236,7 +245,8 @@ def harvest_friend_voice_samples_from_mkv(
 def harvest_host_voice_samples_from_mkv(
     mkv_path: Path,
     segments: list[dict],
-    max_samples: int = 3
+    max_samples: int = 3,
+    video_id: int | None = None,
 ) -> dict[str, Any]:
     """
     Versão ultrarrápida para salvar amostras da voz do anfitrião direto da Faixa 2 do MKV (0:a:1).
@@ -266,7 +276,7 @@ def harvest_host_voice_samples_from_mkv(
         for idx, seg in enumerate(selected):
             dur = max(1.0, float(seg["end"]) - float(seg["start"]))
             ts_tag = int(seg["start"])
-            out_wav = friend_dir / f"amostra_{batch_ts}_{ts_tag}s.wav"
+            out_wav = _build_sample_wav_path(friend_dir, batch_ts, ts_tag, video_id, idx)
             tmp_wav = tmp_dir / f"clip_{idx}.wav"
 
             cmd = [

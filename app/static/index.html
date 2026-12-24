@@ -82,9 +82,9 @@
                         <div id="help-rebuild-voices-sidebar" class="help-popover" popover="hint" role="tooltip">Recalcula os arquivos de voz (embedding.npy e embeddings_bank.npy) de todas as pastas em vozes_amigos/, usando todos os .wav válidos.</div>
                     </div>
                     <div class="btn-with-help">
-                        <button type="button" id="btn-open-voice-cleanup-sidebar" class="btn-settings">Limpar amostras antigas</button>
-                        <button type="button" class="help" popovertarget="help-voice-cleanup-sidebar" popovertargetaction="toggle" interestfor="help-voice-cleanup-sidebar" aria-label="Mais sobre limpar amostras antigas" aria-expanded="false">?</button>
-                        <div id="help-voice-cleanup-sidebar" class="help-popover" popover="hint" role="tooltip">Mostra e limpa amostras .wav antigas ou curtas, pasta por pasta de cada amigo.</div>
+                        <button type="button" id="btn-open-voice-cleanup-sidebar" class="btn-settings">Gerenciar banco de vozes</button>
+                        <button type="button" class="help" popovertarget="help-voice-cleanup-sidebar" popovertargetaction="toggle" interestfor="help-voice-cleanup-sidebar" aria-label="Mais sobre gerenciar banco de vozes" aria-expanded="false">?</button>
+                        <div id="help-voice-cleanup-sidebar" class="help-popover" popover="hint" role="tooltip">Ouça, exclua amostras, renomeie, mescle ou remova perfis salvos em vozes_amigos/.</div>
                     </div>
                     <div id="batch-audio-status" class="batch-status" style="display: none;"></div>
                 </details>
@@ -355,9 +355,10 @@
                                         <button type="button" id="btn-rebuild-voice-bank" class="btn-secondary btn-sm">Recalcular banco de vozes</button>
                                         <button type="button" class="help" popovertarget="help-rebuild-voices" popovertargetaction="toggle" interestfor="help-rebuild-voices" aria-label="Mais sobre recalcular banco de vozes" aria-expanded="false">?</button>
                                         <div id="help-rebuild-voices" class="help-popover" popover="hint" role="tooltip">Recalcula os arquivos de voz (embedding.npy e embeddings_bank.npy) de todas as pastas em vozes_amigos/, usando todos os .wav válidos.</div>
-                                        <button type="button" id="btn-open-voice-cleanup" class="btn-secondary btn-sm">Limpar amostras antigas</button>
-                                        <button type="button" class="help" popovertarget="help-voice-cleanup" popovertargetaction="toggle" interestfor="help-voice-cleanup" aria-label="Mais sobre limpar amostras antigas" aria-expanded="false">?</button>
-                                        <div id="help-voice-cleanup" class="help-popover" popover="hint" role="tooltip">Mostra e limpa amostras .wav antigas ou curtas, pasta por pasta de cada amigo.</div>
+                                        <button type="button" id="btn-open-voice-cleanup" class="btn-secondary btn-sm">Gerenciar banco de vozes</button>
+                                        <button type="button" class="help" popovertarget="help-voice-cleanup" popovertargetaction="toggle" interestfor="help-voice-cleanup" aria-label="Mais sobre gerenciar banco de vozes" aria-expanded="false">?</button>
+                                        <div id="help-voice-cleanup" class="help-popover" popover="hint" role="tooltip">Ouça amostras .wav, exclua arquivos ruins e renomeie, mescle ou remova perfis de voz.</div>
+                                        <button type="button" id="btn-confirm-all-speakers" class="btn-primary btn-sm" hidden>Confirmar todos (0)</button>
                                     </div>
                                 </div>
                                 <p class="section-desc">Ouça o trecho de cada voz e confirme o nome. As amostras só são salvas quando você confirma, e o sistema passa a reconhecer essa pessoa nas próximas gravações.</p>
@@ -621,10 +622,10 @@
         </div>
     </dialog>
 
-    <!-- LIMPEZA DO BANCO DE VOZES (POR AMIGO) -->
+    <!-- GERENCIAR BANCO DE VOZES (POR AMIGO) -->
     <dialog class="app-dialog modal-card modal-wide" id="voice-cleanup-modal" closedby="closerequest" aria-labelledby="voice-cleanup-title">
         <div class="modal-header">
-            <h3 id="voice-cleanup-title">Limpeza de amostras do banco de vozes (por amigo)</h3>
+            <h3 id="voice-cleanup-title">Gerenciar banco de vozes</h3>
             <div class="modal-header-actions">
                 <button type="button" id="btn-refresh-voice-cleanup" class="btn-secondary btn-sm">Atualizar</button>
                 <button type="button" id="btn-close-voice-cleanup" class="btn-close" aria-label="Fechar">Fechar</button>
@@ -633,9 +634,14 @@
         <div class="history-modal-body">
             <div class="history-list-pane" id="voice-cleanup-friends-pane"></div>
             <div class="history-log-pane">
-                <div class="history-log-header">
+                <div class="history-log-header voice-manager-header">
                     <span id="voice-cleanup-selected-title">Escolha uma pasta de amigo à esquerda</span>
-                    <button type="button" id="btn-execute-voice-cleanup" class="btn-danger btn-sm" disabled>Excluir selecionados</button>
+                    <div class="voice-profile-actions">
+                        <button type="button" id="btn-rename-voice-profile" class="btn-secondary btn-sm" disabled>Renomear</button>
+                        <button type="button" id="btn-merge-voice-profile" class="btn-secondary btn-sm" disabled>Mesclar</button>
+                        <button type="button" id="btn-delete-voice-profile" class="btn-danger btn-sm" disabled>Excluir perfil</button>
+                        <button type="button" id="btn-execute-voice-cleanup" class="btn-danger btn-sm" disabled>Excluir selecionados</button>
+                    </div>
                 </div>
                 <div class="cleanup-summary-bar">
                     <div class="cleanup-summary-meta" id="voice-cleanup-summary-meta"></div>

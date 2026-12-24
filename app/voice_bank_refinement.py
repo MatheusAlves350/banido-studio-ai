@@ -674,7 +674,6 @@ def _collect_speaker_samples(
             if not segments[i].get("multi_speaker")
             and not _overlaps_noisy_window(segments[i], noisy_windows)
         ]
-        pool = clean_idxs if clean_idxs else idx_list
 
         def _quality_score(i: int) -> float:
             seg = segments[i]
@@ -683,8 +682,29 @@ def _collect_speaker_samples(
                 seg = {**seg, "overlap": False}
             return _segment_sample_quality(seg, min_sub_sim.get(i, 1.0))
 
-        best_idx = max(pool, key=_quality_score)
+        ranked_clean = sorted(clean_idxs, key=_quality_score, reverse=True)
+        if len(ranked_clean) >= 5:
+            top_indices = ranked_clean[:5]
+        else:
+            seen_idxs = set(ranked_clean)
+            fallback_rest = sorted(
+                [i for i in idx_list if i not in seen_idxs],
+                key=_quality_score,
+                reverse=True,
+            )
+            top_indices = (ranked_clean + fallback_rest)[:5]
+
+        best_idx = top_indices[0]
         best_seg = segments[best_idx]
+        candidates = [
+            {
+                "start": segments[i]["start"],
+                "end": segments[i]["end"],
+                "duration": round(float(segments[i]["end"]) - float(segments[i]["start"]), 2),
+                "text": segments[i].get("text", ""),
+            }
+            for i in top_indices
+        ]
         is_known = spk in known_bank
         confs = [
             float(segments[i]["speaker_confidence"])
@@ -697,6 +717,7 @@ def _collect_speaker_samples(
             "end": best_seg["end"],
             "duration": round(float(best_seg["end"]) - float(best_seg["start"]), 2),
             "text": best_seg["text"],
+            "candidates": candidates,
             "known": is_known,
             "avg_confidence": avg_conf,
             "segment_count": len(idx_list),
