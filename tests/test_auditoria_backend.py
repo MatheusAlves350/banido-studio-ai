@@ -80,11 +80,16 @@ def test_pick_folder_windows_uses_env_var_without_interpolation(monkeypatch):
     from app import first_run
 
     capturado = {}
+    caminho_utf8 = r"C:\Vídeos\Gravações OBS"
 
     def fake_run(cmd, **kwargs):
         capturado["cmd"] = cmd
         capturado["env"] = kwargs.get("env") or {}
-        return types.SimpleNamespace(returncode=0, stdout="C:\\Videos\n".encode("utf-8"), stderr=b"")
+        out_file = capturado["env"].get("BANIDO_DIALOG_OUT")
+        assert out_file and os.path.isfile(out_file)
+        with open(out_file, "w", encoding="utf-8") as fh:
+            fh.write(caminho_utf8)
+        return types.SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
     titulo_malicioso = "x'); Write-Host ‘boom’;"
     monkeypatch.setattr(first_run.os, "name", "nt")
@@ -92,12 +97,21 @@ def test_pick_folder_windows_uses_env_var_without_interpolation(monkeypatch):
     monkeypatch.setattr(first_run.subprocess, "run", fake_run)
 
     out = first_run.pick_folder_windows(titulo_malicioso)
-    assert out == "C:\\Videos"
+    assert out == caminho_utf8
+    assert not os.path.exists(capturado["env"]["BANIDO_DIALOG_OUT"])
     assert capturado["cmd"][0] == r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
     script = capturado["cmd"][-1]
     assert "$env:BANIDO_DIALOG_TITLE" in script
+    assert "$env:BANIDO_DIALOG_OUT" in script
     assert "TopMost = $true" in script
-    assert "OpenFileDialog" in script
+    assert "IFileOpenDialog" in script
+    assert "FOS_PICKFOLDERS = 0x20" in script
+    assert "FOS_FORCEFILESYSTEM = 0x40" in script
+    assert "0x800704C7" in script
+    assert "[System.IO.File]::WriteAllText" in script
+    assert "[Console]::OutputEncoding" not in script
+    assert "GetDirectoryName" not in script
+    assert "OpenFileDialog" not in script
     assert "FolderBrowserDialog" not in script
     assert titulo_malicioso not in script
     assert "boom" not in script
@@ -108,23 +122,29 @@ def test_pick_folder_windows_trata_erro_returncode_e_cancelamento(monkeypatch):
     from app import first_run
 
     monkeypatch.setattr(first_run.os, "name", "nt")
+    vistos = []
 
-    # Cancelamento normal: returncode 0 e stdout vazio não geram erro
-    monkeypatch.setattr(
-        first_run.subprocess,
-        "run",
-        lambda *a, **k: types.SimpleNamespace(returncode=0, stdout=b"", stderr=b""),
-    )
+    # Cancelamento normal: returncode 0 e arquivo de saída vazio não geram erro
+    def fake_cancel(*args, **kwargs):
+        out_file = kwargs["env"]["BANIDO_DIALOG_OUT"]
+        vistos.append(out_file)
+        assert os.path.isfile(out_file)
+        return types.SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(first_run.subprocess, "run", fake_cancel)
     assert first_run.pick_folder_windows("Cancelar") == ""
+    assert not os.path.exists(vistos[-1])
 
-    # Falha do PowerShell: returncode != 0 levanta RuntimeError com stderr
-    monkeypatch.setattr(
-        first_run.subprocess,
-        "run",
-        lambda *a, **k: types.SimpleNamespace(returncode=1, stdout=b"", stderr="Falha COM no dialogo".encode("utf-8")),
-    )
+    # Falha do PowerShell: returncode != 0 levanta RuntimeError com stderr e limpa arquivo temporário
+    def fake_error(*args, **kwargs):
+        out_file = kwargs["env"]["BANIDO_DIALOG_OUT"]
+        vistos.append(out_file)
+        return types.SimpleNamespace(returncode=1, stdout=b"", stderr="Falha COM no dialogo".encode("utf-8"))
+
+    monkeypatch.setattr(first_run.subprocess, "run", fake_error)
     with pytest.raises(RuntimeError, match="Falha COM no dialogo"):
         first_run.pick_folder_windows("Erro")
+    assert not os.path.exists(vistos[-1])
 
 
 def test_pick_folder_windows_rejeita_concorrencia_e_libera_trava(monkeypatch):
@@ -140,11 +160,16 @@ def test_pick_folder_windows_rejeita_concorrencia_e_libera_trava(monkeypatch):
     monkeypatch.setattr(first_run.os, "name", "nt")
     entered = threading.Event()
     release = threading.Event()
+    arquivos_temp = []
 
     def slow_run(*args, **kwargs):
+        out_file = kwargs["env"]["BANIDO_DIALOG_OUT"]
+        arquivos_temp.append(out_file)
         entered.set()
         release.wait(timeout=5)
-        return types.SimpleNamespace(returncode=0, stdout=b"D:\\OBS\n", stderr=b"")
+        with open(out_file, "w", encoding="utf-8") as fh:
+            fh.write("D:\\OBS")
+        return types.SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
     monkeypatch.setattr(first_run.subprocess, "run", slow_run)
 
@@ -164,15 +189,18 @@ def test_pick_folder_windows_rejeita_concorrencia_e_libera_trava(monkeypatch):
         t.join(timeout=5)
 
     assert resultados["folder"] == "D:\\OBS"
+    assert not os.path.exists(arquivos_temp[-1])
     assert not first_run._FOLDER_PICKER_LOCK.locked()
 
-    # Libera trava mesmo em TimeoutExpired
+    # Libera trava e remove arquivo temporário mesmo em TimeoutExpired
     def timeout_run(*args, **kwargs):
+        arquivos_temp.append(kwargs["env"]["BANIDO_DIALOG_OUT"])
         raise subprocess.TimeoutExpired(cmd="powershell.exe", timeout=600)
 
     monkeypatch.setattr(first_run.subprocess, "run", timeout_run)
     with pytest.raises(subprocess.TimeoutExpired):
         first_run.pick_folder_windows("Timeout")
+    assert not os.path.exists(arquivos_temp[-1])
     assert not first_run._FOLDER_PICKER_LOCK.locked()
 
 
