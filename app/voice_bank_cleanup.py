@@ -135,7 +135,9 @@ def execute_voice_bank_cleanup(
     friend_dir = matched_dirs[0]
     friend_dir_resolved = friend_dir.resolve()
     plan = plan_voice_bank_cleanup(friend_name=friend_dir.name, keep_max=keep_max)
-    friend_plan = plan["friends"][0] if plan["friends"] else {"delete": [], "keep_count": 0, "keep_bytes": 0}
+    friend_plan: dict[str, Any] = (
+        plan["friends"][0] if plan["friends"] else {"delete": [], "keep_count": 0, "keep_bytes": 0}
+    )
     allowed_map = {item["filename"]: item for item in friend_plan["delete"]}
 
     if filenames is None:

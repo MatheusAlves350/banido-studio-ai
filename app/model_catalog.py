@@ -169,8 +169,8 @@ def list_models(provider: str, api_key: str = "", force_refresh: bool = False) -
     now = time.time()
     with _LOCK:
         cached = _CACHE.get(prov) or _read_disk_cache().get(prov)
-        fresh = cached and cached["key_hash"] == kh and now - cached["fetched_at"] < CACHE_TTL_SEC
-    if fresh and not force_refresh:
+        fresh = cached is not None and cached["key_hash"] == kh and now - cached["fetched_at"] < CACHE_TTL_SEC
+    if cached is not None and fresh and not force_refresh:
         ids = cached["ids"]
     else:
         try:

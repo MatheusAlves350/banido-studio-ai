@@ -642,13 +642,13 @@ def embed_chapters_into_mkv(
                 '<Chapters>',
                 '  <EditionEntry>'
             ]
-            for e in entries:
+            for entry in entries:
                 xml_lines.extend([
                     '    <ChapterAtom>',
-                    f'      <ChapterTimeStart>{_ms_to_mkv_time(e["start_ms"])}</ChapterTimeStart>',
-                    f'      <ChapterTimeEnd>{_ms_to_mkv_time(e["end_ms"])}</ChapterTimeEnd>',
+                    f'      <ChapterTimeStart>{_ms_to_mkv_time(entry["start_ms"])}</ChapterTimeStart>',
+                    f'      <ChapterTimeEnd>{_ms_to_mkv_time(entry["end_ms"])}</ChapterTimeEnd>',
                     '      <ChapterDisplay>',
-                    f'        <ChapterString>{xml_escape(e["title"])}</ChapterString>',
+                    f'        <ChapterString>{xml_escape(entry["title"])}</ChapterString>',
                     '        <ChapterLanguage>por</ChapterLanguage>',
                     '        <ChapLanguageIETF>pt-BR</ChapLanguageIETF>',
                     '      </ChapterDisplay>',
@@ -658,12 +658,12 @@ def embed_chapters_into_mkv(
             xml_path = tmp_dir / "chapters.xml"
             xml_path.write_text("\n".join(xml_lines), encoding="utf-8")
 
-            res = run_silent(
+            mkv_res = run_silent(
                 [mkvpropedit, str(mkv_path), "--chapters", str(xml_path)],
                 capture_output=True, text=True, encoding="utf-8", errors="replace"
             )
-            if res.returncode != 0:
-                err_msg = (res.stderr or res.stdout or "").strip()[-400:]
+            if mkv_res.returncode != 0:
+                err_msg = (mkv_res.stderr or mkv_res.stdout or "").strip()[-400:]
                 return {"success": False, "error": f"mkvpropedit falhou: {err_msg}"}
 
             try:
@@ -682,13 +682,13 @@ def embed_chapters_into_mkv(
 
         # Fallback 100% lossless via FFmpeg stream copy (-c copy)
         meta_lines = [";FFMETADATA1"]
-        for e in entries:
+        for entry in entries:
             meta_lines.extend([
                 "[CHAPTER]",
                 "TIMEBASE=1/1000",
-                f"START={e['start_ms']}",
-                f"END={e['end_ms']}",
-                f"title={_escape_ffmetadata(e['title'])}"
+                f"START={entry['start_ms']}",
+                f"END={entry['end_ms']}",
+                f"title={_escape_ffmetadata(entry['title'])}"
             ])
         meta_path = tmp_dir / "chapters.ffmeta"
         meta_path.write_text("\n".join(meta_lines) + "\n", encoding="utf-8")
@@ -706,19 +706,19 @@ def embed_chapters_into_mkv(
         ]
         embed_timeout = 600
         try:
-            res = run_silent(cmd, capture_output=True, timeout=embed_timeout)
+            ff_res = run_silent(cmd, capture_output=True, timeout=embed_timeout)
         except subprocess.TimeoutExpired:
             temp_mkv.unlink(missing_ok=True)
             return {
                 "success": False,
                 "error": f"FFmpeg excedeu o tempo limite ({embed_timeout}s) ao embutir capítulos. Original preservado."
             }
-        if res.returncode != 0 or not temp_mkv.exists():
+        if ff_res.returncode != 0 or not temp_mkv.exists():
             if temp_mkv.exists():
                 safe_unlink_windows(temp_mkv, missing_ok=True)
             return {
                 "success": False,
-                "error": f"FFmpeg falhou ao embutir capítulos: {res.stderr.decode('utf-8', errors='ignore')[-400:]}"
+                "error": f"FFmpeg falhou ao embutir capítulos: {ff_res.stderr.decode('utf-8', errors='ignore')[-400:]}"
             }
 
         # Verificação de integridade antes de substituir o arquivo original

@@ -63,7 +63,7 @@ def plan_hourly_windows(duration: float, max_windows: int) -> list[tuple[float, 
     """Janelas de uma hora (início, fim). Vídeo de até 1 hora não ganha mosaicos por hora."""
     if duration <= HOUR or max_windows <= 0:
         return []
-    windows = []
+    windows: list[tuple[float, float]] = []
     start = 0.0
     while start < duration and len(windows) < max_windows:
         end = min(start + HOUR, duration)

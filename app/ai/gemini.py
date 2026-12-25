@@ -147,7 +147,7 @@ def analyze_with_google_gemini(
         types.SafetySetting(category=types.HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, threshold=types.HarmBlockThreshold.BLOCK_NONE)
     ]
 
-    contents = []
+    contents: list[Any] = []
     mosaic_info = "sem mosaico"
     if mosaic_jpg_path and mosaic_jpg_path.exists():
         try:

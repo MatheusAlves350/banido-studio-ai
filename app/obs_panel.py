@@ -511,7 +511,11 @@ def apply(layout: Any, roles: dict[str, str] | None, add_filters: bool, base_has
                 src["volume"] = 1.0
             if item["new_filters"]:
                 wanted = [f for f in _filters_for(item["role"]) if f["name"] in item["new_filters"]]
-                src["filters"] = obs_fixer._merge_obs_filters(src.get("filters"), wanted)
+                existing_filters = src.get("filters")
+                src["filters"] = obs_fixer._merge_obs_filters(
+                    existing_filters if isinstance(existing_filters, list) else [],
+                    wanted,
+                )
 
     new_ini_text: str | None = None
     if profile_changed and profile_ini and profile_state:

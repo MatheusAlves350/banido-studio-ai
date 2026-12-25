@@ -80,8 +80,8 @@ def post_setup(req: SetupModel):
         return {"success": True, "restart_needed": False, "restart_supported": updater.launched_by_launcher()}
 
     obs_path, err = first_run.validate_folder(req.obs_dir, create_if_missing=req.create_missing_folders)
-    if err:
-        if not req.create_missing_folders and first_run.is_missing_folder_error(err):
+    if err or obs_path is None:
+        if err and not req.create_missing_folders and first_run.is_missing_folder_error(err):
             cleaned_obs = (req.obs_dir or "").strip().strip('"').strip("'")
             return JSONResponse(
                 status_code=400,
@@ -91,7 +91,7 @@ def post_setup(req: SetupModel):
                     "missing_folders": [str(Path(cleaned_obs).expanduser())],
                 },
             )
-        raise HTTPException(status_code=400, detail=err)
+        raise HTTPException(status_code=400, detail=err or "Pasta do OBS inválida.")
     host_name = first_run.clean_name(req.host_name, HOST_SPEAKER_NAME)
     group_name = first_run.clean_name(req.group_name, GROUP_NAME)
 

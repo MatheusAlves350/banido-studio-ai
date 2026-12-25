@@ -111,22 +111,24 @@ def ram_mb() -> dict[str, int | None]:
         pass
     try:
         if os.name == "nt":
-            class PMC(ctypes.Structure):
-                _fields_ = [("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong),
-                            ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
-                            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
-                            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
-                            ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
-            pmc = PMC()
-            pmc.cb = ctypes.sizeof(PMC)
-            get_cur = ctypes.windll.kernel32.GetCurrentProcess
-            get_cur.restype = ctypes.c_void_p
-            get_mem = ctypes.windll.psapi.GetProcessMemoryInfo
-            get_mem.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong]
-            get_mem.restype = ctypes.c_int
-            handle = get_cur()
-            if get_mem(handle, ctypes.byref(pmc), pmc.cb):
-                proc = int(pmc.WorkingSetSize // (1024 * 1024))
+            windll = getattr(ctypes, "windll", None)
+            if windll is not None:
+                class PMC(ctypes.Structure):
+                    _fields_ = [("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong),
+                                ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                                ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
+                pmc = PMC()
+                pmc.cb = ctypes.sizeof(PMC)
+                get_cur = windll.kernel32.GetCurrentProcess
+                get_cur.restype = ctypes.c_void_p
+                get_mem = windll.psapi.GetProcessMemoryInfo
+                get_mem.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong]
+                get_mem.restype = ctypes.c_int
+                handle = get_cur()
+                if get_mem(handle, ctypes.byref(pmc), pmc.cb):
+                    proc = int(pmc.WorkingSetSize // (1024 * 1024))
     except Exception:
         pass
     return {"free": free, "proc": proc}
@@ -331,9 +333,11 @@ def collect_crash_info(job_id: int, exit_code: int, logs_dir: Path, pid: int = 0
         parts.append(f"\n--- {label} ---\n{txt or 'sem registro (o worker caiu antes de gravar)'}")
 
     report_text = "\n".join(parts) + "\n"
-    report_path: Path | None = files["report"]
+    report_path: Path | None = None
     try:
-        _atomic_write_text(report_path, report_text, encoding="utf-8")
+        target_path = files["report"]
+        _atomic_write_text(target_path, report_text, encoding="utf-8")
+        report_path = target_path
     except Exception:
         report_path = None
     else:
