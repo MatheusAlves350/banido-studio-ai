@@ -14,8 +14,8 @@ class QueueAddRequest(BaseModel):
     custom_model: str | None = ""
     normalize_audio: bool = False
     separate_tracks: bool | None = None
-    start_time: str | None = None      # "23:00"; vazio = começar agora
-    after: str = "none"                   # none | sleep | shutdown
+    start_time: str | None = None  # "23:00"; vazio = começar agora
+    after: str = "none"  # none | sleep | shutdown
     confirm_power: bool = False
 
 
@@ -27,9 +27,14 @@ def get_queue():
 @router.post("/api/queue/add")
 def add_queue(req: QueueAddRequest):
     res = queue_manager.add_to_queue(
-        video_ids=req.video_ids, engine=req.engine or "gemini", model=req.custom_model or "",
-        normalize_audio=req.normalize_audio, separate_tracks=req.separate_tracks,
-        start_time=(req.start_time or "").strip() or None, after=req.after, confirm_power=req.confirm_power,
+        video_ids=req.video_ids,
+        engine=req.engine or "gemini",
+        model=req.custom_model or "",
+        normalize_audio=req.normalize_audio,
+        separate_tracks=req.separate_tracks,
+        start_time=(req.start_time or "").strip() or None,
+        after=req.after,
+        confirm_power=req.confirm_power,
     )
     if res["added"] and not res["start_at"]:
         queue_manager.tick()  # começa na hora, sem esperar o próximo ciclo do agendador

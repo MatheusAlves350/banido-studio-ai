@@ -5,6 +5,7 @@ Na primeira abertura do painel, o usuário informa o essencial (pasta das grava�
 apresentador e do canal, chave do Gemini) sem editar o arquivo .env à mão. Este módulo valida as
 respostas e grava os valores no .env (preservando comentários e as demais linhas).
 """
+
 import ntpath
 import os
 import re
@@ -116,7 +117,9 @@ def upsert_env(updates: dict[str, str], path: Path | None = None) -> None:
 
 
 def _resolve_powershell_exe() -> str:
-    system_root = (os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT") or r"C:\Windows").strip() or r"C:\Windows"
+    system_root = (
+        os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT") or r"C:\Windows"
+    ).strip() or r"C:\Windows"
     return ntpath.join(system_root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 
 
@@ -125,9 +128,7 @@ def pick_folder_windows(title: str = "Escolha a pasta") -> str:
     if os.name != "nt":
         return ""
     if not _FOLDER_PICKER_LOCK.acquire(blocking=False):
-        raise FolderPickerBusyError(
-            "Já existe uma janela de seleção de pasta aberta. Feche ou conclua a janela atual."
-        )
+        raise FolderPickerBusyError("Já existe uma janela de seleção de pasta aberta. Feche ou conclua a janela atual.")
     try:
         env = os.environ.copy()
         env["BANIDO_DIALOG_TITLE"] = str(title or "Escolha a pasta")

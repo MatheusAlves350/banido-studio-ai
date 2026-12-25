@@ -1,4 +1,5 @@
 """Rotas do fluxo manual com o Claude Web (prompt e importação da resposta)."""
+
 from fastapi import APIRouter
 from fastapi import HTTPException
 from pydantic import BaseModel
@@ -25,6 +26,7 @@ def estimate_ai_tokens(video_id: int, engine: str = "gemini", model: str = ""):
     """Estimativa (aproximada) de tokens do envio à IA, antes de enviar (B10)."""
     from app.ai.tokens import estimate_request
     from app.config import DATABASE_DIR
+
     video = get_video_by_id(video_id)
     if not video or not video.get("data"):
         raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
@@ -38,6 +40,7 @@ def validate_metadata(video_id: int, title: str = ""):
     """Avisos sobre título, descrição, tags e capítulos antes de publicar (B4)."""
     from pathlib import Path
     from app.ai.validator import validate_youtube_metadata, probe_video_format
+
     video = get_video_validation_metadata(video_id)
     if not video or not video.get("has_data"):
         raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
@@ -77,7 +80,9 @@ def regenerate_video_title(video_id: int, req: RegenerateTitleRequest):
         key = get_setting("nvidia_api_key", "")
         model = req.model or get_setting("nvidia_model", DEFAULT_NVIDIA_MODEL)
     else:
-        raise HTTPException(status_code=400, detail="Para refazer um título, escolha Gemini ou NVIDIA (o Claude Web é manual).")
+        raise HTTPException(
+            status_code=400, detail="Para refazer um título, escolha Gemini ou NVIDIA (o Claude Web é manual)."
+        )
     if not key:
         raise HTTPException(status_code=400, detail="Configure a chave da IA escolhida para refazer títulos.")
 
@@ -106,10 +111,11 @@ def list_video_mosaics(video_id: int):
     """Mosaicos do vídeo (principal, por hora e de mudanças de cena), para anexar no Claude Web (B8)."""
     import re
     from app.config import DATABASE_DIR
+
     folder = DATABASE_DIR / "mosaics"
     files = []
     for path in sorted(folder.glob(f"{video_id}_mosaic*.jpg")):
-        suffix = path.stem[len(f"{video_id}_mosaic"):]
+        suffix = path.stem[len(f"{video_id}_mosaic") :]
         if not suffix:
             label = "Sessão inteira (16 cenas)"
         elif suffix == "_scenes":
@@ -122,7 +128,7 @@ def list_video_mosaics(video_id: int):
 
 
 class ThumbnailRequest(BaseModel):
-    engine: str = ""   # "gemini" ou "nvidia" para sugerir os textos; vazio = só os quadros
+    engine: str = ""  # "gemini" ou "nvidia" para sugerir os textos; vazio = só os quadros
     model: str = ""
 
 
@@ -189,6 +195,7 @@ def suggest_thumbnails(video_id: int, req: ThumbnailRequest):
 def get_ollama_status():
     """O Ollama (IA local) está aberto e quais modelos já foram baixados (B11)."""
     from app.ai.ollama import ollama_status
+
     return ollama_status()
 
 
@@ -221,6 +228,7 @@ def import_claude_response(video_id: int, req: ClaudeImportRequest):
         ai_data["ai_warning"] = ""
         from app.ai.highlight_check import check_highlights
         from app.ai.ranking import rank_highlights
+
         check_highlights(ai_data, video.get("duration_sec"))
         rank_highlights(ai_data)
         ai_data["youtube_description"] = build_youtube_description(ai_data)
@@ -231,7 +239,7 @@ def import_claude_response(video_id: int, req: ClaudeImportRequest):
             duration=video.get("duration_sec", 0.0),
             mosaic_path=video.get("mosaic_path", ""),
             srt_path=video.get("srt_path", ""),
-            ai_data=ai_data
+            ai_data=ai_data,
         )
         if "thumbnails" in ai_data:
             ai_data["thumbnails"] = sanitize_thumbnails(ai_data.get("thumbnails"))

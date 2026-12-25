@@ -27,12 +27,7 @@ def inspect_mkv_audio_norm(mkv_path: Path) -> dict[str, Any]:
     Inspeciona streams de vídeo/áudio, duração e verifica se o MKV já recebeu
     a normalização YouTube Gold (tag BANIDO_AUDIO_NORM no container ou Faixa 1).
     """
-    cmd = [
-        "ffprobe", "-v", "error",
-        "-print_format", "json",
-        "-show_format", "-show_streams",
-        str(mkv_path)
-    ]
+    cmd = ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(mkv_path)]
     res = run_silent(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
     data = json.loads(res.stdout or "{}")
     streams = data.get("streams", [])
@@ -68,9 +63,7 @@ def inspect_mkv_audio_norm(mkv_path: Path) -> dict[str, Any]:
 
 
 _WINDOWS_RESERVED_NAMES = frozenset(
-    {"CON", "PRN", "AUX", "NUL"}
-    | {f"COM{i}" for i in range(1, 10)}
-    | {f"LPT{i}" for i in range(1, 10)}
+    {"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {f"LPT{i}" for i in range(1, 10)}
 )
 
 
@@ -153,7 +146,7 @@ def rename_mkv_and_srt(original_mkv_path: Path, title: str, game_name: str = "")
         "old_name": original_mkv_path.name,
         "new_name": new_mkv_path.name,
         "new_path": str(new_mkv_path),
-        "srt_path": str(new_srt) if new_srt.exists() else None
+        "srt_path": str(new_srt) if new_srt.exists() else None,
     }
 
 
@@ -188,9 +181,7 @@ def export_lossless_highlight(
         stream_count = 1
 
     video_codec_args = (
-        ["-c:v", "libx264", "-preset", "fast", "-crf", "16", "-pix_fmt", "yuv420p"]
-        if exact_cut
-        else ["-c:v", "copy"]
+        ["-c:v", "libx264", "-preset", "fast", "-crf", "16", "-pix_fmt", "yuv420p"] if exact_cut else ["-c:v", "copy"]
     )
     seek_args = (
         ["-ss", f"{max(0.0, start_sec - 4.0):.2f}", "-i", str(mkv_path), "-ss", f"{min(4.0, start_sec):.2f}"]
@@ -201,16 +192,18 @@ def export_lossless_highlight(
     if already_normalized or not boost_discord:
         # Se o MKV já teve a Faixa 1 normalizada no padrão YouTube Gold, evita normalizar 2x
         audio_codec_args = (
-            ["-c:a:0", "aac", "-b:a:0", "320k", "-ar:a:0", "48000", "-ac:a:0", "2"]
-            if exact_cut
-            else ["-c:a", "copy"]
+            ["-c:a:0", "aac", "-b:a:0", "320k", "-ar:a:0", "48000", "-ac:a:0", "2"] if exact_cut else ["-c:a", "copy"]
         )
         cmd = [
-            "ffmpeg", "-y",
+            "ffmpeg",
+            "-y",
             *seek_args,
-            "-t", f"{dur:.2f}",
-            "-map", "0:v:0",
-            "-map", "0:a" if keep_all_tracks else "0:a:0",
+            "-t",
+            f"{dur:.2f}",
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a" if keep_all_tracks else "0:a:0",
             *video_codec_args,
             *audio_codec_args,
         ]
@@ -220,40 +213,68 @@ def export_lossless_highlight(
         cmd.extend(["-avoid_negative_ts", "make_zero", str(output_clip_path)])
     elif stream_count >= 3:
         cmd = [
-            "ffmpeg", "-y",
+            "ffmpeg",
+            "-y",
             *seek_args,
-            "-t", f"{dur:.2f}",
-            "-filter_complex", YOUTUBE_GOLD_FILTER_MULTI,
-            "-map", "0:v:0",
-            "-map", "[aout]",
+            "-t",
+            f"{dur:.2f}",
+            "-filter_complex",
+            YOUTUBE_GOLD_FILTER_MULTI,
+            "-map",
+            "0:v:0",
+            "-map",
+            "[aout]",
         ]
         if keep_all_tracks:
             for a_idx in range(1, stream_count):
                 cmd.extend(["-map", f"0:a:{a_idx}"])
-        cmd.extend([
-            *video_codec_args,
-            "-c:a:0", "aac", "-b:a:0", "320k", "-ar:a:0", "48000", "-ac:a:0", "2",
-        ])
+        cmd.extend(
+            [
+                *video_codec_args,
+                "-c:a:0",
+                "aac",
+                "-b:a:0",
+                "320k",
+                "-ar:a:0",
+                "48000",
+                "-ac:a:0",
+                "2",
+            ]
+        )
         if keep_all_tracks:
             for a_idx in range(1, stream_count):
                 cmd.extend([f"-c:a:{a_idx}", "aac" if exact_cut else "copy"])
         cmd.extend(["-avoid_negative_ts", "make_zero", str(output_clip_path)])
     else:
         cmd = [
-            "ffmpeg", "-y",
+            "ffmpeg",
+            "-y",
             *seek_args,
-            "-t", f"{dur:.2f}",
-            "-filter_complex", YOUTUBE_GOLD_FILTER_SINGLE,
-            "-map", "0:v:0",
-            "-map", "[aout]",
+            "-t",
+            f"{dur:.2f}",
+            "-filter_complex",
+            YOUTUBE_GOLD_FILTER_SINGLE,
+            "-map",
+            "0:v:0",
+            "-map",
+            "[aout]",
         ]
         if keep_all_tracks and stream_count > 1:
             for a_idx in range(1, stream_count):
                 cmd.extend(["-map", f"0:a:{a_idx}"])
-        cmd.extend([
-            *video_codec_args,
-            "-c:a:0", "aac", "-b:a:0", "320k", "-ar:a:0", "48000", "-ac:a:0", "2",
-        ])
+        cmd.extend(
+            [
+                *video_codec_args,
+                "-c:a:0",
+                "aac",
+                "-b:a:0",
+                "320k",
+                "-ar:a:0",
+                "48000",
+                "-ac:a:0",
+                "2",
+            ]
+        )
         if keep_all_tracks and stream_count > 1:
             for a_idx in range(1, stream_count):
                 cmd.extend([f"-c:a:{a_idx}", "aac" if exact_cut else "copy"])
@@ -279,15 +300,9 @@ def export_lossless_highlight(
             "verification": verification,
         }
     except subprocess.CalledProcessError as e:
-        return {
-            "success": False,
-            "error": e.stderr.decode("utf-8", errors="ignore")[-500:]
-        }
+        return {"success": False, "error": e.stderr.decode("utf-8", errors="ignore")[-500:]}
     except FileNotFoundError:
-        return {
-            "success": False,
-            "error": "FFmpeg não encontrado. Abra o Diagnóstico para conferir a instalação."
-        }
+        return {"success": False, "error": "FFmpeg não encontrado. Abra o Diagnóstico para conferir a instalação."}
 
 
 def _parse_ts_sec(val: Any) -> float | None:
@@ -330,10 +345,7 @@ def _escape_ffmetadata(val: str) -> str:
 
 
 def _build_chapter_entries(
-    chapters: list[dict[str, Any]],
-    highlights: list[dict[str, Any]],
-    total_duration_sec: float,
-    mode: str = "both"
+    chapters: list[dict[str, Any]], highlights: list[dict[str, Any]], total_duration_sec: float, mode: str = "both"
 ) -> list[dict[str, Any]]:
     total_ms = max(1000, int(round(total_duration_sec * 1000)))
     entries: list[dict[str, Any]] = []
@@ -347,11 +359,7 @@ def _build_chapter_entries(
             if st is None or st < 0 or int(round(st * 1000)) >= total_ms:
                 continue
             title = str(c.get("title") or c.get("name") or "Capítulo").strip()
-            entries.append({
-                "start_ms": int(round(st * 1000)),
-                "end_ms": None,
-                "title": title
-            })
+            entries.append({"start_ms": int(round(st * 1000)), "end_ms": None, "title": title})
 
     if mode in ("highlights", "both"):
         for h in highlights or []:
@@ -366,14 +374,14 @@ def _build_chapter_entries(
             if st is None or st < 0 or int(round(st * 1000)) >= total_ms:
                 continue
             start_ms = int(round(st * 1000))
-            end_ms = int(round(min(et, total_duration_sec) * 1000)) if (et is not None and et > st) else min(total_ms, start_ms + 30000)
+            end_ms = (
+                int(round(min(et, total_duration_sec) * 1000))
+                if (et is not None and et > st)
+                else min(total_ms, start_ms + 30000)
+            )
             score = h.get("score", 90)
             title = str(h.get("title") or "Melhor Momento").strip()
-            entries.append({
-                "start_ms": start_ms,
-                "end_ms": end_ms,
-                "title": f"★ Hype {score} - {title}"
-            })
+            entries.append({"start_ms": start_ms, "end_ms": end_ms, "title": f"★ Hype {score} - {title}"})
 
     entries.sort(key=lambda e: e["start_ms"])
 
@@ -389,11 +397,7 @@ def _build_chapter_entries(
             e_ms = total_ms
         if e_ms <= s_ms:
             e_ms = min(total_ms, s_ms + 1000)
-        cleaned.append({
-            "start_ms": s_ms,
-            "end_ms": e_ms,
-            "title": e["title"]
-        })
+        cleaned.append({"start_ms": s_ms, "end_ms": e_ms, "title": e["title"]})
 
     return cleaned
 
@@ -419,11 +423,13 @@ def find_mkvpropedit() -> str | None:
         user_profile = os.environ.get("USERPROFILE")
         if user_profile:
             candidates.append(Path(user_profile) / "scoop" / "shims" / "mkvpropedit.exe")
-        candidates.extend([
-            Path(r"C:\Program Files\MKVToolNix\mkvpropedit.exe"),
-            Path(r"C:\Program Files (x86)\MKVToolNix\mkvpropedit.exe"),
-            Path(r"C:\ProgramData\chocolatey\bin\mkvpropedit.exe"),
-        ])
+        candidates.extend(
+            [
+                Path(r"C:\Program Files\MKVToolNix\mkvpropedit.exe"),
+                Path(r"C:\Program Files (x86)\MKVToolNix\mkvpropedit.exe"),
+                Path(r"C:\ProgramData\chocolatey\bin\mkvpropedit.exe"),
+            ]
+        )
 
         seen = set()
         for cand in candidates:
@@ -438,10 +444,7 @@ def find_mkvpropedit() -> str | None:
 
 
 def embed_chapters_into_mkv(
-    mkv_path: Path,
-    chapters: list[dict[str, Any]],
-    highlights: list[dict[str, Any]],
-    mode: str = "both"
+    mkv_path: Path, chapters: list[dict[str, Any]], highlights: list[dict[str, Any]], mode: str = "both"
 ) -> dict[str, Any]:
     """
     Embute capítulos e/ou melhores momentos diretamente no arquivo MKV original
@@ -474,28 +477,33 @@ def embed_chapters_into_mkv(
             xml_lines = [
                 '<?xml version="1.0" encoding="UTF-8"?>',
                 '<!DOCTYPE Chapters SYSTEM "matroskachapters.dtd">',
-                '<Chapters>',
-                '  <EditionEntry>'
+                "<Chapters>",
+                "  <EditionEntry>",
             ]
             for e in entries:
-                xml_lines.extend([
-                    '    <ChapterAtom>',
-                    f'      <ChapterTimeStart>{_ms_to_mkv_time(e["start_ms"])}</ChapterTimeStart>',
-                    f'      <ChapterTimeEnd>{_ms_to_mkv_time(e["end_ms"])}</ChapterTimeEnd>',
-                    '      <ChapterDisplay>',
-                    f'        <ChapterString>{xml_escape(e["title"])}</ChapterString>',
-                    '        <ChapterLanguage>por</ChapterLanguage>',
-                    '        <ChapLanguageIETF>pt-BR</ChapLanguageIETF>',
-                    '      </ChapterDisplay>',
-                    '    </ChapterAtom>'
-                ])
-            xml_lines.extend(['  </EditionEntry>', '</Chapters>'])
+                xml_lines.extend(
+                    [
+                        "    <ChapterAtom>",
+                        f"      <ChapterTimeStart>{_ms_to_mkv_time(e['start_ms'])}</ChapterTimeStart>",
+                        f"      <ChapterTimeEnd>{_ms_to_mkv_time(e['end_ms'])}</ChapterTimeEnd>",
+                        "      <ChapterDisplay>",
+                        f"        <ChapterString>{xml_escape(e['title'])}</ChapterString>",
+                        "        <ChapterLanguage>por</ChapterLanguage>",
+                        "        <ChapLanguageIETF>pt-BR</ChapLanguageIETF>",
+                        "      </ChapterDisplay>",
+                        "    </ChapterAtom>",
+                    ]
+                )
+            xml_lines.extend(["  </EditionEntry>", "</Chapters>"])
             xml_path = tmp_dir / "chapters.xml"
             xml_path.write_text("\n".join(xml_lines), encoding="utf-8")
 
             res = run_silent(
                 [mkvpropedit, str(mkv_path), "--chapters", str(xml_path)],
-                capture_output=True, text=True, encoding="utf-8", errors="replace"
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
             )
             if res.returncode != 0:
                 err_msg = (res.stderr or res.stdout or "").strip()[-400:]
@@ -512,32 +520,41 @@ def embed_chapters_into_mkv(
                 "method": f"mkvpropedit (in-place instantâneo em {elapsed:.2f}s)",
                 "elapsed_sec": elapsed,
                 "chapters_count": len(entries),
-                "filename": mkv_path.name
+                "filename": mkv_path.name,
             }
 
         # Fallback 100% lossless via FFmpeg stream copy (-c copy)
         meta_lines = [";FFMETADATA1"]
         for e in entries:
-            meta_lines.extend([
-                "[CHAPTER]",
-                "TIMEBASE=1/1000",
-                f"START={e['start_ms']}",
-                f"END={e['end_ms']}",
-                f"title={_escape_ffmetadata(e['title'])}"
-            ])
+            meta_lines.extend(
+                [
+                    "[CHAPTER]",
+                    "TIMEBASE=1/1000",
+                    f"START={e['start_ms']}",
+                    f"END={e['end_ms']}",
+                    f"title={_escape_ffmetadata(e['title'])}",
+                ]
+            )
         meta_path = tmp_dir / "chapters.ffmeta"
         meta_path.write_text("\n".join(meta_lines) + "\n", encoding="utf-8")
 
         temp_mkv = mkv_path.with_name(f".{mkv_path.stem}.chapters_tmp.mkv")
         cmd = [
-            "ffmpeg", "-y",
-            "-i", str(mkv_path),
-            "-i", str(meta_path),
-            "-map", "0",
-            "-map_metadata", "0",
-            "-map_chapters", "1",
-            "-c", "copy",
-            str(temp_mkv)
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(mkv_path),
+            "-i",
+            str(meta_path),
+            "-map",
+            "0",
+            "-map_metadata",
+            "0",
+            "-map_chapters",
+            "1",
+            "-c",
+            "copy",
+            str(temp_mkv),
         ]
         res = run_silent(cmd, capture_output=True)
         if res.returncode != 0 or not temp_mkv.exists():
@@ -545,7 +562,7 @@ def embed_chapters_into_mkv(
                 temp_mkv.unlink(missing_ok=True)
             return {
                 "success": False,
-                "error": f"FFmpeg falhou ao embutir capítulos: {res.stderr.decode('utf-8', errors='ignore')[-400:]}"
+                "error": f"FFmpeg falhou ao embutir capítulos: {res.stderr.decode('utf-8', errors='ignore')[-400:]}",
             }
 
         # Verificação de integridade antes de substituir o arquivo original
@@ -553,7 +570,10 @@ def embed_chapters_into_mkv(
         new_size = temp_mkv.stat().st_size
         if new_size < orig_size * 0.90:
             temp_mkv.unlink(missing_ok=True)
-            return {"success": False, "error": "Verificação de integridade falhou (arquivo resultante menor que o esperado). Original preservado."}
+            return {
+                "success": False,
+                "error": "Verificação de integridade falhou (arquivo resultante menor que o esperado). Original preservado.",
+            }
 
         new_streams, _ = get_audio_stream_count_and_duration(temp_mkv)
         if new_streams != orig_streams:
@@ -572,7 +592,7 @@ def embed_chapters_into_mkv(
             "method": f"ffmpeg -c copy (lossless em {elapsed:.1f}s)",
             "elapsed_sec": elapsed,
             "chapters_count": len(entries),
-            "filename": mkv_path.name
+            "filename": mkv_path.name,
         }
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -596,7 +616,11 @@ def prepare_single_pass_norm(mkv_path: Path) -> dict[str, Any]:
         with open(mkv_path, "rb") as tf:
             tf.read(16)
     except OSError as e:
-        return {"should_run": False, "already_normalized": False, "error": f"Sem permissão ou arquivo em uso/bloqueado: {e}"}
+        return {
+            "should_run": False,
+            "already_normalized": False,
+            "error": f"Sem permissão ou arquivo em uso/bloqueado: {e}",
+        }
 
     try:
         orig_stat = mkv_path.stat()
@@ -609,15 +633,10 @@ def prepare_single_pass_norm(mkv_path: Path) -> dict[str, Any]:
         return {"should_run": False, "already_normalized": False, "error": "O vídeo não possui nenhuma faixa de áudio."}
 
     if info["is_normalized"]:
-        return {
-            "should_run": False,
-            "already_normalized": True,
-            "norm_tag": info["norm_tag"],
-            "orig_info": info
-        }
+        return {"should_run": False, "already_normalized": True, "norm_tag": info["norm_tag"], "orig_info": info}
 
     free_bytes = shutil.disk_usage(str(mkv_path.parent)).free
-    needed_bytes = orig_size + (2 * 1024 ** 3)
+    needed_bytes = orig_size + (2 * 1024**3)
     if free_bytes < needed_bytes:
         return {
             "should_run": False,
@@ -626,7 +645,7 @@ def prepare_single_pass_norm(mkv_path: Path) -> dict[str, Any]:
                 f"Espaço livre insuficiente em {mkv_path.drive or mkv_path.parent}: "
                 f"{free_bytes / (1024**3):.1f} GB livres, necessário pelo menos {needed_bytes / (1024**3):.1f} GB "
                 f"para remux seguro deste arquivo ({orig_size / (1024**3):.1f} GB)."
-            )
+            ),
         }
 
     temp_mkv = mkv_path.with_name(f".{mkv_path.stem}.audio_norm_tmp.mkv")
@@ -637,7 +656,7 @@ def prepare_single_pass_norm(mkv_path: Path) -> dict[str, Any]:
         "orig_info": info,
         "orig_size": orig_size,
         "orig_atime": orig_stat.st_atime,
-        "orig_mtime": orig_stat.st_mtime
+        "orig_mtime": orig_stat.st_mtime,
     }
 
 
@@ -649,7 +668,7 @@ def finalize_normalized_mkv(
     orig_atime: float | None = None,
     orig_mtime: float | None = None,
     t_start: float | None = None,
-    progress_callback: Callable[[str, float], None] | None = None
+    progress_callback: Callable[[str, float], None] | None = None,
 ) -> dict[str, Any]:
     """
     Valida integralmente um MKV temporário normalizado com ffprobe (tamanho >= 90%,
@@ -684,7 +703,7 @@ def finalize_normalized_mkv(
                 "error": (
                     f"Verificação de integridade falhou (arquivo resultante {new_size / (1024**3):.2f} GB "
                     f"menor que 90% do original {orig_size / (1024**3):.2f} GB). Original preservado!"
-                )
+                ),
             }
 
         new_info = inspect_mkv_audio_norm(temp_mkv)
@@ -695,7 +714,7 @@ def finalize_normalized_mkv(
                 "error": (
                     f"Contagem de streams divergiu após remux (vídeo={new_info['video_streams']}, "
                     f"áudio={new_info['audio_streams']} vs esperado {expected_audio}). Original preservado!"
-                )
+                ),
             }
 
         dur_tol = max(3.0, total_dur * 0.01)
@@ -705,7 +724,7 @@ def finalize_normalized_mkv(
                 "error": (
                     f"Duração divergiu após remux ({new_info['duration']:.1f}s vs {total_dur:.1f}s). "
                     f"Original preservado!"
-                )
+                ),
             }
 
         if progress_callback:
@@ -719,13 +738,15 @@ def finalize_normalized_mkv(
             pass
 
         elapsed = round(time.time() - t0, 1)
-        final_size_gb = round(mkv_path.stat().st_size / (1024 ** 3), 2)
+        final_size_gb = round(mkv_path.stat().st_size / (1024**3), 2)
         final_audio = new_info["audio_streams"]
-        backup_note = " | Mix original preservado como faixa extra (backup)" if new_info.get("has_original_backup") else ""
+        backup_note = (
+            " | Mix original preservado como faixa extra (backup)" if new_info.get("has_original_backup") else ""
+        )
         print(
             f"[AUDIO NORM] ✅ Concluído em {elapsed}s! {mkv_path.name} ({final_size_gb} GB) "
             f"| Vídeo 4K AV1 100% lossless | Faixa 1 YouTube Gold | Faixas 2-{orig_audio} preservadas{backup_note}.",
-            flush=True
+            flush=True,
         )
         return {
             "success": True,
@@ -737,7 +758,7 @@ def finalize_normalized_mkv(
             "audio_streams": final_audio,
             "has_original_backup": bool(new_info.get("has_original_backup")),
             "elapsed_sec": elapsed,
-            "norm_tag": YOUTUBE_AUDIO_NORM_TAG
+            "norm_tag": YOUTUBE_AUDIO_NORM_TAG,
         }
     except Exception as e:
         return {"success": False, "error": f"Erro ao validar/substituir MKV normalizado: {e}"}
@@ -750,9 +771,7 @@ def finalize_normalized_mkv(
 
 
 def normalize_mkv_audio_lossless(
-    mkv_path: Path,
-    progress_callback: Callable[[str, float], None] | None = None,
-    force: bool = False
+    mkv_path: Path, progress_callback: Callable[[str, float], None] | None = None, force: bool = False
 ) -> dict[str, Any]:
     """
     Normaliza a Faixa 1 (Mix Geral — utilizada pelo YouTube e players) no padrão
@@ -792,12 +811,12 @@ def normalize_mkv_audio_lossless(
             "already_normalized": True,
             "norm_tag": info["norm_tag"],
             "filename": mkv_path.name,
-            "message": f"Áudio já normalizado ({info['norm_tag']})."
+            "message": f"Áudio já normalizado ({info['norm_tag']}).",
         }
 
     # 2. Verificar espaço livre em disco (exige tamanho do arquivo + 2 GB de margem)
     free_bytes = shutil.disk_usage(str(mkv_path.parent)).free
-    needed_bytes = orig_size + (2 * 1024 ** 3)
+    needed_bytes = orig_size + (2 * 1024**3)
     if free_bytes < needed_bytes:
         return {
             "success": False,
@@ -805,7 +824,7 @@ def normalize_mkv_audio_lossless(
                 f"Espaço livre insuficiente em {mkv_path.drive or mkv_path.parent}: "
                 f"{free_bytes / (1024**3):.1f} GB livres, necessário pelo menos {needed_bytes / (1024**3):.1f} GB "
                 f"para remux seguro deste arquivo ({orig_size / (1024**3):.1f} GB)."
-            )
+            ),
         }
 
     orig_audio = info["audio_streams"]
@@ -813,56 +832,88 @@ def normalize_mkv_audio_lossless(
     total_str = _fmt_hhmmss(total_dur)
 
     filter_complex = YOUTUBE_GOLD_FILTER_MULTI if orig_audio >= 3 else YOUTUBE_GOLD_FILTER_SINGLE
-    mode_label = f"Multi-faixa ({orig_audio} faixas: Mix Geral + Discord isolado)" if orig_audio >= 3 else f"Faixa única ({orig_audio} faixa)"
+    mode_label = (
+        f"Multi-faixa ({orig_audio} faixas: Mix Geral + Discord isolado)"
+        if orig_audio >= 3
+        else f"Faixa única ({orig_audio} faixa)"
+    )
 
     temp_mkv = mkv_path.with_name(f".{mkv_path.stem}.audio_norm_tmp.mkv")
     stderr_log = mkv_path.with_name(f".{mkv_path.stem}.audio_norm_err.log")
 
     cmd = [
-        "ffmpeg", "-y",
-        "-i", str(mkv_path),
-        "-filter_complex", filter_complex,
-        "-map", "0:v:0",
-        "-map", "[aout]",
+        "ffmpeg",
+        "-y",
+        "-i",
+        str(mkv_path),
+        "-filter_complex",
+        filter_complex,
+        "-map",
+        "0:v:0",
+        "-map",
+        "[aout]",
     ]
     # Preservar intactas todas as faixas auxiliares (2..N: Mic, Discord cru, Jogo, Desktop, Soundpad)
     for a_idx in range(1, orig_audio):
         cmd.extend(["-map", f"0:a:{a_idx}"])
     # Preservar o mix original (0:a:0) como faixa extra de backup lossless (sem alterar índices 2..N)
     from app.config import KEEP_ORIG_AUDIO_BACKUP
+
     append_backup = KEEP_ORIG_AUDIO_BACKUP and not bool(info.get("has_original_backup"))
     if append_backup:
         cmd.extend(["-map", "0:a:0"])
 
-    cmd.extend([
-        "-map_metadata", "0",
-        "-map_chapters", "0",
-        "-c:v", "copy",
-        "-c:a:0", "aac", "-b:a:0", "320k",
-    ])
+    cmd.extend(
+        [
+            "-map_metadata",
+            "0",
+            "-map_chapters",
+            "0",
+            "-c:v",
+            "copy",
+            "-c:a:0",
+            "aac",
+            "-b:a:0",
+            "320k",
+        ]
+    )
     for a_idx in range(1, orig_audio):
         cmd.extend([f"-c:a:{a_idx}", "copy"])
     if append_backup:
-        cmd.extend([
-            f"-c:a:{orig_audio}", "copy",
-            f"-disposition:a:{orig_audio}", "0",
-            f"-metadata:s:a:{orig_audio}", "title=Track1 (Original Mix Backup)",
-            f"-metadata:s:a:{orig_audio}", "BANIDO_ORIGINAL_MIX=1",
-        ])
+        cmd.extend(
+            [
+                f"-c:a:{orig_audio}",
+                "copy",
+                f"-disposition:a:{orig_audio}",
+                "0",
+                f"-metadata:s:a:{orig_audio}",
+                "title=Track1 (Original Mix Backup)",
+                f"-metadata:s:a:{orig_audio}",
+                "BANIDO_ORIGINAL_MIX=1",
+            ]
+        )
 
-    cmd.extend([
-        "-disposition:a:0", "default",
-        "-metadata", f"BANIDO_AUDIO_NORM={YOUTUBE_AUDIO_NORM_TAG}",
-        "-metadata:s:a:0", "title=Track1 (YouTube Gold)",
-        "-metadata:s:a:0", f"BANIDO_AUDIO_NORM={YOUTUBE_AUDIO_NORM_TAG}",
-        "-progress", "pipe:1", "-nostats",
-        str(temp_mkv)
-    ])
+    cmd.extend(
+        [
+            "-disposition:a:0",
+            "default",
+            "-metadata",
+            f"BANIDO_AUDIO_NORM={YOUTUBE_AUDIO_NORM_TAG}",
+            "-metadata:s:a:0",
+            "title=Track1 (YouTube Gold)",
+            "-metadata:s:a:0",
+            f"BANIDO_AUDIO_NORM={YOUTUBE_AUDIO_NORM_TAG}",
+            "-progress",
+            "pipe:1",
+            "-nostats",
+            str(temp_mkv),
+        ]
+    )
 
     print(
         f"[AUDIO NORM] Iniciando normalização YouTube Gold | {mkv_path.name} "
         f"({orig_size / (1024**3):.2f} GB | {total_str} | {mode_label})",
-        flush=True
+        flush=True,
     )
     if progress_callback:
         progress_callback(f"Normalizando áudio YouTube Gold [00:00:00 / {total_str}]...", 0.05)
@@ -882,8 +933,7 @@ def normalize_mkv_audio_lossless(
                     last_cb = now_t
                     spd_txt = f" ({current_speed})" if current_speed else ""
                     progress_callback(
-                        f"Normalizando Faixa 1 (Vídeo Lossless) [{curr_str} / {total_str}]{spd_txt}...",
-                        pct
+                        f"Normalizando Faixa 1 (Vídeo Lossless) [{curr_str} / {total_str}]{spd_txt}...", pct
                     )
                 if (now_t - last_log) >= 12.0:
                     last_log = now_t
@@ -891,7 +941,7 @@ def normalize_mkv_audio_lossless(
                     print(
                         f"[AUDIO NORM] Progresso: {curr_str} / {total_str} "
                         f"({int(min(100, (curr_sec / total_dur) * 100))}%){spd_txt}",
-                        flush=True
+                        flush=True,
                     )
 
         returncode, err_tail = run_ffmpeg_with_progress(cmd, stderr_log, on_progress=_on_progress)
@@ -909,7 +959,7 @@ def normalize_mkv_audio_lossless(
             orig_atime=orig_atime,
             orig_mtime=orig_mtime,
             t_start=t0,
-            progress_callback=progress_callback
+            progress_callback=progress_callback,
         )
         replaced = bool(fin_res.get("success"))
         return fin_res
@@ -960,14 +1010,22 @@ def remove_original_mix_backup(mkv_path: Path) -> dict[str, Any]:
 
     temp_mkv = mkv_path.with_name(f".{mkv_path.stem}.strip_backup_tmp.mkv")
     cmd = [
-        "ffmpeg", "-y",
-        "-i", str(mkv_path),
-        "-map", "0:v",
-        "-map", "0:a",
-        "-map", f"-0:a:{backup_idx}",
-        "-map_metadata", "0",
-        "-map_chapters", "0",
-        "-c", "copy",
+        "ffmpeg",
+        "-y",
+        "-i",
+        str(mkv_path),
+        "-map",
+        "0:v",
+        "-map",
+        "0:a",
+        "-map",
+        f"-0:a:{backup_idx}",
+        "-map_metadata",
+        "0",
+        "-map_chapters",
+        "0",
+        "-c",
+        "copy",
         str(temp_mkv),
     ]
 
@@ -989,7 +1047,7 @@ def remove_original_mix_backup(mkv_path: Path) -> dict[str, Any]:
             }
 
         new_size = temp_mkv.stat().st_size
-        freed_mb = round(max(0, orig_size - new_size) / (1024 ** 2), 1)
+        freed_mb = round(max(0, orig_size - new_size) / (1024**2), 1)
         os.replace(str(temp_mkv), str(mkv_path))
         replaced = True
         try:
@@ -1012,4 +1070,3 @@ def remove_original_mix_backup(mkv_path: Path) -> dict[str, Any]:
                 temp_mkv.unlink()
             except Exception:
                 pass
-

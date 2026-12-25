@@ -9,12 +9,16 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from app import security
 
 from app.config import (
-    OBS_RECORDINGS_DIR, DATABASE_DIR, VOICE_BANK_DIR, CLIPS_DIR, SERVER_HOST,
-    SERVER_PORT, ALLOWED_HOSTS, ACCESS_PASSWORD
+    OBS_RECORDINGS_DIR,
+    DATABASE_DIR,
+    VOICE_BANK_DIR,
+    CLIPS_DIR,
+    SERVER_HOST,
+    SERVER_PORT,
+    ALLOWED_HOSTS,
+    ACCESS_PASSWORD,
 )
-from app.database import (
-    init_db, startup_maintenance, sync_obs_videos
-)
+from app.database import init_db, startup_maintenance, sync_obs_videos
 from app.worker_control import (
     ACTIVE_PROCESSES,
     API_AUTH_TOKEN,
@@ -25,8 +29,22 @@ from app.worker_control import (
 from app import queue_manager
 from app import updater  # noqa: F401 (testes acessam app.main.updater)
 from app.routers import (
-    videos, processing, media, voices, ai, settings, setup, update, diagnostics, env_settings, glossary, transcript,
-    backup as backup_routes, notify, queue, obs,
+    videos,
+    processing,
+    media,
+    voices,
+    ai,
+    settings,
+    setup,
+    update,
+    diagnostics,
+    env_settings,
+    glossary,
+    transcript,
+    backup as backup_routes,
+    notify,
+    queue,
+    obs,
 )
 from app import backup
 
@@ -74,8 +92,7 @@ async def csrf_and_token_guard(request: Request, call_next):
         provided = request.headers.get("X-Banido-Token", "")
         if not provided or not secrets.compare_digest(provided.encode("utf-8"), API_AUTH_TOKEN.encode("utf-8")):
             return JSONResponse(
-                status_code=403,
-                content={"detail": "Token de sessão/CSRF inválido ou ausente. Recarregue a página."}
+                status_code=403, content={"detail": "Token de sessão/CSRF inválido ou ausente. Recarregue a página."}
             )
     return await call_next(request)
 
@@ -98,6 +115,7 @@ async def network_access_guard(request: Request, call_next):
     if path.startswith("/api/"):
         return JSONResponse(status_code=401, content={"detail": "Acesso negado. Faça login em /login."})
     from fastapi.responses import RedirectResponse
+
     return RedirectResponse(url="/login", status_code=303)
 
 
@@ -109,12 +127,10 @@ def login_page():
 @app.post("/login")
 async def login_submit(request: Request):
     from fastapi.responses import RedirectResponse
+
     client_id = request.client.host if request.client else "?"
     if security.login_blocked(client_id):
-        return HTMLResponse(
-            content=security.login_page_html("Muitas tentativas. Aguarde 1 minuto."),
-            status_code=429
-        )
+        return HTMLResponse(content=security.login_page_html("Muitas tentativas. Aguarde 1 minuto."), status_code=429)
     password = security.parse_login_body(await request.body())
     if not security.check_password(password, ACCESS_PASSWORD):
         security.register_login_failure(client_id)
@@ -123,8 +139,12 @@ async def login_submit(request: Request):
     security.clear_login_failures(client_id)
     resp = RedirectResponse(url="/", status_code=303)
     resp.set_cookie(
-        security.SESSION_COOKIE, security.make_session_value(),
-        max_age=security.SESSION_MAX_AGE_SEC, httponly=True, samesite="strict", path="/"
+        security.SESSION_COOKIE,
+        security.make_session_value(),
+        max_age=security.SESSION_MAX_AGE_SEC,
+        httponly=True,
+        samesite="strict",
+        path="/",
     )
     return resp
 
@@ -132,6 +152,7 @@ async def login_submit(request: Request):
 @app.post("/logout")
 def logout(request: Request):
     from fastapi.responses import RedirectResponse
+
     security.revoke_session(request.cookies.get(security.SESSION_COOKIE))
     resp = RedirectResponse(url="/login", status_code=303)
     resp.delete_cookie(security.SESSION_COOKIE, path="/")
@@ -162,10 +183,28 @@ def get_index():
 
 
 # As rotas da API ficam em app/routers/. A ordem abaixo é a mesma de antes da separação.
-for _modulo in (videos, processing, media, voices, ai, settings, setup, update, diagnostics, env_settings, glossary, transcript, backup_routes, notify, queue, obs):
+for _modulo in (
+    videos,
+    processing,
+    media,
+    voices,
+    ai,
+    settings,
+    setup,
+    update,
+    diagnostics,
+    env_settings,
+    glossary,
+    transcript,
+    backup_routes,
+    notify,
+    queue,
+    obs,
+):
     app.include_router(_modulo.router)
 
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run("app.main:app", host=SERVER_HOST, port=SERVER_PORT)

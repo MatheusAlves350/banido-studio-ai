@@ -1,30 +1,43 @@
 """Rotas de status, lista de vídeos, jogos e detalhes do vídeo."""
+
 from fastapi import APIRouter
 from pathlib import Path
 from fastapi import HTTPException
 from pydantic import BaseModel
 
 from app.config import (
-    BASE_DIR, OBS_RECORDINGS_DIR, VOICE_BANK_DIR, CLIPS_DIR, TEMP_DIR,
-    HOST_SPEAKER_NAME, GROUP_NAME, PC_SPECS
+    BASE_DIR,
+    OBS_RECORDINGS_DIR,
+    VOICE_BANK_DIR,
+    CLIPS_DIR,
+    TEMP_DIR,
+    HOST_SPEAKER_NAME,
+    GROUP_NAME,
+    PC_SPECS,
 )
 from app.database import (
-    sync_obs_videos, get_all_videos, get_video_by_id, get_job_count, get_job_by_id,
-    now_str, set_video_audio_normalized, get_game_history, record_game_history,
-    delete_game_from_history, update_video_game_and_context
+    sync_obs_videos,
+    get_all_videos,
+    get_video_by_id,
+    get_job_count,
+    get_job_by_id,
+    now_str,
+    set_video_audio_normalized,
+    get_game_history,
+    record_game_history,
+    delete_game_from_history,
+    update_video_game_and_context,
 )
 from app.ai.youtube import (
-    build_youtube_description, build_youtube_tags_csv,
-    sanitize_video_title, normalize_youtube_chapters
+    build_youtube_description,
+    build_youtube_tags_csv,
+    sanitize_video_title,
+    normalize_youtube_chapters,
 )
-from app.lossless_media import (
-    inspect_mkv_audio_norm
-)
+from app.lossless_media import inspect_mkv_audio_norm
 from app.thumbnails import sanitize_thumbnails
 from app.transcription.edits import load_edits
-from app.voice_bank import (
-    list_known_voice_names
-)
+from app.voice_bank import list_known_voice_names
 from app.friendly_errors import explain
 from app.worker_control import (
     ACTIVE_PROCESSES,
@@ -54,7 +67,7 @@ def server_status():
                 "filename": job["filename"],
                 "last_step": job["last_step"],
                 "progress_pct": job["progress_pct"],
-                "elapsed_sec": job["elapsed_sec"]
+                "elapsed_sec": job["elapsed_sec"],
             }
             active_jobs.append(entry)
             if vid == 0 and info.get("mode") == "normalize_batch":
@@ -76,7 +89,7 @@ def server_status():
             "voice_bank_dir": str(VOICE_BANK_DIR),
             "temp_dir": str(TEMP_DIR),
             "gpu": PC_SPECS.get("gpu", ""),
-        }
+        },
     }
 
 
@@ -131,13 +144,13 @@ def save_video_game_and_context(video_id: int, req: VideoGameContextRequest):
         video_id=video_id,
         game_name=req.game_name,
         session_context=clean_ctx if clean_ctx else None,
-        save_default_context=req.save_default_context
+        save_default_context=req.save_default_context,
     )
     return {
         "success": True,
         "game_name": " ".join(str(req.game_name or "").strip().split()),
         "session_context": clean_ctx if clean_ctx else str(video.get("session_context") or "").strip(),
-        "games": get_game_history(limit=40)
+        "games": get_game_history(limit=40),
     }
 
 

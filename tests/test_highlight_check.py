@@ -1,4 +1,5 @@
 """B2: conferir destaques contra a fala."""
+
 from app.ai.highlight_check import check_highlights, refine_highlight
 
 SEGS = [
@@ -16,8 +17,8 @@ def _h(start, end):
 def test_encaixa_inicio_na_frase_e_fim_no_fim_da_fala():
     r, why = refine_highlight(_h(104.0, 118.0), SEGS, [], 1000.0)
     assert why == ""
-    assert r["start"] == 99.5          # início da frase (100) menos 0,5 s
-    assert r["end"] == 121.0           # fim da fala (120) mais 1 s
+    assert r["start"] == 99.5  # início da frase (100) menos 0,5 s
+    assert r["end"] == 121.0  # fim da fala (120) mais 1 s
     assert r["start_time"] == "00:01:40" and r["end_time"] == "00:02:01"
     assert "ajustado" in r["adjust_note"]
 
@@ -69,7 +70,7 @@ def test_trecho_curto_sugere_esticar_ate_o_fim_de_uma_frase():
     r, _ = refine_highlight(_h(100.0, 105.0), SEGS, [], 1000.0)
     assert r["needs_review"] and "menor" in r["adjust_note"]
     sug = r["suggestion"]
-    assert sug == {"start": 99.5, "end": 121.0}          # fim da frase de 120 s, mais 1 s
+    assert sug == {"start": 99.5, "end": 121.0}  # fim da frase de 120 s, mais 1 s
     assert 15 <= sug["end"] - sug["start"] <= 180
 
 
@@ -78,7 +79,7 @@ def test_trecho_longo_sugere_encurtar_no_fim_de_uma_frase():
     r, _ = refine_highlight(_h(0.0, 250.0), segs, [], 1000.0)
     assert r["needs_review"] and "passa de" in r["adjust_note"]
     sug = r["suggestion"]
-    assert sug == {"start": 0.0, "end": 180.0}           # última frase que cabe em 180 s (termina em 179), mais 1 s
+    assert sug == {"start": 0.0, "end": 180.0}  # última frase que cabe em 180 s (termina em 179), mais 1 s
 
 
 def test_sem_frase_para_chegar_a_duracao_valida_nao_ha_sugestao():
@@ -89,5 +90,8 @@ def test_sem_frase_para_chegar_a_duracao_valida_nao_ha_sugestao():
 
 def test_botao_de_destaque_passa_a_sugestao_para_a_previa():
     from pathlib import Path
-    js = (Path(__file__).resolve().parent.parent / "app" / "static" / "js" / "highlights.js").read_text(encoding="utf-8")
+
+    js = (Path(__file__).resolve().parent.parent / "app" / "static" / "js" / "highlights.js").read_text(
+        encoding="utf-8"
+    )
     assert "suggestion: h.suggestion" in js

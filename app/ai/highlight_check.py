@@ -7,16 +7,17 @@ Os segmentos da transcrição já vêm quebrados por frase (a quebra por palavra
 transcrição e as palavras não são guardadas no banco), então os limites de cada segmento servem de
 início e fim de frase.
 """
+
 from typing import Any
 
 from app.ai.youtube import _seconds_to_hhmmss
 
-PAD_BEFORE = 0.5      # folga antes da primeira fala
-PAD_AFTER = 1.0       # folga depois da última fala
-MAX_SHIFT = 10.0      # ajuste máximo de cada ponta; acima disso, só marca para revisão
+PAD_BEFORE = 0.5  # folga antes da primeira fala
+PAD_AFTER = 1.0  # folga depois da última fala
+MAX_SHIFT = 10.0  # ajuste máximo de cada ponta; acima disso, só marca para revisão
 MIN_LEN = 15.0
 MAX_LEN = 180.0
-HYPE_PEAK = 75        # mesmo limiar usado na telemetria
+HYPE_PEAK = 75  # mesmo limiar usado na telemetria
 
 
 def _has_speech(segments: list[dict[str, Any]], start: float, end: float) -> bool:
@@ -24,7 +25,9 @@ def _has_speech(segments: list[dict[str, Any]], start: float, end: float) -> boo
 
 
 def _has_hype_peak(hype_scores: list[dict[str, Any]], start: float, end: float) -> bool:
-    return any(float(h["end"]) > start and float(h["start"]) < end and h.get("score", 0) >= HYPE_PEAK for h in hype_scores)
+    return any(
+        float(h["end"]) > start and float(h["start"]) < end and h.get("score", 0) >= HYPE_PEAK for h in hype_scores
+    )
 
 
 def _snap_start(segments: list[dict[str, Any]], t: float) -> float | None:
@@ -69,7 +72,10 @@ def _suggest_length(
                 return new_start, end
         return None
     if length > MAX_LEN:
-        ends = sorted((float(s["end"]) for s in segments if start + MIN_LEN <= float(s["end"]) + PAD_AFTER <= start + MAX_LEN), reverse=True)
+        ends = sorted(
+            (float(s["end"]) for s in segments if start + MIN_LEN <= float(s["end"]) + PAD_AFTER <= start + MAX_LEN),
+            reverse=True,
+        )
         if ends:
             return start, ends[0] + PAD_AFTER
     return None
@@ -147,14 +153,16 @@ def refine_highlight(
         if by_length:
             out["suggestion"] = {"start": round(by_length[0], 2), "end": round(by_length[1], 2)}
 
-    out.update({
-        "start": round(start_final, 2),
-        "end": round(end_final, 2),
-        "start_time": _seconds_to_hhmmss(start_final),
-        "end_time": _seconds_to_hhmmss(end_final),
-        "needs_review": review,
-        "adjust_note": "; ".join(notes),
-    })
+    out.update(
+        {
+            "start": round(start_final, 2),
+            "end": round(end_final, 2),
+            "start_time": _seconds_to_hhmmss(start_final),
+            "end_time": _seconds_to_hhmmss(end_final),
+            "needs_review": review,
+            "adjust_note": "; ".join(notes),
+        }
+    )
     return out, ""
 
 
@@ -175,11 +183,11 @@ def check_highlights(ai_data: dict[str, Any], duration_sec: float | None = None)
         new_h, why = refine_highlight(h, segments, hype, duration_sec)
         title = h.get("title", "Melhor momento")
         if new_h is None:
-            log.append(f"[DESTAQUES] Descartado \"{title}\": {why}.")
+            log.append(f'[DESTAQUES] Descartado "{title}": {why}.')
             continue
         if new_h.get("adjust_note"):
             flag = " (marcado para revisão)" if new_h.get("needs_review") else ""
-            log.append(f"[DESTAQUES] \"{title}\": {new_h['adjust_note']}{flag}.")
+            log.append(f'[DESTAQUES] "{title}": {new_h["adjust_note"]}{flag}.')
         kept.append(new_h)
     kept.sort(key=lambda x: x["start"])
     ai_data["highlights"] = kept

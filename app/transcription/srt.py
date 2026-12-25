@@ -1,4 +1,5 @@
 """Exportação de legendas SRT."""
+
 from pathlib import Path
 
 

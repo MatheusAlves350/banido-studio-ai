@@ -1,4 +1,5 @@
 """Testes das correções de backend da auditoria (#132.2, #132.3, #132.5 e segurança/corridas)."""
+
 import ctypes
 import io
 import json
@@ -332,7 +333,16 @@ def test_session_context_preserved_when_empty(tmp_path, monkeypatch):
     visto = {}
     monkeypatch.setattr(wc, "reconcile_worker_processes", lambda: None)
     monkeypatch.setattr(wc, "ACTIVE_PROCESSES", {})
-    monkeypatch.setattr(wc, "get_video_by_id", lambda v, include_data=True: {"id": v, "filename": "v.mkv", "size_gb": 1.0, "file_path": str(tmp_path / "v.mkv")})
+    monkeypatch.setattr(
+        wc,
+        "get_video_by_id",
+        lambda v, include_data=True: {
+            "id": v,
+            "filename": "v.mkv",
+            "size_gb": 1.0,
+            "file_path": str(tmp_path / "v.mkv"),
+        },
+    )
     monkeypatch.setattr(wc, "update_video_game_and_context", lambda **kw: visto.update(kw))
     monkeypatch.setattr(wc, "create_job_record", lambda **kw: {"job_id": 99})
     monkeypatch.setattr(wc, "update_video_progress", lambda *a, **k: None)

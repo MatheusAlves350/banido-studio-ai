@@ -6,6 +6,7 @@ e devolve as falas originais (mantendo a separação Anfitrião x Discord) sem p
 
 Este módulo importa apenas biblioteca padrão e `app.config` para respeitar as fronteiras de importação.
 """
+
 from collections import deque
 import json
 import os
@@ -83,11 +84,7 @@ def run_voice_cluster_subprocess(
     Em caso de falha (ex.: 0xC0000409, OOM, timeout ou JSON ausente/inválido), registra um aviso claro
     com o código hexadecimal e o final do stderr e retorna `(raw_segments, {})`.
     """
-    effective_timeout = (
-        float(timeout_sec)
-        if timeout_sec is not None
-        else float(max(600, int(len(raw_segments) * 1.5)))
-    )
+    effective_timeout = float(timeout_sec) if timeout_sec is not None else float(max(600, int(len(raw_segments) * 1.5)))
     python_exe = str(VENV_PYTHON) if VENV_PYTHON.exists() else sys.executable
     ipc_dir = Path(tempfile.mkdtemp(prefix="banido_cluster_ipc_"))
     input_json = ipc_dir / "input.json"
@@ -109,9 +106,7 @@ def run_voice_cluster_subprocess(
 
     try:
         serialized_timeline = (
-            [[float(s), float(e), str(p)] for s, e, p in chunk_timeline]
-            if chunk_timeline is not None
-            else None
+            [[float(s), float(e), str(p)] for s, e, p in chunk_timeline] if chunk_timeline is not None else None
         )
         payload = {
             "audio_path": str(audio_path),
@@ -166,7 +161,7 @@ def run_voice_cluster_subprocess(
         if proc.stdout is not None:
             for line in proc.stdout:
                 if line.startswith(PROGRESS_PREFIX):
-                    raw_evt = line[len(PROGRESS_PREFIX):].strip()
+                    raw_evt = line[len(PROGRESS_PREFIX) :].strip()
                     try:
                         evt = json.loads(raw_evt)
                     except (ValueError, TypeError):

@@ -1,4 +1,5 @@
 """Versões exatas das bibliotecas de GPU no Diagnóstico (issue #127)."""
+
 import sys
 
 from app import diagnostics
@@ -30,7 +31,8 @@ def test_combinacao_compativel_nao_avisa():
 
 def test_relatorio_mostra_as_versoes_e_o_aviso(monkeypatch):
     monkeypatch.setattr(
-        diagnostics, "gpu_library_versions",
+        diagnostics,
+        "gpu_library_versions",
         lambda: [("ctranslate2", "4.5.0"), ("torch", "2.3.1+cu121"), ("nvidia-cudnn-cu12", "9.1.0.70")],
     )
     md = diagnostics.build_diagnostic_report()["report_markdown"]

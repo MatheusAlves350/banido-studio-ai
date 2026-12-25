@@ -84,14 +84,38 @@ WHISPER_DEVICE = (os.getenv("BANIDO_WHISPER_DEVICE") or "auto").strip().lower() 
 WHISPER_COMPUTE_TYPE = (os.getenv("BANIDO_WHISPER_COMPUTE_TYPE") or "auto").strip().lower() or "auto"
 # Transcrição separada por faixa (microfone do anfitrião x Discord) quando há mic isolado.
 # Detecta falas sobrepostas, mas roda o Whisper uma vez por faixa. "0" volta ao modo de mix único.
-SEPARATE_TRACK_TRANSCRIPTION = (os.getenv("BANIDO_SEPARATE_TRACKS") or "1").strip().lower() not in ("0", "false", "no", "nao", "não")
+SEPARATE_TRACK_TRANSCRIPTION = (os.getenv("BANIDO_SEPARATE_TRACKS") or "1").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "nao",
+    "não",
+)
 # Executa o reconhecimento de vozes (SpeechBrain/PyTorch) em um subprocesso separado para evitar
 # quedas 0xC0000409 ao carregar PyTorch após o Whisper/ctranslate2 no mesmo processo ("0" volta ao modo in-process).
-ISOLATE_VOICE_SUBPROCESS = (os.getenv("BANIDO_ISOLATE_VOICE_SUBPROCESS") or "1").strip().lower() not in ("0", "false", "no", "nao", "não")
+ISOLATE_VOICE_SUBPROCESS = (os.getenv("BANIDO_ISOLATE_VOICE_SUBPROCESS") or "1").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "nao",
+    "não",
+)
 # Preserva o mix original (Faixa 1) como faixa extra de backup lossless na normalização de áudio ("0" desativa).
-KEEP_ORIG_AUDIO_BACKUP = (os.getenv("BANIDO_KEEP_ORIG_AUDIO_BACKUP") or "1").strip().lower() not in ("0", "false", "no", "nao", "não")
+KEEP_ORIG_AUDIO_BACKUP = (os.getenv("BANIDO_KEEP_ORIG_AUDIO_BACKUP") or "1").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "nao",
+    "não",
+)
 # Pausa automaticamente entre blocos se detectar gravação ativa do OBS (ou processo listado em BANIDO_PAUSE_PROCESSES)
-AUTO_PAUSE_ON_RECORDING = (os.getenv("BANIDO_AUTO_PAUSE_ON_RECORDING") or "1").strip().lower() not in ("0", "false", "no", "nao", "não")
+AUTO_PAUSE_ON_RECORDING = (os.getenv("BANIDO_AUTO_PAUSE_ON_RECORDING") or "1").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "nao",
+    "não",
+)
 PAUSE_PROCESSES = [p.strip() for p in (os.getenv("BANIDO_PAUSE_PROCESSES") or "").split(",") if p.strip()]
 _raw_lang = (os.getenv("BANIDO_WHISPER_LANGUAGE") or "pt").strip()
 WHISPER_LANGUAGE: str | None = None if _raw_lang.lower() in ("auto", "none", "") else _raw_lang
@@ -106,7 +130,9 @@ LEGACY_TEMP_DIR = BASE_DIR / "temp"
 
 _env_temp = (os.getenv("BANIDO_TEMP_DIR") or "").strip()
 try:
-    _default_temp = Path(_env_temp).expanduser().resolve() if _env_temp else (Path(tempfile.gettempdir()) / "BanidoStudioTemp")
+    _default_temp = (
+        Path(_env_temp).expanduser().resolve() if _env_temp else (Path(tempfile.gettempdir()) / "BanidoStudioTemp")
+    )
     _default_temp.mkdir(parents=True, exist_ok=True)
     TEMP_DIR = _default_temp
 except Exception:
@@ -121,7 +147,17 @@ _env_python = (os.getenv("BANIDO_PYTHON") or "").strip()
 VENV_PYTHON = Path(_env_python).expanduser().resolve() if _env_python else Path(sys.executable)
 
 # Garantir que todos os diretórios existem
-for d in [BASE_DIR, OBS_RECORDINGS_DIR, MODELS_DIR, VOICE_BANK_DIR, CLIPS_DIR, LEGACY_TEMP_DIR, TEMP_DIR, DATABASE_DIR, LOGS_DIR]:
+for d in [
+    BASE_DIR,
+    OBS_RECORDINGS_DIR,
+    MODELS_DIR,
+    VOICE_BANK_DIR,
+    CLIPS_DIR,
+    LEGACY_TEMP_DIR,
+    TEMP_DIR,
+    DATABASE_DIR,
+    LOGS_DIR,
+]:
     try:
         d.mkdir(parents=True, exist_ok=True)
     except Exception:
@@ -142,7 +178,7 @@ def _detect_ram_label() -> str:
     try:
         snapshot = get_system_memory()
         if snapshot is not None and snapshot.total_phys_bytes > 0:
-            gb = round(snapshot.total_phys_bytes / (1024 ** 3))
+            gb = round(snapshot.total_phys_bytes / (1024**3))
             return f"{gb} GB"
     except Exception:
         pass

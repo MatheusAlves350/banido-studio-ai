@@ -1,4 +1,5 @@
 """Testes unitários do módulo compartilhado app.system_memory e seus chamadores."""
+
 import ctypes
 from types import SimpleNamespace
 
@@ -27,7 +28,7 @@ def test_memorystatusex_possui_campos_oficiais_win32():
 
 def test_get_system_memory_windows_sucesso(monkeypatch):
     monkeypatch.setattr(sm.os, "name", "nt")
-    g = 1024 ** 3
+    g = 1024**3
 
     def fake_global_memory_status(stat_ptr):
         stat = stat_ptr._obj
@@ -39,9 +40,7 @@ def test_get_system_memory_windows_sucesso(monkeypatch):
         stat.ullAvailPageFile = 25 * g
         return 1
 
-    fake_windll = SimpleNamespace(
-        kernel32=SimpleNamespace(GlobalMemoryStatusEx=fake_global_memory_status)
-    )
+    fake_windll = SimpleNamespace(kernel32=SimpleNamespace(GlobalMemoryStatusEx=fake_global_memory_status))
     monkeypatch.setattr(sm.ctypes, "windll", fake_windll, raising=False)
 
     snap = sm.get_system_memory()
@@ -56,9 +55,7 @@ def test_get_system_memory_windows_sucesso(monkeypatch):
 
 def test_get_system_memory_windows_falha_retorna_none(monkeypatch):
     monkeypatch.setattr(sm.os, "name", "nt")
-    fake_windll = SimpleNamespace(
-        kernel32=SimpleNamespace(GlobalMemoryStatusEx=lambda _ptr: 0)
-    )
+    fake_windll = SimpleNamespace(kernel32=SimpleNamespace(GlobalMemoryStatusEx=lambda _ptr: 0))
     monkeypatch.setattr(sm.ctypes, "windll", fake_windll, raising=False)
 
     assert sm.get_system_memory() is None
@@ -77,8 +74,8 @@ def test_config_detect_ram_label(monkeypatch):
         config,
         "get_system_memory",
         lambda: sm.SystemMemorySnapshot(
-            total_phys_bytes=32 * 1024 ** 3,
-            avail_phys_bytes=16 * 1024 ** 3,
+            total_phys_bytes=32 * 1024**3,
+            avail_phys_bytes=16 * 1024**3,
         ),
     )
     assert config._detect_ram_label() == "32 GB"
@@ -95,7 +92,7 @@ def test_crash_capture_ram_mb_usa_snapshot_e_fallback(monkeypatch):
         crash_capture,
         "get_system_memory",
         lambda: sm.SystemMemorySnapshot(
-            total_phys_bytes=16 * 1024 ** 3,
+            total_phys_bytes=16 * 1024**3,
             avail_phys_bytes=4096 * 1024 * 1024,
         ),
     )
@@ -106,7 +103,7 @@ def test_crash_capture_ram_mb_usa_snapshot_e_fallback(monkeypatch):
         crash_capture,
         "get_system_memory",
         lambda: sm.SystemMemorySnapshot(
-            total_phys_bytes=16 * 1024 ** 3,
+            total_phys_bytes=16 * 1024**3,
             avail_phys_bytes=None,
         ),
     )
@@ -119,7 +116,7 @@ def test_crash_capture_ram_mb_usa_snapshot_e_fallback(monkeypatch):
 
 
 def test_runtime_log_memory_status_windows_e_linux_e_falha(monkeypatch, capsys):
-    g = 1024 ** 3
+    g = 1024**3
 
     # Windows com sucesso
     monkeypatch.setattr(runtime.os, "name", "nt")
@@ -156,4 +153,3 @@ def test_runtime_log_memory_status_windows_e_linux_e_falha(monkeypatch, capsys):
     runtime._log_memory_status("[MEMÓRIA]")
     out_linux = capsys.readouterr().out.strip()
     assert out_linux == "[MEMÓRIA] RAM disponível: 12.0/16.0 GB"
-

@@ -1,4 +1,5 @@
 """Gemini: tempo limite no cliente e streaming sem repetir a chamada paga quando algo falha no meio."""
+
 import sys
 import types as pytypes
 

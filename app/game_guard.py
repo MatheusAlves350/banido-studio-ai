@@ -9,6 +9,7 @@ Proteção de desempenho durante partidas/gravações (D4).
   e retoma sozinho ao fim da gravação/jogo — ou imediatamente quando o usuário clica em
   "Continuar mesmo assim" (criando force_resume.flag).
 """
+
 import ctypes
 import os
 import time
@@ -29,56 +30,58 @@ PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 QUNS_RUNNING_D3D_FULL_SCREEN = 3
 
-_FULLSCREEN_IGNORED_PROCESSES = frozenset({
-    # Shell e sistema do Windows
-    "explorer.exe",
-    "shellexperiencehost.exe",
-    "searchhost.exe",
-    "searchapp.exe",
-    "searchui.exe",
-    "startmenuexperiencehost.exe",
-    "lockapp.exe",
-    "logonui.exe",
-    "dwm.exe",
-    "applicationframehost.exe",
-    "systemsettings.exe",
-    "taskmgr.exe",
-    "screensketch.exe",
-    "snippingtool.exe",
-    "mstsc.exe",
-    # Navegadores
-    "chrome.exe",
-    "msedge.exe",
-    "firefox.exe",
-    "brave.exe",
-    "opera.exe",
-    "opera_gx.exe",
-    "vivaldi.exe",
-    "arc.exe",
-    "waterfox.exe",
-    "librewolf.exe",
-    "zen.exe",
-    "iexplore.exe",
-    # Reprodutores de mídia e apps comuns em tela cheia
-    "vlc.exe",
-    "mpv.exe",
-    "mpc-hc.exe",
-    "mpc-hc64.exe",
-    "mpc-be.exe",
-    "mpc-be64.exe",
-    "potplayermini.exe",
-    "potplayermini64.exe",
-    "wmplayer.exe",
-    "video.ui.exe",
-    "microsoft.media.player.exe",
-    "spotify.exe",
-    "discord.exe",
-    "obs64.exe",
-    "obs32.exe",
-    "powerpnt.exe",
-    "code.exe",
-    "windowsterminal.exe",
-})
+_FULLSCREEN_IGNORED_PROCESSES = frozenset(
+    {
+        # Shell e sistema do Windows
+        "explorer.exe",
+        "shellexperiencehost.exe",
+        "searchhost.exe",
+        "searchapp.exe",
+        "searchui.exe",
+        "startmenuexperiencehost.exe",
+        "lockapp.exe",
+        "logonui.exe",
+        "dwm.exe",
+        "applicationframehost.exe",
+        "systemsettings.exe",
+        "taskmgr.exe",
+        "screensketch.exe",
+        "snippingtool.exe",
+        "mstsc.exe",
+        # Navegadores
+        "chrome.exe",
+        "msedge.exe",
+        "firefox.exe",
+        "brave.exe",
+        "opera.exe",
+        "opera_gx.exe",
+        "vivaldi.exe",
+        "arc.exe",
+        "waterfox.exe",
+        "librewolf.exe",
+        "zen.exe",
+        "iexplore.exe",
+        # Reprodutores de mídia e apps comuns em tela cheia
+        "vlc.exe",
+        "mpv.exe",
+        "mpc-hc.exe",
+        "mpc-hc64.exe",
+        "mpc-be.exe",
+        "mpc-be64.exe",
+        "potplayermini.exe",
+        "potplayermini64.exe",
+        "wmplayer.exe",
+        "video.ui.exe",
+        "microsoft.media.player.exe",
+        "spotify.exe",
+        "discord.exe",
+        "obs64.exe",
+        "obs32.exe",
+        "powerpnt.exe",
+        "code.exe",
+        "windowsterminal.exe",
+    }
+)
 
 
 class _PROCESSENTRY32W(ctypes.Structure):

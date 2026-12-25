@@ -13,6 +13,7 @@ Regras:
 O "relógio" do agendador é a função tick(), chamada a cada poucos segundos por uma thread (start_scheduler).
 Tudo que toca o Windows ou o worker entra por parâmetro, para os testes rodarem sem nada disso.
 """
+
 import ctypes
 import os
 import threading
@@ -25,7 +26,12 @@ from fastapi import HTTPException
 
 from app import notifications
 from app.database import (
-    get_connection, get_job_by_id, get_setting, get_video_by_id, now_str, save_setting,
+    get_connection,
+    get_job_by_id,
+    get_setting,
+    get_video_by_id,
+    now_str,
+    save_setting,
 )
 from app.friendly_errors import friendly_text
 from app.win_subproc import popen_silent
@@ -37,10 +43,10 @@ DEFAULT_START_TIME = "23:00"
 TICK_SEC = 5
 
 # Chaves na tabela settings (o painel de Configurações não as expõe).
-K_START_AT = "queue_start_at"          # "2026-11-27 23:00" (horário local) ou vazio
-K_AFTER = "queue_after"                # none | sleep | shutdown
-K_POWER_OK = "queue_power_confirmed"   # "1" depois da primeira confirmação
-K_ACTIVE = "queue_batch_active"        # "1" enquanto há uma rodada em andamento
+K_START_AT = "queue_start_at"  # "2026-11-27 23:00" (horário local) ou vazio
+K_AFTER = "queue_after"  # none | sleep | shutdown
+K_POWER_OK = "queue_power_confirmed"  # "1" depois da primeira confirmação
+K_ACTIVE = "queue_batch_active"  # "1" enquanto há uma rodada em andamento
 K_POWER_DEADLINE = "queue_power_deadline"  # timestamp (segundos) em que a ação será feita
 K_POWER_ACTION = "queue_power_action"
 K_ROUND_START = "queue_round_started_at"  # quando a rodada atual começou (now_str); separa itens de rodadas antigas
@@ -71,6 +77,7 @@ def ensure_table() -> None:
 
 
 # ---------------------------------------------------------------- leitura
+
 
 def list_items() -> list[dict[str, Any]]:
     ensure_table()
@@ -120,6 +127,7 @@ def snapshot() -> dict[str, Any]:
 
 # ---------------------------------------------------------------- escrita
 
+
 def next_start_datetime(hhmm: str, now: datetime | None = None) -> datetime:
     """Próxima vez que o relógio marca hhmm: hoje se ainda não passou, senão amanhã."""
     try:
@@ -136,9 +144,15 @@ def next_start_datetime(hhmm: str, now: datetime | None = None) -> datetime:
 
 
 def add_to_queue(
-    video_ids: list[int], engine: str = "gemini", model: str = "", normalize_audio: bool = False,
-    separate_tracks: bool | None = None, start_time: str | None = None, after: str = "none",
-    confirm_power: bool = False, now: datetime | None = None,
+    video_ids: list[int],
+    engine: str = "gemini",
+    model: str = "",
+    normalize_audio: bool = False,
+    separate_tracks: bool | None = None,
+    start_time: str | None = None,
+    after: str = "none",
+    confirm_power: bool = False,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     ensure_table()
     if not video_ids:
@@ -147,8 +161,7 @@ def add_to_queue(
         raise HTTPException(status_code=400, detail="Escolha nada, suspender ou desligar.")
     if after != "none" and not confirm_power and get_setting(K_POWER_OK, "") != "1":
         raise HTTPException(
-            status_code=400,
-            detail="Para suspender ou desligar o PC no fim da fila, confirme que entendeu o aviso."
+            status_code=400, detail="Para suspender ou desligar o PC no fim da fila, confirme que entendeu o aviso."
         )
     start_at = ""
     if start_time:
@@ -156,9 +169,13 @@ def add_to_queue(
 
     with _lock:
         conn = get_connection()
-        ja_na_fila = {r["video_id"] for r in conn.execute(
-            "SELECT video_id FROM process_queue WHERE status IN (?, ?)", (WAITING, RUNNING)).fetchall()}
-        pos = (conn.execute("SELECT COALESCE(MAX(position), 0) FROM process_queue").fetchone()[0] or 0)
+        ja_na_fila = {
+            r["video_id"]
+            for r in conn.execute(
+                "SELECT video_id FROM process_queue WHERE status IN (?, ?)", (WAITING, RUNNING)
+            ).fetchall()
+        }
+        pos = conn.execute("SELECT COALESCE(MAX(position), 0) FROM process_queue").fetchone()[0] or 0
         added, skipped = [], []
         for vid in video_ids:
             video = get_video_by_id(vid, include_data=False)
@@ -173,8 +190,15 @@ def add_to_queue(
                 conn.execute(
                     "INSERT INTO process_queue (video_id, position, status, engine, model, normalize_audio,"
                     " separate_tracks, added_at) VALUES (?, ?, 'waiting', ?, ?, ?, ?, ?)",
-                    (vid, pos, engine or "gemini", model or "", 1 if normalize_audio else 0,
-                     None if separate_tracks is None else (1 if separate_tracks else 0), now_str()),
+                    (
+                        vid,
+                        pos,
+                        engine or "gemini",
+                        model or "",
+                        1 if normalize_audio else 0,
+                        None if separate_tracks is None else (1 if separate_tracks else 0),
+                        now_str(),
+                    ),
                 )
                 ja_na_fila.add(vid)
                 added.append(vid)
@@ -249,6 +273,7 @@ def recover_on_start() -> int:
 
 # ---------------------------------------------------------------- ações do Windows
 
+
 def run_power_action(action: str) -> bool:
     """Suspende ou desliga o PC pelo comando padrão do Windows. Fora do Windows não faz nada."""
     if os.name != "nt":
@@ -270,6 +295,7 @@ def run_power_action(action: str) -> bool:
 
 # ---------------------------------------------------------------- agendador
 
+
 def _finish_running_items(active_video_ids) -> None:
     conn = get_connection()
     rows = conn.execute("SELECT * FROM process_queue WHERE status = ?", (RUNNING,)).fetchall()
@@ -280,7 +306,11 @@ def _finish_running_items(active_video_ids) -> None:
         ok = bool(job and job.get("status") == "completed")
         erro = ""
         if not ok:
-            erro = (job or {}).get("error_detail") or (job or {}).get("last_step") or "O processamento terminou sem concluir."
+            erro = (
+                (job or {}).get("error_detail")
+                or (job or {}).get("last_step")
+                or "O processamento terminou sem concluir."
+            )
         conn.execute(
             "UPDATE process_queue SET status = ?, error = ?, finished_at = ? WHERE id = ?",
             (DONE if ok else FAILED, erro, now_str(), r["id"]),
@@ -298,6 +328,7 @@ def tick(
 ) -> str:
     """Um passo do agendador. Devolve o que fez (útil nos testes): idle, waiting_time, busy, started, finished, power."""
     from app import worker_control
+
     now = now or datetime.now()
     ensure_table()
     launcher = launcher or worker_control.launch_worker_subprocess
@@ -349,9 +380,12 @@ def tick(
             video = get_video_by_id(item["video_id"], include_data=False) or {}
             try:
                 resp = launcher(
-                    video_id=item["video_id"], mode="full",
-                    manual_game=video.get("game_name") or "", engine=item["engine"] or "gemini",
-                    custom_model=item["model"] or "", extra_context=video.get("session_context") or "",
+                    video_id=item["video_id"],
+                    mode="full",
+                    manual_game=video.get("game_name") or "",
+                    engine=item["engine"] or "gemini",
+                    custom_model=item["model"] or "",
+                    extra_context=video.get("session_context") or "",
                     normalize_audio=bool(item["normalize_audio"]),
                     separate_tracks=None if item["separate_tracks"] is None else bool(item["separate_tracks"]),
                     notify_end=False,
@@ -364,11 +398,20 @@ def tick(
                 resp = {"error": str(e)}
             conn = get_connection()
             if resp.get("job_id") and not resp.get("already_running"):
-                conn.execute("UPDATE process_queue SET status = ?, job_id = ? WHERE id = ?",
-                             (RUNNING, resp["job_id"], item["id"]))
+                conn.execute(
+                    "UPDATE process_queue SET status = ?, job_id = ? WHERE id = ?",
+                    (RUNNING, resp["job_id"], item["id"]),
+                )
             else:
-                conn.execute("UPDATE process_queue SET status = ?, error = ?, finished_at = ? WHERE id = ?",
-                             (FAILED, resp.get("error") or resp.get("message") or "Não foi possível iniciar.", now_str(), item["id"]))
+                conn.execute(
+                    "UPDATE process_queue SET status = ?, error = ?, finished_at = ? WHERE id = ?",
+                    (
+                        FAILED,
+                        resp.get("error") or resp.get("message") or "Não foi possível iniciar.",
+                        now_str(),
+                        item["id"],
+                    ),
+                )
             conn.commit()
             conn.close()
             return "started"

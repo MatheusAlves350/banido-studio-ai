@@ -3,6 +3,7 @@
 O arquivo é um texto simples, um termo por linha, em DATABASE_DIR/glossario.txt.
 Quem preferir pode editar o arquivo à mão; a interface usa as mesmas funções.
 """
+
 from pathlib import Path
 from collections.abc import Iterable
 

@@ -23,7 +23,9 @@ def test_valores_atuais_usam_padrao_e_leem_o_env(tmp_path):
 
 
 def test_validar_rejeita_valor_fora_da_lista_e_opcao_desconhecida():
-    _, erros = env_settings.validate({"BANIDO_WHISPER_MODEL": "gigante", "BANIDO_X": "1", "BANIDO_SEPARATE_TRACKS": "talvez"})
+    _, erros = env_settings.validate(
+        {"BANIDO_WHISPER_MODEL": "gigante", "BANIDO_X": "1", "BANIDO_SEPARATE_TRACKS": "talvez"}
+    )
     assert set(erros) == {"BANIDO_WHISPER_MODEL", "BANIDO_X", "BANIDO_SEPARATE_TRACKS"}
 
 
@@ -164,15 +166,17 @@ def test_tags_fixas_pode_ficar_vazio(tmp_path, monkeypatch):
 
 
 def test_numero_fora_da_faixa_ou_com_virgula():
-    limpo, erros = env_settings.validate({
-        "BANIDO_AI_TEMPERATURE": "0,4",
-        "BANIDO_MAX_MOSAICS": "40",
-        "BANIDO_AI_TOKEN_MARGIN_PCT": "12,5",
-        "BANIDO_OLLAMA_CTX_MAX": "abc",
-        "BANIDO_HIGHLIGHT_WEIGHT_AI": "",
-    })
+    limpo, erros = env_settings.validate(
+        {
+            "BANIDO_AI_TEMPERATURE": "0,4",
+            "BANIDO_MAX_MOSAICS": "40",
+            "BANIDO_AI_TOKEN_MARGIN_PCT": "12,5",
+            "BANIDO_OLLAMA_CTX_MAX": "abc",
+            "BANIDO_HIGHLIGHT_WEIGHT_AI": "",
+        }
+    )
     assert limpo["BANIDO_AI_TEMPERATURE"] == "0.4"
-    assert limpo["BANIDO_HIGHLIGHT_WEIGHT_AI"] == "60"   # vazio volta ao padrão
+    assert limpo["BANIDO_HIGHLIGHT_WEIGHT_AI"] == "60"  # vazio volta ao padrão
     assert set(erros) == {"BANIDO_MAX_MOSAICS", "BANIDO_AI_TOKEN_MARGIN_PCT", "BANIDO_OLLAMA_CTX_MAX"}
     assert "1 a 30" in erros["BANIDO_MAX_MOSAICS"] and erros["BANIDO_MAX_MOSAICS"].endswith(".")
 
@@ -251,6 +255,7 @@ def test_api_env_settings_rejeita_ollama_url_ssrf(tmp_path, monkeypatch):
 def test_padroes_do_editor_batem_com_os_do_codigo():
     from app import extra_mosaics
     from app.ai import ollama, ranking, schema, tokens, youtube
+
     padrao = {f["key"]: f["default"] for f in env_settings.FIELDS}
     assert padrao["BANIDO_FIXED_TAGS"] == ", ".join(youtube.DEFAULT_FIXED_TAGS)
     assert float(padrao["BANIDO_AI_TEMPERATURE"]) == schema.TEMPERATURE_STRUCTURE
@@ -294,6 +299,7 @@ def test_toda_chave_do_codigo_esta_no_editor_ou_na_lista_de_excecoes():
     """Quem criar uma BANIDO_* nova precisa decidir: entra no editor ou vai para FORA_DO_EDITOR com o motivo."""
     import re
     from pathlib import Path
+
     raiz = Path(__file__).resolve().parent.parent / "app"
     achadas = set()
     for arq in raiz.rglob("*.py"):

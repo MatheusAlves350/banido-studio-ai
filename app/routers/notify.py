@@ -37,7 +37,7 @@ def save_notify_webhook(req: WebhookModel):
         if not notifications.is_valid_webhook(url):
             raise HTTPException(
                 status_code=400,
-                detail="Esse link não parece um webhook do Discord. Ele começa com https://discord.com/api/webhooks/"
+                detail="Esse link não parece um webhook do Discord. Ele começa com https://discord.com/api/webhooks/",
             )
         save_setting(notifications.WEBHOOK_SETTING, url)
     return {"success": True, **_state()}
@@ -47,8 +47,7 @@ def save_notify_webhook(req: WebhookModel):
 def notify_test():
     """Manda um aviso de teste pelos canais ligados, para o usuário conferir se aparece."""
     result = notifications.notify(
-        "Banido Studio: aviso de teste",
-        "Se você leu isto, os avisos de fim de processamento estão funcionando."
+        "Banido Studio: aviso de teste", "Se você leu isto, os avisos de fim de processamento estão funcionando."
     )
     return {
         "success": True,

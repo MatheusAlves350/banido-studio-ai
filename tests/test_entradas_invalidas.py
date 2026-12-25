@@ -1,4 +1,5 @@
 """Auditoria 09/12: entradas estranhas devem virar 400/403, nunca erro 500."""
+
 import uuid
 
 from fastapi.testclient import TestClient

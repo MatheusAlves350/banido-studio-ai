@@ -154,4 +154,3 @@ def test_check_gpu_valida_prontidao_cuda_e_cudnn_sem_importar_torch(monkeypatch)
         assert "torch" not in sys.modules
     if not antes_ct2:
         assert "ctranslate2" not in sys.modules
-

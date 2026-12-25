@@ -1,4 +1,5 @@
 """B8: mosaicos adicionais por hora e em mudanças de cena."""
+
 from pathlib import Path
 
 from PIL import Image
@@ -62,7 +63,9 @@ def test_ensure_gera_por_hora_respeita_limite_e_reaproveita(tmp_path, monkeypatc
 
 
 def test_cena_sem_saltos_suficientes_nao_gera_mosaico(tmp_path, monkeypatch):
-    monkeypatch.setattr(em, "generate_video_mosaic", lambda *a, **k: (_ for _ in ()).throw(AssertionError("não deveria gerar")))
+    monkeypatch.setattr(
+        em, "generate_video_mosaic", lambda *a, **k: (_ for _ in ()).throw(AssertionError("não deveria gerar"))
+    )
     monkeypatch.setattr(em, "detect_scene_changes", lambda *a, **k: [(300, 0.5), (600, 0.1)])
     assert em.ensure_extra_mosaics(Path("v.mkv"), tmp_path, 1, duration=1800) == []
 
@@ -110,17 +113,14 @@ def test_detect_scene_changes_decodifica_cada_quadro_uma_unica_vez_e_mantem_pont
         Image.new("RGB", (64, 36), (val, (val * 2) % 256, (255 - val) % 256)).save(p)
         frame_paths.append(p)
 
-    expected = [
-        (times[k], em._frame_difference(frame_paths[k - 1], frame_paths[k]))
-        for k in range(1, len(times))
-    ]
+    expected = [(times[k], em._frame_difference(frame_paths[k - 1], frame_paths[k])) for k in range(1, len(times))]
 
     cursor = {"idx": 0}
 
     def fake_extract(video_path, batch_ts, batch_dir, width, height):
         start = cursor["idx"]
         cursor["idx"] += len(batch_ts)
-        return frame_paths[start:start + len(batch_ts)], True
+        return frame_paths[start : start + len(batch_ts)], True
 
     open_calls = []
     orig_open = em.Image.open
@@ -158,7 +158,7 @@ def test_detect_scene_changes_com_quadro_ausente_no_meio_mantem_pontuacao_exata(
         if raw_frames[k] is not None and raw_frames[k - 1] is not None
     ]
 
-    monkeypatch.setattr(em, "extract_frames", lambda vp, ts, bd, w, h: (raw_frames[:len(ts)], True))
+    monkeypatch.setattr(em, "extract_frames", lambda vp, ts, bd, w, h: (raw_frames[: len(ts)], True))
     open_calls = []
     orig_open = em.Image.open
 

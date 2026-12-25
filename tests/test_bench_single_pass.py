@@ -106,16 +106,25 @@ def test_parse_args_defaults_and_custom(tmp_path: Path):
     assert args.parsed_modes == ["no_norm", "single_pass"]
     assert args.keep_outputs is False
 
-    custom = bsp.parse_args([
-        "--mkv", str(mkv),
-        "--temp-dir", str(temp),
-        "--norm-dir", str(tmp_path / "norm"),
-        "--disk-label", "HD",
-        "--segment-sec", "120",
-        "--prebuffer-chunks", "2",
-        "--modes", "single_pass,no_norm,single_pass",
-        "--keep-outputs",
-    ])
+    custom = bsp.parse_args(
+        [
+            "--mkv",
+            str(mkv),
+            "--temp-dir",
+            str(temp),
+            "--norm-dir",
+            str(tmp_path / "norm"),
+            "--disk-label",
+            "HD",
+            "--segment-sec",
+            "120",
+            "--prebuffer-chunks",
+            "2",
+            "--modes",
+            "single_pass,no_norm,single_pass",
+            "--keep-outputs",
+        ]
+    )
     assert custom.norm_dir == tmp_path / "norm"
     assert custom.disk_label == "HD"
     assert custom.segment_sec == 120

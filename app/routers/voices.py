@@ -1,4 +1,5 @@
 """Rotas de vozes: prévia de falantes, confirmação e coleta de amostras."""
+
 from fastapi import APIRouter, Body, HTTPException
 import re
 from pathlib import Path
@@ -7,21 +8,19 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from app import config, security
 
-from app.config import (
-    TEMP_DIR, HOST_SPEAKER_NAME
-)
-from app.database import (
-    get_video_by_id, save_video_result
-)
+from app.config import TEMP_DIR, HOST_SPEAKER_NAME
+from app.database import get_video_by_id, save_video_result
 from app.transcription.srt import export_srt_file
 from app.ai.prompt import format_transcript_for_ai
 from app.ai.youtube import build_youtube_description
 from app.voice_bank import (
-    list_known_voice_names, resolve_canonical_friend_name,
+    list_known_voice_names,
+    resolve_canonical_friend_name,
     extract_speaker_preview_wav,
 )
 from app.voice_bank_cleanup import (
-    plan_voice_bank_cleanup, execute_voice_bank_cleanup,
+    plan_voice_bank_cleanup,
+    execute_voice_bank_cleanup,
 )
 from app.worker_control import (
     ACTIVE_PROCESSES,
@@ -66,7 +65,8 @@ def preview_speaker_audio(video_id: int, speaker_tag: str):
     if start_sec is None or end_sec is None:
         tag_low = speaker_tag.strip().lower()
         matching = [
-            s for s in segments
+            s
+            for s in segments
             if str(s.get("cluster_tag", "")).strip().lower() == tag_low
             or str(s.get("speaker", "")).strip().lower() == tag_low
         ]
@@ -99,10 +99,7 @@ def _ensure_no_active_process(action_desc: str):
     """Recusa com 409 enquanto qualquer processamento estiver ativo."""
     reconcile_worker_processes()
     if ACTIVE_PROCESSES:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Não é possível {action_desc} enquanto há um processamento ativo."
-        )
+        raise HTTPException(status_code=409, detail=f"Não é possível {action_desc} enquanto há um processamento ativo.")
 
 
 @router.post("/api/speakers/confirm")
@@ -153,7 +150,7 @@ def confirm_speaker(req: SpeakerConfirmRequest):
                 segments=segments,
                 speaker_tag=req.speaker_tag,
                 friend_name=clean_name,
-                max_samples=3
+                max_samples=3,
             )
         except Exception as e:
             print(f"[VOZES] Erro no harvest manual isolado: {e}")
@@ -164,7 +161,11 @@ def confirm_speaker(req: SpeakerConfirmRequest):
 
         # Atualizar imediatamente speaker_samples para o card da interface refletir ✅ Confirmado na hora
         samples_dict = ai_data.get("speaker_samples")
-        if isinstance(samples_dict, dict) and req.speaker_tag in samples_dict and isinstance(samples_dict[req.speaker_tag], dict):
+        if (
+            isinstance(samples_dict, dict)
+            and req.speaker_tag in samples_dict
+            and isinstance(samples_dict[req.speaker_tag], dict)
+        ):
             samples_dict[req.speaker_tag]["known"] = True
             samples_dict[req.speaker_tag]["confirmed_manually"] = True
             samples_dict[req.speaker_tag]["confirmed_name"] = clean_name
@@ -175,7 +176,7 @@ def confirm_speaker(req: SpeakerConfirmRequest):
             ai_data.get("hype_scores", []),
             manual_game=ai_data.get("main_game", video.get("game_name", "")),
             known_friends=list_known_voice_names(exclude_host=False),
-            extra_context=video.get("session_context", "")
+            extra_context=video.get("session_context", ""),
         )
         ai_data["youtube_description"] = build_youtube_description(ai_data)
 
@@ -188,15 +189,10 @@ def confirm_speaker(req: SpeakerConfirmRequest):
             duration=video.get("duration_sec", 0.0),
             mosaic_path=video.get("mosaic_path", ""),
             srt_path=str(srt_path),
-            ai_data=ai_data
+            ai_data=ai_data,
         )
 
-    return {
-        "success": True,
-        "friend_name": clean_name,
-        "updated_segments": updated_count,
-        "harvest": harvest_res
-    }
+    return {"success": True, "friend_name": clean_name, "updated_segments": updated_count, "harvest": harvest_res}
 
 
 @router.post("/api/speakers/harvest-host/{video_id}")
@@ -213,10 +209,7 @@ def harvest_host_samples(video_id: int):
         mkv_path = Path(video["file_path"])
         try:
             harvest_res = _run_voice_harvest_subprocess(
-                mode="host",
-                mkv_path=mkv_path,
-                segments=segments,
-                max_samples=3
+                mode="host", mkv_path=mkv_path, segments=segments, max_samples=3
             )
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Erro ao salvar amostras de {HOST_SPEAKER_NAME}: {e}")

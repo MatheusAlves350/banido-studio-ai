@@ -9,12 +9,13 @@ Regras (spec F8, PR #40):
 - Bloqueio (vermelho): o espaço livre é menor que o necessário.
 - Margem de segurança: 10% do necessário ou 5 GB, o que for maior.
 """
+
 import os
 import shutil
 from pathlib import Path
 from typing import Any
 
-GB = 1024 ** 3
+GB = 1024**3
 
 # Blocos WAV temporários: PCM 16-bit mono a 16 kHz. Conta com até 4 faixas (mic, Discord,
 # Soundpad e a faixa de mix usada na detecção), que é o pior caso do pipeline atual.

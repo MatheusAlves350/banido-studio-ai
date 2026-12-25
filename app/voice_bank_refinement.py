@@ -8,6 +8,7 @@ fácil de revisar, sem alterar a lógica de agrupamento nem as regras de pontua�
 - resgate de continuidade para interjeições curtas (< 0.90s);
 - escolha da melhor amostra limpa por locutor e resumo final nos logs.
 """
+
 from collections import Counter
 from typing import Any
 
@@ -120,13 +121,12 @@ def _select_stable_pairs(
     noisy_windows: set[int],
 ) -> list[tuple[int, np.ndarray]]:
     all_stable_pairs = [
-        (idx, extracted_embs[idx]) for idx in unmatched_indices
-        if (float(segments[idx]["end"]) - float(segments[idx]["start"])) >= 1.4
-        and min_sub_sim.get(idx, 1.0) >= 0.28
+        (idx, extracted_embs[idx])
+        for idx in unmatched_indices
+        if (float(segments[idx]["end"]) - float(segments[idx]["start"])) >= 1.4 and min_sub_sim.get(idx, 1.0) >= 0.28
     ]
     clean_stable_pairs = [
-        pair for pair in all_stable_pairs
-        if not _overlaps_noisy_window(segments[pair[0]], noisy_windows)
+        pair for pair in all_stable_pairs if not _overlaps_noisy_window(segments[pair[0]], noisy_windows)
     ]
     if len(clean_stable_pairs) >= 6 or (all_stable_pairs and len(clean_stable_pairs) >= len(all_stable_pairs) * 0.5):
         filtered_out = len(all_stable_pairs) - len(clean_stable_pairs)
@@ -142,7 +142,8 @@ def _select_stable_pairs(
 
     if len(stable_pairs) < 2 and len(unmatched_indices) >= 2:
         fallback_pairs = [
-            (idx, extracted_embs[idx]) for idx in unmatched_indices
+            (idx, extracted_embs[idx])
+            for idx in unmatched_indices
             if (float(segments[idx]["end"]) - float(segments[idx]["start"])) >= 1.1
         ]
         if len(fallback_pairs) >= 2:
@@ -170,6 +171,7 @@ def _cluster_unmatched_segments(
     if len(stable_pairs) >= 2:
         try:
             from sklearn.cluster import AgglomerativeClustering
+
             stable_vecs = [p[1] for p in stable_pairs]
 
             # Limiar mais restrito (0.45 => sim >= 0.55) impede fundir duas pessoas diferentes na mesma Voz_X
@@ -227,7 +229,11 @@ def _cluster_unmatched_segments(
                 assigned_known = None
                 if known_bank:
                     k_best, k_sim, _, k_sec = _score_known_profiles(g_vec, known_bank, session_profiles)
-                    if k_best and _sim_2dp(k_sim) >= 0.44 and (len(known_bank) == 1 or _margin_ok_2dp(k_sim, k_sec, 0.06)):
+                    if (
+                        k_best
+                        and _sim_2dp(k_sim) >= 0.44
+                        and (len(known_bank) == 1 or _margin_ok_2dp(k_sim, k_sec, 0.06))
+                    ):
                         assigned_known = k_best
                 if assigned_known:
                     if assigned_known in centroid_tags:
@@ -244,7 +250,7 @@ def _cluster_unmatched_segments(
                     _log_unknown_cluster_diag(tag, g_vec, known_bank, session_profiles, g_cnt)
 
             # Classificar todas as falas restantes pelo centróide mais próximo (com verificação de margem)
-            only_one_speaker = (len(centroid_tags) <= 1 and len(matched_by_name) == 0)
+            only_one_speaker = len(centroid_tags) <= 1 and len(matched_by_name) == 0
             for idx in unmatched_indices:
                 if idx in multi_speaker_indices:
                     continue
@@ -256,7 +262,11 @@ def _cluster_unmatched_segments(
                 # Conferir também contra known_bank caso um amigo já conhecido vença os clusters desconhecidos
                 if known_bank:
                     k_best, k_sim, _, k_sec = _score_known_profiles(vec, known_bank, session_profiles)
-                    if k_best and _sim_2dp(k_sim) >= 0.44 and (len(known_bank) == 1 or _margin_ok_2dp(k_sim, k_sec, 0.05)):
+                    if (
+                        k_best
+                        and _sim_2dp(k_sim) >= 0.44
+                        and (len(known_bank) == 1 or _margin_ok_2dp(k_sim, k_sec, 0.05))
+                    ):
                         if k_best == best_tag:
                             best_sim = max(best_sim, k_sim)
                             second_sim = max(second_sim, k_sec)
@@ -270,7 +280,11 @@ def _cluster_unmatched_segments(
                     margin_ok = True
                 else:
                     thr = 0.46 if dur >= 1.0 else 0.48
-                    margin_ok = (len(centroid_tags) <= 1) or _margin_ok_2dp(best_sim, second_sim, 0.04) or (_sim_2dp(best_sim) >= 0.56)
+                    margin_ok = (
+                        (len(centroid_tags) <= 1)
+                        or _margin_ok_2dp(best_sim, second_sim, 0.04)
+                        or (_sim_2dp(best_sim) >= 0.56)
+                    )
 
                 if best_tag and _sim_2dp(best_sim) >= thr and margin_ok:
                     resolved_name = cluster_to_known.get(best_tag, best_tag)
@@ -290,7 +304,8 @@ def _cluster_unmatched_segments(
 
     elif len(unmatched_indices) > 0:
         fallback_vecs = [
-            extracted_embs[idx] for idx in unmatched_indices
+            extracted_embs[idx]
+            for idx in unmatched_indices
             if idx not in multi_speaker_indices and idx in extracted_embs
         ]
         if fallback_vecs:
@@ -353,10 +368,14 @@ def _detect_and_mark_overlaps(
             ambiguous = (cur_spk == "Discord") or (
                 _overlaps_noisy_window(seg, noisy_windows) and b_sim < 0.50 and (b_sim - s_sim) < 0.06
             )
-            if ambiguous and s_sim >= 0.30 and (
-                (b_sim - s_sim) < 0.04
-                or min_sub_sim.get(idx, 1.0) < 0.22
-                or _overlaps_noisy_window(seg, noisy_windows)
+            if (
+                ambiguous
+                and s_sim >= 0.30
+                and (
+                    (b_sim - s_sim) < 0.04
+                    or min_sub_sim.get(idx, 1.0) < 0.22
+                    or _overlaps_noisy_window(seg, noisy_windows)
+                )
             ):
                 multi_speaker_indices.add(idx)
 
@@ -467,9 +486,9 @@ def _collect_speaker_samples(
         # Sobreposição apenas entre faixas (Host × Discord) mantém o WAV do Discord limpo;
         # filtramos mistura intra-Discord (multi_speaker) e janelas ruidosas (Soundpad/caos).
         clean_idxs = [
-            i for i in idx_list
-            if not segments[i].get("multi_speaker")
-            and not _overlaps_noisy_window(segments[i], noisy_windows)
+            i
+            for i in idx_list
+            if not segments[i].get("multi_speaker") and not _overlaps_noisy_window(segments[i], noisy_windows)
         ]
         pool = clean_idxs if clean_idxs else idx_list
 

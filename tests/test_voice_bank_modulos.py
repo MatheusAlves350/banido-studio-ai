@@ -1,4 +1,5 @@
 """Garante que os submódulos do banco de vozes importam isoladamente e preservam regras de refinamento."""
+
 import subprocess
 import sys
 
@@ -31,12 +32,13 @@ def test_regras_de_margem_e_janelas_ruidosas():
     assert _margin_ok_2dp(0.451, 0.394, 0.06) is True
     assert _margin_ok_2dp(0.451, 0.404, 0.06) is False
 
-    janelas = _build_noisy_windows([
-        {"start": 10.0, "soundpad": True},
-        {"start": 25.0, "is_chaos": True},
-        {"start": 40.0, "soundpad": False, "is_chaos": False},
-    ])
+    janelas = _build_noisy_windows(
+        [
+            {"start": 10.0, "soundpad": True},
+            {"start": 25.0, "is_chaos": True},
+            {"start": 40.0, "soundpad": False, "is_chaos": False},
+        ]
+    )
     assert janelas == {2, 5}
     assert _overlaps_noisy_window({"start": 9.5, "end": 10.2}, janelas) is True
     assert _overlaps_noisy_window({"start": 30.0, "end": 34.0}, janelas) is False
-

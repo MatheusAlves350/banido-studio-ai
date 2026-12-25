@@ -189,11 +189,13 @@ def _make_win32_mock(
 def test_list_running_process_names_win32_unicode_without_tasklist(monkeypatch):
     from app import game_guard as gg
 
-    fake_windll, closed = _make_win32_mock([
-        (101, "CS2.exe"),
-        (202, "Ação_Jogo_Ü.exe"),
-        (303, "obs64.exe"),
-    ])
+    fake_windll, closed = _make_win32_mock(
+        [
+            (101, "CS2.exe"),
+            (202, "Ação_Jogo_Ü.exe"),
+            (303, "obs64.exe"),
+        ]
+    )
     monkeypatch.setattr(gg.os, "name", "nt")
     monkeypatch.setattr(gg.ctypes, "windll", fake_windll, raising=False)
     monkeypatch.setattr(

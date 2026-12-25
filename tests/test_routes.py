@@ -1,4 +1,5 @@
 """Garante que a lista de rotas da API não muda ao reorganizar o código em app/routers/."""
+
 from app.main import app
 
 ROTAS_ESPERADAS = [

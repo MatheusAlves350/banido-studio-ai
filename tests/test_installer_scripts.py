@@ -1,4 +1,5 @@
 """Verificações simples dos scripts de instalação (não rodam o instalador, que é só para Windows)."""
+
 import re
 from pathlib import Path
 
@@ -85,7 +86,9 @@ def test_robocopy_encerra_python_do_runtime_e_limita_retentativas():
     assert "StartsWith($runtimeNorm" in corpo
     assert "Stop-Process" in corpo
 
-    idx_kill = ps1.index("EncerrarPythonDaInstalacao\r\n") if "\r\n" in ps1 else ps1.index("EncerrarPythonDaInstalacao\n")
+    idx_kill = (
+        ps1.index("EncerrarPythonDaInstalacao\r\n") if "\r\n" in ps1 else ps1.index("EncerrarPythonDaInstalacao\n")
+    )
     idx_robo = ps1.index("& robocopy $FonteDir $CodigoDir")
     assert idx_kill < idx_robo
     assert re.search(r"& robocopy \$FonteDir \$CodigoDir .*?/R:3\s+/W:2", ps1)
@@ -150,8 +153,8 @@ def test_iniciar_bat_usa_get_nettcpconnection_sem_depender_de_listening():
 def test_desinstalar_bat_detecta_install_dir_em_codigo_com_marcadores():
     bat = (RAIZ / "Desinstalar_Banido_Studio.bat").read_text(encoding="utf-8")
     assert 'if /i "%LEAF_NAME%"=="codigo"' in bat
-    assert 'Banido_Studio.bat' in bat
-    assert 'runtime\\' in bat
+    assert "Banido_Studio.bat" in bat
+    assert "runtime\\" in bat
     assert '-InstallDir "%INSTALL_DIR%"' in bat
     # Fallback sem -InstallDir quando executado fora de uma instalacao (clone/ZIP).
     assert re.search(
@@ -170,4 +173,3 @@ def test_inno_setup_melhor_disco_filtra_drive_fixed():
     assert "Result := 'C';" in corpo
     assert "GetDriveTypeW(Raiz) = DRIVE_FIXED" in corpo
     assert corpo.index("GetDriveTypeW(Raiz) = DRIVE_FIXED") < corpo.index("GetSpaceOnDisk(")
-

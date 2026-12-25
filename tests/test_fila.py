@@ -1,4 +1,5 @@
 """Item E3: fila de vários vídeos e processamento noturno (sem worker nem Windows de verdade)."""
+
 import time
 import uuid
 from datetime import datetime
@@ -15,7 +16,9 @@ from app.main import app, API_AUTH_TOKEN
 def _novo_video(tmp_path, status="unprocessed"):
     nome = f"fila_{uuid.uuid4().hex[:8]}.mkv"
     conn = get_connection()
-    conn.execute("INSERT INTO videos (filename, file_path, status) VALUES (?, ?, ?)", (nome, str(tmp_path / nome), status))
+    conn.execute(
+        "INSERT INTO videos (filename, file_path, status) VALUES (?, ?, ?)", (nome, str(tmp_path / nome), status)
+    )
     conn.commit()
     vid = conn.execute("SELECT id FROM videos WHERE filename=?", (nome,)).fetchone()[0]
     conn.close()
@@ -29,14 +32,22 @@ def fila_limpa():
     conn.execute("DELETE FROM process_queue")
     conn.commit()
     conn.close()
-    for k in (qm.K_START_AT, qm.K_AFTER, qm.K_POWER_OK, qm.K_ACTIVE, qm.K_POWER_DEADLINE, qm.K_POWER_ACTION,
-              qm.K_ROUND_START):
+    for k in (
+        qm.K_START_AT,
+        qm.K_AFTER,
+        qm.K_POWER_OK,
+        qm.K_ACTIVE,
+        qm.K_POWER_DEADLINE,
+        qm.K_POWER_ACTION,
+        qm.K_ROUND_START,
+    ):
         save_setting(k, "")
     yield
 
 
 class Lancador:
     """Substitui launch_worker_subprocess: cada chamada cria um job e fica 'rodando' até o teste terminar."""
+
     def __init__(self):
         self.chamadas = []
 
@@ -220,6 +231,7 @@ def test_falha_ao_iniciar_marca_o_item_e_segue(tmp_path):
 
     def quebra(**kw):
         raise RuntimeError("sem GPU")
+
     assert qm.tick(launcher=quebra, active_video_ids=lambda: set(), notifier=lambda t, x: None) == "started"
     assert qm.list_items()[0]["status"] == qm.FAILED
 

@@ -1,4 +1,5 @@
 """Editor de transcrição (A6): arquivo de edições, sugestões para o glossário e rotas."""
+
 import os
 import time
 
@@ -17,7 +18,10 @@ def test_salvar_carregar_e_apagar(tmp_path):
 
 def test_reaplica_pelo_instante_de_inicio():
     segs = [{"start": 0.0, "text": "oi"}, {"start": 10.2, "text": "e ai jett"}]
-    edits = {"5": {"start": 10.0, "original": "e ai jett", "text": "E aí, Jett"}, "9": {"start": 99.0, "original": "x", "text": "y"}}
+    edits = {
+        "5": {"start": 10.0, "original": "e ai jett", "text": "E aí, Jett"},
+        "9": {"start": 99.0, "original": "x", "text": "y"},
+    }
     applied, updated = ed.reapply_edits(segs, edits)
     assert applied == 1
     assert segs[1]["text"] == "E aí, Jett" and segs[0]["text"] == "oi"

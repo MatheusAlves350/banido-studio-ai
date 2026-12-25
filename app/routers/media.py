@@ -1,4 +1,5 @@
 """Rotas de mídia: renomear, prévia de áudio, cortes e capítulos."""
+
 import math
 from fastapi import APIRouter
 from pathlib import Path
@@ -7,20 +8,12 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from app import config, cut_batch, security
 
-from app.config import (
-    TEMP_DIR
-)
-from app.database import (
-    get_video_by_id, update_video_paths_after_rename
-)
+from app.config import TEMP_DIR
+from app.database import get_video_by_id, update_video_paths_after_rename
 from app.ai.youtube import build_chapters_text
-from app.lossless_media import (
-    rename_mkv_and_srt, export_lossless_highlight, embed_chapters_into_mkv
-)
+from app.lossless_media import rename_mkv_and_srt, export_lossless_highlight, embed_chapters_into_mkv
 from app.clip_preview import build_preview_proxy, clamp_window
-from app.voice_bank import (
-    extract_highlight_preview_wav
-)
+from app.voice_bank import extract_highlight_preview_wav
 from app.worker_control import (
     _ensure_not_busy,
 )
@@ -61,7 +54,7 @@ def rename_video(video_id: int, req: RenameRequest):
         new_file_path=res["new_path"],
         new_srt_path=res.get("srt_path"),
         chosen_title=req.title,
-        game_name=effective_game
+        game_name=effective_game,
     )
     return res
 
@@ -103,7 +96,9 @@ def preview_clip_video(video_id: int, start: float = 0.0, end: float = 15.0):
     if not mkv_path.exists():
         raise HTTPException(status_code=404, detail="Arquivo MKV não encontrado no disco")
 
-    s, e = clamp_window(_tempo_finito(start, "start"), _tempo_finito(end, "end"), float(video.get("duration_sec") or 0.0))
+    s, e = clamp_window(
+        _tempo_finito(start, "start"), _tempo_finito(end, "end"), float(video.get("duration_sec") or 0.0)
+    )
     preview_dir = TEMP_DIR / "previews"
     preview_mp4 = preview_dir / f"clip_v{video_id}_{int(video.get('mtime') or 0)}_{int(s * 10)}_{int(e * 10)}.mp4"
     if not preview_mp4.exists() or preview_mp4.stat().st_size <= 1000:
@@ -138,13 +133,17 @@ def cut_highlight(req: CutRequest):
     # Mesma conferência de espaço do corte em lote (C3): um corte longo sem recodificar enche o disco.
     needed = cut_batch.estimate_batch_bytes(
         [{"start_sec": req.start_sec, "end_sec": req.end_sec}],
-        int(video.get("file_size_bytes") or 0), float(video.get("duration_sec") or 0.0),
+        int(video.get("file_size_bytes") or 0),
+        float(video.get("duration_sec") or 0.0),
     )
     space_error = cut_batch.check_free_space(needed)
     if space_error:
         raise HTTPException(status_code=409, detail=space_error)
     res = export_lossless_highlight(
-        mkv_path, req.start_sec, req.end_sec, req.title,
+        mkv_path,
+        req.start_sec,
+        req.end_sec,
+        req.title,
         boost_discord=req.boost_discord,
         keep_all_tracks=req.keep_all_tracks,
         exact_cut=req.exact_cut,
@@ -180,7 +179,9 @@ def start_cut_batch(req: CutBatchRequest):
         raise HTTPException(status_code=404, detail="Arquivo MKV não encontrado no disco")
     try:
         job_id = cut_batch.start_batch(
-            req.video_id, mkv_path, [i.model_dump() for i in req.items],
+            req.video_id,
+            mkv_path,
+            [i.model_dump() for i in req.items],
             options={
                 "boost_discord": req.boost_discord,
                 "keep_all_tracks": req.keep_all_tracks,
@@ -231,10 +232,7 @@ def embed_chapters(video_id: int, req: EmbedChaptersRequest):
     mkv_path = Path(video["file_path"])
     data = video["data"]
     res = embed_chapters_into_mkv(
-        mkv_path=mkv_path,
-        chapters=data.get("chapters") or [],
-        highlights=data.get("highlights") or [],
-        mode=mode
+        mkv_path=mkv_path, chapters=data.get("chapters") or [], highlights=data.get("highlights") or [], mode=mode
     )
     if not res.get("success"):
         raise HTTPException(status_code=500, detail=res.get("error", "Erro ao embutir capítulos no MKV"))
@@ -244,7 +242,9 @@ def embed_chapters(video_id: int, req: EmbedChaptersRequest):
 def _chapters_text_for_video(video_id: int):
     video = get_video_by_id(video_id)
     if not video or not video.get("data") or not video["data"].get("chapters"):
-        raise HTTPException(status_code=404, detail="Esta gravação ainda não tem capítulos. Analise o vídeo com a IA primeiro.")
+        raise HTTPException(
+            status_code=404, detail="Esta gravação ainda não tem capítulos. Analise o vídeo com a IA primeiro."
+        )
     text = build_chapters_text(video["data"]["chapters"], duration_sec=video.get("duration_sec"))
     count = len(text.splitlines())
     warning = None
@@ -272,7 +272,9 @@ def export_chapters_txt(video_id: int):
         config.OBS_RECORDINGS_DIR,
     )
     if out_path is None:
-        raise HTTPException(status_code=400, detail="Caminho do arquivo de capítulos fora da pasta de gravações permitida.")
+        raise HTTPException(
+            status_code=400, detail="Caminho do arquivo de capítulos fora da pasta de gravações permitida."
+        )
     try:
         out_path.write_text(text + "\n", encoding="utf-8")
     except OSError as e:

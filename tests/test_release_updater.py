@@ -16,9 +16,15 @@ def _release(
     if sha256 is None:
         sha256 = f"{asset}.sha256" if asset else ""
     return {
-        "tag": f"v{version}", "version": version, "name": f"Versão {version}", "body": "Novidades",
-        "published_at": "2026-11-25T00:00:00Z", "html_url": f"https://github.com/o/r/releases/tag/v{version}",
-        "asset_url": asset, "asset_size": 123, "sha256_url": sha256,
+        "tag": f"v{version}",
+        "version": version,
+        "name": f"Versão {version}",
+        "body": "Novidades",
+        "published_at": "2026-11-25T00:00:00Z",
+        "html_url": f"https://github.com/o/r/releases/tag/v{version}",
+        "asset_url": asset,
+        "asset_size": 123,
+        "sha256_url": sha256,
     }
 
 
@@ -62,6 +68,7 @@ def test_check_without_installer_asset_or_not_windows():
 def test_check_network_error():
     def boom(repo):
         raise OSError("sem rede")
+
     out = ru.check("o/r", "0.1.0", fetch=boom, windows=True)
     assert out["error"] and out["update_available"] is False
 
@@ -107,6 +114,7 @@ class _Resp(io.BytesIO):
 def _fake_urlopen(files):
     def _open(req, timeout=None):
         return _Resp(files[req.full_url])
+
     return _open
 
 
@@ -118,16 +126,18 @@ def _baixar(monkeypatch, tmp_path, files, **kw):
 
 def test_release_com_sha256_correto_libera_o_instalador(tmp_path, monkeypatch):
     sha = hashlib.sha256(_EXE).hexdigest()
-    files = {_PREFIX + "BanidoStudio-Setup.exe": _EXE,
-             _PREFIX + "BanidoStudio-Setup.exe.sha256": f"{sha}  BanidoStudio-Setup.exe".encode()}
-    exe = _baixar(monkeypatch, tmp_path, files, expected_size=len(_EXE),
-                  sha256_url=_PREFIX + "BanidoStudio-Setup.exe.sha256")
+    files = {
+        _PREFIX + "BanidoStudio-Setup.exe": _EXE,
+        _PREFIX + "BanidoStudio-Setup.exe.sha256": f"{sha}  BanidoStudio-Setup.exe".encode(),
+    }
+    exe = _baixar(
+        monkeypatch, tmp_path, files, expected_size=len(_EXE), sha256_url=_PREFIX + "BanidoStudio-Setup.exe.sha256"
+    )
     assert exe.read_bytes() == _EXE
 
 
 def test_sha256_diferente_recusa_e_apaga(tmp_path, monkeypatch):
-    files = {_PREFIX + "BanidoStudio-Setup.exe": _EXE,
-             _PREFIX + "BanidoStudio-Setup.exe.sha256": ("0" * 64).encode()}
+    files = {_PREFIX + "BanidoStudio-Setup.exe": _EXE, _PREFIX + "BanidoStudio-Setup.exe.sha256": ("0" * 64).encode()}
     with pytest.raises(RuntimeError, match="SHA-256"):
         _baixar(monkeypatch, tmp_path, files, sha256_url=_PREFIX + "BanidoStudio-Setup.exe.sha256")
     assert not list((tmp_path / "BanidoStudio-Update").glob("BanidoStudio-Setup.exe*"))

@@ -3,6 +3,7 @@
 Separado de app/voice_bank.py (issue #14). O comportamento é o mesmo; os nomes que os testes
 trocam (pasta do banco, classificador, extração de embeddings) são lidos sempre por `vb.`.
 """
+
 import soundfile as sf
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,8 @@ def plan_voice_bank_cleanup(
 
     target_key = _normalize_name_key(friend_name) if friend_name else ""
     friend_dirs = [
-        d for d in sorted(vb.VOICE_BANK_DIR.iterdir(), key=lambda p: p.name.lower())
+        d
+        for d in sorted(vb.VOICE_BANK_DIR.iterdir(), key=lambda p: p.name.lower())
         if d.is_dir() and (not target_key or _normalize_name_key(d.name) == target_key)
     ]
 
@@ -79,7 +81,9 @@ def plan_voice_bank_cleanup(
                 keep_items.append(entry)
                 keep_bytes += fsize
             else:
-                entry["reason"] = invalid_reason if not valid_audio else f"Excedente (além das {keep_limit} mais recentes)"
+                entry["reason"] = (
+                    invalid_reason if not valid_audio else f"Excedente (além das {keep_limit} mais recentes)"
+                )
                 delete_items.append(entry)
                 delete_bytes += fsize
 
@@ -125,10 +129,7 @@ def execute_voice_bank_cleanup(
     if not target_key or not vb.VOICE_BANK_DIR.exists():
         raise ValueError("Informe uma pasta de amigo válida para limpeza.")
 
-    matched_dirs = [
-        d for d in vb.VOICE_BANK_DIR.iterdir()
-        if d.is_dir() and _normalize_name_key(d.name) == target_key
-    ]
+    matched_dirs = [d for d in vb.VOICE_BANK_DIR.iterdir() if d.is_dir() and _normalize_name_key(d.name) == target_key]
     if not matched_dirs:
         raise FileNotFoundError(f"Pasta de voz não encontrada para '{friend_name}'.")
 

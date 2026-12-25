@@ -5,6 +5,7 @@ as bordas de controles interativos, os indicadores gráficos, os contornos ``:fo
 e a página ``/login`` atinjam pelo menos 3.0:1 de contraste sem alterar divisores estruturais
 nem o modo ``forced-colors: active``.
 """
+
 import re
 from pathlib import Path
 

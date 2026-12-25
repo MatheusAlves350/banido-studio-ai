@@ -8,6 +8,7 @@ ele reduz a entrada até o menor exemplo possível e mostra no relatório do tes
 Analogia: em vez de testar a ponte com três carros escolhidos, um robô passa com milhares
 de veículos de pesos e tamanhos variados e avisa qual foi o primeiro que fez a ponte balançar.
 """
+
 import numpy as np
 import soundfile as sf
 from hypothesis import HealthCheck, example, given, settings
@@ -34,6 +35,7 @@ def _hms_para_seg(txt: str) -> float:
 # ---------------------------------------------------------------------------
 # Conversão de tempo
 # ---------------------------------------------------------------------------
+
 
 @RAPIDO
 @given(segundos)
@@ -75,14 +77,16 @@ def test_tempo_mkv_ida_e_volta(ms):
 # Capítulos do YouTube (descrição)
 # ---------------------------------------------------------------------------
 
-capitulo_bruto = st.fixed_dictionaries({
-    "timestamp": st.one_of(
-        segundos.map(_seconds_to_hhmmss),
-        segundos.map(lambda s: f"{s:.1f}"),
-        st.sampled_from(["", "abc", "-5", "1:2:3:4", "00:61:00"]),
-    ),
-    "title": textos,
-})
+capitulo_bruto = st.fixed_dictionaries(
+    {
+        "timestamp": st.one_of(
+            segundos.map(_seconds_to_hhmmss),
+            segundos.map(lambda s: f"{s:.1f}"),
+            st.sampled_from(["", "abc", "-5", "1:2:3:4", "00:61:00"]),
+        ),
+        "title": textos,
+    }
+)
 
 
 @RAPIDO
@@ -104,15 +108,19 @@ def test_capitulos_youtube_sempre_validos(caps, duracao):
 # Capítulos embutidos no MKV
 # ---------------------------------------------------------------------------
 
-momento = st.fixed_dictionaries({
-    "start": segundos,
-    "end": st.one_of(st.none(), segundos),
-    "title": textos,
-})
-capitulo_mkv = st.fixed_dictionaries({
-    "timestamp": st.one_of(segundos.map(_seconds_to_hhmmss), segundos),
-    "title": textos,
-})
+momento = st.fixed_dictionaries(
+    {
+        "start": segundos,
+        "end": st.one_of(st.none(), segundos),
+        "title": textos,
+    }
+)
+capitulo_mkv = st.fixed_dictionaries(
+    {
+        "timestamp": st.one_of(segundos.map(_seconds_to_hhmmss), segundos),
+        "title": textos,
+    }
+)
 
 
 @RAPIDO
@@ -138,6 +146,7 @@ def test_capitulos_mkv_intervalos_validos(caps, momentos, duracao, modo):
 # ---------------------------------------------------------------------------
 # Divisão do áudio em blocos de ~5 minutos
 # ---------------------------------------------------------------------------
+
 
 @settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(

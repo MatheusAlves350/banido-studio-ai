@@ -7,6 +7,7 @@ Valida:
 - debounce de 150ms no campo #video-search (events.js)
 - benchmark comparativo antes vs. depois com 500 gravações
 """
+
 import json
 import subprocess
 from pathlib import Path

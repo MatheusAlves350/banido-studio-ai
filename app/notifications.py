@@ -8,6 +8,7 @@ Dois canais:
 
 Falha ao avisar nunca derruba o processamento: tudo aqui engole o erro e devolve False.
 """
+
 import json
 import os
 import re
@@ -75,7 +76,9 @@ def send_windows_toast(title: str, text: str) -> bool:
         env["BANIDO_TOAST_TEXT"] = text[:250]
         popen_silent(
             ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", _TOAST_SCRIPT],
-            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
         return True
     except Exception:
@@ -110,6 +113,7 @@ def notify(title: str, text: str) -> dict[str, bool]:
 
 def notify_job_end(job_id: int, wait: bool = False) -> None:
     """Avisa o resultado de um job. Com wait=False roda em segundo plano (uso no servidor)."""
+
     def _run():
         try:
             info = describe_job_end(get_job_by_id(job_id))

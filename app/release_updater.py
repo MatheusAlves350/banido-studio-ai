@@ -5,6 +5,7 @@ A versão instalada fica no arquivo VERSION (gravado pelo build da release). O p
 `releases/latest` do GitHub, compara com a versão instalada e, se houver uma nova, baixa o
 BanidoStudio-Setup.exe e o executa em modo silencioso. O instalador preserva o .env e a pasta de dados.
 """
+
 import hashlib
 import json
 import os
@@ -27,7 +28,7 @@ _UA = {"Accept": "application/vnd.github+json", "User-Agent": "banido-studio-upd
 def read_installed_version(root: Path | None = None) -> str:
     """Versão gravada em VERSION (ex.: '0.1.1'); vazio se este não for um build do instalador."""
     try:
-        return (((root or PROJECT_ROOT) / "VERSION").read_text(encoding="utf-8").strip().lstrip("vV"))
+        return ((root or PROJECT_ROOT) / "VERSION").read_text(encoding="utf-8").strip().lstrip("vV")
     except Exception:
         return ""
 
@@ -97,8 +98,9 @@ def fetch_latest_release(repo: str) -> dict[str, Any]:
     }
 
 
-def check(repo: str, installed: str, fetch: Callable[[str], dict[str, Any]] | None = None,
-          windows: bool | None = None) -> dict[str, Any]:
+def check(
+    repo: str, installed: str, fetch: Callable[[str], dict[str, Any]] | None = None, windows: bool | None = None
+) -> dict[str, Any]:
     """Campos de resultado no mesmo formato do atualizador por Git (para reaproveitar a tela)."""
     fetch = fetch or fetch_latest_release
     windows = (sys.platform == "win32") if windows is None else windows
@@ -129,20 +131,24 @@ def check(repo: str, installed: str, fetch: Callable[[str], dict[str, Any]] | No
         out["reason"] = "Você já está na versão mais recente."
         return out
 
-    out.update({
-        "update_available": True,
-        "behind": 1,
-        "notes": rel.get("body", ""),
-        "changes": summarize_release_notes(rel.get("body", "")),
-        "asset_url": rel.get("asset_url", ""),
-        "asset_size": int(rel.get("asset_size") or 0),
-        "sha256_url": (rel.get("sha256_url") or "").strip(),
-        "commits": [{
-            "sha": rel.get("tag", ""),
-            "date": rel.get("published_at", ""),
-            "subject": rel.get("name") or f"Versão {rel.get('version', '')}",
-        }],
-    })
+    out.update(
+        {
+            "update_available": True,
+            "behind": 1,
+            "notes": rel.get("body", ""),
+            "changes": summarize_release_notes(rel.get("body", "")),
+            "asset_url": rel.get("asset_url", ""),
+            "asset_size": int(rel.get("asset_size") or 0),
+            "sha256_url": (rel.get("sha256_url") or "").strip(),
+            "commits": [
+                {
+                    "sha": rel.get("tag", ""),
+                    "date": rel.get("published_at", ""),
+                    "subject": rel.get("name") or f"Versão {rel.get('version', '')}",
+                }
+            ],
+        }
+    )
     if not windows:
         out["reason"] = "A atualização automática pelo instalador só funciona no Windows."
     elif not out["asset_url"]:

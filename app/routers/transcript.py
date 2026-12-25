@@ -1,4 +1,5 @@
 """Editor de transcrição: corrigir o texto de uma fala e regenerar o .srt (A6)."""
+
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +12,12 @@ from app.ai.youtube import build_youtube_description
 from app.database import get_video_by_id, now_str, save_video_result
 from app.transcription.srt import export_srt_file
 from app.transcription.edits import (
-    clean_text, edit_matches_segment, load_edits, save_edits, segment_matches, suggest_glossary_terms,
+    clean_text,
+    edit_matches_segment,
+    load_edits,
+    save_edits,
+    segment_matches,
+    suggest_glossary_terms,
 )
 from app.transcription.glossary import load_glossary
 from app.voice_bank import list_known_voice_names
@@ -37,7 +43,9 @@ def _load_segment(video_id: int, index: int, start: float):
         raise HTTPException(status_code=404, detail="Vídeo ou transcrição não encontrados")
     segments = video["data"].get("segments") or []
     if index < 0 or index >= len(segments) or not segment_matches(segments[index], start):
-        raise HTTPException(status_code=409, detail="A legenda mudou desde que foi aberta. Recarregue o vídeo e tente de novo.")
+        raise HTTPException(
+            status_code=409, detail="A legenda mudou desde que foi aberta. Recarregue o vídeo e tente de novo."
+        )
     return video, segments
 
 

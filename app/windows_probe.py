@@ -5,6 +5,7 @@ diagnóstico inicial e relatórios de suporte.
 Não importa PyTorch, ctranslate2 nem faster_whisper (usa apenas stdlib e
 importlib.metadata para manter a inicialização rápida e segura no painel web).
 """
+
 import importlib
 import os
 import platform
@@ -38,10 +39,12 @@ def find_nvidia_smi() -> str | None:
             base = os.environ.get(env_var)
             if base:
                 candidates.append(os.path.join(base, "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe"))
-        candidates.extend([
-            r"C:\Windows\System32\nvidia-smi.exe",
-            r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
-        ])
+        candidates.extend(
+            [
+                r"C:\Windows\System32\nvidia-smi.exe",
+                r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
+            ]
+        )
 
         seen = set()
         for cand in candidates:

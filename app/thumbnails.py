@@ -3,6 +3,7 @@
 Analogia: a capa do livro é o que faz a pessoa parar na prateleira. Aqui o programa folheia os
 melhores momentos e separa as capas mais nítidas, sem tela de carregamento, menu ou imagem escura.
 """
+
 import re
 import shutil
 from pathlib import Path
@@ -18,9 +19,9 @@ CANDIDATES = 10
 MIN_PICK, MAX_PICK = 3, 5
 MIN_GAP_SEC = 90.0
 HYPE_PEAK = 75
-MIN_BRIGHTNESS, MAX_BRIGHTNESS = 28.0, 232.0   # abaixo/acima disso: escuro demais ou estourado
-MIN_CONTRAST = 22.0                              # desvio padrão da luminosidade; tela lisa (carregamento/menu)
-MIN_SHARPNESS = 8.0                              # variância das bordas; abaixo disso o quadro está borrado
+MIN_BRIGHTNESS, MAX_BRIGHTNESS = 28.0, 232.0  # abaixo/acima disso: escuro demais ou estourado
+MIN_CONTRAST = 22.0  # desvio padrão da luminosidade; tela lisa (carregamento/menu)
+MIN_SHARPNESS = 8.0  # variância das bordas; abaixo disso o quadro está borrado
 
 MAX_WORDS_TEXT = 4
 THUMBNAIL_URL_RE = re.compile(r"^/mosaics/\d+_thumb_\d+\.jpg$")
@@ -37,7 +38,8 @@ def sanitize_thumbnails(raw: Any) -> dict[str, Any]:
         return {"frames": [], "texts": []}
     raw_frames = raw.get("frames")
     frames = [
-        frame for frame in (raw_frames if isinstance(raw_frames, list) else [])
+        frame
+        for frame in (raw_frames if isinstance(raw_frames, list) else [])
         if isinstance(frame, dict) and is_safe_thumbnail_url(frame.get("url"))
     ]
     raw_texts = raw.get("texts")
@@ -56,7 +58,8 @@ def candidate_times(ai_data: dict[str, Any], duration: float, limit: int = CANDI
 
     peaks = sorted(
         (h for h in (ai_data.get("hype_scores") or []) if h.get("score", 0) >= HYPE_PEAK),
-        key=lambda h: h["score"], reverse=True,
+        key=lambda h: h["score"],
+        reverse=True,
     )
     for h in peaks:
         if len(picks) >= limit:
@@ -113,6 +116,7 @@ def clean_thumbnail_text(raw: str) -> str:
 def suggest_thumbnail_texts(ai_data: dict[str, Any], generate) -> list[str]:
     """Dois textos curtos de chamada. `generate(system, user, temperatura)` faz a chamada à IA."""
     from app.ai.schema import TEMPERATURE_CREATIVE
+
     game = str(ai_data.get("main_game") or "").strip()
     summary = str(ai_data.get("session_summary") or "").strip()
     system = (
@@ -161,10 +165,15 @@ def generate_thumbnails(
             dest = out_dir / f"{video_id}_thumb_{n}.jpg"
             with Image.open(path) as im:
                 im.convert("RGB").save(dest, quality=92)
-            results.append({
-                "name": dest.name, "url": f"/mosaics/{dest.name}", "time": round(t, 1),
-                "time_label": _seconds_to_hhmmss(t), "sharpness": round(q["sharpness"], 1),
-            })
+            results.append(
+                {
+                    "name": dest.name,
+                    "url": f"/mosaics/{dest.name}",
+                    "time": round(t, 1),
+                    "time_label": _seconds_to_hhmmss(t),
+                    "sharpness": round(q["sharpness"], 1),
+                }
+            )
         return results
     finally:
         shutil.rmtree(work, ignore_errors=True)
