@@ -222,7 +222,7 @@ function ExecutarImportTorch([string]$codigoPython) {
 }
 
 function DiscosFixos {
-    @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction SilentlyContinue | Where-Object { $_.FreeSpace -ne $null })
+    @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.FreeSpace })
 }
 
 function GbLivresDe([string]$caminho) {
@@ -373,7 +373,9 @@ function EncerrarPythonDaInstalacao {
             try {
                 Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
                 $pidsEncerrados.Add([int]$p.ProcessId)
-            } catch {}
+            } catch {
+                Write-Verbose "Nao foi possivel encerrar PID $($p.ProcessId): $($_.Exception.Message)"
+            }
         }
     }
 
@@ -467,7 +469,7 @@ try {
         if ($problema) { throw $problema }
     }
     New-Item -ItemType Directory -Force -Path $InstallDir, $CacheDir, $ToolsDir | Out-Null
-    try { Start-Transcript -Path (Join-Path $InstallDir 'instalacao.log') -Append | Out-Null } catch {}
+    try { Start-Transcript -Path (Join-Path $InstallDir 'instalacao.log') -Append | Out-Null } catch { Write-Verbose "Nao foi possivel iniciar o log de instalacao: $($_.Exception.Message)" }
     Write-Host "Programa em: $InstallDir"
 
     # ------------------------------------------------------------------ 0. espaco em disco do programa
@@ -712,7 +714,7 @@ try {
         } catch { Write-Host "    nao consegui criar o atalho: $($_.Exception.Message)" -ForegroundColor Yellow }
     }
     # Informa aos .bat de onde abrir o programa (a instalacao pode estar fora da pasta padrao).
-    try { [System.IO.File]::WriteAllText((Join-Path $env:TEMP 'banido_ultima_instalacao.txt'), $launcher, (New-Object System.Text.UTF8Encoding($false))) } catch {}
+    try { [System.IO.File]::WriteAllText((Join-Path $env:TEMP 'banido_ultima_instalacao.txt'), $launcher, (New-Object System.Text.UTF8Encoding($false))) } catch { Write-Verbose "Nao foi possivel gravar banido_ultima_instalacao.txt: $($_.Exception.Message)" }
 
     # Verificacao rapida
     $info = ExecutarImportTorch "import torch; print(torch.__version__, 'sim' if torch.cuda.is_available() else 'nao')"
@@ -726,7 +728,7 @@ try {
     if ($temNvidia -and $info -notmatch 'sim$') { Write-Host 'Aviso: placa NVIDIA encontrada, mas o PyTorch nao a enxerga. Atualize o driver da NVIDIA.' -ForegroundColor Yellow }
 
     # Libera o espaco dos downloads temporarios (zips). Uma nova execucao baixa de novo o que precisar.
-    try { Get-ChildItem -Path $CacheDir -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue } catch {}
+    try { Get-ChildItem -Path $CacheDir -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue } catch { Write-Verbose "Nao foi possivel limpar o cache temporario: $($_.Exception.Message)" }
 
     Write-Host ""
     Write-Host 'INSTALACAO CONCLUIDA!' -ForegroundColor Green
@@ -734,13 +736,13 @@ try {
     Write-Host "Programa em: $InstallDir"
     Write-Host "Para abrir depois, use o atalho '$nomeAtalho' na Area de Trabalho (ou $launcher)."
     Write-Host 'Na primeira transcricao o modelo Whisper (cerca de 3 GB) sera baixado automaticamente, se ainda nao existir.'
-    try { Stop-Transcript | Out-Null } catch {}
+    try { Stop-Transcript | Out-Null } catch { Write-Verbose "Nao foi possivel encerrar o transcript: $($_.Exception.Message)" }
     exit 0
 }
 catch {
     Write-Host ""
     Write-Host "ERRO: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host 'Rode o instalador novamente: ele continua de onde parou.'
-    try { Stop-Transcript | Out-Null } catch {}
+    try { Stop-Transcript | Out-Null } catch { Write-Verbose "Nao foi possivel encerrar o transcript: $($_.Exception.Message)" }
     exit 1
 }

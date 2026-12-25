@@ -517,3 +517,47 @@ def test_inno_setup_verifica_shellexec_e_tenta_reabrir_na_falha_de_atualizacao()
     assert "instalacao.log" in ramo_falha
 
 
+def test_psscriptanalyzer_settings_habilita_error_e_warning_com_exclusoes_minimas():
+    settings_path = RAIZ / "installer" / "PSScriptAnalyzerSettings.psd1"
+    raw = settings_path.read_bytes().decode("ascii")
+    assert "'Error'" in raw and "'Warning'" in raw
+    assert "'PSAvoidUsingWriteHost'" in raw
+    assert "'PSUseApprovedVerbs'" in raw
+    for regra_critica in (
+        "PSAvoidUsingEmptyCatchBlock",
+        "PSPossibleIncorrectComparisonWithNull",
+        "PSAvoidUsingInvokeExpression",
+        "PSAvoidUsingPlainTextForPassword",
+    ):
+        assert regra_critica not in raw
+
+
+def test_build_installer_script_compartilhado_valida_version_iscc_e_exe():
+    script_path = RAIZ / "installer" / "build_installer.ps1"
+    raw = script_path.read_bytes().decode("ascii")
+    assert "InnoSetupVersion = '6.7.1'" in raw
+    assert "Set-Content -Path $versionFile -Value $Version -Encoding ASCII -NoNewline" in raw
+    assert '"/DAppVersion=$Version"' in raw
+    assert "banido_studio.iss" in raw
+    assert "BanidoStudio-Setup.exe" in raw
+    assert "$exeInfo.Length -le 0" in raw
+
+
+def test_ci_e_release_compartilham_build_installer_e_ci_executa_psscriptanalyzer():
+    ci = (RAIZ / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    release = (RAIZ / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+
+    assert "windows-test:" in ci
+    assert "contents: read" in ci
+    assert "Parser]::ParseFile" in ci
+    assert "Invoke-ScriptAnalyzer" in ci
+    assert "installer/PSScriptAnalyzerSettings.psd1" in ci
+    assert "./installer/build_installer.ps1 -Version 0.0.0-ci -InstallInnoSetup" in ci
+
+    assert "build-installer:" in release
+    assert "contents: read" in release
+    assert "./installer/build_installer.ps1 -Version $v -InstallInnoSetup" in release
+    assert "BanidoStudio-Setup.exe" in release
+    assert "BanidoStudio-Setup.exe.sha256" in release
+
+

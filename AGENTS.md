@@ -69,9 +69,29 @@ gh api repos/MatheusAlves350/banido-studio-ai/rulesets/28038928 \
   }' | gh api --method PUT repos/MatheusAlves350/banido-studio-ai/rulesets/28038928 --input -
 ```
 
+- **Instalador Windows (PowerShell + Inno Setup):** no Windows (PowerShell 7 / `pwsh`), valide sintaxe, análise estática e compilação antes de abrir PR:
+
+```powershell
+# 1. Verificação sintática dos scripts PowerShell
+Get-ChildItem installer -Filter '*.ps1' | ForEach-Object {
+  $t = $null; $e = $null
+  [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$t, [ref]$e)
+  if ($e) { throw "$($_.Name): $($e | Out-String)" }
+}
+
+# 2. Análise estática com PSScriptAnalyzer
+Install-Module -Name PSScriptAnalyzer -Scope CurrentUser -Force -Repository PSGallery
+Get-ChildItem installer -Filter '*.ps1' | ForEach-Object {
+  Invoke-ScriptAnalyzer -Path $_.FullName -Settings installer/PSScriptAnalyzerSettings.psd1
+}
+
+# 3. Compilar installer/banido_studio.iss (requer Inno Setup 6.7.1; adicione -InstallInnoSetup para instalar via Chocolatey)
+./installer/build_installer.ps1 -Version 0.0.0-dev
+```
+
 - **Rodar o painel:** `python -m app.main` (ou `Iniciar_Banido_Studio.bat`), em `http://127.0.0.1:8765`.
 - **Instalação completa:** `requirements.txt`, com PyTorch CUDA instalado antes. Ver `README.md`.
-- **Release:** `.github/workflows/release.yml` compila o instalador (Inno Setup) em Windows quando uma tag `v*` é enviada.
+- **Release:** `.github/workflows/release.yml` compila o instalador (Inno Setup 6.7.1) em Windows via `installer/build_installer.ps1` quando uma tag `v*` é enviada.
 
 ## 4. Arquitetura
 
