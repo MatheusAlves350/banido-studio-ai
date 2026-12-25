@@ -47,6 +47,14 @@ K_POWER_DEADLINE = "queue_power_deadline"  # timestamp (segundos) em que a açã
 K_POWER_ACTION = "queue_power_action"
 K_POWER_ERROR = "queue_power_error"
 K_ROUND_START = "queue_round_started_at"  # quando a rodada atual começou (now_str); separa itens de rodadas antigas
+TRANSIENT_SETTING_KEYS = (
+    K_POWER_ACTION,
+    K_POWER_DEADLINE,
+    K_AFTER,
+    K_ACTIVE,
+    K_START_AT,
+    K_ROUND_START,
+)
 
 _lock = threading.Lock()
 _schema_lock = threading.Lock()
@@ -294,6 +302,17 @@ def recover_on_start() -> int:
     conn.commit()
     conn.close()
     return cur.rowcount
+
+
+def clear_transient_state() -> None:
+    """Remove chaves transitórias e de energia da fila na tabela settings."""
+    placeholders = ", ".join("?" for _ in TRANSIENT_SETTING_KEYS)
+    conn = get_connection()
+    try:
+        conn.execute(f"DELETE FROM settings WHERE key IN ({placeholders})", TRANSIENT_SETTING_KEYS)
+        conn.commit()
+    finally:
+        conn.close()
 
 
 # ---------------------------------------------------------------- ações do Windows

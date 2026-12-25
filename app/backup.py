@@ -40,6 +40,12 @@ AUTO_EVERY = timedelta(days=7)
 SECRET_WORDS = ("key", "token", "password", "secret", "webhook")
 ALLOWED_VOICE_SUFFIXES = {".wav", ".npy", ".json", ".txt"}
 BACKUP_DIR_SETTING = "backup_dir"
+ALLOWED_RESTORE_SETTING_KEYS: frozenset[str] = frozenset({
+    "ai_provider",
+    "google_model",
+    "nvidia_model",
+    "ollama_model",
+})
 _NAME_RE = re.compile(r"^banido-backup[\w\-]*\.zip$")
 
 PRIVACY_NOTICE = (
@@ -337,7 +343,7 @@ def _extract_allowed_rows(src: sqlite3.Connection) -> dict[str, tuple[list[str],
         for row in raw_rows:
             if key_idx >= 0:
                 raw_key = row[key_idx]
-                if raw_key is None or is_secret_key(str(raw_key)):
+                if not isinstance(raw_key, str) or raw_key not in ALLOWED_RESTORE_SETTING_KEYS:
                     continue
             clean_rows.append(
                 tuple(_sanitize_row_value(table, col, val) for col, val in zip(cols, row))
@@ -565,8 +571,8 @@ def _rewrite_settings_json() -> None:
 def _migrate_restored_db() -> None:
     """Um backup de versão antiga não tem as colunas/tabelas novas: aplica as migrações na hora (#131).
 
-    Também solta vídeos que estavam 'processando' no momento do backup, já que nenhum worker
-    está rodando agora (a restauração é recusada com processamento ativo).
+    Também solta vídeos e itens da fila que estavam 'processando'/'running' no momento do backup
+    e limpa o estado transitório da fila, já que nenhum worker está rodando agora.
     """
     from app import database, queue_manager
 
@@ -575,6 +581,8 @@ def _migrate_restored_db() -> None:
     database.init_db()
     queue_manager.ensure_table()
     database.reset_interrupted_tasks()
+    queue_manager.recover_on_start()
+    queue_manager.clear_transient_state()
 
 
 def restore_backup(zip_path: Path) -> dict[str, Any]:
@@ -625,9 +633,8 @@ def restore_backup(zip_path: Path) -> dict[str, Any]:
             dst.commit()
         finally:
             dst.close()
-        database.reset_interrupted_tasks()
-        _rewrite_settings_json()
         _migrate_restored_db()
+        _rewrite_settings_json()
         for member in infos:
             name = member.filename
             if not name.startswith(VOICES_PREFIX) or member.is_dir() or name.endswith("/") or _safe_member(name) is None:
