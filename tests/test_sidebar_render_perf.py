@@ -11,6 +11,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 JS_DIR = Path(__file__).resolve().parent.parent / "app" / "static" / "js"
 
 
@@ -756,6 +758,7 @@ def test_video_search_input_debounced_150ms():
     assert out["clearCalls"] == 4
 
 
+@pytest.mark.benchmark
 def test_sidebar_500_recordings_before_after_benchmark():
     utils_js = (JS_DIR / "utils.js").read_text(encoding="utf-8")
     videos_js = (JS_DIR / "videos.js").read_text(encoding="utf-8")

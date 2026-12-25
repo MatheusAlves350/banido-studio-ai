@@ -3,6 +3,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 STATIC_JS = Path(__file__).resolve().parent.parent / "app" / "static" / "js"
 
 
@@ -562,6 +564,7 @@ global.fetch = async () => fetchResponses.shift();
     assert out["afterUndoJet"] == "1 fala(s) encontrada(s)"
 
 
+@pytest.mark.benchmark
 def test_benchmark_busca_transcricao_5k_e_10k():
     utils_js = (STATIC_JS / "utils.js").read_text(encoding="utf-8")
     transcript_js = (STATIC_JS / "transcript.js").read_text(encoding="utf-8")

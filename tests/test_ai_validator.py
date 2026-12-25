@@ -1,4 +1,6 @@
 """B4: validador de metadados do YouTube e tag 4K 60fps só quando confirmada."""
+import pytest
+
 from app.ai.validator import validate_youtube_metadata, is_4k60
 from app.ai.youtube import build_youtube_tags_csv, get_fixed_tags
 
@@ -349,6 +351,7 @@ def test_get_video_validation_metadata_fallback_json_malformado_e_operational_er
     assert res_after["data"]["video_info"] == {"width": 3840, "height": 2160, "fps": 60.0}
 
 
+@pytest.mark.benchmark
 def test_benchmark_latencia_validate_metadata_antes_e_depois(tmp_path, monkeypatch):
     """Mede latência de 10 requisições consecutivas com transcrição grande e video_info ausente."""
     import time

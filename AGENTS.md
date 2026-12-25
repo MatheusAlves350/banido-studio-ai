@@ -33,9 +33,10 @@ export BANIDO_BASE_DIR=/tmp/banido_data BANIDO_OBS_DIR=/tmp/banido_obs BANIDO_TE
 mypy app
 find app/static -name '*.js' -print0 | xargs -0 -n1 node --check
 ruff check app tests
-coverage run -m pytest -q && coverage report   # piso: 55%
+coverage run -m pytest -q -m "not benchmark" && coverage report   # piso: 55%
 ```
 
+- **Rodar microbenchmarks sob demanda:** `pytest -m benchmark` (executa localmente os benchmarks de tempo de parede excluídos do CI padrão).
 - **Rodar o painel:** `python -m app.main` (ou `Iniciar_Banido_Studio.bat`), em `http://127.0.0.1:8765`.
 - **Instalação completa:** `requirements.txt`, com PyTorch CUDA instalado antes. Ver `README.md`.
 - **Release:** `.github/workflows/release.yml` compila o instalador (Inno Setup) em Windows quando uma tag `v*` é enviada.

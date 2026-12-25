@@ -52,7 +52,7 @@ jobs:
           BANIDO_OBS_DIR: /tmp/banido_ci_obs
           BANIDO_TEMP_DIR: /tmp/banido_ci_tmp
         run: |
-          coverage run -m pytest -q
+          coverage run -m pytest -q -m "not benchmark"
           coverage report
 
   windows-test:
@@ -112,7 +112,7 @@ jobs:
           BANIDO_OBS_DIR: ${{ runner.temp }}\banido_ci_obs
           BANIDO_TEMP_DIR: ${{ runner.temp }}\banido_ci_tmp
         run: |
-          $output = & pytest -q --tb=short 2>&1
+          $output = & pytest -q --tb=short -m "not benchmark" 2>&1
           $exitCode = $LASTEXITCODE
           $output | ForEach-Object { Write-Host $_ }
           if ($exitCode -ne 0) {
