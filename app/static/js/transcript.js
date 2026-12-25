@@ -1,7 +1,42 @@
 let lastTranscriptVideoId = null;
 let indexedSegments = [];
 let transcriptSearchTimer = null;
+let lastManualCutInputId = "manual-cut-start";
 const TRANSCRIPT_SEARCH_DEBOUNCE_MS = 150;
+
+function notifyManualCutTimestampSet(boundary, formattedTs) {
+    lastManualCutInputId = boundary === "end" ? "manual-cut-end" : "manual-cut-start";
+    const prefix = boundary === "end"
+        ? "Fim do corte manual definido em"
+        : "Início do corte manual definido em";
+    if (typeof showToast !== "function") return;
+    showToast(`${prefix} ${formattedTs}`, {
+        kind: "ok",
+        id: "transcript-cut-handoff",
+        actionLabel: "Ir para Corte manual",
+        onAction: (toastEl) => {
+            if (typeof window !== "undefined" && typeof window.selectResultTab === "function") {
+                window.selectResultTab("tab-momentos");
+            } else {
+                document.getElementById("tab-btn-momentos")?.click();
+            }
+            const targetInput = document.getElementById(lastManualCutInputId);
+            if (targetInput) {
+                if (typeof scrollIntoViewRespectingMotion === "function") {
+                    scrollIntoViewRespectingMotion(targetInput, { block: "center" });
+                } else if (typeof targetInput.scrollIntoView === "function") {
+                    targetInput.scrollIntoView({ block: "center" });
+                }
+                if (typeof targetInput.focus === "function") {
+                    targetInput.focus();
+                }
+            }
+            if (typeof dismissToast === "function") {
+                dismissToast(toastEl || "transcript-cut-handoff");
+            }
+        },
+    });
+}
 
 function isOverlapSegment(seg) {
     return Boolean(seg && (seg.overlap || seg.multi_speaker || seg.speaker === "Vários"));
@@ -209,14 +244,15 @@ function renderTranscriptResults() {
             const startInp = document.getElementById("manual-cut-start");
             const endInp = document.getElementById("manual-cut-end");
             const titleInp = document.getElementById("manual-cut-title");
-            if (startInp) startInp.value = formatSecondsToHHMMSS(Math.max(0, (safeSeg.start || 0) - 2));
+            const formattedStart = formatSecondsToHHMMSS(Math.max(0, (safeSeg.start || 0) - 2));
+            if (startInp) startInp.value = formattedStart;
             if (endInp && !endInp.value.trim()) {
                 endInp.value = formatSecondsToHHMMSS((safeSeg.start || 0) + 45);
             }
             if (titleInp && !titleInp.value.trim()) {
                 titleInp.value = String(safeSeg.text || "").slice(0, 45);
             }
-            scrollIntoViewRespectingMotion(document.getElementById("manual-cut-start"), { block: "center" });
+            notifyManualCutTimestampSet("start", formattedStart);
         });
 
         const btnSetEnd = document.createElement("button");
@@ -226,8 +262,9 @@ function renderTranscriptResults() {
         btnSetEnd.title = `Definir ${tsEnd} como fim do Corte Manual`;
         btnSetEnd.addEventListener("click", () => {
             const endInp = document.getElementById("manual-cut-end");
-            if (endInp) endInp.value = formatSecondsToHHMMSS((safeSeg.end || safeSeg.start || 0) + 2);
-            scrollIntoViewRespectingMotion(document.getElementById("manual-cut-end"), { block: "center" });
+            const formattedEnd = formatSecondsToHHMMSS((safeSeg.end || safeSeg.start || 0) + 2);
+            if (endInp) endInp.value = formattedEnd;
+            notifyManualCutTimestampSet("end", formattedEnd);
         });
 
         const edit = getSegmentEdit(safeSeg, idx);
