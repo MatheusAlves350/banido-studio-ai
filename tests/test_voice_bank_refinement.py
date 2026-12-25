@@ -1,4 +1,5 @@
 """Testes unitários diretos para as etapas de refinamento em app/voice_bank_refinement.py."""
+
 from __future__ import annotations
 
 import sys

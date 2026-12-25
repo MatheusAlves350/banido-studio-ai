@@ -4,14 +4,13 @@ Banido Studio precisa está instalado e configurado, e explica como resolver cad
 
 Não importa PyTorch nem Whisper (resposta rápida, < 1 s na maioria das máquinas).
 """
+
 import shutil
 from pathlib import Path
 from typing import Any
 
 from app import windows_probe
-from app.config import (
-    OBS_RECORDINGS_DIR, TEMP_DIR, MODELS_DIR, VOICE_BANK_DIR, PC_SPECS, WHISPER_MODEL_SIZE
-)
+from app.config import OBS_RECORDINGS_DIR, TEMP_DIR, MODELS_DIR, VOICE_BANK_DIR, PC_SPECS, WHISPER_MODEL_SIZE
 
 OK, WARN, ERROR = "ok", "warn", "error"
 
@@ -48,7 +47,9 @@ def _check_ffmpeg() -> dict[str, str]:
     missing = [b for b in ("ffmpeg", "ffprobe") if not shutil.which(b)]
     if missing:
         return _item(
-            "ffmpeg", ERROR, "Componente de vídeo não encontrado (FFmpeg)",
+            "ffmpeg",
+            ERROR,
+            "Componente de vídeo não encontrado (FFmpeg)",
             "Sem esse componente, o programa não consegue ler o áudio nem exportar cortes.",
             "Reinstale o Banido Studio pelo instalador oficial para incluir tudo automaticamente.",
             action="open-installer",
@@ -56,18 +57,23 @@ def _check_ffmpeg() -> dict[str, str]:
             action_url=INSTALLER_RELEASES_URL,
             technical=_install_hint("Gyan.FFmpeg"),
         )
-    return _item("ffmpeg", OK, "Componente de vídeo instalado (FFmpeg)", "Leitura de áudio e cortes de vídeo funcionando.")
+    return _item(
+        "ffmpeg", OK, "Componente de vídeo instalado (FFmpeg)", "Leitura de áudio e cortes de vídeo funcionando."
+    )
 
 
 def _check_mkvpropedit() -> dict[str, str]:
     try:
         from app.lossless_media import find_mkvpropedit
+
         found = find_mkvpropedit()
     except Exception:
         found = shutil.which("mkvpropedit")
     if not found:
         return _item(
-            "mkvtoolnix", WARN, "MKVToolNix não instalado (opcional)",
+            "mkvtoolnix",
+            WARN,
+            "MKVToolNix não instalado (opcional)",
             "Gravar capítulos no arquivo continua funcionando, só que mais devagar (o arquivo é copiado inteiro).",
             "Para gravar capítulos em segundos, reinstale pelo instalador oficial do Banido Studio.",
             action="open-installer",
@@ -83,7 +89,9 @@ def _check_gpu() -> dict[str, str]:
     gpu_label = str(probe.get("gpu_label") or PC_SPECS.get("gpu") or "").strip()
     if not probe.get("has_nvidia"):
         return _item(
-            "gpu", WARN, "Sem placa de vídeo NVIDIA",
+            "gpu",
+            WARN,
+            "Sem placa de vídeo NVIDIA",
             "A transcrição vai rodar no processador, o que leva mais tempo.",
             "Se o computador tem placa NVIDIA, atualize o driver. Sem placa NVIDIA, escolha um modelo mais leve nas configurações para ganhar velocidade.",
             action="open-env-settings",
@@ -91,26 +99,40 @@ def _check_gpu() -> dict[str, str]:
         )
     if not probe.get("cuda_ready"):
         issue = str(probe.get("issue") or "Os recursos de aceleração da placa de vídeo precisam de reparo.")
-        fix = str(probe.get("fix") or "Reinstale o Banido Studio pelo instalador oficial para reparar a aceleração da placa de vídeo.")
+        fix = str(
+            probe.get("fix")
+            or "Reinstale o Banido Studio pelo instalador oficial para reparar a aceleração da placa de vídeo."
+        )
         detail = f"{gpu_label}. {issue}" if gpu_label else issue
         return _item(
-            "gpu", WARN, "Placa NVIDIA detectada, mas precisa de reparo",
+            "gpu",
+            WARN,
+            "Placa NVIDIA detectada, mas precisa de reparo",
             detail,
             fix,
             action="open-installer",
             action_label="Baixar instalador oficial",
             action_url=INSTALLER_RELEASES_URL,
         )
-    return _item("gpu", OK, "Placa de vídeo NVIDIA detectada", f"{gpu_label}. A transcrição vai usar a placa de vídeo (bem mais rápido).")
+    return _item(
+        "gpu",
+        OK,
+        "Placa de vídeo NVIDIA detectada",
+        f"{gpu_label}. A transcrição vai usar a placa de vídeo (bem mais rápido).",
+    )
 
 
 def _check_whisper_model() -> dict[str, str]:
     model_dir = MODELS_DIR / "whisper"
     has_files = model_dir.exists() and any(p.is_file() and p.stat().st_size > 1_000_000 for p in model_dir.rglob("*"))
     if has_files:
-        return _item("whisper", OK, "Modelo de transcrição baixado", f"Whisper {WHISPER_MODEL_SIZE} já está no computador.")
+        return _item(
+            "whisper", OK, "Modelo de transcrição baixado", f"Whisper {WHISPER_MODEL_SIZE} já está no computador."
+        )
     return _item(
-        "whisper", WARN, "Modelo de transcrição ainda não baixado",
+        "whisper",
+        WARN,
+        "Modelo de transcrição ainda não baixado",
         f"No primeiro processamento o Whisper {WHISPER_MODEL_SIZE} (cerca de 3 GB) será baixado automaticamente.",
         "Nada a fazer: só garanta internet e espaço livre na primeira vez.",
     )
@@ -118,13 +140,21 @@ def _check_whisper_model() -> dict[str, str]:
 
 def _check_ai_key() -> dict[str, str]:
     from app.database import get_setting
+
     has_google = bool(get_setting("google_api_key", ""))
     has_nvidia = bool(get_setting("nvidia_api_key", ""))
     if has_google or has_nvidia:
         which = " e ".join(n for n, ok in (("Google Gemini", has_google), ("NVIDIA", has_nvidia)) if ok)
-        return _item("ai_key", OK, "Chave de IA configurada", f"{which} pronto para criar títulos, capítulos e melhores momentos.")
+        return _item(
+            "ai_key",
+            OK,
+            "Chave de IA configurada",
+            f"{which} pronto para criar títulos, capítulos e melhores momentos.",
+        )
     return _item(
-        "ai_key", WARN, "Nenhuma chave de IA configurada",
+        "ai_key",
+        WARN,
+        "Nenhuma chave de IA configurada",
         "A legenda é gerada mesmo assim, mas títulos, capítulos e melhores momentos precisam de uma IA.",
         "Crie uma chave gratuita em aistudio.google.com e cole em Configurações. Ou use a opção Claude Web (copiar e colar).",
         action="open-settings",
@@ -135,7 +165,9 @@ def _check_ai_key() -> dict[str, str]:
 def _check_obs_folder() -> dict[str, str]:
     if not OBS_RECORDINGS_DIR.exists():
         return _item(
-            "obs_folder", ERROR, "Pasta de gravações não encontrada",
+            "obs_folder",
+            ERROR,
+            "Pasta de gravações não encontrada",
             "A pasta configurada para as gravações ainda não existe neste computador.",
             "Escolha a pasta onde o OBS salva suas gravações nas configurações do programa.",
             action="open-env-settings",
@@ -145,7 +177,9 @@ def _check_obs_folder() -> dict[str, str]:
     count = sum(1 for _ in OBS_RECORDINGS_DIR.glob("*.mkv"))
     if count == 0:
         return _item(
-            "obs_folder", WARN, "Nenhuma gravação encontrada na pasta",
+            "obs_folder",
+            WARN,
+            "Nenhuma gravação encontrada na pasta",
             "Escolha no OBS a pasta de gravações em formato MKV ou selecione outra pasta no programa.",
             action="open-env-settings",
             action_label="Escolher pasta das gravações",
@@ -157,7 +191,7 @@ def _check_obs_folder() -> dict[str, str]:
 
 def _free_gb(path: Path) -> float:
     try:
-        return shutil.disk_usage(str(path)).free / (1024 ** 3)
+        return shutil.disk_usage(str(path)).free / (1024**3)
     except Exception:
         return -1.0
 
@@ -171,7 +205,7 @@ def _check_disk() -> dict[str, str]:
     tmp_free = _free_gb(TEMP_DIR)
     biggest = 0.0
     try:
-        biggest = max((p.stat().st_size for p in OBS_RECORDINGS_DIR.glob("*.mkv")), default=0) / (1024 ** 3)
+        biggest = max((p.stat().st_size for p in OBS_RECORDINGS_DIR.glob("*.mkv")), default=0) / (1024**3)
     except Exception:
         pass
     detail = f"Livre no disco das gravações: {_fmt_free_gb(rec_free)}. No disco temporário: {_fmt_free_gb(tmp_free)}."
@@ -183,7 +217,9 @@ def _check_disk() -> dict[str, str]:
         inaccessible.append(f"pasta temporária ({TEMP_DIR})")
     if inaccessible:
         return _item(
-            "disk", WARN, "Não foi possível medir o espaço em disco",
+            "disk",
+            WARN,
+            "Não foi possível medir o espaço em disco",
             f"{detail} Não foi possível acessar: {' e '.join(inaccessible)}.",
             "Verifique se as pastas configuradas existem e se os discos estão conectados, ou escolha outras pastas nas configurações.",
             action="open-env-settings",
@@ -192,13 +228,17 @@ def _check_disk() -> dict[str, str]:
 
     if biggest > 0 and rec_free < biggest + 2:
         return _item(
-            "disk", WARN, "Pouco espaço para ajustar o áudio",
+            "disk",
+            WARN,
+            "Pouco espaço para ajustar o áudio",
             detail + f" Ajustar o áudio da maior gravação ({biggest:.0f} GB) precisa de espaço igual ao tamanho dela.",
             "Libere espaço no disco das gravações. Transcrever e criar títulos continua funcionando.",
         )
     if tmp_free < 5:
         return _item(
-            "disk", WARN, "Pouco espaço temporário",
+            "disk",
+            WARN,
+            "Pouco espaço temporário",
             detail,
             "Libere espaço neste disco ou escolha outra pasta temporária nas configurações.",
             action="open-env-settings",
@@ -213,14 +253,25 @@ def _check_voice_bank() -> dict[str, str]:
         names = [d.name for d in VOICE_BANK_DIR.iterdir() if d.is_dir()]
     if not names:
         return _item(
-            "voices", WARN, "Banco de vozes vazio",
+            "voices",
+            WARN,
+            "Banco de vozes vazio",
             "É normal no começo: o sistema ainda não conhece a voz dos seus amigos.",
             "Depois do primeiro vídeo, ouça cada voz na aba Vozes e confirme o nome. Ele aprende a partir daí.",
         )
     return _item("voices", OK, f"{len(names)} voz(es) conhecida(s)", ", ".join(sorted(names)[:8]))
 
 
-CHECKS = [_check_ffmpeg, _check_obs_folder, _check_ai_key, _check_gpu, _check_whisper_model, _check_disk, _check_mkvpropedit, _check_voice_bank]
+CHECKS = [
+    _check_ffmpeg,
+    _check_obs_folder,
+    _check_ai_key,
+    _check_gpu,
+    _check_whisper_model,
+    _check_disk,
+    _check_mkvpropedit,
+    _check_voice_bank,
+]
 
 
 def run_setup_check() -> dict[str, Any]:

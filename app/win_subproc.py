@@ -415,4 +415,3 @@ def run_silent_tree(
     if check and returncode != 0:
         raise subprocess.CalledProcessError(returncode, cmd, output=stdout, stderr=stderr)
     return subprocess.CompletedProcess(cmd, returncode, stdout, stderr)
-

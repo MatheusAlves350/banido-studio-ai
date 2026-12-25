@@ -1,4 +1,5 @@
 """Testes do diálogo unificado de configurações e da precedência de BANIDO_SEPARATE_TRACKS."""
+
 import subprocess
 from pathlib import Path
 

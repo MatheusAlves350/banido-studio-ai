@@ -5,6 +5,7 @@ Na primeira abertura do painel, o usuário informa o essencial (pasta das grava�
 apresentador e do canal, chave do Gemini) sem editar o arquivo .env à mão. Este módulo valida as
 respostas e grava os valores no .env (preservando comentários e as demais linhas).
 """
+
 import ntpath
 import os
 import re
@@ -117,7 +118,9 @@ def upsert_env(updates: dict[str, str], path: Path | None = None) -> None:
 
 
 def _resolve_powershell_exe() -> str:
-    system_root = (os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT") or r"C:\Windows").strip() or r"C:\Windows"
+    system_root = (
+        os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT") or r"C:\Windows"
+    ).strip() or r"C:\Windows"
     return ntpath.join(system_root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 
 
@@ -126,9 +129,7 @@ def pick_folder_windows(title: str = "Escolha a pasta") -> str:
     if os.name != "nt":
         return ""
     if not _FOLDER_PICKER_LOCK.acquire(blocking=False):
-        raise FolderPickerBusyError(
-            "Já existe uma janela de seleção de pasta aberta. Feche ou conclua a janela atual."
-        )
+        raise FolderPickerBusyError("Já existe uma janela de seleção de pasta aberta. Feche ou conclua a janela atual.")
     out_path = ""
     try:
         fd, out_path = tempfile.mkstemp(prefix="banido_folder_picker_", suffix=".txt")
@@ -144,9 +145,9 @@ def pick_folder_windows(title: str = "Escolha a pasta") -> str:
             "  private const uint FOS_FORCEFILESYSTEM = 0x40;\n"
             "  private const uint SIGDN_FILESYSPATH = 0x80058000;\n"
             "  private const int ERROR_CANCELLED = unchecked((int)0x800704C7);\n"
-            "  [ComImport, Guid(\"DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7\")]\n"
+            '  [ComImport, Guid("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7")]\n'
             "  private class FileOpenDialogCom {}\n"
-            "  [ComImport, Guid(\"D57C7288-D4AD-4768-BE02-9D969532D960\"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]\n"
+            '  [ComImport, Guid("D57C7288-D4AD-4768-BE02-9D969532D960"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]\n'
             "  private interface IFileOpenDialog {\n"
             "    [PreserveSig] int Show([In] IntPtr hwndOwner);\n"
             "    void SetFileTypes(uint cFileTypes, IntPtr rgFilterSpec);\n"
@@ -175,7 +176,7 @@ def pick_folder_windows(title: str = "Escolha a pasta") -> str:
             "    void GetResults(out IntPtr ppenum);\n"
             "    void GetSelectedItems(out IntPtr ppsai);\n"
             "  }\n"
-            "  [ComImport, Guid(\"43826D1E-E718-42EE-BC55-A1E261C37BFE\"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]\n"
+            '  [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]\n'
             "  private interface IShellItem {\n"
             "    void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);\n"
             "    void GetParent(out IShellItem ppsi);\n"

@@ -1,4 +1,5 @@
 """Testes para audição multi-trecho, confirmação em lote reversível e gerenciador de perfis."""
+
 import json
 import os
 from pathlib import Path
@@ -26,15 +27,17 @@ def test_collect_speaker_samples_stores_up_to_five_candidates_and_backwards_comp
     segments = []
     # 7 segmentos para Voz_1 (2 com multi_speaker, 5 limpos de qualidades distintas)
     for i in range(7):
-        segments.append({
-            "start": float(i * 10),
-            "end": float(i * 10 + (4.5 if i < 5 else 3.0)),
-            "text": f"Fala numero {i} da Voz 1",
-            "speaker": "Voz_1",
-            "cluster_tag": "Voz_1",
-            "speaker_confidence": 0.95 - i * 0.05,
-            "multi_speaker": i >= 5,
-        })
+        segments.append(
+            {
+                "start": float(i * 10),
+                "end": float(i * 10 + (4.5 if i < 5 else 3.0)),
+                "text": f"Fala numero {i} da Voz 1",
+                "speaker": "Voz_1",
+                "cluster_tag": "Voz_1",
+                "speaker_confidence": 0.95 - i * 0.05,
+                "multi_speaker": i >= 5,
+            }
+        )
     discord_indices = list(range(len(segments)))
     samples = vb_ref._collect_speaker_samples(
         segments=segments,
@@ -94,7 +97,11 @@ def test_preview_speaker_audio_supports_clip_index_and_legacy_fallback(tmp_path,
             "segments": [],
         },
     }
-    monkeypatch.setattr(voices_router, "get_video_data_fields", lambda vid, fields: {**new_video, "has_data": True} if vid == 10 else None)
+    monkeypatch.setattr(
+        voices_router,
+        "get_video_data_fields",
+        lambda vid, fields: {**new_video, "has_data": True} if vid == 10 else None,
+    )
 
     client = TestClient(app_main.app, headers={"X-Banido-Token": app_main.API_AUTH_TOKEN})
     r0 = client.get("/api/speakers/preview/10/Voz_1?clip_index=0")
@@ -122,13 +129,38 @@ def test_preview_speaker_audio_supports_clip_index_and_legacy_fallback(tmp_path,
                 }
             },
             "segments": [
-                {"start": 5.0, "end": 9.0, "text": "Fala antiga principal", "cluster_tag": "Voz_2", "speaker": "Voz_2", "speaker_confidence": 0.9},
-                {"start": 60.0, "end": 65.0, "text": "Fala alternativa 1", "cluster_tag": "Voz_2", "speaker": "Voz_2", "speaker_confidence": 0.85},
-                {"start": 120.0, "end": 124.0, "text": "Fala alternativa 2", "cluster_tag": "Voz_2", "speaker": "Voz_2", "speaker_confidence": 0.8},
+                {
+                    "start": 5.0,
+                    "end": 9.0,
+                    "text": "Fala antiga principal",
+                    "cluster_tag": "Voz_2",
+                    "speaker": "Voz_2",
+                    "speaker_confidence": 0.9,
+                },
+                {
+                    "start": 60.0,
+                    "end": 65.0,
+                    "text": "Fala alternativa 1",
+                    "cluster_tag": "Voz_2",
+                    "speaker": "Voz_2",
+                    "speaker_confidence": 0.85,
+                },
+                {
+                    "start": 120.0,
+                    "end": 124.0,
+                    "text": "Fala alternativa 2",
+                    "cluster_tag": "Voz_2",
+                    "speaker": "Voz_2",
+                    "speaker_confidence": 0.8,
+                },
             ],
         },
     }
-    monkeypatch.setattr(voices_router, "get_video_data_fields", lambda vid, fields: {**legacy_video, "has_data": True} if vid == 11 else None)
+    monkeypatch.setattr(
+        voices_router,
+        "get_video_data_fields",
+        lambda vid, fields: {**legacy_video, "has_data": True} if vid == 11 else None,
+    )
     extracted_ranges.clear()
     r_leg0 = client.get("/api/speakers/preview/11/Voz_2?clip_index=0")
     r_leg1 = client.get("/api/speakers/preview/11/Voz_2?clip_index=1")
@@ -205,8 +237,22 @@ def test_confirm_batch_and_undo_reverts_segments_srt_and_samples(tmp_path, monke
                 {"start": 5.0, "end": 8.0, "text": "Fala B", "speaker": "Voz_2", "cluster_tag": "Voz_2"},
             ],
             "speaker_samples": {
-                "Voz_1": {"start": 1.0, "end": 4.0, "text": "Fala A", "known": False, "avg_confidence": 0.6, "segment_count": 1},
-                "Voz_2": {"start": 5.0, "end": 8.0, "text": "Fala B", "known": False, "avg_confidence": 0.6, "segment_count": 1},
+                "Voz_1": {
+                    "start": 1.0,
+                    "end": 4.0,
+                    "text": "Fala A",
+                    "known": False,
+                    "avg_confidence": 0.6,
+                    "segment_count": 1,
+                },
+                "Voz_2": {
+                    "start": 5.0,
+                    "end": 8.0,
+                    "text": "Fala B",
+                    "known": False,
+                    "avg_confidence": 0.6,
+                    "segment_count": 1,
+                },
             },
             "speaker_mapping": {},
             "hype_scores": [],
@@ -250,10 +296,13 @@ def test_confirm_batch_and_undo_reverts_segments_srt_and_samples(tmp_path, monke
 
     # Validação de erro 400 em nomes inválidos / traversal / lista vazia
     assert client.post("/api/speakers/confirm-batch", json={"video_id": 7, "assignments": []}).status_code == 400
-    assert client.post(
-        "/api/speakers/confirm-batch",
-        json={"video_id": 7, "assignments": [{"speaker_tag": "Voz_1", "friend_name": "../Outro"}]},
-    ).status_code == 400
+    assert (
+        client.post(
+            "/api/speakers/confirm-batch",
+            json={"video_id": 7, "assignments": [{"speaker_tag": "Voz_1", "friend_name": "../Outro"}]},
+        ).status_code
+        == 400
+    )
 
     # Confirmação em lote de 2 falantes em uma única requisição
     res = client.post(
@@ -337,14 +386,20 @@ def test_bank_sample_playback_delete_kept_and_profile_lifecycle(tmp_path, monkey
     assert rebuilt_calls[-1] == "Kaio"
 
     # Travessia e nome inválido em delete-samples -> 400
-    assert client.post(
-        "/api/speakers/bank/delete-samples",
-        json={"friend_name": "Kaio", "filenames": ["../Rafa/r1.wav"]},
-    ).status_code == 400
-    assert client.post(
-        "/api/speakers/bank/delete-samples",
-        json={"friend_name": "Kaio", "filenames": ["embedding.npy"]},
-    ).status_code == 400
+    assert (
+        client.post(
+            "/api/speakers/bank/delete-samples",
+            json={"friend_name": "Kaio", "filenames": ["../Rafa/r1.wav"]},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/speakers/bank/delete-samples",
+            json={"friend_name": "Kaio", "filenames": ["embedding.npy"]},
+        ).status_code
+        == 400
+    )
 
     # 3. Renomear perfil
     ren_res = client.post(
@@ -358,8 +413,14 @@ def test_bank_sample_playback_delete_kept_and_profile_lifecycle(tmp_path, monkey
     assert meta["friend"] == "Kaio Silva"
 
     # Nome inválido / reservado do Windows / traversal -> 400
-    assert client.post("/api/speakers/profiles/rename", json={"old_name": "Kaio Silva", "new_name": "CON"}).status_code == 400
-    assert client.post("/api/speakers/profiles/rename", json={"old_name": "Kaio Silva", "new_name": "../Hack"}).status_code == 400
+    assert (
+        client.post("/api/speakers/profiles/rename", json={"old_name": "Kaio Silva", "new_name": "CON"}).status_code
+        == 400
+    )
+    assert (
+        client.post("/api/speakers/profiles/rename", json={"old_name": "Kaio Silva", "new_name": "../Hack"}).status_code
+        == 400
+    )
 
     # 4. Mesclar perfis (com colisão de k2.wav) + rebuild do destino
     merge_res = client.post(
@@ -383,7 +444,10 @@ def test_bank_sample_playback_delete_kept_and_profile_lifecycle(tmp_path, monkey
     # 6. Todos os endpoints de mutação retornam 409 com processamento ativo
     monkeypatch.setattr(voices_router, "ACTIVE_PROCESSES", {1: object()})
     assert client.post("/api/speakers/undo", json={"video_id": 1}).status_code == 409
-    assert client.post("/api/speakers/bank/delete-samples", json={"friend_name": "A", "filenames": ["x.wav"]}).status_code == 409
+    assert (
+        client.post("/api/speakers/bank/delete-samples", json={"friend_name": "A", "filenames": ["x.wav"]}).status_code
+        == 409
+    )
     assert client.post("/api/speakers/profiles/rename", json={"old_name": "A", "new_name": "B"}).status_code == 409
     assert client.post("/api/speakers/profiles/merge", json={"source_name": "A", "target_name": "B"}).status_code == 409
     assert client.delete("/api/speakers/profiles/A").status_code == 409

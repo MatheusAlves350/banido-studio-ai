@@ -5,6 +5,7 @@ diagnóstico inicial e relatórios de suporte.
 Não importa PyTorch, ctranslate2 nem faster_whisper (usa apenas stdlib e
 importlib.metadata para manter a inicialização rápida e segura no painel web).
 """
+
 import importlib
 import os
 import platform
@@ -38,10 +39,12 @@ def find_nvidia_smi() -> str | None:
             base = os.environ.get(env_var)
             if base:
                 candidates.append(os.path.join(base, "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe"))
-        candidates.extend([
-            r"C:\Windows\System32\nvidia-smi.exe",
-            r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
-        ])
+        candidates.extend(
+            [
+                r"C:\Windows\System32\nvidia-smi.exe",
+                r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
+            ]
+        )
 
         seen = set()
         for cand in candidates:
@@ -244,10 +247,14 @@ def probe_gpu_readiness() -> dict[str, Any]:
             motivo = f"O PyTorch instalado ({torch_v}) não possui suporte a CUDA (wheel sem sufixo +cu no Windows)."
             fix = "Reinstale o PyTorch com suporte a CUDA (--index-url https://download.pytorch.org/whl/cu121) ou use o instalador oficial do Banido Studio."
         elif has_nvidia_cudnn and not has_nvidia_cublas:
-            motivo = "A pilha CUDA está incompleta no ambiente Python: nvidia-cudnn foi encontrado, mas falta nvidia-cublas."
+            motivo = (
+                "A pilha CUDA está incompleta no ambiente Python: nvidia-cudnn foi encontrado, mas falta nvidia-cublas."
+            )
             fix = "Instale nvidia-cublas (junto com nvidia-cudnn) ou a versão com CUDA do PyTorch, ou use o instalador oficial para ativar a transcrição na GPU."
         elif has_nvidia_cublas and not has_nvidia_cudnn:
-            motivo = "A pilha CUDA está incompleta no ambiente Python: nvidia-cublas foi encontrado, mas falta nvidia-cudnn."
+            motivo = (
+                "A pilha CUDA está incompleta no ambiente Python: nvidia-cublas foi encontrado, mas falta nvidia-cudnn."
+            )
             fix = "Instale nvidia-cudnn (junto com nvidia-cublas) ou a versão com CUDA do PyTorch, ou use o instalador oficial para ativar a transcrição na GPU."
         else:
             motivo = "Bibliotecas CUDA/cuDNN (nvidia-cudnn e nvidia-cublas, ou PyTorch com CUDA) não foram detectadas no ambiente Python."

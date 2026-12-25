@@ -1,4 +1,5 @@
 """Testes unitários diretos para app/worker.py e helpers extraídos de run_worker."""
+
 from __future__ import annotations
 
 import sys
@@ -164,10 +165,13 @@ def test_resolve_temp_job_dir_padrao_e_fallback_legado(monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("skipped,expected_substr", [
-    (False, "Áudio YouTube Gold normalizado em"),
-    (True, "Áudio já estava normalizado (YouTube Gold)!"),
-])
+@pytest.mark.parametrize(
+    "skipped,expected_substr",
+    [
+        (False, "Áudio YouTube Gold normalizado em"),
+        (True, "Áudio já estava normalizado (YouTube Gold)!"),
+    ],
+)
 def test_run_worker_normalize_audio_sucesso(monkeypatch, tmp_path, skipped, expected_substr):
     env = _setup_worker_env(monkeypatch, tmp_path)
     mkv = env["obs_dir"] / "clip.mkv"
@@ -417,7 +421,9 @@ def test_run_worker_full_reaproveita_mosaico_reaplica_edicoes_e_nao_duplica_desc
     mosaic_path.parent.mkdir(parents=True, exist_ok=True)
     mosaic_path.write_bytes(b"existing-jpg")
 
-    monkeypatch.setattr(worker, "get_video_by_id", lambda vid, **kw: {"id": vid, "file_path": str(mkv), "game_name": "CS2"})
+    monkeypatch.setattr(
+        worker, "get_video_by_id", lambda vid, **kw: {"id": vid, "file_path": str(mkv), "game_name": "CS2"}
+    )
     monkeypatch.setattr(
         worker,
         "run_transcription_pipeline",
@@ -623,7 +629,7 @@ def test_finalize_post_ai_audio_quatro_ramos(monkeypatch, tmp_path):
     monkeypatch.setattr(
         worker,
         "finalize_normalized_mkv",
-        lambda **kw: (kw["progress_callback"]("trocando", 0.5) or {"success": True, "size_gb": 1.0, "mtime": 10.0}),
+        lambda **kw: kw["progress_callback"]("trocando", 0.5) or {"success": True, "size_gb": 1.0, "mtime": 10.0},
     )
     s2_ok = worker._finalize_post_ai_audio(
         video_id=1,
@@ -637,7 +643,9 @@ def test_finalize_post_ai_audio_quatro_ramos(monkeypatch, tmp_path):
     assert any(0.95 <= pct <= 0.99 for _, pct in reports)
 
     # Ramo 2b: Passada Única com falha na validação
-    monkeypatch.setattr(worker, "finalize_normalized_mkv", lambda **kw: {"success": False, "error": "duração divergente"})
+    monkeypatch.setattr(
+        worker, "finalize_normalized_mkv", lambda **kw: {"success": False, "error": "duração divergente"}
+    )
     s2_err = worker._finalize_post_ai_audio(
         video_id=1,
         mkv_path=mkv,
@@ -715,7 +723,9 @@ def test_run_worker_full_com_passada_unica_integrada(monkeypatch, tmp_path):
     temp_norm = env["temp_dir"] / "full_norm_tmp.mkv"
     temp_norm.write_bytes(b"norm")
 
-    monkeypatch.setattr(worker, "get_video_by_id", lambda vid, **kw: {"id": vid, "file_path": str(mkv), "game_name": "Elden Ring"})
+    monkeypatch.setattr(
+        worker, "get_video_by_id", lambda vid, **kw: {"id": vid, "file_path": str(mkv), "game_name": "Elden Ring"}
+    )
     monkeypatch.setattr(
         worker,
         "prepare_single_pass_norm",

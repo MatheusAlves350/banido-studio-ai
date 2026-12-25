@@ -1,4 +1,5 @@
 """Testes de projeção SQLite (`get_video_data_fields`), `include_data=False` e benchmark."""
+
 import json
 import sqlite3
 import time
@@ -11,7 +12,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 
-def _seed_video(db, file_path: Path, data_payload: dict[str, Any] | str | None, *, duration_sec: float = 3600.0, mtime: float = 1700000000.0) -> int:
+def _seed_video(
+    db,
+    file_path: Path,
+    data_payload: dict[str, Any] | str | None,
+    *,
+    duration_sec: float = 3600.0,
+    mtime: float = 1700000000.0,
+) -> int:
     conn = db.get_connection()
     c = conn.cursor()
     c.execute(
@@ -54,9 +62,27 @@ def _sample_payload() -> dict[str, Any]:
             "Amigo_Sem_Tempo": {},
         },
         "segments": [
-            {"start": 1.0, "end": 4.0, "speaker": "Banido (Host)", "cluster_tag": "Banido (Host)", "text": "Fala pessoal"},
-            {"start": 10.0, "end": 16.5, "speaker": "Banido (Host)", "cluster_tag": "Banido (Host)", "text": "Trecho maior do host"},
-            {"start": 20.0, "end": 27.0, "speaker": "Amigo_Sem_Sample", "cluster_tag": "SPEAKER_02", "text": "Trecho do amigo"},
+            {
+                "start": 1.0,
+                "end": 4.0,
+                "speaker": "Banido (Host)",
+                "cluster_tag": "Banido (Host)",
+                "text": "Fala pessoal",
+            },
+            {
+                "start": 10.0,
+                "end": 16.5,
+                "speaker": "Banido (Host)",
+                "cluster_tag": "Banido (Host)",
+                "text": "Trecho maior do host",
+            },
+            {
+                "start": 20.0,
+                "end": 27.0,
+                "speaker": "Amigo_Sem_Sample",
+                "cluster_tag": "SPEAKER_02",
+                "text": "Trecho do amigo",
+            },
         ],
         "hype_scores": [0.1, 0.9, 0.3],
     }
@@ -258,6 +284,7 @@ def test_chamadores_sem_blob_usam_include_data_false(tmp_path, monkeypatch):
     monkeypatch.setattr("app.notifications.notify_job_end", lambda *a, **k: None)
 
     for mode in ("normalize_audio", "full", "ai_only"):
+
         def fake_worker_get(vid: int, include_data: bool = True, _mode: str = mode):
             worker_calls.append((_mode, vid, include_data))
             return None
@@ -291,8 +318,7 @@ def test_rotas_parciais_usam_get_video_data_fields_sem_desserializar_segments(tm
 
     payload = _sample_payload()
     payload["segments"] = [
-        {"start": float(i), "end": float(i + 1), "speaker": "Host", "text": f"SEG_SENTINELA_{i}"}
-        for i in range(500)
+        {"start": float(i), "end": float(i + 1), "speaker": "Host", "text": f"SEG_SENTINELA_{i}"} for i in range(500)
     ]
     payload["hype_scores"] = [0.42] * 500
     vid = _seed_video(db, mkv_file, payload)
@@ -369,9 +395,27 @@ def test_preview_speaker_audio_projecao_e_fallback(tmp_path, monkeypatch):
 
     payload = _sample_payload()
     payload["segments"] = [
-        {"start": 1.0, "end": 4.0, "speaker": voices.HOST_SPEAKER_NAME, "cluster_tag": voices.HOST_SPEAKER_NAME, "text": "Fala pessoal"},
-        {"start": 10.0, "end": 16.5, "speaker": voices.HOST_SPEAKER_NAME, "cluster_tag": voices.HOST_SPEAKER_NAME, "text": "Trecho maior do host"},
-        {"start": 20.0, "end": 27.0, "speaker": "Amigo_Sem_Sample", "cluster_tag": "SPEAKER_02", "text": "Trecho do amigo"},
+        {
+            "start": 1.0,
+            "end": 4.0,
+            "speaker": voices.HOST_SPEAKER_NAME,
+            "cluster_tag": voices.HOST_SPEAKER_NAME,
+            "text": "Fala pessoal",
+        },
+        {
+            "start": 10.0,
+            "end": 16.5,
+            "speaker": voices.HOST_SPEAKER_NAME,
+            "cluster_tag": voices.HOST_SPEAKER_NAME,
+            "text": "Trecho maior do host",
+        },
+        {
+            "start": 20.0,
+            "end": 27.0,
+            "speaker": "Amigo_Sem_Sample",
+            "cluster_tag": "SPEAKER_02",
+            "text": "Trecho do amigo",
+        },
     ]
     vid = _seed_video(db, mkv_file, payload)
 

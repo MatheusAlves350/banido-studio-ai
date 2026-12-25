@@ -1,8 +1,13 @@
 """B3: ranking híbrido de destaques."""
+
 from app.ai import ranking
 from app.ai.ranking import rank_highlights, telemetry_score, get_weights
 
-HYPE = [{"start": 100.0, "end": 105.0, "score": 90}, {"start": 105.0, "end": 110.0, "score": 40}, {"start": 500, "end": 505, "score": 20}]
+HYPE = [
+    {"start": 100.0, "end": 105.0, "score": 90},
+    {"start": 105.0, "end": 110.0, "score": 40},
+    {"start": 500, "end": 505, "score": 20},
+]
 
 
 def _d(score=80, start=100.0, end=120.0):

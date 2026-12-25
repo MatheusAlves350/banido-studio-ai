@@ -215,4 +215,3 @@ def test_pick_folder_windows_preserva_utf8_espacos_e_unc_e_remove_temp(monkeypat
 
     assert first_run.pick_folder_windows("Escolha a pasta") == caminho_esperado
     assert not os.path.exists(visto["out_path"])
-

@@ -1,4 +1,5 @@
 """Provedor NVIDIA NIM."""
+
 import time
 from typing import Any
 from collections.abc import Callable
@@ -14,13 +15,14 @@ from app.ai.parsing import parse_ai_json_response
 from app.ai.schema import get_structure_temperature, TEMPERATURE_REASONING
 from app.ai.prompt import SYSTEM_PROMPT
 
+
 def _call_nvidia_single(
     client,
     messages,
     model_name: str,
     duration_sec: float | None = None,
     progress_callback: Callable[[str, float], None] | None = None,
-    correction_note: str | None = None
+    correction_note: str | None = None,
 ) -> dict[str, Any]:
     if correction_note:
         messages = list(messages) + [{"role": "user", "content": correction_note}]
@@ -33,7 +35,7 @@ def _call_nvidia_single(
             "messages": messages,
             "temperature": TEMPERATURE_REASONING if is_reasoning_model else get_structure_temperature(),
             "max_tokens": 8192 if is_reasoning_model else 4096,
-            "stream": use_stream
+            "stream": use_stream,
         }
         if use_json_format:
             kwargs["response_format"] = {"type": "json_object"}
@@ -50,7 +52,9 @@ def _call_nvidia_single(
                 try:
                     stream = _invoke(use_json_format=True, use_stream=True)
                 except Exception as fmt_err:
-                    print(f"[IA NVIDIA] Aviso com response_format JSON ({fmt_err}); tentando modo padrão...", flush=True)
+                    print(
+                        f"[IA NVIDIA] Aviso com response_format JSON ({fmt_err}); tentando modo padrão...", flush=True
+                    )
                     stream = _invoke(use_json_format=False, use_stream=True)
 
             text_parts: list[str] = []
@@ -83,7 +87,7 @@ def _call_nvidia_single(
 
     print(
         f"[IA NVIDIA] ✅ Stream finalizado de '{model_name}' em {time.time() - session.t0:.1f}s ({len(text):,} chars). Validando JSON...",
-        flush=True
+        flush=True,
     )
     data = parse_ai_json_response(text, duration_sec=duration_sec, strict=True)
     _log_analysis_summary("IA NVIDIA", data)
@@ -95,7 +99,7 @@ def analyze_with_nvidia_nim(
     transcript_text: str,
     model_name: str = DEFAULT_NVIDIA_MODEL,
     duration_sec: float | None = None,
-    progress_callback: Callable[[str, float], None] | None = None
+    progress_callback: Callable[[str, float], None] | None = None,
 ) -> dict[str, Any]:
     from openai import OpenAI
 
@@ -103,21 +107,14 @@ def analyze_with_nvidia_nim(
     print(
         f"[IA NVIDIA] Enviando transcrição ({len(transcript_text):,} chars ≈ {est_tokens:,} tokens) "
         f"para '{model_name}' (streaming + acompanhamento ao vivo)...",
-        flush=True
+        flush=True,
     )
     if progress_callback:
         progress_callback(f"Enviando transcrição ({est_tokens:,} tokens) para {model_name}...", 0.92)
 
-    client = OpenAI(
-        base_url="https://integrate.api.nvidia.com/v1",
-        api_key=api_key,
-        timeout=300.0
-    )
+    client = OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=300.0)
 
-    messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": transcript_text}
-    ]
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": transcript_text}]
 
     return _run_with_model_fallbacks(
         tag="IA NVIDIA",
@@ -125,8 +122,11 @@ def analyze_with_nvidia_nim(
         primary_model=model_name,
         fallback_models=get_fallback_models("nvidia"),
         invoke_model=lambda m, note: _call_nvidia_single(
-            client, messages, m,
-            duration_sec=duration_sec, progress_callback=progress_callback,
+            client,
+            messages,
+            m,
+            duration_sec=duration_sec,
+            progress_callback=progress_callback,
             correction_note=note,
         ),
         progress_callback=progress_callback,
@@ -140,12 +140,16 @@ class NvidiaProvider:
         self.api_key = api_key
         self.model_name = model_name
 
-    def analyze(self, transcript_text, mosaic_jpg_path=None, duration_sec=None, progress_callback=None,
-                extra_mosaic_paths=None):
+    def analyze(
+        self, transcript_text, mosaic_jpg_path=None, duration_sec=None, progress_callback=None, extra_mosaic_paths=None
+    ):
         # A NVIDIA NIM recebe só texto: a imagem (mosaico) é ignorada, como antes.
         return analyze_with_nvidia_nim(
-            self.api_key, transcript_text, model_name=self.model_name,
-            duration_sec=duration_sec, progress_callback=progress_callback,
+            self.api_key,
+            transcript_text,
+            model_name=self.model_name,
+            duration_sec=duration_sec,
+            progress_callback=progress_callback,
         )
 
 

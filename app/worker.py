@@ -15,10 +15,19 @@ os.environ["PYTHONIOENCODING"] = "utf-8"
 from app import crash_capture
 from app.config import DATABASE_DIR, LOGS_DIR, TEMP_DIR, LEGACY_TEMP_DIR, OBS_RECORDINGS_DIR, GROUP_NAME
 from app.database import (
-    get_video_by_id, get_all_videos, get_job_by_id, update_video_progress,
-    update_job_step, finish_job_record, save_video_result,
-    save_video_transcription_checkpoint, has_video_data, get_setting,
-    set_video_audio_normalized, reset_video_status, update_video_game_and_context
+    get_video_by_id,
+    get_all_videos,
+    get_job_by_id,
+    update_video_progress,
+    update_job_step,
+    finish_job_record,
+    save_video_result,
+    save_video_transcription_checkpoint,
+    has_video_data,
+    get_setting,
+    set_video_audio_normalized,
+    reset_video_status,
+    update_video_game_and_context,
 )
 from app.lossless_media import (
     normalize_mkv_audio_lossless,
@@ -287,7 +296,9 @@ def _prepare_video_inputs(
         existing_data = video.get("data") or {}
         segments = existing_data.get("segments") or []
         if not segments:
-            raise RuntimeError("Este vídeo ainda não possui transcrição salva. Execute o Processamento Completo primeiro.")
+            raise RuntimeError(
+                "Este vídeo ainda não possui transcrição salva. Execute o Processamento Completo primeiro."
+            )
         if not mosaic_jpg.exists():
             report("Gerando Mosaico Visual 4x4 (16 cenas HD)...", 0.20)
             generate_video_mosaic(mkv_path, mosaic_jpg)
@@ -302,10 +313,9 @@ def _prepare_video_inputs(
         }
 
     # 1. Gerar Mosaico Visual 4x4 (reaproveita se já gerado em checkpoint anterior)
-    has_prior_ckpt = (
-        (temp_job_dir / "extract_meta.json").exists()
-        or (temp_job_dir / "transcription_checkpoint.json").exists()
-    )
+    has_prior_ckpt = (temp_job_dir / "extract_meta.json").exists() or (
+        temp_job_dir / "transcription_checkpoint.json"
+    ).exists()
     if mosaic_jpg.exists() and has_prior_ckpt:
         print(f"[CHECKPOINT] Reaproveitando Mosaico Visual existente ({mosaic_jpg.name})!", flush=True)
     else:
@@ -334,9 +344,7 @@ def _prepare_video_inputs(
     )
     segments = trans_res["segments"]
     _reapply_manual_subtitle_edits(video_id, segments, srt_path)
-    single_pass_norm_mkv = (
-        Path(trans_res["single_pass_norm_mkv"]) if trans_res.get("single_pass_norm_mkv") else None
-    )
+    single_pass_norm_mkv = Path(trans_res["single_pass_norm_mkv"]) if trans_res.get("single_pass_norm_mkv") else None
     return {
         "segments": segments,
         "hype_scores": trans_res["hype_scores"],
@@ -473,7 +481,10 @@ def _finalize_post_ai_audio(
         return " | Áudio já normalizado"
 
     if single_pass_norm_mkv and single_pass_norm_mkv.exists():
-        print("\n[AUDIO NORM] ⚡ Passada Única concluída em paralelo! Validando e substituindo MKV instantaneamente...", flush=True)
+        print(
+            "\n[AUDIO NORM] ⚡ Passada Única concluída em paralelo! Validando e substituindo MKV instantaneamente...",
+            flush=True,
+        )
         report("Validando e aplicando MKV YouTube Gold (Passada Única)...", 0.96)
         norm_res = finalize_normalized_mkv(
             mkv_path=mkv_path,
@@ -494,7 +505,9 @@ def _finalize_post_ai_audio(
             )
             return " | Áudio YouTube Gold (Passada Única)"
         norm_err = norm_res.get("error", "Falha desconhecida")
-        print(f"[AUDIO NORM] ⚠️ Validação da Passada Única falhou (transcrição e IA preservadas): {norm_err}", flush=True)
+        print(
+            f"[AUDIO NORM] ⚠️ Validação da Passada Única falhou (transcrição e IA preservadas): {norm_err}", flush=True
+        )
         return f" | Aviso áudio: {norm_err[:80]}"
 
     if single_pass_prep and not single_pass_prep.get("should_run") and single_pass_prep.get("error"):
@@ -503,7 +516,10 @@ def _finalize_post_ai_audio(
         return f" | Aviso áudio: {norm_err[:80]}"
 
     # Fallback (ex.: transcrição reaproveitada de checkpoint anterior onde o FFmpeg não rodou novamente)
-    print("\n[AUDIO NORM] Transcrição reaproveitada de checkpoint; executando normalização YouTube Gold (vídeo 100% lossless)...", flush=True)
+    print(
+        "\n[AUDIO NORM] Transcrição reaproveitada de checkpoint; executando normalização YouTube Gold (vídeo 100% lossless)...",
+        flush=True,
+    )
     report("Etapa Opcional: Normalizando áudio YouTube Gold (vídeo 100% lossless)...", 0.95)
     norm_res = normalize_mkv_audio_lossless(mkv_path, progress_callback=_norm_cb, force=False)
     if norm_res.get("success"):
@@ -514,7 +530,9 @@ def _finalize_post_ai_audio(
             mtime=norm_res.get("mtime"),
         )
         if norm_res.get("skipped"):
-            print("[AUDIO NORM] ✅ Vídeo já estava normalizado (YouTube Gold); etapa pulada automaticamente.", flush=True)
+            print(
+                "[AUDIO NORM] ✅ Vídeo já estava normalizado (YouTube Gold); etapa pulada automaticamente.", flush=True
+            )
             return " | Áudio já normalizado"
         return " | Áudio YouTube Gold normalizado"
 
@@ -626,7 +644,10 @@ def _run_video_pipeline(
     if engine in ("gemini", "manual_claude") and mosaic_jpg.exists():
         extra_mosaics = ensure_extra_mosaics(mkv_path, mosaic_jpg.parent, video_id, duration_sec)
         if extra_mosaics:
-            print(f"[MOSAICO] {len(extra_mosaics)} mosaico(s) adicional(is): {', '.join(p.name for p in extra_mosaics)}", flush=True)
+            print(
+                f"[MOSAICO] {len(extra_mosaics)} mosaico(s) adicional(is): {', '.join(p.name for p in extra_mosaics)}",
+                flush=True,
+            )
 
     _run_ai_analysis(
         engine=engine,
@@ -725,9 +746,13 @@ def run_worker(
         t_start = time.time()
         crash_capture.start(job_id, LOGS_DIR)  # F1: caixa-preta para investigar quedas
         from app.game_guard import lower_current_process_priority
+
         prio_ok = lower_current_process_priority()
         prio_note = " | Prioridade CPU: abaixo do normal" if prio_ok else ""
-        print(f"[SISTEMA] Worker iniciado (PID {os.getpid()}) | Modo: {mode} | Temp: {temp_job_dir}{prio_note}", flush=True)
+        print(
+            f"[SISTEMA] Worker iniciado (PID {os.getpid()}) | Modo: {mode} | Temp: {temp_job_dir}{prio_note}",
+            flush=True,
+        )
 
         if mode == "normalize_audio":
             _run_normalize_audio(job_id, video_id, t_start, report)
@@ -776,7 +801,10 @@ def run_worker(
             except Exception:
                 pass
         elif not job_succeeded and temp_job_dir.exists():
-            print(f"[CHECKPOINT] Arquivos intermediários mantidos em {temp_job_dir.name} para retomada automática na próxima tentativa.", flush=True)
+            print(
+                f"[CHECKPOINT] Arquivos intermediários mantidos em {temp_job_dir.name} para retomada automática na próxima tentativa.",
+                flush=True,
+            )
         sys.stdout = orig_out
         sys.stderr = orig_err
         logger_stream.close()
@@ -801,7 +829,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Banido Studio Worker")
     parser.add_argument("--job-id", type=int, required=True)
     parser.add_argument("--video-id", type=int, required=True)
-    parser.add_argument("--mode", type=str, default="full", choices=["full", "ai_only", "normalize_audio", "normalize_batch"])
+    parser.add_argument(
+        "--mode", type=str, default="full", choices=["full", "ai_only", "normalize_audio", "normalize_batch"]
+    )
     parser.add_argument("--game", type=str, default="")
     parser.add_argument("--context", type=str, default="")
     parser.add_argument("--context-file", type=str, default="")

@@ -1,6 +1,7 @@
 """Testes unitários para Windows Job Objects, --context-file, rollback de spawn,
 cancelamento sincronizado e timeouts em ffmpeg/ffprobe.
 """
+
 import ctypes
 import os
 import subprocess
@@ -90,7 +91,10 @@ def test_windows_job_object_usa_open_process_quando_proc_nao_tem_handle(monkeypa
     proc = types.SimpleNamespace(pid=7777)
     job = win_subproc.assign_process_to_new_job(proc)
     assert job is not None
-    assert ("OpenProcess", (win_subproc.PROCESS_SET_QUOTA | win_subproc.PROCESS_TERMINATE, False, 7777)) in fake_k32.calls
+    assert (
+        "OpenProcess",
+        (win_subproc.PROCESS_SET_QUOTA | win_subproc.PROCESS_TERMINATE, False, 7777),
+    ) in fake_k32.calls
     assert ("AssignProcessToJobObject", (0x1234, 0x5678)) in fake_k32.calls
     # Handle temporário do OpenProcess deve ter sido fechado imediatamente
     assert ("CloseHandle", (0x5678,)) in fake_k32.calls
@@ -236,7 +240,9 @@ def test_launch_worker_envia_contexto_longo_por_arquivo_utf8_e_worker_limpa(tmp_
     monkeypatch.setattr(wc, "TEMP_DIR", tmp_path / "temp")
     monkeypatch.setattr(wc, "LOGS_DIR", tmp_path / "logs")
     (tmp_path / "logs").mkdir(parents=True)
-    monkeypatch.setattr(wc, "get_video_by_id", lambda vid, include_data=True: {"id": vid, "filename": "v.mkv", "status": "unprocessed"})
+    monkeypatch.setattr(
+        wc, "get_video_by_id", lambda vid, include_data=True: {"id": vid, "filename": "v.mkv", "status": "unprocessed"}
+    )
     monkeypatch.setattr(wc, "check_process_space", lambda *a: {"level": "ok", "message": ""})
     monkeypatch.setattr(wc, "update_video_game_and_context", lambda **kw: None)
     monkeypatch.setattr(wc, "create_job_record", lambda **kw: {"job_id": 501})
@@ -376,7 +382,9 @@ def test_start_normalize_batch_faz_rollback_de_job_em_falha_de_spawn(tmp_path, m
         "finish_job_record",
         lambda job_id, **kw: finish_calls.append({"job_id": job_id, **kw}),
     )
-    monkeypatch.setattr(processing_router, "_spawn_worker", lambda cmd, log: (_ for _ in ()).throw(OSError("spawn batch err")))
+    monkeypatch.setattr(
+        processing_router, "_spawn_worker", lambda cmd, log: (_ for _ in ()).throw(OSError("spawn batch err"))
+    )
 
     with pytest.raises(OSError, match="spawn batch err"):
         processing_router._start_normalize_batch_locked()
@@ -438,12 +446,22 @@ def test_cancel_normalize_batch_e_reset_video_aguardam_wait_antes_de_cleanup(mon
 
     res_batch = processing_router.cancel_normalize_batch()
     assert res_batch["cancelled"] is True
-    assert events.index("job_terminate") < events.index("wait:100") < events.index("cleanup_boot:10") < events.index("cleanup_temps")
+    assert (
+        events.index("job_terminate")
+        < events.index("wait:100")
+        < events.index("cleanup_boot:10")
+        < events.index("cleanup_temps")
+    )
 
     events.clear()
     res_vid = processing_router.reset_video(7)
     assert res_vid["cancelled_job_id"] == 20
-    assert events.index("job_terminate") < events.index("wait:200") < events.index("cleanup_boot:20") < events.index("cleanup_temps")
+    assert (
+        events.index("job_terminate")
+        < events.index("wait:200")
+        < events.index("cleanup_boot:20")
+        < events.index("cleanup_temps")
+    )
 
 
 def test_cancelamento_concorrente_com_reconcile_nao_causa_corrida(monkeypatch):
@@ -608,7 +626,9 @@ def test_timeouts_voice_bank_e_samples_limpam_temporarios(tmp_path, monkeypatch)
     res_f = voice_bank_samples.harvest_friend_voice_samples_from_mkv(mkv, segs_friend, "Voz_1", "Amigo", max_samples=1)
     assert res_f["samples_saved"] == []
 
-    segs_host = [{"start": 1.0, "end": 5.0, "speaker": voice_bank_samples.HOST_SPEAKER_NAME, "text": "fala longa do host"}]
+    segs_host = [
+        {"start": 1.0, "end": 5.0, "speaker": voice_bank_samples.HOST_SPEAKER_NAME, "text": "fala longa do host"}
+    ]
     res_h = voice_bank_samples.harvest_host_voice_samples_from_mkv(mkv, segs_host, max_samples=1)
     assert res_h["samples_saved"] == []
 

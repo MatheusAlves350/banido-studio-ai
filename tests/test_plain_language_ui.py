@@ -1,4 +1,5 @@
 """Regressão de linguagem simples na UI e helper HTTP compartilhado (api.js)."""
+
 import json
 import re
 import subprocess

@@ -1,17 +1,25 @@
 """Rotas que iniciam, retomam e cancelam o processamento (worker), normalização de áudio, reset e histórico."""
+
 from fastapi import APIRouter
 import sys
 from pathlib import Path
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-from app.config import (
-    OBS_RECORDINGS_DIR, TEMP_DIR, LOGS_DIR, VENV_PYTHON
-)
+from app.config import OBS_RECORDINGS_DIR, TEMP_DIR, LOGS_DIR, VENV_PYTHON
 from app.database import (
-    sync_obs_videos, get_all_videos, get_video_by_id, reset_video_status, has_video_data,
-    create_job_record, set_job_pid, finish_job_record, get_job_history,
-    get_job_by_id, get_latest_job_for_video, now_str
+    sync_obs_videos,
+    get_all_videos,
+    get_video_by_id,
+    reset_video_status,
+    has_video_data,
+    create_job_record,
+    set_job_pid,
+    finish_job_record,
+    get_job_history,
+    get_job_by_id,
+    get_latest_job_for_video,
+    now_str,
 )
 from app.friendly_errors import friendly_text
 from app.worker_control import (
@@ -39,7 +47,6 @@ class ProcessRequest(BaseModel):
     custom_model: str | None = ""
     normalize_audio: bool = False
     separate_tracks: bool | None = None
-
 
 
 @router.post("/api/process/{video_id}")
@@ -74,7 +81,7 @@ def reanalyze_video_ai(video_id: int, req: ProcessRequest):
         manual_game=req.manual_game or "",
         engine=req.engine or "gemini",
         custom_model=req.custom_model or "",
-        extra_context=req.extra_context or ""
+        extra_context=req.extra_context or "",
     )
 
 
@@ -84,14 +91,10 @@ def normalize_video_audio(video_id: int):
     if 0 in ACTIVE_PROCESSES:
         raise HTTPException(
             status_code=409,
-            detail="Já existe uma normalização de áudio em lote em execução. Aguarde ou cancele o lote antes."
+            detail="Já existe uma normalização de áudio em lote em execução. Aguarde ou cancele o lote antes.",
         )
     return launch_worker_subprocess(
-        video_id=video_id,
-        mode="normalize_audio",
-        manual_game="",
-        engine="ffmpeg",
-        custom_model="youtube_gold_v1"
+        video_id=video_id, mode="normalize_audio", manual_game="", engine="ffmpeg", custom_model="youtube_gold_v1"
     )
 
 
@@ -127,12 +130,12 @@ def _start_normalize_batch_locked():
             "already_running": True,
             "job_id": existing["job_id"],
             "pid": existing["proc"].pid,
-            "message": f"A normalização em lote já está em andamento (Job #{existing['job_id']}, PID {existing['proc'].pid})."
+            "message": f"A normalização em lote já está em andamento (Job #{existing['job_id']}, PID {existing['proc'].pid}).",
         }
     if ACTIVE_PROCESSES:
         raise HTTPException(
             status_code=409,
-            detail="Há outro processamento de vídeo em andamento. Aguarde concluir antes de iniciar o lote de áudio."
+            detail="Há outro processamento de vídeo em andamento. Aguarde concluir antes de iniciar o lote de áudio.",
         )
 
     AUDIO_NORM_CHECK_CACHE.clear()
@@ -142,18 +145,26 @@ def _start_normalize_batch_locked():
         filename="LOTE COMPLETO — Normalização YouTube Gold (OBS)",
         engine="ffmpeg",
         model="youtube_gold_v1",
-        manual_game=""
+        manual_game="",
     )
     job_id = job_info["job_id"]
 
     python_exe = str(VENV_PYTHON) if VENV_PYTHON.exists() else sys.executable
     cmd = [
-        python_exe, "-u", "-m", "app.worker",
-        "--job-id", str(job_id),
-        "--video-id", "0",
-        "--mode", "normalize_batch",
-        "--engine", "ffmpeg",
-        "--model", "youtube_gold_v1"
+        python_exe,
+        "-u",
+        "-m",
+        "app.worker",
+        "--job-id",
+        str(job_id),
+        "--video-id",
+        "0",
+        "--mode",
+        "normalize_batch",
+        "--engine",
+        "ffmpeg",
+        "--model",
+        "youtube_gold_v1",
     ]
     boot_log = LOGS_DIR / f"job_{job_id}_boot.log"
     try:
@@ -185,7 +196,7 @@ def _start_normalize_batch_locked():
         "already_running": False,
         "job_id": job_id,
         "pid": proc.pid,
-        "message": f"Normalização em lote iniciada (Job #{job_id}, PID {proc.pid})."
+        "message": f"Normalização em lote iniciada (Job #{job_id}, PID {proc.pid}).",
     }
 
 
@@ -220,7 +231,9 @@ def cancel_normalize_batch():
     if job and job.get("log_file"):
         try:
             with open(job["log_file"], "a", encoding="utf-8") as lf:
-                lf.write(f"\n[{now_str()}] 🛑 [CANCELADO] Lote de normalização interrompido pelo usuário (PID {proc.pid} encerrado).\n")
+                lf.write(
+                    f"\n[{now_str()}] 🛑 [CANCELADO] Lote de normalização interrompido pelo usuário (PID {proc.pid} encerrado).\n"
+                )
         except Exception:
             pass
 
@@ -228,7 +241,7 @@ def cancel_normalize_batch():
         job_id,
         status="cancelled",
         last_step="Cancelado manualmente pelo usuário",
-        error_detail="Cancelado pelo usuário"
+        error_detail="Cancelado pelo usuário",
     )
     return {"success": True, "cancelled": True, "job_id": job_id, "message": "Lote cancelado com segurança!"}
 
@@ -256,14 +269,16 @@ def reset_video(video_id: int):
         if job and job.get("log_file"):
             try:
                 with open(job["log_file"], "a", encoding="utf-8") as lf:
-                    lf.write(f"\n[{now_str()}] 🛑 [CANCELADO] Processamento interrompido manualmente pelo usuário (PID {proc.pid} encerrado).\n")
+                    lf.write(
+                        f"\n[{now_str()}] 🛑 [CANCELADO] Processamento interrompido manualmente pelo usuário (PID {proc.pid} encerrado).\n"
+                    )
             except Exception:
                 pass
         finish_job_record(
             cancelled_job_id,
             status="cancelled",
             last_step="Cancelado manualmente pelo usuário",
-            error_detail="Cancelado pelo usuário"
+            error_detail="Cancelado pelo usuário",
         )
         if cancelled_mode in ("normalize_audio", "full"):
             v_cur = get_video_by_id(video_id, include_data=False)
@@ -278,22 +293,14 @@ def reset_video(video_id: int):
             status_msg = "Status de erro limpo (transcrição e .SRT já salvos foram preservados! Clique em Re-analisar só com IA)."
     else:
         status_msg = ""
-    reset_video_status(
-        video_id,
-        status_msg,
-        restore_completed=restore_prev
-    )
+    reset_video_status(video_id, status_msg, restore_completed=restore_prev)
     if cancelled_job_id is not None:
         resp_msg = "Processamento cancelado e status restaurado."
     elif restore_prev:
         resp_msg = "Status de erro limpo e transcrição salva restaurada."
     else:
         resp_msg = "Status do vídeo resetado com sucesso."
-    return {
-        "success": True,
-        "cancelled_job_id": cancelled_job_id,
-        "message": resp_msg
-    }
+    return {"success": True, "cancelled_job_id": cancelled_job_id, "message": resp_msg}
 
 
 @router.get("/api/logs/video/{video_id}")
@@ -303,12 +310,7 @@ def get_video_logs(video_id: int, tail: int = 250):
     if not job:
         return {"has_job": False, "job": None, "log_text": ""}
     log_text = read_log_tail(job.get("log_file", ""), max_lines=tail)
-    return {
-        "has_job": True,
-        "job": job,
-        "is_running": video_id in ACTIVE_PROCESSES,
-        "log_text": log_text
-    }
+    return {"has_job": True, "job": job, "is_running": video_id in ACTIVE_PROCESSES, "log_text": log_text}
 
 
 @router.get("/api/logs/job/{job_id}")
@@ -318,10 +320,7 @@ def get_specific_job_logs(job_id: int, tail: int = 800):
     if not job:
         raise HTTPException(status_code=404, detail="Job não encontrado no histórico")
     log_text = read_log_tail(job.get("log_file", ""), max_lines=tail)
-    return {
-        "job": job,
-        "log_text": log_text
-    }
+    return {"job": job, "log_text": log_text}
 
 
 @router.get("/api/history")

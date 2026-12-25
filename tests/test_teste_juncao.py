@@ -1,4 +1,5 @@
 """Regressões das falhas achadas ao juntar os PRs no lote de teste."""
+
 from app import backup, database, queue_manager
 from app.transcription import checkpoint
 

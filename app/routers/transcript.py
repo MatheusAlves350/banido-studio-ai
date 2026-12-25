@@ -1,4 +1,5 @@
 """Editor de transcrição: corrigir texto/locutor de uma fala, regenerar o .srt e exportar legendas (A6)."""
+
 from pathlib import Path
 import re
 from typing import Any
@@ -14,7 +15,13 @@ from app.ai.youtube import build_youtube_description
 from app.database import get_video_by_id, now_str, save_video_result
 from app.transcription.srt import export_srt_file, format_srt_content, format_txt_content
 from app.transcription.edits import (
-    clean_speaker, clean_text, edit_matches_segment, load_edits, save_edits, segment_matches, suggest_glossary_terms,
+    clean_speaker,
+    clean_text,
+    edit_matches_segment,
+    load_edits,
+    save_edits,
+    segment_matches,
+    suggest_glossary_terms,
 )
 from app.transcription.glossary import load_glossary
 from app.voice_bank import list_known_voice_names
@@ -22,7 +29,7 @@ from app.worker_control import RESTORE_RWLOCK, _ensure_not_busy, get_video_lock
 
 router = APIRouter()
 
-_SAFE_FILENAME_RE = re.compile(r'[^A-Za-z0-9._ -]+')
+_SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._ -]+")
 
 
 class TranscriptEditRequest(BaseModel):
@@ -43,7 +50,9 @@ def _load_segment(video_id: int, index: int, start: float):
         raise HTTPException(status_code=404, detail="Vídeo ou transcrição não encontrados")
     segments = video["data"].get("segments") or []
     if index < 0 or index >= len(segments) or not segment_matches(segments[index], start):
-        raise HTTPException(status_code=409, detail="A legenda mudou desde que foi aberta. Recarregue o vídeo e tente de novo.")
+        raise HTTPException(
+            status_code=409, detail="A legenda mudou desde que foi aberta. Recarregue o vídeo e tente de novo."
+        )
     return video, segments
 
 

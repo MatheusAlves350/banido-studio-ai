@@ -16,6 +16,7 @@ funções auxiliares dele (filtros, verificação do OBS aberto, pastas de backu
 Não usa o WebSocket do OBS: lê o arquivo salvo. O OBS grava esse arquivo ao fechar; para ver o estado mais
 recente, feche o OBS antes de abrir a tela.
 """
+
 import configparser
 import glob
 import hashlib
@@ -29,7 +30,13 @@ from app import obs_fixer
 
 # Funções que cada fonte de áudio pode ter.
 ROLE_MIC, ROLE_DISCORD, ROLE_GAME, ROLE_DESKTOP, ROLE_SOUNDPAD, ROLE_KEEP = (
-    "mic", "discord", "game", "desktop", "soundpad", "keep")
+    "mic",
+    "discord",
+    "game",
+    "desktop",
+    "soundpad",
+    "keep",
+)
 ROLES = [
     {"id": ROLE_MIC, "label": "Meu microfone"},
     {"id": ROLE_DISCORD, "label": "Discord (voz dos amigos)"},
@@ -42,12 +49,21 @@ ROLE_LABELS = {r["id"]: r["label"] for r in ROLES}
 
 # Faixas (1 a 6) por função em cada layout. A faixa 1 é sempre o mix geral.
 LAYOUTS = [
-    {"id": "6", "label": "6 faixas (recomendado)",
-     "help": "Mix, seu microfone, Discord, jogo, navegador e Soundpad ficam em faixas separadas. É o que dá a melhor transcrição e o melhor reconhecimento de vozes."},
-    {"id": "2", "label": "2 faixas",
-     "help": "Mix geral e seu microfone. Os amigos do Discord ficam só no mix: dá para transcrever, mas fica mais difícil separar quem falou."},
-    {"id": "1", "label": "1 faixa",
-     "help": "Só o mix geral. É o mais simples, porém a separação de vozes perde qualidade."},
+    {
+        "id": "6",
+        "label": "6 faixas (recomendado)",
+        "help": "Mix, seu microfone, Discord, jogo, navegador e Soundpad ficam em faixas separadas. É o que dá a melhor transcrição e o melhor reconhecimento de vozes.",
+    },
+    {
+        "id": "2",
+        "label": "2 faixas",
+        "help": "Mix geral e seu microfone. Os amigos do Discord ficam só no mix: dá para transcrever, mas fica mais difícil separar quem falou.",
+    },
+    {
+        "id": "1",
+        "label": "1 faixa",
+        "help": "Só o mix geral. É o mais simples, porém a separação de vozes perde qualidade.",
+    },
 ]
 _TRACKS = {
     "6": {ROLE_MIC: [1, 2], ROLE_DISCORD: [1, 3], ROLE_GAME: [1, 4], ROLE_DESKTOP: [1, 5], ROLE_SOUNDPAD: [1, 6]},
@@ -66,6 +82,7 @@ _SIMPLE_MODE_WARNING = (
 
 
 # ---------------------------------------------------------------- utilidades
+
 
 def tracks_from_mask(mask: Any) -> list[int]:
     try:
@@ -116,7 +133,7 @@ def combined_hash(scene: Path, profile_ini: Path | None = None) -> str:
 def update_ini_key(text: str, section: str, key: str, value: str) -> str:
     """Atualiza ou insere `key=value` em `[section]` preservando comentários, BOM, CRLF e demais seções."""
     bom = "\ufeff" if text.startswith("\ufeff") else ""
-    body = text[len(bom):]
+    body = text[len(bom) :]
     eol = "\r\n" if "\r\n" in body else "\n"
     lines = body.splitlines(keepends=True)
 
@@ -144,7 +161,7 @@ def update_ini_key(text: str, section: str, key: str, value: str) -> str:
             section_insert_idx = i + 1
             if "=" in line:
                 line_no_eol = line.rstrip("\r\n")
-                line_eol = line[len(line_no_eol):]
+                line_eol = line[len(line_no_eol) :]
                 k_part, _, _ = line_no_eol.partition("=")
                 if k_part.strip().lower() == target_key:
                     lines[i] = f"{k_part}={value}{line_eol}"
@@ -193,6 +210,7 @@ def _is_audio_source(src: dict) -> bool:
 
 # ---------------------------------------------------------------- leitura
 
+
 def list_audio_sources(data: dict[str, Any]) -> list[dict[str, Any]]:
     """Fontes de áudio do arquivo de cenas, com a função detectada e as faixas atuais."""
     out: list[dict[str, Any]] = []
@@ -201,9 +219,16 @@ def list_audio_sources(data: dict[str, Any]) -> list[dict[str, Any]]:
         if not isinstance(src, dict):
             continue
         name = src.get("name") or _GLOBAL_LABELS.get(key, key)
-        out.append({"key": key, "name": name, "kind": "global", "role": detect_role(key, name, src),
-                    "tracks_now": tracks_from_mask(src.get("mixers", 0)),
-                    "filters": [f.get("name", "") for f in (src.get("filters") or []) if isinstance(f, dict)]})
+        out.append(
+            {
+                "key": key,
+                "name": name,
+                "kind": "global",
+                "role": detect_role(key, name, src),
+                "tracks_now": tracks_from_mask(src.get("mixers", 0)),
+                "filters": [f.get("name", "") for f in (src.get("filters") or []) if isinstance(f, dict)],
+            }
+        )
     for i, src in enumerate(data.get("sources", []) or []):
         if not isinstance(src, dict):
             continue
@@ -211,9 +236,16 @@ def list_audio_sources(data: dict[str, Any]) -> list[dict[str, Any]]:
         role = detect_role(f"s{i}", name, src)
         if not (_is_audio_source(src) or role != ROLE_KEEP):
             continue
-        out.append({"key": f"s{i}", "name": name, "kind": "source", "role": role,
-                    "tracks_now": tracks_from_mask(src.get("mixers", 0)),
-                    "filters": [f.get("name", "") for f in (src.get("filters") or []) if isinstance(f, dict)]})
+        out.append(
+            {
+                "key": f"s{i}",
+                "name": name,
+                "kind": "source",
+                "role": role,
+                "tracks_now": tracks_from_mask(src.get("mixers", 0)),
+                "filters": [f.get("name", "") for f in (src.get("filters") or []) if isinstance(f, dict)],
+            }
+        )
     return out
 
 
@@ -231,23 +263,42 @@ def _filters_for(role: str) -> list[dict]:
     mk = obs_fixer._make_obs_filter
     if role == ROLE_MIC:
         return [
-            mk("Compressor (Voz)", "compressor_filter", {
-                "ratio": 3.0, "threshold": -22.0, "attack_time": 6, "release_time": 80,
-                "output_gain": 6.0, "sidechain_source": "none"}),
+            mk(
+                "Compressor (Voz)",
+                "compressor_filter",
+                {
+                    "ratio": 3.0,
+                    "threshold": -22.0,
+                    "attack_time": 6,
+                    "release_time": 80,
+                    "output_gain": 6.0,
+                    "sidechain_source": "none",
+                },
+            ),
             mk("Limitador (Segurança)", "limiter_filter", {"threshold": -1.5, "release_time": 60}),
         ]
     if role == ROLE_DISCORD:
         return [
             mk("Ganho (Discord)", "gain_filter", {"db": 20.0}),
-            mk("Compressor (Discord)", "compressor_filter", {
-                "ratio": 4.0, "threshold": -24.0, "attack_time": 6, "release_time": 80,
-                "output_gain": 12.0, "sidechain_source": "none"}),
+            mk(
+                "Compressor (Discord)",
+                "compressor_filter",
+                {
+                    "ratio": 4.0,
+                    "threshold": -24.0,
+                    "attack_time": 6,
+                    "release_time": 80,
+                    "output_gain": 12.0,
+                    "sidechain_source": "none",
+                },
+            ),
             mk("Limitador (Segurança)", "limiter_filter", {"threshold": -1.5, "release_time": 60}),
         ]
     return []
 
 
 # ---------------------------------------------------------------- plano e diferença
+
 
 def normalize_choice(layout: Any, roles: dict[str, str] | None) -> tuple:
     layout = str(layout or "6")
@@ -260,8 +311,9 @@ def normalize_choice(layout: Any, roles: dict[str, str] | None) -> tuple:
     return layout, roles
 
 
-def build_plan(data: dict[str, Any], layout: Any = "6", roles: dict[str, str] | None = None,
-               add_filters: bool = True) -> list[dict[str, Any]]:
+def build_plan(
+    data: dict[str, Any], layout: Any = "6", roles: dict[str, str] | None = None, add_filters: bool = True
+) -> list[dict[str, Any]]:
     """Calcula o que mudaria em cada fonte, sem alterar `data`."""
     layout, roles = normalize_choice(layout, roles)
     plan: list[dict[str, Any]] = []
@@ -283,21 +335,32 @@ def build_plan(data: dict[str, Any], layout: Any = "6", roles: dict[str, str] | 
             novos = [f for f in _filters_for(role) if f["name"].strip().lower() not in have]
             for f in novos:
                 changes.append(f"ganha o filtro “{f['name']}”")
-        plan.append({
-            "key": s["key"], "name": s["name"], "role": role, "role_label": ROLE_LABELS[role],
-            "tracks_now": s["tracks_now"], "tracks_new": new_tracks,
-            "reset_volume": reset_volume, "new_filters": [f["name"] for f in novos],
-            "changes": changes,
-        })
+        plan.append(
+            {
+                "key": s["key"],
+                "name": s["name"],
+                "role": role,
+                "role_label": ROLE_LABELS[role],
+                "tracks_now": s["tracks_now"],
+                "tracks_new": new_tracks,
+                "reset_volume": reset_volume,
+                "new_filters": [f["name"] for f in novos],
+                "changes": changes,
+            }
+        )
     return plan
 
 
 def diff_lines(plan: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [{"key": p["key"], "name": p["name"], "role_label": p["role_label"], "changes": p["changes"]}
-            for p in plan if p["changes"]]
+    return [
+        {"key": p["key"], "name": p["name"], "role_label": p["role_label"], "changes": p["changes"]}
+        for p in plan
+        if p["changes"]
+    ]
 
 
 # ---------------------------------------------------------------- arquivo de cenas e perfil
+
 
 def _scene_file() -> Path | None:
     path = obs_fixer.get_active_scene_file()
@@ -351,19 +414,17 @@ def _read_profile_state(profile_ini: Path | None, profile_name: str | None, layo
 def _profile_diff_lines(profile_state: dict[str, Any] | None) -> list[dict[str, Any]]:
     if not profile_state or not profile_state["changed"]:
         return []
-    label_name = (
-        f"Gravação do perfil ({profile_state['name']})"
-        if profile_state.get("name")
-        else "Gravação do perfil"
-    )
-    return [{
-        "key": "profile_rec_tracks",
-        "name": label_name,
-        "role_label": "Faixas gravadas no OBS",
-        "changes": [
-            f"vai de {tracks_text(profile_state['tracks_now'])} para {tracks_text(profile_state['tracks_new'])}"
-        ],
-    }]
+    label_name = f"Gravação do perfil ({profile_state['name']})" if profile_state.get("name") else "Gravação do perfil"
+    return [
+        {
+            "key": "profile_rec_tracks",
+            "name": label_name,
+            "role_label": "Faixas gravadas no OBS",
+            "changes": [
+                f"vai de {tracks_text(profile_state['tracks_now'])} para {tracks_text(profile_state['tracks_new'])}"
+            ],
+        }
+    ]
 
 
 def _profile_payload(profile_state: dict[str, Any] | None) -> dict[str, Any]:
@@ -397,12 +458,17 @@ def _profile_payload(profile_state: dict[str, Any] | None) -> dict[str, Any]:
 def read_state() -> dict[str, Any]:
     scene = _scene_file()
     base = {
-        "layouts": LAYOUTS, "roles": ROLES, "obs_running": obs_fixer._is_obs_running(),
+        "layouts": LAYOUTS,
+        "roles": ROLES,
+        "obs_running": obs_fixer._is_obs_running(),
         "can_undo": bool(_last_backup(scene)) if scene else False,
     }
     if not scene:
-        return {**base, "found": False,
-                "message": "Não achei nenhuma configuração do OBS neste computador. Abra o OBS uma vez, feche e tente de novo."}
+        return {
+            **base,
+            "found": False,
+            "message": "Não achei nenhuma configuração do OBS neste computador. Abra o OBS uma vez, feche e tente de novo.",
+        }
     data = json.loads(scene.read_text(encoding="utf-8-sig"))
     plan = build_plan(data, "6", None, True)
     profile_name, profile_ini = _profile_file()
@@ -447,8 +513,11 @@ def _backups(scene: Path) -> list[Path]:
         return []
     prefix = f"{scene.stem}_"
     pattern = f"{glob.escape(scene.stem)}_*.json"
-    return sorted(p for p in obs_fixer.OBS_BACKUP_DIR.glob(pattern)
-                  if p.name.startswith(prefix) and not p.stem.endswith("_desfeito"))
+    return sorted(
+        p
+        for p in obs_fixer.OBS_BACKUP_DIR.glob(pattern)
+        if p.name.startswith(prefix) and not p.stem.endswith("_desfeito")
+    )
 
 
 def _last_backup(scene: Path | None) -> Path | None:
@@ -470,25 +539,34 @@ def _restore_file_best_effort(target: Path, backup_file: Path) -> None:
 
 class ObsPanelError(Exception):
     """Erro com mensagem pronta para a tela e o código HTTP sugerido."""
+
     def __init__(self, message: str, status: int = 400):
         super().__init__(message)
         self.status = status
 
 
-def apply(layout: Any, roles: dict[str, str] | None, add_filters: bool, base_hash: str, confirm: bool) -> dict[str, Any]:
+def apply(
+    layout: Any, roles: dict[str, str] | None, add_filters: bool, base_hash: str, confirm: bool
+) -> dict[str, Any]:
     """Grava o plano no arquivo de cenas e no basic.ini do perfil ativo. Nada é gravado sem confirm=True."""
     if not confirm:
         raise ObsPanelError("Confirme para aplicar. Nada foi alterado.")
     if obs_fixer._is_obs_running():
-        raise ObsPanelError("O OBS está aberto. Feche o OBS e tente de novo: se ele estiver aberto, "
-                            "as suas alterações são desfeitas quando ele fecha.", 409)
+        raise ObsPanelError(
+            "O OBS está aberto. Feche o OBS e tente de novo: se ele estiver aberto, "
+            "as suas alterações são desfeitas quando ele fecha.",
+            409,
+        )
     scene = _scene_file()
     if not scene:
         raise ObsPanelError("Não achei nenhuma configuração do OBS neste computador.", 404)
     profile_name, profile_ini = _profile_file()
     if base_hash and combined_hash(scene, profile_ini) != base_hash:
-        raise ObsPanelError("A configuração do OBS mudou desde que você abriu esta tela. "
-                            "Feche a tela, abra de novo e confira o que mudou.", 409)
+        raise ObsPanelError(
+            "A configuração do OBS mudou desde que você abriu esta tela. "
+            "Feche a tela, abra de novo e confira o que mudou.",
+            409,
+        )
 
     norm_layout, norm_roles = normalize_choice(layout, roles)
     data = json.loads(scene.read_text(encoding="utf-8-sig"))

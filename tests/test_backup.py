@@ -1,4 +1,5 @@
 """F4: backup e restauração do banco de vozes e do SQLite. Sem GPU, sem modelos e sem rede."""
+
 import re
 import sqlite3
 import zipfile
@@ -48,9 +49,14 @@ def _nomes(zip_path):
 def test_backup_tem_vozes_banco_e_configuracoes_sem_chaves(ambiente):
     z = bk.create_backup()
     nomes = _nomes(z)
-    assert {"manifest.json", "banido_studio.db", "settings.json",
-            "vozes_amigos/Ana/embedding.npy", "vozes_amigos/Ana/amostra1.wav",
-            "vozes_amigos/Bruno/embedding.npy"} <= set(nomes)
+    assert {
+        "manifest.json",
+        "banido_studio.db",
+        "settings.json",
+        "vozes_amigos/Ana/embedding.npy",
+        "vozes_amigos/Ana/amostra1.wav",
+        "vozes_amigos/Bruno/embedding.npy",
+    } <= set(nomes)
     with zipfile.ZipFile(z) as zf:
         assert CHAVE.encode() not in zf.read("banido_studio.db")
         assert CHAVE not in zf.read("settings.json").decode()
@@ -126,6 +132,7 @@ def test_automatico_so_a_cada_7_dias_e_mantem_as_4_ultimas(ambiente):
         f.write_bytes(b"x")
         t = (agora - timedelta(days=30 + i)).timestamp()
         import os
+
         os.utime(f, (t, t))
     manual = bk.create_backup()
     bk.prune_auto_backups()
@@ -202,11 +209,13 @@ def test_restaurar_backup_de_versao_antiga_aplica_migracoes(ambiente, tmp_path):
     z = bk.create_backup()
     antigo = tmp_path / "antigo.db"
     conn = sqlite3.connect(str(antigo))
-    conn.execute("CREATE TABLE videos (id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT UNIQUE, file_path TEXT, "
-                 "size_gb REAL, duration_sec REAL, mtime REAL, status TEXT DEFAULT 'unprocessed', "
-                 "progress_msg TEXT DEFAULT '', progress_pct REAL DEFAULT 0.0, game_name TEXT DEFAULT '', "
-                 "chosen_title TEXT DEFAULT '', mosaic_path TEXT DEFAULT '', srt_path TEXT DEFAULT '', "
-                 "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+    conn.execute(
+        "CREATE TABLE videos (id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT UNIQUE, file_path TEXT, "
+        "size_gb REAL, duration_sec REAL, mtime REAL, status TEXT DEFAULT 'unprocessed', "
+        "progress_msg TEXT DEFAULT '', progress_pct REAL DEFAULT 0.0, game_name TEXT DEFAULT '', "
+        "chosen_title TEXT DEFAULT '', mosaic_path TEXT DEFAULT '', srt_path TEXT DEFAULT '', "
+        "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)"
+    )
     conn.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)")
     conn.execute("INSERT INTO videos (filename, file_path, status) VALUES ('velho.mkv', 'x', 'processing')")
     conn.commit()
@@ -358,9 +367,10 @@ def test_restore_sanitiza_caminhos_e_ignora_segredos_do_backup(ambiente, tmp_pat
 
 
 def _clonar_backup_com_extras(base_zip, destino, extras, compresslevel=9):
-    with zipfile.ZipFile(base_zip, "r") as src, zipfile.ZipFile(
-        destino, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=compresslevel
-    ) as dst:
+    with (
+        zipfile.ZipFile(base_zip, "r") as src,
+        zipfile.ZipFile(destino, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=compresslevel) as dst,
+    ):
         for item in src.infolist():
             dst.writestr(item.filename, src.read(item.filename))
         for nome, conteudo in extras:
@@ -502,9 +512,7 @@ def test_restore_aplica_allowlist_de_settings_e_limpa_estado_transitorio_da_fila
         "normalize_audio INTEGER DEFAULT 0, separate_tracks INTEGER, job_id INTEGER, "
         "error TEXT DEFAULT '', added_at TEXT, finished_at TEXT)"
     )
-    conn.execute(
-        "INSERT INTO process_queue (video_id, position, status, job_id) VALUES (1, 1, 'running', 99)"
-    )
+    conn.execute("INSERT INTO process_queue (video_id, position, status, job_id) VALUES (1, 1, 'running', 99)")
     conn.commit()
     conn.close()
 
@@ -574,5 +582,3 @@ def test_restore_preserva_backup_dir_local_quando_ja_configurado(ambiente, tmp_p
 
     assert bk.get_backup_dir() == local_dir
     assert not injected_dir.exists()
-
-

@@ -8,6 +8,7 @@ Fonte única dos modelos de IA (Gemini e NVIDIA NIM).
 
 O front-end (app.js e as Configurações) preenche os seletores a partir de `GET /api/models/{provider}`.
 """
+
 import hashlib
 import json
 import threading
@@ -27,7 +28,11 @@ HTTP_TIMEOUT_SEC = 10
 
 # `fallback=True`: entra na cadeia de tentativas automáticas (modelos de cota acessível).
 DEFAULT_GOOGLE_MODELS: list[dict[str, Any]] = [
-    {"value": "gemini-2.5-flash-lite", "label": "gemini-2.5-flash-lite (Recomendado - Rápido e Cota Alta)", "fallback": True},
+    {
+        "value": "gemini-2.5-flash-lite",
+        "label": "gemini-2.5-flash-lite (Recomendado - Rápido e Cota Alta)",
+        "fallback": True,
+    },
     {"value": "gemini-2.5-flash", "label": "gemini-2.5-flash (Gemini 2.5 Flash)", "fallback": True},
     {"value": "gemini-3-flash-preview", "label": "gemini-3-flash-preview (Gemini 3 Flash)", "fallback": True},
     {"value": "gemini-3.1-flash-lite", "label": "gemini-3.1-flash-lite (Gemini 3.1 Flash Lite)", "fallback": True},
@@ -43,17 +48,49 @@ DEFAULT_GOOGLE_MODELS: list[dict[str, Any]] = [
 ]
 
 DEFAULT_NVIDIA_MODELS: list[dict[str, Any]] = [
-    {"value": "mistralai/mistral-large-4-1t-a52b", "label": "mistralai/mistral-large-4-1t-a52b (Mistral Large 4 - Recomendado)", "fallback": True},
-    {"value": "moonshotai/kimi-k3.1-pro", "label": "moonshotai/kimi-k3.1-pro (Kimi K3.1 Pro - Textos Longos)", "fallback": True},
-    {"value": "nvidia/nemotron-3-ultra-550b-a55b", "label": "nvidia/nemotron-3-ultra-550b-a55b (Nemotron 3 Ultra 550B)", "fallback": True},
-    {"value": "nvidia/nemotron-3.5-super-vl-120b-a12b", "label": "nvidia/nemotron-3.5-super-vl-120b-a12b (Nemotron 3.5 Super VL 120B)", "fallback": False},
-    {"value": "nvidia/nemotron-3.5-lightning-30b-a3b", "label": "nvidia/nemotron-3.5-lightning-30b-a3b (Nemotron 3.5 Lightning 30B)", "fallback": True},
-    {"value": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "label": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning (Nemotron Raciocínio)", "fallback": False},
+    {
+        "value": "mistralai/mistral-large-4-1t-a52b",
+        "label": "mistralai/mistral-large-4-1t-a52b (Mistral Large 4 - Recomendado)",
+        "fallback": True,
+    },
+    {
+        "value": "moonshotai/kimi-k3.1-pro",
+        "label": "moonshotai/kimi-k3.1-pro (Kimi K3.1 Pro - Textos Longos)",
+        "fallback": True,
+    },
+    {
+        "value": "nvidia/nemotron-3-ultra-550b-a55b",
+        "label": "nvidia/nemotron-3-ultra-550b-a55b (Nemotron 3 Ultra 550B)",
+        "fallback": True,
+    },
+    {
+        "value": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        "label": "nvidia/nemotron-3.5-super-vl-120b-a12b (Nemotron 3.5 Super VL 120B)",
+        "fallback": False,
+    },
+    {
+        "value": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "label": "nvidia/nemotron-3.5-lightning-30b-a3b (Nemotron 3.5 Lightning 30B)",
+        "fallback": True,
+    },
+    {
+        "value": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+        "label": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning (Nemotron Raciocínio)",
+        "fallback": False,
+    },
     {"value": "z-ai/glm-5.3-flash", "label": "z-ai/glm-5.3-flash (GLM 5.3 Flash - Ultra Rápido)", "fallback": True},
-    {"value": "minimaxai/minimax-m3.1-flash", "label": "minimaxai/minimax-m3.1-flash (MiniMax M3.1 Flash)", "fallback": True},
+    {
+        "value": "minimaxai/minimax-m3.1-flash",
+        "label": "minimaxai/minimax-m3.1-flash (MiniMax M3.1 Flash)",
+        "fallback": True,
+    },
     {"value": "google/gemma-4-31b-it", "label": "google/gemma-4-31b-it (Gemma 4 31B)", "fallback": True},
     {"value": "meta/muse-glimmer-30b", "label": "meta/muse-glimmer-30b (Meta Muse Glimmer 30B)", "fallback": False},
-    {"value": "stepfun-ai/step-5-preview", "label": "stepfun-ai/step-5-preview (StepFun Step 5 Preview)", "fallback": False},
+    {
+        "value": "stepfun-ai/step-5-preview",
+        "label": "stepfun-ai/step-5-preview (StepFun Step 5 Preview)",
+        "fallback": False,
+    },
     {"value": "google/gemma-3-12b-it", "label": "google/gemma-3-12b-it (Gemma 3 12B)", "fallback": False},
 ]
 
@@ -225,7 +262,12 @@ def clear_cache() -> None:
 # Limite de contexto (tokens de entrada) por provedor. Valores aproximados e conservadores: a
 # estimativa serve de aviso, não de garantia. Quando um modelo tiver limite diferente, entra em
 # _CONTEXT_LIMIT_BY_MODEL (casamento por trecho do nome, o primeiro que combinar vale).
-DEFAULT_CONTEXT_LIMITS: dict[str, int] = {"google": 1_000_000, "nvidia": 128_000, "manual_claude": 200_000, "ollama": 32_768}
+DEFAULT_CONTEXT_LIMITS: dict[str, int] = {
+    "google": 1_000_000,
+    "nvidia": 128_000,
+    "manual_claude": 200_000,
+    "ollama": 32_768,
+}
 _CONTEXT_LIMIT_BY_MODEL: list[tuple] = [
     ("gemma-3", 128_000),
     ("gemma-4", 128_000),

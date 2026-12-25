@@ -1,4 +1,5 @@
 """Controle dos processos worker: estado em memória, início, encerramento e limpeza."""
+
 import os
 import sys
 import json
@@ -15,19 +16,22 @@ from typing import Any
 from fastapi import HTTPException
 
 from app import config, security
-from app.config import (
-    PROJECT_ROOT, OBS_RECORDINGS_DIR, TEMP_DIR, LOGS_DIR, VENV_PYTHON, HOST_SPEAKER_NAME
-)
+from app.config import PROJECT_ROOT, OBS_RECORDINGS_DIR, TEMP_DIR, LOGS_DIR, VENV_PYTHON, HOST_SPEAKER_NAME
 from app.disk_space import BLOCKED as SPACE_BLOCKED, WARNING as SPACE_WARNING, check_process_space
 from app.database import (
-    get_video_by_id, update_video_progress, get_setting, has_video_data, create_job_record,
-    set_job_pid, finish_job_record, get_job_by_id, now_str,
-    update_video_game_and_context
+    get_video_by_id,
+    update_video_progress,
+    get_setting,
+    has_video_data,
+    create_job_record,
+    set_job_pid,
+    finish_job_record,
+    get_job_by_id,
+    now_str,
+    update_video_game_and_context,
 )
 from app import crash_capture
-from app.model_catalog import (
-    DEFAULT_GOOGLE_MODEL, DEFAULT_NVIDIA_MODEL
-)
+from app.model_catalog import DEFAULT_GOOGLE_MODEL, DEFAULT_NVIDIA_MODEL
 from app.win_subproc import (
     assign_process_to_new_job,
     popen_silent,
@@ -204,11 +208,18 @@ def _run_voice_harvest_subprocess(
     try:
         seg_file.write_text(json.dumps(segments, ensure_ascii=False), encoding="utf-8")
         cmd = [
-            python_exe, "-u", "-m", "app.voice_bank",
-            "--mode", mode,
-            "--mkv", str(mkv_path),
-            "--segments-json", str(seg_file),
-            "--max-samples", str(max_samples),
+            python_exe,
+            "-u",
+            "-m",
+            "app.voice_bank",
+            "--mode",
+            mode,
+            "--mkv",
+            str(mkv_path),
+            "--segments-json",
+            str(seg_file),
+            "--max-samples",
+            str(max_samples),
         ]
         if speaker_tag:
             cmd.extend(["--speaker-tag", speaker_tag])
@@ -280,12 +291,11 @@ def _ensure_not_busy(video_id: int | None, action_desc: str):
         if 0 in ACTIVE_PROCESSES:
             raise HTTPException(
                 status_code=409,
-                detail=f"Não é possível {action_desc} enquanto a normalização de áudio em lote está em execução."
+                detail=f"Não é possível {action_desc} enquanto a normalização de áudio em lote está em execução.",
             )
         if video_id is not None and video_id in ACTIVE_PROCESSES:
             raise HTTPException(
-                status_code=409,
-                detail=f"Não é possível {action_desc} enquanto este vídeo está sendo processado."
+                status_code=409, detail=f"Não é possível {action_desc} enquanto este vídeo está sendo processado."
             )
 
 
@@ -405,7 +415,8 @@ def reconcile_worker_processes():
             if job and job.get("status") == "running":
                 st = "completed" if ret == 0 else "error"
                 finish_job_record(
-                    job_id, status=st,
+                    job_id,
+                    status=st,
                     error_detail="" if ret == 0 else f"Lote encerrou ({crash_summary or f'código {ret}'})",
                 )
             if ret != 0:
@@ -416,17 +427,13 @@ def reconcile_worker_processes():
         if video and video.get("status") == "processing":
             err_msg = f"Processo worker encerrou abruptamente ({crash_summary or f'código {ret}'}). Verifique o log."
             if has_video_data(vid):
-                update_video_progress(
-                    vid,
-                    f"Aviso (transcrição e .SRT preservados!): {err_msg}",
-                    1.0,
-                    "completed"
-                )
+                update_video_progress(vid, f"Aviso (transcrição e .SRT preservados!): {err_msg}", 1.0, "completed")
             else:
                 update_video_progress(vid, f"Erro: {err_msg}", 0.0, "error")
             finish_job_record(job_id, status="error", last_step="Processo encerrado abruptamente", error_detail=err_msg)
             # O worker caiu sem avisar ninguém: o aviso de falha sai daqui (E4).
             from app.notifications import notify_job_end
+
             notify_job_end(job_id)
         else:
             job = get_job_by_id(job_id)
@@ -452,17 +459,21 @@ def read_log_tail(log_path_str: str, max_lines: int = 250) -> str:
             if len(lines) > 1:
                 lines = lines[1:]
             tail_lines = lines[-max_lines:]
-            return "... (linhas anteriores omitidas — abra no Histórico Completo para ver tudo) ...\n" + "".join(tail_lines)
+            return "... (linhas anteriores omitidas — abra no Histórico Completo para ver tudo) ...\n" + "".join(
+                tail_lines
+            )
 
         with open(p, "r", encoding="utf-8", errors="replace") as f:
             lines = f.readlines()
         if max_lines > 0 and len(lines) > max_lines:
             omitted = len(lines) - max_lines
-            return f"... ({omitted} linhas anteriores omitidas — abra no Histórico Completo para ver tudo) ...\n" + "".join(lines[-max_lines:])
+            return (
+                f"... ({omitted} linhas anteriores omitidas — abra no Histórico Completo para ver tudo) ...\n"
+                + "".join(lines[-max_lines:])
+            )
         return "".join(lines)
     except Exception as e:
         return f"[Erro ao ler arquivo de log: {e}]"
-
 
 
 def launch_worker_subprocess(
@@ -479,8 +490,15 @@ def launch_worker_subprocess(
     # Tudo dentro da trava: dois cliques (ou a fila + um clique) não podem iniciar dois workers juntos.
     with PROCESS_LOCK:
         return _launch_worker_locked(
-            video_id, mode, manual_game, engine, custom_model, extra_context,
-            normalize_audio, separate_tracks, notify_end,
+            video_id,
+            mode,
+            manual_game,
+            engine,
+            custom_model,
+            extra_context,
+            normalize_audio,
+            separate_tracks,
+            notify_end,
         )
 
 
@@ -499,7 +517,7 @@ def _launch_worker_locked(
     if 0 in ACTIVE_PROCESSES:
         raise HTTPException(
             status_code=409,
-            detail="Já existe uma normalização de áudio em lote em execução. Aguarde ou cancele o lote antes."
+            detail="Já existe uma normalização de áudio em lote em execução. Aguarde ou cancele o lote antes.",
         )
     video = get_video_by_id(video_id, include_data=False)
     if not video:
@@ -511,7 +529,7 @@ def _launch_worker_locked(
             "already_running": True,
             "job_id": existing["job_id"],
             "pid": existing["proc"].pid,
-            "message": f"Este vídeo já está em processamento ativo (Job #{existing['job_id']}, PID {existing['proc'].pid})."
+            "message": f"Este vídeo já está em processamento ativo (Job #{existing['job_id']}, PID {existing['proc'].pid}).",
         }
 
     # Um vídeo por vez na placa de vídeo: Whisper large-v3 + SpeechBrain não cabem duas vezes em 8 GB.
@@ -544,7 +562,7 @@ def _launch_worker_locked(
             video_id=video_id,
             game_name=clean_game if clean_game else None,
             session_context=clean_ctx if clean_ctx else None,
-            save_default_context=bool(clean_game and clean_ctx)
+            save_default_context=bool(clean_game and clean_ctx),
         )
     if mode == "normalize_audio" or (mode == "full" and normalize_audio):
         AUDIO_NORM_CHECK_CACHE.pop(video_id, None)
@@ -562,11 +580,7 @@ def _launch_worker_locked(
             effective_model = "claude-web-manual"
 
     job_info = create_job_record(
-        video_id=video_id,
-        filename=video["filename"],
-        engine=engine,
-        model=effective_model,
-        manual_game=manual_game
+        video_id=video_id, filename=video["filename"], engine=engine, model=effective_model, manual_game=manual_game
     )
     job_id = job_info["job_id"]
 
@@ -583,13 +597,22 @@ def _launch_worker_locked(
 
     python_exe = str(VENV_PYTHON) if VENV_PYTHON.exists() else sys.executable
     cmd = [
-        python_exe, "-u", "-m", "app.worker",
-        "--job-id", str(job_id),
-        "--video-id", str(video_id),
-        "--mode", mode,
-        "--game", manual_game or "",
-        "--engine", engine or "gemini",
-        "--model", effective_model or ""
+        python_exe,
+        "-u",
+        "-m",
+        "app.worker",
+        "--job-id",
+        str(job_id),
+        "--video-id",
+        str(video_id),
+        "--mode",
+        mode,
+        "--game",
+        manual_game or "",
+        "--engine",
+        engine or "gemini",
+        "--model",
+        effective_model or "",
     ]
     context_file: Path | None = None
     if extra_context:

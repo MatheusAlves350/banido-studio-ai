@@ -1,4 +1,5 @@
 """Confirmar voz não pode gravar por cima de um processamento que começou no meio (issue #130)."""
+
 import threading
 import time
 

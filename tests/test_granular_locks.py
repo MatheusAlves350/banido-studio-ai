@@ -1,4 +1,5 @@
 """Testes de concorrência, barreira de restauração e ausência de deadlock para locks granulares."""
+
 from __future__ import annotations
 
 import gc
@@ -21,7 +22,9 @@ from app.transcription import edits as ed
 from app.transcription import glossary
 
 
-def _setup_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, video_names: tuple[str, ...] = ("video_a.mkv", "video_b.mkv")) -> dict[str, Any]:
+def _setup_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, video_names: tuple[str, ...] = ("video_a.mkv", "video_b.mkv")
+) -> dict[str, Any]:
     base = tmp_path / "base"
     obs = tmp_path / "obs"
     voices_dir = base / "vozes_amigos"
@@ -64,7 +67,13 @@ def _setup_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, video_names: tup
         mkv = Path(v["file_path"])
         segs = [
             {"start": 0.0, "end": 3.0, "speaker": "SPEAKER_01", "text": "fala inicial um", "cluster_tag": "SPEAKER_01"},
-            {"start": 3.5, "end": 6.0, "speaker": "SPEAKER_02", "text": "fala inicial dois", "cluster_tag": "SPEAKER_02"},
+            {
+                "start": 3.5,
+                "end": 6.0,
+                "speaker": "SPEAKER_02",
+                "text": "fala inicial dois",
+                "cluster_tag": "SPEAKER_02",
+            },
         ]
         db.save_video_result(
             v["id"],
@@ -355,7 +364,9 @@ def test_estresse_concorrencia_sem_deadlocks(tmp_path, monkeypatch):
     backup_zip = bk.create_backup()
 
     monkeypatch.setattr(voices, "_run_voice_harvest_subprocess", lambda **k: (time.sleep(0.01), {"ok": True})[1])
-    monkeypatch.setattr(voices, "_run_voice_rebuild_subprocess", lambda **k: (time.sleep(0.01), {"rebuilt_friends": []})[1])
+    monkeypatch.setattr(
+        voices, "_run_voice_rebuild_subprocess", lambda **k: (time.sleep(0.01), {"rebuilt_friends": []})[1]
+    )
     monkeypatch.setattr(voices, "execute_voice_bank_cleanup", lambda **k: {"removed": []})
     monkeypatch.setattr(voices, "plan_voice_bank_cleanup", lambda **k: {"friends": []})
 

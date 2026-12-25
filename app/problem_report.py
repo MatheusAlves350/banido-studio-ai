@@ -10,6 +10,7 @@ Segurança em duas camadas:
    chave, fala transcrita, caminho conhecido ou o valor de uma chave salva, o relatório é
    bloqueado (nada é entregue).
 """
+
 import io
 import json
 import platform
@@ -22,12 +23,15 @@ from pathlib import Path
 
 from app import config
 from app.diagnostics import (
-    _safe_version_label, build_diagnostic_report, cudnn_mismatch_hint, gpu_library_versions,
+    _safe_version_label,
+    build_diagnostic_report,
+    cudnn_mismatch_hint,
+    gpu_library_versions,
     sanitize_log_text,
 )
 from app.database import get_job_history, get_setting
 
-MAX_LOG_BYTES_TOTAL = 2 * 1024 * 1024   # "últimas 24 horas, ou os últimos 2 MB"
+MAX_LOG_BYTES_TOTAL = 2 * 1024 * 1024  # "últimas 24 horas, ou os últimos 2 MB"
 LOG_WINDOW = timedelta(hours=24)
 MAX_LOG_FILES = 15
 CRASH_WINDOW = timedelta(days=7)
@@ -36,9 +40,22 @@ MAX_CRASH_BYTES = 200 * 1024
 HISTORY_LIMIT = 20
 
 PACKAGES = [
-    "fastapi", "uvicorn", "pydantic", "faster-whisper", "ctranslate2", "speechbrain", "torch",
-    "torchaudio", "google-genai", "openai", "numpy", "scipy", "scikit-learn", "soundfile",
-    "pillow", "huggingface-hub",
+    "fastapi",
+    "uvicorn",
+    "pydantic",
+    "faster-whisper",
+    "ctranslate2",
+    "speechbrain",
+    "torch",
+    "torchaudio",
+    "google-genai",
+    "openai",
+    "numpy",
+    "scipy",
+    "scikit-learn",
+    "soundfile",
+    "pillow",
+    "huggingface-hub",
 ]
 SAFE_SETTING_KEYS = ("ai_provider", "google_model", "nvidia_model")
 SECRET_SETTING_KEYS = ("google_api_key", "nvidia_api_key", "discord_webhook_url")
@@ -66,6 +83,7 @@ def _configured_secrets() -> list[str]:
 
     try:
         from app import worker_control
+
         api_token = str(getattr(worker_control, "API_AUTH_TOKEN", "") or "").strip()
         if len(api_token) >= MIN_SECRET_LEN:
             valores.append(api_token)
@@ -113,6 +131,7 @@ def _known_dirs() -> list[tuple]:
 def mask_known_paths(text: str) -> str:
     """Troca as pastas configuradas por apelidos (<BASE_DIR>, <OBS_DIR>...)."""
     for texto, apelido in _known_dirs():
+
         def _replace(_m: re.Match[str], a: str = apelido) -> str:
             return a
 
@@ -136,6 +155,7 @@ def clean(text: str) -> str:
 
 
 # ------------------------------------------------------------------ conteúdo
+
 
 def _read_tail(path: Path, max_bytes: int) -> str:
     size = path.stat().st_size
@@ -218,10 +238,14 @@ def _versions_text() -> str:
 def _setup_check_text() -> str:
     try:
         from app.setup_check import run_setup_check
+
         res = run_setup_check()
     except Exception as e:  # o relatório sai mesmo se a checagem falhar
         return f"Não foi possível rodar a verificação: {e}"
-    linhas = [f"Pronto para usar: {'sim' if res.get('ready') else 'não'} | erros: {res.get('errors')} | avisos: {res.get('warnings')}", ""]
+    linhas = [
+        f"Pronto para usar: {'sim' if res.get('ready') else 'não'} | erros: {res.get('errors')} | avisos: {res.get('warnings')}",
+        "",
+    ]
     for item in res.get("items", []):
         linhas.append(f"[{str(item.get('status', '?')).upper()}] {item.get('title', '')}")
         for k in ("detail", "fix"):
@@ -233,16 +257,18 @@ def _setup_check_text() -> str:
 def _history_json() -> str:
     jobs = []
     for j in get_job_history(limit=HISTORY_LIMIT) or []:
-        jobs.append({
-            "id": j.get("id"),
-            "status": j.get("status"),
-            "engine": j.get("engine"),
-            "model": j.get("model"),
-            "started_at": j.get("started_at"),
-            "elapsed_sec": j.get("elapsed_sec"),
-            "last_step": clean(str(j.get("last_step") or "")),
-            "error_detail": clean(str(j.get("error_detail") or "")),
-        })
+        jobs.append(
+            {
+                "id": j.get("id"),
+                "status": j.get("status"),
+                "engine": j.get("engine"),
+                "model": j.get("model"),
+                "started_at": j.get("started_at"),
+                "elapsed_sec": j.get("elapsed_sec"),
+                "last_step": clean(str(j.get("last_step") or "")),
+                "error_detail": clean(str(j.get("error_detail") or "")),
+            }
+        )
     return json.dumps(jobs, ensure_ascii=False, indent=2)
 
 
@@ -258,8 +284,12 @@ def _settings_json() -> str:
         "servidor_em_rede": config.SERVER_HOST not in ("127.0.0.1", "localhost", "::1"),
         "porta": config.SERVER_PORT,
         "pastas": {
-            "BASE_DIR": "<BASE_DIR>", "OBS_DIR": "<OBS_DIR>", "TEMP_DIR": "<TEMP_DIR>",
-            "MODELS_DIR": "<MODELS_DIR>", "VOICE_BANK_DIR": "<VOICE_BANK_DIR>", "CLIPS_DIR": "<CLIPS_DIR>",
+            "BASE_DIR": "<BASE_DIR>",
+            "OBS_DIR": "<OBS_DIR>",
+            "TEMP_DIR": "<TEMP_DIR>",
+            "MODELS_DIR": "<MODELS_DIR>",
+            "VOICE_BANK_DIR": "<VOICE_BANK_DIR>",
+            "CLIPS_DIR": "<CLIPS_DIR>",
         },
     }
     for k in SAFE_SETTING_KEYS:
@@ -271,7 +301,9 @@ def _settings_json() -> str:
 
 def _diagnostic_markdown() -> str:
     recentes = get_job_history(limit=1)
-    rep = build_diagnostic_report(job=recentes[0] if recentes else None, strip_transcript_lines=True, redact_filenames=True)
+    rep = build_diagnostic_report(
+        job=recentes[0] if recentes else None, strip_transcript_lines=True, redact_filenames=True
+    )
     return clean(rep["report_markdown"])
 
 
@@ -308,6 +340,7 @@ def build_report_files(now: datetime | None = None) -> dict[str, str]:
 
 # ------------------------------------------------------------------ varredura final
 
+
 def scan_for_leaks(files: dict[str, str]) -> list[str]:
     """Lista o que ainda parece vazamento (nome do arquivo + motivo; nunca o conteúdo)."""
     segredos = _configured_secrets()
@@ -318,12 +351,15 @@ def scan_for_leaks(files: dict[str, str]) -> list[str]:
             continue
         # <ARQUIVO.mkv> é o apelido que a própria limpeza escreve; sem isso ela o trocaria de novo.
         neutro = re.sub(r"<ARQUIVO\.\w+>", "<ARQ>", texto).rstrip("\n")
-        if sanitize_log_text(
-            neutro,
-            strip_transcript_lines=True,
-            redact_filenames=True,
-            literal_secrets=segredos,
-        ) != neutro:
+        if (
+            sanitize_log_text(
+                neutro,
+                strip_transcript_lines=True,
+                redact_filenames=True,
+                literal_secrets=segredos,
+            )
+            != neutro
+        ):
             achados.append(f"{nome}: padrão de chave, caminho de usuário, IP, fala ou nome de arquivo")
         baixo = texto.lower()
         if any(d.lower() in baixo for d in dirs):

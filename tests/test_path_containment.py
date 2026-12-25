@@ -1,4 +1,5 @@
 """Testes de contenção de diretórios (CWE-22) no helper compartilhado e em todos os sinks de caminho."""
+
 import os
 import pytest
 from fastapi import HTTPException
@@ -107,8 +108,12 @@ def test_confirm_speaker_e_transcript_persist_rejeitam_file_path_e_srt_fora_de_o
     monkeypatch.setattr(config, "OBS_RECORDINGS_DIR", obs_dir)
     monkeypatch.setattr(voices, "_ensure_not_busy", lambda vid, desc: None)
     monkeypatch.setattr(voices, "resolve_canonical_friend_name", lambda nome: nome)
-    monkeypatch.setattr(voices, "export_srt_file", lambda segs, p: (_ for _ in ()).throw(AssertionError("não deveria gravar")))
-    monkeypatch.setattr(transcript, "export_srt_file", lambda segs, p: (_ for _ in ()).throw(AssertionError("não deveria gravar")))
+    monkeypatch.setattr(
+        voices, "export_srt_file", lambda segs, p: (_ for _ in ()).throw(AssertionError("não deveria gravar"))
+    )
+    monkeypatch.setattr(
+        transcript, "export_srt_file", lambda segs, p: (_ for _ in ()).throw(AssertionError("não deveria gravar"))
+    )
 
     # Caso 1: file_path fora de OBS_RECORDINGS_DIR
     bad_video_file = {

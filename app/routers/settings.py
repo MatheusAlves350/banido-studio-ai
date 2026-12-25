@@ -1,16 +1,13 @@
 """Rotas de configurações de IA, modelos e teste de chaves."""
+
 from fastapi import APIRouter
 from typing import Any
 from fastapi import HTTPException
 from pydantic import BaseModel
 
 from app import config
-from app.database import (
-    save_setting, get_setting
-)
-from app.model_catalog import (
-    DEFAULT_GOOGLE_MODEL, DEFAULT_NVIDIA_MODEL
-)
+from app.database import save_setting, get_setting
+from app.model_catalog import DEFAULT_GOOGLE_MODEL, DEFAULT_NVIDIA_MODEL
 from app.worker_control import (
     _mask_secret,
 )
@@ -76,6 +73,7 @@ def update_settings(req: SettingsModel):
 def get_models(provider: str, refresh: bool = False):
     """Lista de modelos do provedor (Gemini ou NVIDIA), com cache de 24 h e lista padrão como reserva."""
     from app.model_catalog import list_models, normalize_provider
+
     prov = normalize_provider(provider)
     if prov is None:
         raise HTTPException(status_code=404, detail="Provedor desconhecido. Use 'gemini' ou 'nvidia'.")
@@ -96,11 +94,9 @@ def test_google_key(req: TestKeyModel):
         return {"success": False, "error": "Nenhuma chave informada ou salva."}
     try:
         from app.ai.gemini import make_gemini_client
+
         client = make_gemini_client(key, timeout_sec=30.0)
-        resp = client.models.generate_content(
-            model=model,
-            contents="Responda apenas: OK"
-        )
+        resp = client.models.generate_content(model=model, contents="Responda apenas: OK")
         return {"success": True, "reply": (resp.text or "").strip(), "model": model}
     except Exception as e:
         return {"success": False, "error": str(e), "model": model}
@@ -114,11 +110,10 @@ def test_nvidia_key(req: TestKeyModel):
         return {"success": False, "error": "Nenhuma chave NVIDIA informada ou salva."}
     try:
         from openai import OpenAI
+
         client = OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=key, timeout=30.0)
         resp = client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": "Responda apenas: OK"}],
-            max_tokens=128
+            model=model, messages=[{"role": "user", "content": "Responda apenas: OK"}], max_tokens=128
         )
         reply_txt = (resp.choices[0].message.content or "").strip() if resp.choices else ""
         return {"success": True, "reply": reply_txt or "OK", "model": model}

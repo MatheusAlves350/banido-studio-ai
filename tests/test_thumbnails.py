@@ -1,4 +1,5 @@
 """B6: sugestão de miniatura."""
+
 import shutil
 import subprocess
 
@@ -9,9 +10,15 @@ from app import thumbnails as th
 
 
 def test_candidatos_nos_picos_afastados_entre_si():
-    d = {"hype_scores": [
-        {"start": 100, "end": 105, "score": 95}, {"start": 110, "end": 115, "score": 90},   # perto do primeiro
-        {"start": 500, "end": 505, "score": 80}, {"start": 900, "end": 905, "score": 60}], "highlights": []}
+    d = {
+        "hype_scores": [
+            {"start": 100, "end": 105, "score": 95},
+            {"start": 110, "end": 115, "score": 90},  # perto do primeiro
+            {"start": 500, "end": 505, "score": 80},
+            {"start": 900, "end": 905, "score": 60},
+        ],
+        "highlights": [],
+    }
     t = th.candidate_times(d, 2000)
     assert 102.5 in t and 502.5 in t and 112.5 not in t and 902.5 not in t
 
@@ -52,16 +59,37 @@ def test_pick_best_mais_nitidos_e_nunca_vazio():
 def test_texto_curto_sem_colchetes():
     assert th.clean_thumbnail_text("1. [Que isso] gente, olha só isso aqui!") == "Que isso gente, olha"
     assert th.clean_thumbnail_text("") == ""
-    out = th.suggest_thumbnail_texts({"main_game": "GTA V"}, lambda s, u, t: "NÃO ACREDITO\n- Deu ruim demais\nnão acredito\nterceiro texto")
+    out = th.suggest_thumbnail_texts(
+        {"main_game": "GTA V"}, lambda s, u, t: "NÃO ACREDITO\n- Deu ruim demais\nnão acredito\nterceiro texto"
+    )
     assert out == ["NÃO ACREDITO", "Deu ruim demais"]
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg ausente")
 def test_gera_miniaturas_em_video_sintetico(tmp_path):
     video = tmp_path / "v.mkv"
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=10:duration=60",
-                    "-c:v", "libx264", "-g", "10", str(video)], check=True)
-    d = {"hype_scores": [{"start": 10, "end": 15, "score": 90}, {"start": 40, "end": 45, "score": 85}], "highlights": []}
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=640x360:rate=10:duration=60",
+            "-c:v",
+            "libx264",
+            "-g",
+            "10",
+            str(video),
+        ],
+        check=True,
+    )
+    d = {
+        "hype_scores": [{"start": 10, "end": 15, "score": 90}, {"start": 40, "end": 45, "score": 85}],
+        "highlights": [],
+    }
     out = th.generate_thumbnails(video, tmp_path / "m", 3, d, 60.0)
     assert 3 <= len(out) <= 5
     for f in out:

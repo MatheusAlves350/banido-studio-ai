@@ -8,6 +8,7 @@ fácil de revisar, sem alterar a lógica de agrupamento nem as regras de pontua�
 - resgate de continuidade para interjeições curtas (< 0.90s);
 - escolha da melhor amostra limpa por locutor e resumo final nos logs.
 """
+
 from collections import Counter
 from typing import Any
 
@@ -202,13 +203,12 @@ def _select_stable_pairs(
     max_samples: int = MAX_CLUSTERING_STABLE_SEGMENTS,
 ) -> list[tuple[int, np.ndarray]]:
     all_stable_pairs = [
-        (idx, extracted_embs[idx]) for idx in unmatched_indices
-        if (float(segments[idx]["end"]) - float(segments[idx]["start"])) >= 1.4
-        and min_sub_sim.get(idx, 1.0) >= 0.28
+        (idx, extracted_embs[idx])
+        for idx in unmatched_indices
+        if (float(segments[idx]["end"]) - float(segments[idx]["start"])) >= 1.4 and min_sub_sim.get(idx, 1.0) >= 0.28
     ]
     clean_stable_pairs = [
-        pair for pair in all_stable_pairs
-        if not _overlaps_noisy_window(segments[pair[0]], noisy_windows)
+        pair for pair in all_stable_pairs if not _overlaps_noisy_window(segments[pair[0]], noisy_windows)
     ]
     if len(clean_stable_pairs) >= 6 or (all_stable_pairs and len(clean_stable_pairs) >= len(all_stable_pairs) * 0.5):
         filtered_out = len(all_stable_pairs) - len(clean_stable_pairs)
@@ -224,7 +224,8 @@ def _select_stable_pairs(
 
     if len(stable_pairs) < 2 and len(unmatched_indices) >= 2:
         fallback_pairs = [
-            (idx, extracted_embs[idx]) for idx in unmatched_indices
+            (idx, extracted_embs[idx])
+            for idx in unmatched_indices
             if (float(segments[idx]["end"]) - float(segments[idx]["start"])) >= 1.1
         ]
         if len(fallback_pairs) >= 2:
@@ -350,14 +351,17 @@ def _classify_unmatched_by_centroids(
     matched_by_name: dict[str, list[int]],
 ) -> None:
     """Classifica todas as falas restantes pelo centróide mais próximo (com verificação de margem)."""
-    only_one_speaker = (len(centroid_tags) <= 1 and len(matched_by_name) == 0)
+    only_one_speaker = len(centroid_tags) <= 1 and len(matched_by_name) == 0
     for idx in unmatched_indices:
         if idx in multi_speaker_indices:
             continue
         seg = segments[idx]
         dur = float(seg["end"]) - float(seg["start"])
         best_tag, best_sim, second_sim = _score_unmatched_segment(
-            extracted_embs[idx], centroid_tags, known_bank, session_profiles,
+            extracted_embs[idx],
+            centroid_tags,
+            known_bank,
+            session_profiles,
         )
         if only_one_speaker:
             thr = 0.35
@@ -365,9 +369,7 @@ def _classify_unmatched_by_centroids(
         else:
             thr = 0.46 if dur >= 1.0 else 0.48
             margin_ok = (
-                (len(centroid_tags) <= 1)
-                or _margin_ok_2dp(best_sim, second_sim, 0.04)
-                or (_sim_2dp(best_sim) >= 0.56)
+                (len(centroid_tags) <= 1) or _margin_ok_2dp(best_sim, second_sim, 0.04) or (_sim_2dp(best_sim) >= 0.56)
             )
         if best_tag and _sim_2dp(best_sim) >= thr and margin_ok:
             resolved_name = cluster_to_known.get(best_tag, best_tag)
@@ -391,8 +393,7 @@ def _assign_fallback_single_cluster(
     """Atribui fallback 'Voz_1' quando há menos de 2 trechos estáveis para clusterizar."""
     centroid_tags: dict[str, np.ndarray] = {}
     fallback_vecs = [
-        extracted_embs[idx] for idx in unmatched_indices
-        if idx not in multi_speaker_indices and idx in extracted_embs
+        extracted_embs[idx] for idx in unmatched_indices if idx not in multi_speaker_indices and idx in extracted_embs
     ]
     if fallback_vecs:
         fb_centroid = _normalize_vec(np.mean(fallback_vecs, axis=0))
@@ -426,12 +427,18 @@ def _cluster_unmatched_segments(
     if len(stable_pairs) < 2:
         if len(unmatched_indices) > 0:
             centroid_tags = _assign_fallback_single_cluster(
-                segments, unmatched_indices, multi_speaker_indices, extracted_embs, known_bank, session_profiles,
+                segments,
+                unmatched_indices,
+                multi_speaker_indices,
+                extracted_embs,
+                known_bank,
+                session_profiles,
             )
         return centroid_tags, cluster_to_known
 
     try:
         from sklearn.cluster import AgglomerativeClustering
+
         stable_vecs = [p[1] for p in stable_pairs]
 
         # Limiar mais restrito (0.45 => sim >= 0.55) impede fundir duas pessoas diferentes na mesma Voz_X
@@ -452,11 +459,20 @@ def _cluster_unmatched_segments(
         raw_centroids, raw_sizes = _compute_pruned_centroids(stable_vecs, raw_labels, top_clusters)
         merged_groups = _merge_similar_centroids(raw_centroids, raw_sizes)
         centroid_tags, cluster_to_known = _reconcile_clusters_with_known_bank(
-            merged_groups, known_bank, session_profiles,
+            merged_groups,
+            known_bank,
+            session_profiles,
         )
         _classify_unmatched_by_centroids(
-            segments, unmatched_indices, multi_speaker_indices, extracted_embs,
-            centroid_tags, cluster_to_known, known_bank, session_profiles, matched_by_name,
+            segments,
+            unmatched_indices,
+            multi_speaker_indices,
+            extracted_embs,
+            centroid_tags,
+            cluster_to_known,
+            known_bank,
+            session_profiles,
+            matched_by_name,
         )
     except Exception as e:
         print(f"[VOZES] Aviso no agrupamento: {e}. Mantendo como 'Discord'.", flush=True)
@@ -511,12 +527,8 @@ def _is_ambiguous_overlap_mixture(
     cur_spk = str(seg.get("speaker") or "")
     _, b_sim, _, s_sim = _score_speaker_dict(emb, active_ref_vecs)
     in_noisy_window = _overlaps_noisy_window(seg, noisy_windows)
-    ambiguous = (cur_spk == "Discord") or (
-        in_noisy_window and b_sim < 0.50 and (b_sim - s_sim) < 0.06
-    )
-    return ambiguous and s_sim >= 0.30 and (
-        (b_sim - s_sim) < 0.04 or seg_min_sub_sim < 0.22 or in_noisy_window
-    )
+    ambiguous = (cur_spk == "Discord") or (in_noisy_window and b_sim < 0.50 and (b_sim - s_sim) < 0.06)
+    return ambiguous and s_sim >= 0.30 and ((b_sim - s_sim) < 0.04 or seg_min_sub_sim < 0.22 or in_noisy_window)
 
 
 def _apply_multi_speaker_labels(
@@ -548,7 +560,11 @@ def _detect_and_mark_overlaps(
 ) -> None:
     """Etapa 3: marca falas sobrepostas como 'Vários' quando há >= 2 locutores ativos no vídeo."""
     active_ref_vecs = _build_active_ref_vecs(
-        known_bank, session_profiles, matched_by_name, centroid_tags, cluster_to_known,
+        known_bank,
+        session_profiles,
+        matched_by_name,
+        centroid_tags,
+        cluster_to_known,
     )
     if len(active_ref_vecs) < 2:
         _apply_multi_speaker_labels(segments, multi_speaker_indices)
@@ -558,7 +574,11 @@ def _detect_and_mark_overlaps(
         if idx in multi_speaker_indices or idx not in extracted_embs:
             continue
         if _has_multi_speaker_subvectors(seg_sub_embs.get(idx), active_ref_vecs) or _is_ambiguous_overlap_mixture(
-            segments[idx], extracted_embs[idx], min_sub_sim.get(idx, 1.0), noisy_windows, active_ref_vecs,
+            segments[idx],
+            extracted_embs[idx],
+            min_sub_sim.get(idx, 1.0),
+            noisy_windows,
+            active_ref_vecs,
         ):
             multi_speaker_indices.add(idx)
 
@@ -577,11 +597,7 @@ def _find_nearest_identified_neighbor(
     step_range = range(pos - 1, -1, -1) if direction < 0 else range(pos + 1, len(discord_indices))
     for n_pos in step_range:
         n_seg = segments[discord_indices[n_pos]]
-        gap = (
-            float(seg["start"]) - float(n_seg["end"])
-            if direction < 0
-            else float(n_seg["start"]) - float(seg["end"])
-        )
+        gap = float(seg["start"]) - float(n_seg["end"]) if direction < 0 else float(n_seg["start"]) - float(seg["end"])
         n_name = str(n_seg.get("speaker") or "").strip()
         if n_name.lower() not in generic_skip:
             return n_name, gap
@@ -670,9 +686,9 @@ def _collect_speaker_samples(
         # Sobreposição apenas entre faixas (Host × Discord) mantém o WAV do Discord limpo;
         # filtramos mistura intra-Discord (multi_speaker) e janelas ruidosas (Soundpad/caos).
         clean_idxs = [
-            i for i in idx_list
-            if not segments[i].get("multi_speaker")
-            and not _overlaps_noisy_window(segments[i], noisy_windows)
+            i
+            for i in idx_list
+            if not segments[i].get("multi_speaker") and not _overlaps_noisy_window(segments[i], noisy_windows)
         ]
 
         def _quality_score(i: int) -> float:

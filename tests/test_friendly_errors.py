@@ -1,4 +1,5 @@
 """Erros em linguagem simples (item E6): cada erro conhecido gera a mensagem esperada e o original é mantido."""
+
 import uuid
 
 import pytest
@@ -83,6 +84,7 @@ def test_friendly_text_junta_o_que_houve_e_o_que_fazer():
 
 def test_detalhes_do_video_com_erro_trazem_a_explicacao(tmp_path):
     from app.database import get_connection
+
     client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
     nome = f"e6_{uuid.uuid4().hex[:8]}.mkv"  # nome novo a cada execução: o banco de teste persiste
     conn = get_connection()
@@ -115,14 +117,14 @@ def test_erro_de_disco_identifica_pasta_e_espaco_do_volume_afetado(monkeypatch, 
     monkeypatch.setattr(friendly_errors, "TEMP_DIR", temp_dir)
 
     free_map = {
-        str(obs_dir): int(1.2 * (1024 ** 3)),
-        str(clips_dir): int(3.4 * (1024 ** 3)),
-        str(temp_dir): int(50.0 * (1024 ** 3)),
+        str(obs_dir): int(1.2 * (1024**3)),
+        str(clips_dir): int(3.4 * (1024**3)),
+        str(temp_dir): int(50.0 * (1024**3)),
     }
     monkeypatch.setattr(
         friendly_errors.shutil,
         "disk_usage",
-        lambda p: Uso(100 * (1024 ** 3), 0, free_map[str(p)]),
+        lambda p: Uso(100 * (1024**3), 0, free_map[str(p)]),
     )
 
     info_obs = explain(f"OSError: [Errno 28] No space left on device: '{obs_dir / 'live.mkv'}'")
@@ -148,14 +150,14 @@ def test_erro_de_disco_identifica_pasta_e_espaco_do_volume_afetado(monkeypatch, 
     monkeypatch.setattr(friendly_errors, "CLIPS_DIR", win_clips)
     monkeypatch.setattr(friendly_errors, "TEMP_DIR", win_temp)
     win_free = {
-        str(win_obs): int(0.8 * (1024 ** 3)),
-        str(win_clips): int(2.5 * (1024 ** 3)),
-        str(win_temp): int(80.0 * (1024 ** 3)),
+        str(win_obs): int(0.8 * (1024**3)),
+        str(win_clips): int(2.5 * (1024**3)),
+        str(win_temp): int(80.0 * (1024**3)),
     }
     monkeypatch.setattr(
         friendly_errors.shutil,
         "disk_usage",
-        lambda p: Uso(100 * (1024 ** 3), 0, win_free[str(p)]),
+        lambda p: Uso(100 * (1024**3), 0, win_free[str(p)]),
     )
 
     info_win = explain(r"[WinError 112] There is not enough space on the disk: 'E:\outro_arquivo.mkv'")
@@ -239,5 +241,3 @@ def test_reset_video_com_erro_sem_video_data_volta_para_unprocessed(tmp_path):
     assert atual["status"] == "unprocessed"
     assert atual["progress_pct"] == 0.0
     assert has_video_data(vid) is False
-
-

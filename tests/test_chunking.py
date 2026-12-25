@@ -1,4 +1,5 @@
 """Testes unitários diretos para `_refine_whisper_segment` e auxiliares em `app.transcription.chunking`."""
+
 from types import SimpleNamespace
 
 import numpy as np

@@ -1,4 +1,5 @@
 """Testes de regressão e benchmark da busca otimizada na transcrição."""
+
 import json
 import subprocess
 from pathlib import Path

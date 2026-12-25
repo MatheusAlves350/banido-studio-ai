@@ -1,4 +1,5 @@
 """Filtro de alucinações do Whisper (frases típicas de silêncio e repetição)."""
+
 import re
 
 
@@ -57,6 +58,7 @@ WHISPER_HALLUCINATION_SILENCE_THRESHOLD = 2.0
 def _normalize_for_hallucination(text: str) -> str:
     """Minúsculas, sem acentos e sem pontuação (hífens viram espaço, espaços colapsados)."""
     import unicodedata
+
     low = unicodedata.normalize("NFKD", str(text or "").lower())
     low = "".join(ch for ch in low if not unicodedata.combining(ch))
     low = re.sub(r"[^a-z0-9\s]", " ", low)
@@ -93,7 +95,8 @@ def _is_whisper_hallucination(
     # Métricas de confiança: só descartam quando o modelo está inseguro em mais de um sinal,
     # para não perder falas reais de baixo volume.
     if (
-        no_speech_prob is not None and avg_logprob is not None
+        no_speech_prob is not None
+        and avg_logprob is not None
         and no_speech_prob > WHISPER_NO_SPEECH_PROB_LIMIT
         and avg_logprob < WHISPER_AVG_LOGPROB_LIMIT
     ):

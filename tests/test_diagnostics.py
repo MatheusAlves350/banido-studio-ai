@@ -4,16 +4,18 @@ import re
 def test_sanitize_log_text_redacts_secrets_paths_ips_and_transcripts():
     from app.diagnostics import sanitize_log_text
 
-    raw = "\n".join([
-        "GOOGLE_API_KEY=AIzaSyDummyKey1234567890abcdefghijk",
-        "NVIDIA_API_KEY=nvapi-1234567890abcdef",
-        "Authorization: Bearer super_secret_token_99999",
-        r"Abrindo C:\Users\Matheus\Videos\2026-07-26 18-32-49.mkv",
-        "Log em /home/fulano/banido/data/log.txt no IP 192.168.1.42 (local 127.0.0.1)",
-        "[FALA #0001] [00:00:05 -> 00:00:08] [Host]: fala privada da call",
-        "[FALA #0002] [00:00:09 -> 00:00:12] [Discord]: outra fala privada",
-        "Traceback: RuntimeError: falha simulada",
-    ])
+    raw = "\n".join(
+        [
+            "GOOGLE_API_KEY=AIzaSyDummyKey1234567890abcdefghijk",
+            "NVIDIA_API_KEY=nvapi-1234567890abcdef",
+            "Authorization: Bearer super_secret_token_99999",
+            r"Abrindo C:\Users\Matheus\Videos\2026-07-26 18-32-49.mkv",
+            "Log em /home/fulano/banido/data/log.txt no IP 192.168.1.42 (local 127.0.0.1)",
+            "[FALA #0001] [00:00:05 -> 00:00:08] [Host]: fala privada da call",
+            "[FALA #0002] [00:00:09 -> 00:00:12] [Discord]: outra fala privada",
+            "Traceback: RuntimeError: falha simulada",
+        ]
+    )
 
     clean = sanitize_log_text(raw, strip_transcript_lines=True, redact_filenames=True)
     assert "AIzaSy" not in clean
@@ -44,6 +46,7 @@ def test_diagnostics_endpoint_requires_token_and_returns_sanitized_report(tmp_pa
     db.init_db()
 
     from pathlib import Path
+
     job = db.create_job_record(video_id=1, filename="sessao_teste.mkv", engine="gemini", model="gemini-2.5-flash")
     Path(job["log_file"]).write_text(
         "[FALA #0001] [00:00:01 -> 00:00:03] [Host]: segredo da call\n"
@@ -128,20 +131,22 @@ def test_sanitize_log_text_e_report_ocultam_segredos_runtime_sem_prefixo(tmp_pat
 def test_sanitize_log_text_oculta_sobrenomes_em_todos_formatos_windows():
     from app.diagnostics import sanitize_log_text
 
-    raw = "\n".join([
-        r"Barra simples: C:\Users\Nome Sobrenome\Videos\gravacao.mkv",
-        "Barra normal: C:/Users/Nome Sobrenome/Videos/gravacao.mkv",
-        r'JSON escapado: {"path": "C:\\Users\\Nome Sobrenome\\Videos\\gravacao.mkv"}',
-        r"Sem unidade: \\Users\\Nome Sobrenome\\Videos\\gravacao.mkv",
-        "macOS: /Users/Nome Sobrenome/Movies/gravacao.mkv",
-    ])
+    raw = "\n".join(
+        [
+            r"Barra simples: C:\Users\Nome Sobrenome\Videos\gravacao.mkv",
+            "Barra normal: C:/Users/Nome Sobrenome/Videos/gravacao.mkv",
+            r'JSON escapado: {"path": "C:\\Users\\Nome Sobrenome\\Videos\\gravacao.mkv"}',
+            r"Sem unidade: \\Users\\Nome Sobrenome\\Videos\\gravacao.mkv",
+            "macOS: /Users/Nome Sobrenome/Movies/gravacao.mkv",
+        ]
+    )
 
     clean = sanitize_log_text(raw)
     assert "Nome" not in clean
     assert "Sobrenome" not in clean
     assert r"C:\Users\<USER>\Videos\gravacao.mkv" in clean
     assert "C:/Users/<USER>/Videos/gravacao.mkv" in clean
-    assert r'C:\\Users\\<USER>\\Videos\\gravacao.mkv' in clean
+    assert r"C:\\Users\\<USER>\\Videos\\gravacao.mkv" in clean
     assert r"\\Users\\<USER>\\Videos\\gravacao.mkv" in clean
     assert "/Users/<USER>/Movies/gravacao.mkv" in clean
 
@@ -162,11 +167,13 @@ def test_build_diagnostic_report_usa_find_mkvpropedit_fora_do_path_e_exibe_cpu(m
 def test_sanitize_log_text_nao_trunca_frase_apos_caminho_windows_sem_subpasta():
     from app.diagnostics import sanitize_log_text
 
-    raw = "\n".join([
-        r"Erro ao abrir C:\Users\Joao no disco principal",
-        r"Falha em C:\Users\Joao e depois em D:\Videos\clipe.mkv",
-        r"Subpasta com espaço: C:\Users\Nome Sobrenome\Videos\gravacao.mkv",
-    ])
+    raw = "\n".join(
+        [
+            r"Erro ao abrir C:\Users\Joao no disco principal",
+            r"Falha em C:\Users\Joao e depois em D:\Videos\clipe.mkv",
+            r"Subpasta com espaço: C:\Users\Nome Sobrenome\Videos\gravacao.mkv",
+        ]
+    )
 
     clean = sanitize_log_text(raw)
     lines = clean.splitlines()
@@ -180,14 +187,16 @@ def test_sanitize_log_text_nao_trunca_frase_apos_caminho_windows_sem_subpasta():
 def test_sanitize_log_text_preserva_versoes_quatro_numeros_e_mascara_ips_reais():
     from app.diagnostics import sanitize_log_text
 
-    raw = "\n".join([
-        "- nvidia-cudnn-cu12: 9.1.0.70",
-        "- nvidia-cublas-cu12: 12.1.3.1",
-        "- **Bibliotecas de GPU:** ctranslate2 `4.5.0` | nvidia-cudnn-cu12 `9.1.0.70` | nvidia-cublas-cu12 `12.1.3.1`",
-        "Versão: 10.0.190.1 | driver 551.86.0.1 | octeto inválido 256.1.2.3",
-        "Falha de rede em 203.0.113.7 e 192.168.1.42 (locais 127.0.0.1 e 0.0.0.0)",
-        "- host: 198.51.100.23",
-    ])
+    raw = "\n".join(
+        [
+            "- nvidia-cudnn-cu12: 9.1.0.70",
+            "- nvidia-cublas-cu12: 12.1.3.1",
+            "- **Bibliotecas de GPU:** ctranslate2 `4.5.0` | nvidia-cudnn-cu12 `9.1.0.70` | nvidia-cublas-cu12 `12.1.3.1`",
+            "Versão: 10.0.190.1 | driver 551.86.0.1 | octeto inválido 256.1.2.3",
+            "Falha de rede em 203.0.113.7 e 192.168.1.42 (locais 127.0.0.1 e 0.0.0.0)",
+            "- host: 198.51.100.23",
+        ]
+    )
 
     clean = sanitize_log_text(raw)
     assert "- nvidia-cudnn-cu12: 9.1.0.70" in clean
@@ -206,5 +215,3 @@ def test_sanitize_log_text_preserva_versoes_quatro_numeros_e_mascara_ips_reais()
     assert "- host: <IP>" in clean
     # Idempotência para scan_for_leaks
     assert sanitize_log_text(clean) == clean
-
-

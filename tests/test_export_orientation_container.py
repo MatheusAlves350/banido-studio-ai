@@ -1,4 +1,5 @@
 """Testes para exportação desacoplada de orientação (16:9 / 9:16) e contêiner (MKV / MP4)."""
+
 import shutil
 import subprocess
 import time
@@ -25,7 +26,7 @@ def _criar_video_db(tmp_path):
     conn = get_connection()
     conn.execute(
         "INSERT INTO videos (filename, file_path, status, file_size_bytes, duration_sec) VALUES (?, ?, 'completed', ?, ?)",
-        (nome, str(arq), 500 * 1024 ** 2, 600.0),
+        (nome, str(arq), 500 * 1024**2, 600.0),
     )
     conn.commit()
     vid = conn.execute("SELECT id FROM videos WHERE filename=?", (nome,)).fetchone()[0]
@@ -35,8 +36,14 @@ def _criar_video_db(tmp_path):
 
 def _gerar_mkv_teste(path, *, duration=6, width=320, height=180, audio_tracks=2, audio_codec="aac"):
     cmd = [
-        "ffmpeg", "-v", "error", "-y",
-        "-f", "lavfi", "-i", f"testsrc=size={width}x{height}:rate=15:duration={duration}",
+        "ffmpeg",
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        f"testsrc=size={width}x{height}:rate=15:duration={duration}",
     ]
     for idx in range(audio_tracks):
         freq = 440 + idx * 220
@@ -52,7 +59,8 @@ def test_cmd_16_9_mp4_preserva_video_copy_e_faststart_com_audio_aac(tmp_path, mo
     captured = []
     monkeypatch.setattr(lm, "CLIPS_DIR", tmp_path / "Cortes")
     monkeypatch.setattr(
-        lm, "inspect_mkv_audio_norm",
+        lm,
+        "inspect_mkv_audio_norm",
         lambda _p: {
             "audio_streams": 3,
             "video_streams": 1,
@@ -96,7 +104,8 @@ def test_cmd_16_9_mp4_converte_audio_incompativel_para_aac_320k_preservando_vide
     captured = []
     monkeypatch.setattr(lm, "CLIPS_DIR", tmp_path / "Cortes")
     monkeypatch.setattr(
-        lm, "inspect_mkv_audio_norm",
+        lm,
+        "inspect_mkv_audio_norm",
         lambda _p: {
             "audio_streams": 1,
             "video_streams": 1,
@@ -135,7 +144,8 @@ def test_cmd_16_9_mp4_com_normalizacao_ativa_mantem_video_copy(tmp_path, monkeyp
     captured = []
     monkeypatch.setattr(lm, "CLIPS_DIR", tmp_path / "Cortes")
     monkeypatch.setattr(
-        lm, "inspect_mkv_audio_norm",
+        lm,
+        "inspect_mkv_audio_norm",
         lambda _p: {
             "audio_streams": 3,
             "video_streams": 1,
@@ -176,7 +186,8 @@ def test_cmd_9_16_combina_filtro_video_com_youtube_gold_e_crf16(tmp_path, monkey
     verify_calls = []
     monkeypatch.setattr(lm, "CLIPS_DIR", tmp_path / "Cortes")
     monkeypatch.setattr(
-        lm, "inspect_mkv_audio_norm",
+        lm,
+        "inspect_mkv_audio_norm",
         lambda _p: {
             "audio_streams": 3,
             "video_streams": 1,
@@ -191,10 +202,10 @@ def test_cmd_9_16_combina_filtro_video_com_youtube_gold_e_crf16(tmp_path, monkey
     )
     monkeypatch.setattr(lm, "run_silent", lambda cmd, **kw: captured.append(cmd))
     monkeypatch.setattr(
-        lm, "verify_clip",
+        lm,
+        "verify_clip",
         lambda path, dur, tracks, expected_dimensions=None: (
-            verify_calls.append((tracks, expected_dimensions))
-            or {"status": "ok", "message": "Corte conferido."}
+            verify_calls.append((tracks, expected_dimensions)) or {"status": "ok", "message": "Corte conferido."}
         ),
     )
 
@@ -256,7 +267,8 @@ def test_clip_verify_valida_dimensoes_9_16():
 def test_api_cut_compatibilidade_e_novos_campos(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(
-        media, "export_lossless_highlight",
+        media,
+        "export_lossless_highlight",
         lambda *a, **k: calls.append(k) or {"success": True, "filename": f"c.{k.get('container', 'mkv')}"},
     )
     monkeypatch.setattr(cut_batch, "free_bytes", lambda _d: None)
@@ -264,7 +276,8 @@ def test_api_cut_compatibilidade_e_novos_campos(tmp_path, monkeypatch):
 
     # Sem os novos campos: mantém padrão retrocompatível 16_9 + mkv
     r_default = client.post(
-        "/api/cut", headers=H,
+        "/api/cut",
+        headers=H,
         json={"video_id": vid, "start_sec": 5, "end_sec": 20, "title": "Padrao"},
     )
     assert r_default.status_code == 200
@@ -275,7 +288,8 @@ def test_api_cut_compatibilidade_e_novos_campos(tmp_path, monkeypatch):
 
     # Com os novos campos preenchidos
     r_vert = client.post(
-        "/api/cut", headers=H,
+        "/api/cut",
+        headers=H,
         json={
             "video_id": vid,
             "start_sec": 5,
@@ -295,7 +309,8 @@ def test_api_cut_compatibilidade_e_novos_campos(tmp_path, monkeypatch):
 
     # Valores inválidos são rejeitados com 422
     r_bad = client.post(
-        "/api/cut", headers=H,
+        "/api/cut",
+        headers=H,
         json={"video_id": vid, "start_sec": 5, "end_sec": 20, "title": "Bad", "container": "avi"},
     )
     assert r_bad.status_code == 422
@@ -320,7 +335,8 @@ def test_api_cut_batch_propaga_orientacao_e_container(tmp_path, monkeypatch):
     vid, _ = _criar_video_db(tmp_path)
 
     r = client.post(
-        "/api/cut/batch", headers=H,
+        "/api/cut/batch",
+        headers=H,
         json={
             "video_id": vid,
             "items": [
@@ -359,7 +375,10 @@ def test_ffmpeg_real_16_9_mp4_remux_lossless(tmp_path, monkeypatch):
     _gerar_mkv_teste(src, duration=8, width=320, height=180, audio_tracks=2, audio_codec="aac")
 
     res = lm.export_lossless_highlight(
-        src, 1.0, 5.0, "RemuxMP4",
+        src,
+        1.0,
+        5.0,
+        "RemuxMP4",
         boost_discord=False,
         keep_all_tracks=True,
         exact_cut=False,
@@ -389,7 +408,10 @@ def test_ffmpeg_real_9_16_layouts_em_mp4_e_mkv(tmp_path, monkeypatch, layout, co
     _gerar_mkv_teste(src, duration=6, width=320, height=180, audio_tracks=2, audio_codec="aac")
 
     res = lm.export_lossless_highlight(
-        src, 1.0, 4.0, f"Vert_{layout}_{container}",
+        src,
+        1.0,
+        4.0,
+        f"Vert_{layout}_{container}",
         boost_discord=True,
         keep_all_tracks=keep_all,
         exact_cut=False,
@@ -412,7 +434,10 @@ def test_ffmpeg_real_preview_9_16(tmp_path):
     _gerar_mkv_teste(src, duration=6, width=320, height=180, audio_tracks=1, audio_codec="aac")
     out = tmp_path / "previews" / "vert.mp4"
     ok = clip_preview.build_preview_proxy(
-        src, 1.0, 4.0, out,
+        src,
+        1.0,
+        4.0,
+        out,
         orientation="9_16",
         vertical_layout="split_screen",
         cam_corner="bottom_left",

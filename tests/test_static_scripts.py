@@ -3,6 +3,7 @@
 O antigo app.js foi dividido em app/static/js/*.js. Sao scripts classicos (sem
 `type="module"`), que compartilham o mesmo escopo global, como antes.
 """
+
 import json
 import re
 import subprocess
@@ -10,9 +11,29 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 ESTATICOS = Path(__file__).resolve().parent.parent / "app" / "static"
-ORDEM = ["api", "state", "utils", "events", "status", "videos",
-         "transcript", "transcript_edit", "speakers", "highlights", "processing", "history", "settings", "glossary",
-         "cut_batch", "clip_preview", "tokens", "validation", "titles", "mosaics", "thumbnails"]
+ORDEM = [
+    "api",
+    "state",
+    "utils",
+    "events",
+    "status",
+    "videos",
+    "transcript",
+    "transcript_edit",
+    "speakers",
+    "highlights",
+    "processing",
+    "history",
+    "settings",
+    "glossary",
+    "cut_batch",
+    "clip_preview",
+    "tokens",
+    "validation",
+    "titles",
+    "mosaics",
+    "thumbnails",
+]
 
 
 def _todos_scripts_do_html():
@@ -30,7 +51,7 @@ def test_scripts_da_interface_na_ordem():
     assert todos[0] == "theme.js"
     scripts = _scripts_do_html()
     esperado = [f"js/{n}.js" for n in ORDEM]
-    assert scripts[:len(esperado)] == esperado
+    assert scripts[: len(esperado)] == esperado
     raiz_em_disco = sorted(p.name for p in ESTATICOS.glob("*.js"))
     assert "theme.js" in raiz_em_disco
     for outro in raiz_em_disco:
@@ -89,15 +110,9 @@ def test_botoes_de_ajuda_usam_popovertargetaction_toggle():
         alvo = btn.get("popovertarget")
         acao = btn.get("popovertargetaction")
         assert acao != "show", f"Botão de ajuda '{alvo}' não deve usar popovertargetaction='show'"
-        assert acao == "toggle", (
-            f"Botão de ajuda '{alvo}' deve usar popovertargetaction='toggle', encontrado {acao!r}"
-        )
-        assert btn.get("aria-expanded") == "false", (
-            f"Botão de ajuda '{alvo}' deve iniciar com aria-expanded='false'"
-        )
-        assert alvo in parser.help_popover_ids, (
-            f"Botão de ajuda aponta para popover inexistente: {alvo!r}"
-        )
+        assert acao == "toggle", f"Botão de ajuda '{alvo}' deve usar popovertargetaction='toggle', encontrado {acao!r}"
+        assert btn.get("aria-expanded") == "false", f"Botão de ajuda '{alvo}' deve iniciar com aria-expanded='false'"
+        assert alvo in parser.help_popover_ids, f"Botão de ajuda aponta para popover inexistente: {alvo!r}"
 
 
 def test_scripts_raiz_nao_redefinem_helpers_compartilhados():
@@ -504,4 +519,3 @@ console.log(JSON.stringify({
     assert fallback["startFocusCalls"] == 1
     assert fallback["activeId"] == "manual-cut-start"
     assert fallback["toastStillPresent"] is False
-

@@ -7,6 +7,7 @@ Valida o padrão reutilizável de indicador de estado em ``app/static/js/utils.j
 - Contraste >= 4.5:1 para texto e >= 3.0:1 para ícones nos temas escuro e claro.
 - Distinção visual preservada em ``@media (forced-colors: active)``.
 """
+
 import functools
 import http.server
 import json
@@ -28,11 +29,9 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "app" / "static"
 
 
 def _iniciar_servidor_estatico(setup_payload: dict | None = None):
-    payload_bytes = json.dumps(
-        setup_payload
-        if setup_payload is not None
-        else {"items": [], "errors": 0}
-    ).encode("utf-8")
+    payload_bytes = json.dumps(setup_payload if setup_payload is not None else {"items": [], "errors": 0}).encode(
+        "utf-8"
+    )
 
     class Handler(http.server.SimpleHTTPRequestHandler):
         def do_GET(self):
@@ -41,7 +40,7 @@ def _iniciar_servidor_estatico(setup_payload: dict | None = None):
                 self.path = "/index.html"
                 return super().do_GET()
             if caminho.startswith("/static/"):
-                self.path = caminho[len("/static"):]
+                self.path = caminho[len("/static") :]
                 return super().do_GET()
             if caminho.startswith("/api/"):
                 if caminho == "/api/setup/check":
@@ -116,9 +115,7 @@ def test_contraste_indicadores_de_estado_temas_escuro_e_claro():
             # Fundo de .status-indicator / .tag-badge usa 8% do token sobre --panel
             badge_bg = _blend_alpha(fg_rgb, panel_rgb, 0.08)
             text_ratio = _contrast_ratio(fg_rgb, badge_bg)
-            assert text_ratio >= 4.5, (
-                f"{theme_name} {token} sobre fundo do badge: {text_ratio:.2f}:1 (< 4.5:1)"
-            )
+            assert text_ratio >= 4.5, f"{theme_name} {token} sobre fundo do badge: {text_ratio:.2f}:1 (< 4.5:1)"
             # Ícones SVG usam currentColor, atendendo também >= 3.0:1 (SC 1.4.11)
             assert text_ratio >= 3.0
 

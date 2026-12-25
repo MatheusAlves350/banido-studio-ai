@@ -1,4 +1,5 @@
 """F1: captura da causa de queda do worker. Sem GPU, sem modelos e sem rede."""
+
 import time
 from pathlib import Path
 
@@ -66,7 +67,11 @@ def test_sucesso_apaga_os_arquivos(tmp_path):
 
 
 def test_relatorio_de_queda_junta_tudo_e_limpa_os_brutos(tmp_path, monkeypatch):
-    monkeypatch.setattr(cc, "windows_fault_module", lambda pid: {"module": "cudnn_ops64_9.dll", "exception": "0xc0000409", "offset": "0x1234", "app": "python.exe"})
+    monkeypatch.setattr(
+        cc,
+        "windows_fault_module",
+        lambda pid: {"module": "cudnn_ops64_9.dll", "exception": "0xc0000409", "offset": "0x1234", "app": "python.exe"},
+    )
     cc.start(14, tmp_path)
     cc.set_stage("SpeechBrain")
     time.sleep(0.2)
@@ -175,4 +180,3 @@ def test_windows_fault_module_usa_fallback_systemroot_quando_wevtutil_fora_do_pa
     assert fault["module"] == "ucrtbase.dll"
     assert len(chamadas) == 1
     assert chamadas[0][0] == str(wevtutil_exe)
-

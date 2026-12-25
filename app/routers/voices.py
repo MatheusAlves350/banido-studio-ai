@@ -1,4 +1,5 @@
 """Rotas de vozes: prévia de falantes, confirmação, desfazer, coleta e gerenciamento do banco."""
+
 import copy
 import re
 import time
@@ -80,7 +81,8 @@ def _get_speaker_preview_candidates(
     # Fallback para vídeos legados (sem `candidates`) ou para o anfitrião
     tag_low = speaker_tag.strip().lower()
     matching = [
-        s for s in segments
+        s
+        for s in segments
         if str(s.get("cluster_tag", "")).strip().lower() == tag_low
         or str(s.get("speaker", "")).strip().lower() == tag_low
     ]
@@ -99,11 +101,13 @@ def _get_speaker_preview_candidates(
     if not is_host and speaker_tag in samples:
         info = samples[speaker_tag] or {}
         if info.get("start") is not None and info.get("end") is not None:
-            out.append({
-                "start": float(info["start"]),
-                "end": float(info["end"]),
-                "text": str(info.get("text", "")),
-            })
+            out.append(
+                {
+                    "start": float(info["start"]),
+                    "end": float(info["end"]),
+                    "text": str(info.get("text", "")),
+                }
+            )
 
     for seg in ranked:
         if len(out) >= max_clips:
@@ -112,11 +116,13 @@ def _get_speaker_preview_candidates(
         s_end = float(seg.get("end", 0.0))
         if any(abs(existing["start"] - s_start) < 0.05 and abs(existing["end"] - s_end) < 0.05 for existing in out):
             continue
-        out.append({
-            "start": s_start,
-            "end": s_end,
-            "text": str(seg.get("text", "")),
-        })
+        out.append(
+            {
+                "start": s_start,
+                "end": s_end,
+                "text": str(seg.get("text", "")),
+            }
+        )
 
     return out[:max_clips]
 
@@ -163,7 +169,9 @@ def preview_speaker_audio(
 
     safe_tag = re.sub(r"[^A-Za-z0-9_-]+", "_", speaker_tag.strip())[:40] or "voz"
     preview_dir = TEMP_DIR / "previews"
-    preview_wav = preview_dir / f"v{video_id}_{int(video.get('mtime') or 0)}_{safe_tag}_c{clip_index}_{int(start_sec)}.wav"
+    preview_wav = (
+        preview_dir / f"v{video_id}_{int(video.get('mtime') or 0)}_{safe_tag}_c{clip_index}_{int(start_sec)}.wav"
+    )
 
     if not preview_wav.exists() or preview_wav.stat().st_size <= 1000:
         ok = extract_speaker_preview_wav(mkv_path, start_sec, end_sec, preview_wav, is_host=is_host)
@@ -199,10 +207,7 @@ def _ensure_no_active_process(action_desc: str):
     """Recusa com 409 enquanto qualquer processamento estiver ativo."""
     reconcile_worker_processes()
     if ACTIVE_PROCESSES:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Não é possível {action_desc} enquanto há um processamento ativo."
-        )
+        raise HTTPException(status_code=409, detail=f"Não é possível {action_desc} enquanto há um processamento ativo.")
 
 
 def _resolve_video_paths(video: dict[str, Any]) -> tuple[Path, Path]:
@@ -314,9 +319,7 @@ def _apply_speaker_assignments(
                     )
                 if isinstance(samples_dict, dict) and speaker_tag not in previous_speaker_samples:
                     previous_speaker_samples[speaker_tag] = (
-                        copy.deepcopy(samples_dict[speaker_tag])
-                        if speaker_tag in samples_dict
-                        else _MISSING_SENTINEL
+                        copy.deepcopy(samples_dict[speaker_tag]) if speaker_tag in samples_dict else _MISSING_SENTINEL
                     )
 
                 for seg_idx, seg in enumerate(segments):
@@ -336,29 +339,37 @@ def _apply_speaker_assignments(
 
                 saved_list = list(harvest_res.get("samples_saved") or []) if isinstance(harvest_res, dict) else []
                 if saved_list:
-                    saved_files_records.append({
-                        "friend_name": str(harvest_res.get("friend") or clean_name),
-                        "filenames": saved_list,
-                    })
+                    saved_files_records.append(
+                        {
+                            "friend_name": str(harvest_res.get("friend") or clean_name),
+                            "filenames": saved_list,
+                        }
+                    )
                     total_samples_saved += len(saved_list)
 
                 ai_data["speaker_mapping"][speaker_tag] = f"{clean_name} (Confirmado manualmente)"
 
-                if isinstance(samples_dict, dict) and speaker_tag in samples_dict and isinstance(samples_dict[speaker_tag], dict):
+                if (
+                    isinstance(samples_dict, dict)
+                    and speaker_tag in samples_dict
+                    and isinstance(samples_dict[speaker_tag], dict)
+                ):
                     samples_dict[speaker_tag]["known"] = True
                     samples_dict[speaker_tag]["confirmed_manually"] = True
                     samples_dict[speaker_tag]["confirmed_name"] = clean_name
                     samples_dict[speaker_tag]["avg_confidence"] = 1.0
 
                 total_updated_segments += updated_count
-                confirmed_items.append({
-                    "speaker_tag": speaker_tag,
-                    "friend_name": clean_name,
-                    "updated_segments": updated_count,
-                    "harvest": harvest_res,
-                    "harvest_ok": harvest_error is None,
-                    "harvest_error": harvest_error,
-                })
+                confirmed_items.append(
+                    {
+                        "speaker_tag": speaker_tag,
+                        "friend_name": clean_name,
+                        "updated_segments": updated_count,
+                        "harvest": harvest_res,
+                        "harvest_ok": harvest_error is None,
+                        "harvest_error": harvest_error,
+                    }
+                )
 
             export_srt_file(segments, srt_path)
 
@@ -533,10 +544,12 @@ def undo_speaker_confirmation(req: SpeakerUndoRequest):
             try:
                 del_res = delete_voice_bank_samples(clean_friend, fnames)
                 if del_res["deleted_files"]:
-                    removed_files.append({
-                        "friend_name": del_res["friend"],
-                        "filenames": del_res["deleted_files"],
-                    })
+                    removed_files.append(
+                        {
+                            "friend_name": del_res["friend"],
+                            "filenames": del_res["deleted_files"],
+                        }
+                    )
                 if del_res["remaining_wavs"] > 0 and del_res["friend"] not in seen_friends:
                     seen_friends.add(del_res["friend"])
                     affected_friends_to_rebuild.append(del_res["friend"])
@@ -732,7 +745,9 @@ def delete_voice_bank_samples_route(req: VoiceBankDeleteSamplesRequest):
             try:
                 rebuild_res = _run_voice_rebuild_subprocess(friend_name=del_res["friend"])
             except Exception as e:
-                raise HTTPException(status_code=500, detail=f"Amostras excluídas, mas erro ao recalcular embeddings: {e}")
+                raise HTTPException(
+                    status_code=500, detail=f"Amostras excluídas, mas erro ao recalcular embeddings: {e}"
+                )
 
     return {
         "success": True,

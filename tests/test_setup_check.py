@@ -311,5 +311,3 @@ def test_setup_check_sem_jargao_cli_ou_env_no_texto_padrao(monkeypatch, tmp_path
     assert items["obs_folder"]["action"] == "open-env-settings"
     assert items["obs_folder"]["action_label"]
     assert items["disk"]["action"] == "open-env-settings"
-
-

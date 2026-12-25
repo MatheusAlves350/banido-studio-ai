@@ -245,14 +245,16 @@ def test_corrupted_header_or_middle_line_resets_cleanly(tmp_path: Path):
     lines = [
         json.dumps({"type": "header", "mkv_sig": sig, "mode": "segmented"}),
         '{"type": "chunk", "completed_chunks": 1, "segments": [BROKEN',
-        json.dumps({
-            "type": "chunk",
-            "completed_chunks": 2,
-            "carryover_sec": 0.0,
-            "host_count": 1,
-            "discord_count": 0,
-            "segments": [_sample_seg(2)],
-        }),
+        json.dumps(
+            {
+                "type": "chunk",
+                "completed_chunks": 2,
+                "carryover_sec": 0.0,
+                "host_count": 1,
+                "discord_count": 0,
+                "segments": [_sample_seg(2)],
+            }
+        ),
     ]
     jsonl_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     assert load_whisper_checkpoint(tmp_path, mkv_sig=sig, mode="segmented") is None

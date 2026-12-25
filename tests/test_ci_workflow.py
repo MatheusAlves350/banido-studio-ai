@@ -1,4 +1,5 @@
 """Verificações estruturais e comportamentais do workflow .github/workflows/ci.yml."""
+
 from __future__ import annotations
 
 import re
@@ -41,7 +42,10 @@ def _extrair_script_ci_gate(conteudo: str) -> str:
 def test_ci_preserva_permissions_e_concurrency():
     conteudo = _ler_ci()
     assert "permissions:\n  contents: read" in conteudo
-    assert "concurrency:\n  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}" in conteudo
+    assert (
+        "concurrency:\n  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+        in conteudo
+    )
     assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in conteudo
 
 

@@ -4,6 +4,7 @@ Analogia: é provar a roupa antes de comprar. O arquivo original é só lido; a 
 pequena (360p) gerada sob demanda em ``TEMP_DIR/previews`` e apagada automaticamente quando o
 limite de espaço da pasta é atingido (``security.prune_directory``).
 """
+
 import subprocess
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from app.lossless_media import build_vertical_video_filter
 from app.win_fs import safe_replace_windows
 from app.win_subproc import run_silent
 
-MAX_PREVIEW_SEC = 120.0   # trecho máximo por prévia
+MAX_PREVIEW_SEC = 120.0  # trecho máximo por prévia
 MIN_PREVIEW_SEC = 2.0
 PREVIEW_HEIGHT = 360
 PREVIEW_VERTICAL_WIDTH = 204
@@ -43,8 +44,16 @@ def build_preview_proxy(
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     tmp = out_mp4.with_suffix(".part.mp4")
     cmd = [
-        "ffmpeg", "-y", "-v", "error",
-        "-ss", f"{start:.2f}", "-t", f"{end - start:.2f}", "-i", str(mkv_path),
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-ss",
+        f"{start:.2f}",
+        "-t",
+        f"{end - start:.2f}",
+        "-i",
+        str(mkv_path),
     ]
     if orientation == "9_16":
         vfilter = build_vertical_video_filter(
@@ -56,11 +65,29 @@ def build_preview_proxy(
         cmd.extend(["-filter_complex", vfilter, "-map", "[vout]", "-map", "0:a:0?"])
     else:
         cmd.extend(["-map", "0:v:0", "-map", "0:a:0?", "-vf", f"scale=-2:{PREVIEW_HEIGHT}"])
-    cmd.extend([
-        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "96k", "-ac", "2",
-        "-movflags", "+faststart", "-f", "mp4", str(tmp),
-    ])
+    cmd.extend(
+        [
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "30",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "96k",
+            "-ac",
+            "2",
+            "-movflags",
+            "+faststart",
+            "-f",
+            "mp4",
+            str(tmp),
+        ]
+    )
     try:
         run_silent(cmd, capture_output=True, check=True, timeout=600)
         safe_replace_windows(tmp, out_mp4)

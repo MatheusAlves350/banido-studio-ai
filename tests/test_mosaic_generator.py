@@ -237,9 +237,21 @@ def test_extract_frames_interrompe_sublotes_cuda_apos_falha_total_sem_quadros(tm
 def test_mosaico_completo_em_video_sintetico(tmp_path):
     video = tmp_path / "teste.mkv"
     subprocess.run(
-        ["ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=10:duration=40",
-         "-c:v", "libx264", "-g", "10", str(video)],
-        capture_output=True, check=True,
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=320x180:rate=10:duration=40",
+            "-c:v",
+            "libx264",
+            "-g",
+            "10",
+            str(video),
+        ],
+        capture_output=True,
+        check=True,
     )
     out = tmp_path / "mosaico.jpg"
     assert mg.generate_video_mosaic(video, out) is True

@@ -1,4 +1,5 @@
 """C1: prévia leve do trecho."""
+
 import json
 import shutil
 import subprocess
@@ -14,9 +15,9 @@ from app.routers import media as media_router
 
 def test_janela_respeita_limites():
     assert clamp_window(-5, 3) == (0.0, 3.0)
-    s, e = clamp_window(10, 11)           # mínimo de 2 s
+    s, e = clamp_window(10, 11)  # mínimo de 2 s
     assert (s, e) == (10.0, 12.0)
-    s, e = clamp_window(0, 1000)          # máximo de 2 min
+    s, e = clamp_window(0, 1000)  # máximo de 2 min
     assert e - s == MAX_PREVIEW_SEC
     s, e = clamp_window(95, 200, total_duration=100)  # não passa do fim do vídeo
     assert e <= 100 and e - s >= 2
@@ -30,8 +31,27 @@ def test_original_inexistente(tmp_path):
 def test_gera_proxy_menor_sem_alterar_original(tmp_path):
     src = tmp_path / "src.mkv"
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=640x480:rate=10:duration=10",
-         "-f", "lavfi", "-i", "sine=duration=10", "-c:v", "libx264", "-c:a", "aac", str(src)], check=True)
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=640x480:rate=10:duration=10",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=duration=10",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            str(src),
+        ],
+        check=True,
+    )
     antes = src.read_bytes()
     out = tmp_path / "previews" / "p.mp4"
     assert build_preview_proxy(src, 2, 6, out)
@@ -44,10 +64,27 @@ def _setup_preview_fixture(monkeypatch, tmp_path, *, build_real_mp4: bool = Fals
     src = tmp_path / "gravacao.mkv"
     if build_real_mp4 and shutil.which("ffmpeg"):
         subprocess.run(
-            ["ffmpeg", "-v", "error", "-y", "-f", "lavfi",
-             "-i", f"testsrc=size=320x180:rate={fps_rate}:duration=4",
-             "-f", "lavfi", "-i", "sine=duration=4",
-             "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(src)],
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                f"testsrc=size=320x180:rate={fps_rate}:duration=4",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=duration=4",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-c:a",
+                "aac",
+                str(src),
+            ],
             check=True,
         )
     else:
@@ -66,6 +103,7 @@ def _setup_preview_fixture(monkeypatch, tmp_path, *, build_real_mp4: bool = Fals
         },
     )
     if not build_real_mp4:
+
         def _fake_proxy(_mkv, _s, _e, out_mp4: Path, **_opcoes) -> bool:
             out_mp4.parent.mkdir(parents=True, exist_ok=True)
             out_mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"A" * 4096)
@@ -349,4 +387,3 @@ vm.runInNewContext(CLIP_PREVIEW_SRC, sandbox);
     )
     assert res.returncode == 0, f"Node test failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
     assert '"ok":true' in res.stdout
-

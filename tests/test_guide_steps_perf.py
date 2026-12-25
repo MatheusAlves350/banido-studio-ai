@@ -8,6 +8,7 @@ Valida:
 - ausência de novo agendamento ocioso após renderSteps
 - transições corretas das etapas 1 a 4 e navegação por clique nos botões .flow-step
 """
+
 import json
 import subprocess
 from pathlib import Path

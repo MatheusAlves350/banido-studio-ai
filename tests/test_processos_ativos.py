@@ -1,4 +1,5 @@
 """Issue #130: processos ativos com trava (sem queda registrada duas vezes) e um vídeo por vez na GPU."""
+
 import threading
 import time
 
@@ -85,8 +86,10 @@ def test_dois_inicios_juntos_do_mesmo_video_criam_um_worker(mapa_limpo, monkeypa
     monkeypatch.setattr(wc, "set_job_pid", lambda *a: None)
     monkeypatch.setattr(wc, "_spawn_worker", lambda cmd, log: (_ProcFalso(pid=555), None))
     resultados = []
-    threads = [threading.Thread(target=lambda: resultados.append(wc.launch_worker_subprocess(3, "full", "", "gemini", "m")))
-               for _ in range(2)]
+    threads = [
+        threading.Thread(target=lambda: resultados.append(wc.launch_worker_subprocess(3, "full", "", "gemini", "m")))
+        for _ in range(2)
+    ]
     for t in threads:
         t.start()
     for t in threads:

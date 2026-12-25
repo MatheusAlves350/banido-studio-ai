@@ -1,4 +1,5 @@
 """Leitura e validação do JSON devolvido pela IA."""
+
 import json
 import re
 from typing import Any
@@ -26,7 +27,7 @@ def parse_ai_json_response(
         start = cleaned.find("{")
         end = cleaned.rfind("}")
         if start != -1 and end != -1 and end > start:
-            raw_json = cleaned[start:end + 1]
+            raw_json = cleaned[start : end + 1]
         else:
             raw_json = cleaned
 
@@ -57,7 +58,9 @@ def call_with_schema_retry(call: Callable[[str | None], dict[str, Any]], tag: st
     try:
         return call(None)
     except AISchemaError as first:
-        print(f"[{tag}] Resposta fora do formato ({'; '.join(first.problems)}). Pedindo correção uma vez...", flush=True)
+        print(
+            f"[{tag}] Resposta fora do formato ({'; '.join(first.problems)}). Pedindo correção uma vez...", flush=True
+        )
         try:
             return call(build_correction_note(first.problems))
         except AISchemaError as second:

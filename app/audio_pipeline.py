@@ -63,7 +63,9 @@ def read_stderr_tail(stderr_log: Path, max_lines: int = 15) -> str:
         return ""
 
 
-def consume_ffmpeg_progress(stdout: Iterable[str] | None, on_progress: Callable[[str, float, str], None] | None = None) -> None:
+def consume_ffmpeg_progress(
+    stdout: Iterable[str] | None, on_progress: Callable[[str, float, str], None] | None = None
+) -> None:
     if not stdout:
         return
     current_speed = ""
@@ -78,11 +80,15 @@ def consume_ffmpeg_progress(stdout: Iterable[str] | None, on_progress: Callable[
 
 
 def run_ffmpeg_with_progress(
-    cmd: list[str], stderr_log: Path,
-    on_progress: Callable[[str, float, str], None] | None = None, max_err_lines: int = 15,
+    cmd: list[str],
+    stderr_log: Path,
+    on_progress: Callable[[str, float, str], None] | None = None,
+    max_err_lines: int = 15,
 ) -> tuple[int, str]:
     with open(stderr_log, "w", encoding="utf-8", errors="replace") as err_file:
-        proc = popen_silent(cmd, stdout=subprocess.PIPE, stderr=err_file, text=True, encoding="utf-8", errors="replace", bufsize=1)
+        proc = popen_silent(
+            cmd, stdout=subprocess.PIPE, stderr=err_file, text=True, encoding="utf-8", errors="replace", bufsize=1
+        )
         consume_ffmpeg_progress(proc.stdout, on_progress)
         returncode = proc.wait()
     err_tail = read_stderr_tail(stderr_log, max_lines=max_err_lines) if returncode != 0 else ""
@@ -90,12 +96,7 @@ def run_ffmpeg_with_progress(
 
 
 def get_audio_stream_count_and_duration(video_path: Path) -> tuple[int, float]:
-    cmd = [
-        "ffprobe", "-v", "error",
-        "-print_format", "json",
-        "-show_format", "-show_streams",
-        str(video_path)
-    ]
+    cmd = ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(video_path)]
     res = run_silent(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
     data = json.loads(res.stdout or "{}")
     audio_count = len([s for s in data.get("streams", []) if s.get("codec_type") == "audio"])
@@ -104,9 +105,7 @@ def get_audio_stream_count_and_duration(video_path: Path) -> tuple[int, float]:
 
 
 def extract_audio_tracks(
-    mkv_path: Path,
-    temp_dir: Path,
-    progress_callback: Callable[[str, float], None] | None = None
+    mkv_path: Path, temp_dir: Path, progress_callback: Callable[[str, float], None] | None = None
 ) -> dict[str, Any]:
     temp_dir.mkdir(parents=True, exist_ok=True)
     mic_wav = temp_dir / "track2_mic.wav"
@@ -120,7 +119,10 @@ def extract_audio_tracks(
 
     total_str = format_seconds_to_hhmmss(total_dur, mode="truncate")
 
-    print(f"[FFMPEG] Vídeo possui {stream_count} faixa(s) de áudio | Duração total: {total_str} ({total_dur:.1f}s)", flush=True)
+    print(
+        f"[FFMPEG] Vídeo possui {stream_count} faixa(s) de áudio | Duração total: {total_str} ({total_dur:.1f}s)",
+        flush=True,
+    )
 
     if progress_callback:
         progress_callback(f"Extraindo faixas de áudio ({stream_count} faixas) [00:00:00 / {total_str}]...", 0.06)
@@ -130,25 +132,88 @@ def extract_audio_tracks(
     has_soundpad = False
 
     if stream_count >= 3:
-        cmd.extend([
-            "-map", "0:a:1", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(mic_wav),
-            "-map", "0:a:2", "-vn", "-af", DISCORD_NORM_FILTER, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(discord_wav)
-        ])
+        cmd.extend(
+            [
+                "-map",
+                "0:a:1",
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "pcm_s16le",
+                str(mic_wav),
+                "-map",
+                "0:a:2",
+                "-vn",
+                "-af",
+                DISCORD_NORM_FILTER,
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "pcm_s16le",
+                str(discord_wav),
+            ]
+        )
         if stream_count >= 6:
             has_soundpad = True
             cmd.extend(["-map", "0:a:5", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(soundpad_wav)])
     elif stream_count == 2:
-        print("[FFMPEG] Aviso: gravação antiga com 2 faixas de áudio (0:a:1 como mic e 0:a:0 como mix/Discord).", flush=True)
-        cmd.extend([
-            "-map", "0:a:1", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(mic_wav),
-            "-map", "0:a:0", "-vn", "-af", DISCORD_NORM_FILTER, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(discord_wav)
-        ])
+        print(
+            "[FFMPEG] Aviso: gravação antiga com 2 faixas de áudio (0:a:1 como mic e 0:a:0 como mix/Discord).",
+            flush=True,
+        )
+        cmd.extend(
+            [
+                "-map",
+                "0:a:1",
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "pcm_s16le",
+                str(mic_wav),
+                "-map",
+                "0:a:0",
+                "-vn",
+                "-af",
+                DISCORD_NORM_FILTER,
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "pcm_s16le",
+                str(discord_wav),
+            ]
+        )
     else:
-        print("[FFMPEG] Aviso: gravação com apenas 1 faixa de áudio (0:a:0). Isolamento físico de microfone desativado; usando diarização por voz.", flush=True)
+        print(
+            "[FFMPEG] Aviso: gravação com apenas 1 faixa de áudio (0:a:0). Isolamento físico de microfone desativado; usando diarização por voz.",
+            flush=True,
+        )
         has_isolated_mic = False
-        cmd.extend([
-            "-map", "0:a:0", "-vn", "-af", DISCORD_NORM_FILTER, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(discord_wav)
-        ])
+        cmd.extend(
+            [
+                "-map",
+                "0:a:0",
+                "-vn",
+                "-af",
+                DISCORD_NORM_FILTER,
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "pcm_s16le",
+                str(discord_wav),
+            ]
+        )
 
     cmd.extend(["-progress", "pipe:1", "-nostats"])
 
@@ -166,13 +231,18 @@ def extract_audio_tracks(
             if (curr_sec - last_log) >= 20.0:
                 last_log = curr_sec
                 spd_txt = f" | Velocidade: {current_speed}" if current_speed else ""
-                print(f"[FFMPEG] Progresso de áudio: {curr_str} / {total_str} ({int((curr_sec/total_dur)*100)}%){spd_txt}", flush=True)
+                print(
+                    f"[FFMPEG] Progresso de áudio: {curr_str} / {total_str} ({int((curr_sec / total_dur) * 100)}%){spd_txt}",
+                    flush=True,
+                )
 
     returncode, err_tail = run_ffmpeg_with_progress(cmd, stderr_log, on_progress=_on_progress)
 
     if returncode != 0:
         print(f"[ERRO FFMPEG] Código de saída {returncode}:\n{err_tail}", flush=True)
-        raise RuntimeError(f"FFmpeg falhou ao extrair faixas (código {returncode}): {err_tail[-300:] if err_tail else mkv_path.name}")
+        raise RuntimeError(
+            f"FFmpeg falhou ao extrair faixas (código {returncode}): {err_tail[-300:] if err_tail else mkv_path.name}"
+        )
 
     if not has_isolated_mic and discord_wav.exists() and not mic_wav.exists():
         shutil.copyfile(str(discord_wav), str(mic_wav))
@@ -183,7 +253,7 @@ def extract_audio_tracks(
         "discord": discord_wav,
         "soundpad": soundpad_wav if has_soundpad and soundpad_wav.exists() else None,
         "has_isolated_mic": has_isolated_mic,
-        "stream_count": stream_count
+        "stream_count": stream_count,
     }
 
 
@@ -193,7 +263,7 @@ def analyze_audio_dynamics(
     soundpad_wav: Path | None = None,
     has_isolated_mic: bool = True,
     sample_rate: int = 16000,
-    stream_count: int = 6
+    stream_count: int = 6,
 ) -> dict[str, Any]:
     mic_data, _ = sf.read(str(mic_wav), dtype="float32")
     discord_data, _ = sf.read(str(discord_wav), dtype="float32")
@@ -216,8 +286,8 @@ def analyze_audio_dynamics(
         m_mat = mic_data[:trimmed_len].reshape(num_frames, frame_size_100ms)
         d_mat = discord_data[:trimmed_len].reshape(num_frames, frame_size_100ms)
 
-        m_rms_lin = np.maximum(np.sqrt(np.mean(m_mat ** 2, axis=1)), 1e-6)
-        d_rms_lin = np.maximum(np.sqrt(np.mean(d_mat ** 2, axis=1)), 1e-6)
+        m_rms_lin = np.maximum(np.sqrt(np.mean(m_mat**2, axis=1)), 1e-6)
+        d_rms_lin = np.maximum(np.sqrt(np.mean(d_mat**2, axis=1)), 1e-6)
 
         mic_rms = 20.0 * np.log10(m_rms_lin)
         discord_rms = 20.0 * np.log10(d_rms_lin)
@@ -234,7 +304,7 @@ def analyze_audio_dynamics(
                 print(
                     f"[TELEMETRIA] Gravação antiga com 2 faixas idênticas (correlação {corr:.2f}); "
                     f"isolamento físico de microfone desativado para usar diarização acústica.",
-                    flush=True
+                    flush=True,
                 )
                 has_isolated_mic = False
 
@@ -300,23 +370,26 @@ def analyze_audio_dynamics(
         if total_score >= 75:
             high_hype_count += 1
 
-        hype_scores.append({
-            "start": round(t_start, 2),
-            "end": round(t_end, 2),
-            "score": total_score,
-            "soundpad": bool(soundpad_score > 0),
-            "is_chaos": bool(both_active > 0)
-        })
+        hype_scores.append(
+            {
+                "start": round(t_start, 2),
+                "end": round(t_end, 2),
+                "score": total_score,
+                "soundpad": bool(soundpad_score > 0),
+                "is_chaos": bool(both_active > 0),
+            }
+        )
 
     print(
         f"[TELEMETRIA] Dinâmica analisada em {min_len / sample_rate:.1f}s de áudio | "
         f"Picos de risada/hype (>=75): {high_hype_count}",
-        flush=True
+        flush=True,
     )
 
     duration_out = min_len / sample_rate
     del mic_data, discord_data, soundpad_data, m_abs, d_abs, m_active_samples, d_active_samples
     import gc
+
     gc.collect()
 
     return {
@@ -324,7 +397,7 @@ def analyze_audio_dynamics(
         "mic_rms": mic_rms,
         "discord_rms": discord_rms,
         "has_isolated_mic": has_isolated_mic,
-        "hype_scores": hype_scores
+        "hype_scores": hype_scores,
     }
 
 
@@ -376,21 +449,20 @@ def is_host_speaking(start_sec: float, end_sec: float, dynamics: dict[str, Any])
 # PIPELINE PARALELO: EXTRAÇÃO SEGMENTADA EM SSD + PRÉ-BUFFER DE SEGURANÇA
 # ==============================================================================
 
+
 def compute_rms_100ms(audio: np.ndarray, sample_rate: int = 16000) -> np.ndarray:
     """Calcula RMS em dB por janela de 100 ms de forma vetorizada."""
     frame_size = int(sample_rate * 0.1)
     num_frames = len(audio) // frame_size
     if num_frames <= 0:
         return np.zeros(1, dtype=np.float32)
-    mat = audio[:num_frames * frame_size].reshape(num_frames, frame_size)
+    mat = audio[: num_frames * frame_size].reshape(num_frames, frame_size)
     rms_lin = np.maximum(np.sqrt(np.mean(mat * mat, axis=1, dtype=np.float32)), 1e-6)
     return (20.0 * np.log10(rms_lin)).astype(np.float32)
 
 
 def build_balanced_mix_array(
-    mic_audio: np.ndarray | None,
-    discord_audio: np.ndarray,
-    has_isolated_mic: bool = True
+    mic_audio: np.ndarray | None, discord_audio: np.ndarray, has_isolated_mic: bool = True
 ) -> np.ndarray:
     """
     Combina faixa 2 (microfone do anfitrião) + faixa 3 (Discord normalizado) em memória (float32)
@@ -404,11 +476,7 @@ def build_balanced_mix_array(
     abs_m = np.abs(mix)
     over = abs_m > 0.85
     if np.any(over):
-        mix = np.where(
-            over,
-            np.sign(mix) * (0.85 + 0.10 * np.tanh((abs_m - 0.85) / 0.15)),
-            mix
-        ).astype(np.float32)
+        mix = np.where(over, np.sign(mix) * (0.85 + 0.10 * np.tanh((abs_m - 0.85) / 0.15)), mix).astype(np.float32)
     return mix
 
 
@@ -420,13 +488,7 @@ class SegmentedAudioExtractor:
     ativos (garantindo que o FFmpeg já fechou k) ou quando o FFmpeg terminou com sucesso.
     """
 
-    def __init__(
-        self,
-        mkv_path: Path,
-        seg_dir: Path,
-        segment_sec: int = 300,
-        norm_output_mkv: Path | None = None
-    ):
+    def __init__(self, mkv_path: Path, seg_dir: Path, segment_sec: int = 300, norm_output_mkv: Path | None = None):
         self.mkv_path = mkv_path
         self.seg_dir = seg_dir
         self.segment_sec = int(segment_sec)
@@ -508,7 +570,7 @@ class SegmentedAudioExtractor:
         print(
             f"[FFMPEG] Extração paralela{sp_tag} iniciada -> {self.seg_dir} | "
             f"{self.stream_count} faixa(s) | Duração: {total_str} | Blocos de {self.segment_sec}s",
-            flush=True
+            flush=True,
         )
 
         seg_opts = ["-f", "segment", "-segment_time", str(self.segment_sec), "-reset_timestamps", "1"]
@@ -520,81 +582,191 @@ class SegmentedAudioExtractor:
             if self.stream_count >= 2:
                 if self.stream_count == 2:
                     print("[FFMPEG] Aviso: gravação antiga com 2 faixas (0:a:1 mic, 0:a:0 mix/Discord).", flush=True)
-                cmd.extend([
-                    "-map", "0:a:1", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
-                    *seg_opts, str(self.seg_dir / "mic_%04d.wav"),
-                ])
+                cmd.extend(
+                    [
+                        "-map",
+                        "0:a:1",
+                        "-vn",
+                        "-ac",
+                        "1",
+                        "-ar",
+                        "16000",
+                        "-c:a",
+                        "pcm_s16le",
+                        *seg_opts,
+                        str(self.seg_dir / "mic_%04d.wav"),
+                    ]
+                )
             else:
                 print("[FFMPEG] Aviso: gravação com apenas 1 faixa (0:a:0). Usando diarização por voz.", flush=True)
 
-            cmd.extend([
-                "-map", "[disc_wh]", "-vn", "-c:a", "pcm_s16le",
-                *seg_opts, str(self.seg_dir / "disc_%04d.wav"),
-            ])
+            cmd.extend(
+                [
+                    "-map",
+                    "[disc_wh]",
+                    "-vn",
+                    "-c:a",
+                    "pcm_s16le",
+                    *seg_opts,
+                    str(self.seg_dir / "disc_%04d.wav"),
+                ]
+            )
             if self.has_soundpad:
-                cmd.extend([
-                    "-map", "0:a:5", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
-                    *seg_opts, str(self.seg_dir / "sp_%04d.wav"),
-                ])
+                cmd.extend(
+                    [
+                        "-map",
+                        "0:a:5",
+                        "-vn",
+                        "-ac",
+                        "1",
+                        "-ar",
+                        "16000",
+                        "-c:a",
+                        "pcm_s16le",
+                        *seg_opts,
+                        str(self.seg_dir / "sp_%04d.wav"),
+                    ]
+                )
 
             # Saída MKV normalizada (vídeo 100% lossless -c:v copy + Faixa 1 YouTube Gold + Faixas 2..N copy + backup opcional)
             from app.config import KEEP_ORIG_AUDIO_BACKUP
-            cmd.extend([
-                "-map", "0:v:0",
-                "-map", "[aout]",
-            ])
+
+            cmd.extend(
+                [
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "[aout]",
+                ]
+            )
             for a_idx in range(1, self.stream_count):
                 cmd.extend(["-map", f"0:a:{a_idx}"])
             if KEEP_ORIG_AUDIO_BACKUP:
                 cmd.extend(["-map", "0:a:0"])
-            cmd.extend([
-                "-map_metadata", "0",
-                "-map_chapters", "0",
-                "-c:v", "copy",
-                "-c:a:0", "aac", "-b:a:0", "320k",
-            ])
+            cmd.extend(
+                [
+                    "-map_metadata",
+                    "0",
+                    "-map_chapters",
+                    "0",
+                    "-c:v",
+                    "copy",
+                    "-c:a:0",
+                    "aac",
+                    "-b:a:0",
+                    "320k",
+                ]
+            )
             for a_idx in range(1, self.stream_count):
                 cmd.extend([f"-c:a:{a_idx}", "copy"])
             if KEEP_ORIG_AUDIO_BACKUP:
-                cmd.extend([
-                    f"-c:a:{self.stream_count}", "copy",
-                    f"-disposition:a:{self.stream_count}", "0",
-                    f"-metadata:s:a:{self.stream_count}", "title=Track1 (Original Mix Backup)",
-                    f"-metadata:s:a:{self.stream_count}", "BANIDO_ORIGINAL_MIX=1",
-                ])
-            cmd.extend([
-                "-disposition:a:0", "default",
-                "-metadata", f"BANIDO_AUDIO_NORM={YOUTUBE_AUDIO_NORM_TAG}",
-                "-metadata:s:a:0", "title=Track1 (YouTube Gold)",
-                "-metadata:s:a:0", f"BANIDO_AUDIO_NORM={YOUTUBE_AUDIO_NORM_TAG}",
-                str(self.norm_output_mkv)
-            ])
+                cmd.extend(
+                    [
+                        f"-c:a:{self.stream_count}",
+                        "copy",
+                        f"-disposition:a:{self.stream_count}",
+                        "0",
+                        f"-metadata:s:a:{self.stream_count}",
+                        "title=Track1 (Original Mix Backup)",
+                        f"-metadata:s:a:{self.stream_count}",
+                        "BANIDO_ORIGINAL_MIX=1",
+                    ]
+                )
+            cmd.extend(
+                [
+                    "-disposition:a:0",
+                    "default",
+                    "-metadata",
+                    f"BANIDO_AUDIO_NORM={YOUTUBE_AUDIO_NORM_TAG}",
+                    "-metadata:s:a:0",
+                    "title=Track1 (YouTube Gold)",
+                    "-metadata:s:a:0",
+                    f"BANIDO_AUDIO_NORM={YOUTUBE_AUDIO_NORM_TAG}",
+                    str(self.norm_output_mkv),
+                ]
+            )
         elif self.stream_count >= 3:
-            cmd.extend([
-                "-map", "0:a:1", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
-                *seg_opts, str(self.seg_dir / "mic_%04d.wav"),
-                "-map", "0:a:2", "-vn", "-af", DISCORD_NORM_FILTER_16K, "-c:a", "pcm_s16le",
-                *seg_opts, str(self.seg_dir / "disc_%04d.wav"),
-            ])
+            cmd.extend(
+                [
+                    "-map",
+                    "0:a:1",
+                    "-vn",
+                    "-ac",
+                    "1",
+                    "-ar",
+                    "16000",
+                    "-c:a",
+                    "pcm_s16le",
+                    *seg_opts,
+                    str(self.seg_dir / "mic_%04d.wav"),
+                    "-map",
+                    "0:a:2",
+                    "-vn",
+                    "-af",
+                    DISCORD_NORM_FILTER_16K,
+                    "-c:a",
+                    "pcm_s16le",
+                    *seg_opts,
+                    str(self.seg_dir / "disc_%04d.wav"),
+                ]
+            )
             if self.has_soundpad:
-                cmd.extend([
-                    "-map", "0:a:5", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
-                    *seg_opts, str(self.seg_dir / "sp_%04d.wav"),
-                ])
+                cmd.extend(
+                    [
+                        "-map",
+                        "0:a:5",
+                        "-vn",
+                        "-ac",
+                        "1",
+                        "-ar",
+                        "16000",
+                        "-c:a",
+                        "pcm_s16le",
+                        *seg_opts,
+                        str(self.seg_dir / "sp_%04d.wav"),
+                    ]
+                )
         elif self.stream_count == 2:
             print("[FFMPEG] Aviso: gravação antiga com 2 faixas (0:a:1 mic, 0:a:0 mix/Discord).", flush=True)
-            cmd.extend([
-                "-map", "0:a:1", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
-                *seg_opts, str(self.seg_dir / "mic_%04d.wav"),
-                "-map", "0:a:0", "-vn", "-af", DISCORD_NORM_FILTER_16K, "-c:a", "pcm_s16le",
-                *seg_opts, str(self.seg_dir / "disc_%04d.wav"),
-            ])
+            cmd.extend(
+                [
+                    "-map",
+                    "0:a:1",
+                    "-vn",
+                    "-ac",
+                    "1",
+                    "-ar",
+                    "16000",
+                    "-c:a",
+                    "pcm_s16le",
+                    *seg_opts,
+                    str(self.seg_dir / "mic_%04d.wav"),
+                    "-map",
+                    "0:a:0",
+                    "-vn",
+                    "-af",
+                    DISCORD_NORM_FILTER_16K,
+                    "-c:a",
+                    "pcm_s16le",
+                    *seg_opts,
+                    str(self.seg_dir / "disc_%04d.wav"),
+                ]
+            )
         else:
             print("[FFMPEG] Aviso: gravação com apenas 1 faixa (0:a:0). Usando diarização por voz.", flush=True)
-            cmd.extend([
-                "-map", "0:a:0", "-vn", "-af", DISCORD_NORM_FILTER_16K, "-c:a", "pcm_s16le",
-                *seg_opts, str(self.seg_dir / "disc_%04d.wav"),
-            ])
+            cmd.extend(
+                [
+                    "-map",
+                    "0:a:0",
+                    "-vn",
+                    "-af",
+                    DISCORD_NORM_FILTER_16K,
+                    "-c:a",
+                    "pcm_s16le",
+                    *seg_opts,
+                    str(self.seg_dir / "disc_%04d.wav"),
+                ]
+            )
 
         cmd.extend(["-progress", "pipe:1", "-nostats"])
         self.t_start = time.time()
@@ -647,7 +819,7 @@ class SegmentedAudioExtractor:
                     sp_done = " + MKV YouTube Gold pronto p/ troca instantânea!" if self.norm_output_mkv else ""
                     print(
                         f"[FFMPEG] ✅ Extração segmentada 100% concluída em {elapsed:.1f}s ({spd_real:.1f}x tempo real){sp_done}",
-                        flush=True
+                        flush=True,
                     )
                 self.done_event.set()
 
@@ -730,11 +902,7 @@ class SegmentedAudioExtractor:
             count += 1
         return count
 
-    def wait_for_prebuffer(
-        self,
-        min_chunks: int = 3,
-        progress_callback: Callable[[str, float], None] | None = None
-    ):
+    def wait_for_prebuffer(self, min_chunks: int = 3, progress_callback: Callable[[str, float], None] | None = None):
         """
         Aguarda o pré-buffer de segurança (padrão: 3 blocos = 15 minutos de áudio já extraídos
         e fechados no SSD) — ou o término completo do FFmpeg em vídeos menores que 15 min.
@@ -745,7 +913,7 @@ class SegmentedAudioExtractor:
         print(
             f"[PIPELINE] Aguardando pré-buffer de segurança ({target} bloco(s) = ~{target * self.segment_sec // 60} min no SSD) "
             f"antes de acionar o Whisper...",
-            flush=True
+            flush=True,
         )
         last_cb = 0.0
         while True:
@@ -753,13 +921,16 @@ class SegmentedAudioExtractor:
             self.check_stalled()
             ready = self.ready_chunk_count()
             if self.done_event.is_set():
-                print(f"[PIPELINE] FFmpeg concluiu o vídeo inteiro ({ready} bloco(s)) antes do Whisper iniciar!", flush=True)
+                print(
+                    f"[PIPELINE] FFmpeg concluiu o vídeo inteiro ({ready} bloco(s)) antes do Whisper iniciar!",
+                    flush=True,
+                )
                 return
             if ready >= target:
                 print(
                     f"[PIPELINE] ✅ Pré-buffer atingido ({ready} bloco(s) = ~{ready * self.segment_sec // 60} min prontos no SSD | "
                     f"FFmpeg segue em paralelo a {self.current_speed or '...'})! Acionando Whisper...",
-                    flush=True
+                    flush=True,
                 )
                 return
             now_t = time.time()
@@ -767,10 +938,12 @@ class SegmentedAudioExtractor:
                 last_cb = now_t
                 curr_str = format_seconds_to_hhmmss(self.current_sec, mode="truncate")
                 spd = f" ({self.current_speed})" if self.current_speed else ""
-                pct = 0.06 + min(0.24, (ready / max(1, target)) * 0.14 + (self.current_sec / max(1.0, self.total_dur)) * 0.10)
+                pct = 0.06 + min(
+                    0.24, (ready / max(1, target)) * 0.14 + (self.current_sec / max(1.0, self.total_dur)) * 0.10
+                )
                 progress_callback(
                     f"Pré-buffer de áudio no SSD ({ready}/{target} blocos prontos) [{curr_str} / {total_str}]{spd}...",
-                    pct
+                    pct,
                 )
             time.sleep(0.25)
 
@@ -824,7 +997,7 @@ def analyze_segmented_hype(
     chunk_offsets: list[float],
     has_isolated_mic: bool = True,
     has_soundpad: bool = False,
-    sample_rate: int = 16000
+    sample_rate: int = 16000,
 ) -> list[dict[str, Any]]:
     """
     Calcula hype_scores global lendo os blocos segmentados do SSD 1 bloco por vez
@@ -904,7 +1077,10 @@ def analyze_segmented_hype(
                 fs = w * frames_per_5s
                 fe = min(len(m_rms), fs + frames_per_5s)
                 if fe > fs:
-                    if float(np.percentile(m_rms[fs:fe], 90)) > -45.0 and float(np.percentile(d_rms[fs:fe], 90)) > -45.0:
+                    if (
+                        float(np.percentile(m_rms[fs:fe], 90)) > -45.0
+                        and float(np.percentile(d_rms[fs:fe], 90)) > -45.0
+                    ):
                         both_active = True
 
             sp_hit = False
@@ -928,17 +1104,19 @@ def analyze_segmented_hype(
         total_score = int(min(100, peak_score + burst_score + chaos_score + sp_score))
         if total_score >= 75:
             high_hype_count += 1
-        hype_scores.append({
-            "start": round(t_start, 2),
-            "end": round(t_end, 2),
-            "score": total_score,
-            "soundpad": sp_hit,
-            "is_chaos": both_active
-        })
+        hype_scores.append(
+            {
+                "start": round(t_start, 2),
+                "end": round(t_end, 2),
+                "score": total_score,
+                "soundpad": sp_hit,
+                "is_chaos": both_active,
+            }
+        )
 
     print(
         f"[TELEMETRIA] Dinâmica segmentada analisada em {total_samples_read / sample_rate:.1f}s de áudio (SSD) | "
         f"Picos de risada/hype (>=75): {high_hype_count}",
-        flush=True
+        flush=True,
     )
     return hype_scores

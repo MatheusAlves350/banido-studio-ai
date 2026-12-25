@@ -25,12 +25,7 @@ def get_cuda_batch_size() -> int:
 
 
 def get_video_duration(video_path: Path) -> float:
-    cmd = [
-        "ffprobe", "-v", "quiet",
-        "-print_format", "json",
-        "-show_format",
-        str(video_path)
-    ]
+    cmd = ["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", str(video_path)]
     res = run_silent(
         cmd,
         capture_output=True,
@@ -60,19 +55,30 @@ def _load_timestamp_font(size: int = 22):
     return ImageFont.load_default()
 
 
-def _extract_single_frame(video_path: Path, ts_str: str, temp_frame: Path, width: int, height: int, use_cuda: bool = True) -> bool:
+def _extract_single_frame(
+    video_path: Path, ts_str: str, temp_frame: Path, width: int, height: int, use_cuda: bool = True
+) -> bool:
     base_cmd = ["ffmpeg", "-y"]
     if use_cuda:
         base_cmd.extend(["-hwaccel", "cuda"])
-    base_cmd.extend([
-        "-an", "-sn", "-dn",
-        "-ss", ts_str,
-        "-i", str(video_path),
-        "-frames:v", "1",
-        "-vf", f"scale={width}:{height}",
-        "-q:v", "2",
-        str(temp_frame)
-    ])
+    base_cmd.extend(
+        [
+            "-an",
+            "-sn",
+            "-dn",
+            "-ss",
+            ts_str,
+            "-i",
+            str(video_path),
+            "-frames:v",
+            "1",
+            "-vf",
+            f"scale={width}:{height}",
+            "-q:v",
+            "2",
+            str(temp_frame),
+        ]
+    )
     try:
         res = run_silent(base_cmd, capture_output=True, check=False, timeout=30)
     except subprocess.TimeoutExpired:
@@ -81,7 +87,9 @@ def _extract_single_frame(video_path: Path, ts_str: str, temp_frame: Path, width
     return res.returncode == 0 and temp_frame.exists() and temp_frame.stat().st_size > 1000
 
 
-def build_batch_command(video_path: Path, timestamps, frame_paths, width: int, height: int, use_cuda: bool = True) -> list:
+def build_batch_command(
+    video_path: Path, timestamps, frame_paths, width: int, height: int, use_cuda: bool = True
+) -> list:
     """
     Monta UM comando do FFmpeg com uma entrada por quadro (mesmo processo).
 
@@ -95,13 +103,19 @@ def build_batch_command(video_path: Path, timestamps, frame_paths, width: int, h
             cmd.extend(["-hwaccel", "cuda"])
         cmd.extend(["-an", "-sn", "-dn", "-ss", f"{ts:.2f}", "-i", str(video_path)])
     for i, frame in enumerate(frame_paths):
-        cmd.extend([
-            "-map", f"{i}:v:0",
-            "-frames:v", "1",
-            "-vf", f"scale={width}:{height}",
-            "-q:v", "2",
-            str(frame),
-        ])
+        cmd.extend(
+            [
+                "-map",
+                f"{i}:v:0",
+                "-frames:v",
+                "1",
+                "-vf",
+                f"scale={width}:{height}",
+                "-q:v",
+                "2",
+                str(frame),
+            ]
+        )
     return cmd
 
 
@@ -143,7 +157,7 @@ def extract_frames(video_path: Path, timestamps, temp_dir: Path, width: int, hei
             break
 
         if use_cuda:
-            chunks = [missing[i:i + cuda_batch_size] for i in range(0, len(missing), cuda_batch_size)]
+            chunks = [missing[i : i + cuda_batch_size] for i in range(0, len(missing), cuda_batch_size)]
         else:
             chunks = [missing]
 
@@ -242,10 +256,7 @@ def generate_video_mosaic(
             total_frames = num_cols * num_rows
 
             # Intervalos distribuídos estrategicamente entre 3% e 97% da duração
-            timestamps = [
-                duration * (0.03 + 0.94 * (i / max(1, total_frames - 1)))
-                for i in range(total_frames)
-            ]
+            timestamps = [duration * (0.03 + 0.94 * (i / max(1, total_frames - 1))) for i in range(total_frames)]
         else:
             timestamps = list(timestamps)
             num_rows = max(1, -(-len(timestamps) // num_cols))
@@ -295,7 +306,10 @@ def generate_video_mosaic(
         mosaic.save(output_jpg_path, quality=88, optimize=True)
 
         hw_lbl = "NVDEC CUDA" if cuda_ok else "CPU"
-        print(f"[MOSAICO] Folha {num_cols}x{num_rows} ({frame_width * num_cols}x{frame_height * num_rows}, {hw_lbl}) salva: {output_jpg_path}", flush=True)
+        print(
+            f"[MOSAICO] Folha {num_cols}x{num_rows} ({frame_width * num_cols}x{frame_height * num_rows}, {hw_lbl}) salva: {output_jpg_path}",
+            flush=True,
+        )
         return True
     except Exception as e:
         print(f"Erro ao gerar mosaico para {video_path}: {e}")
@@ -306,6 +320,7 @@ def generate_video_mosaic(
 
 if __name__ == "__main__":
     import sys
+
     if len(sys.argv) >= 3:
         test_video = Path(sys.argv[1])
         test_out = Path(sys.argv[2])

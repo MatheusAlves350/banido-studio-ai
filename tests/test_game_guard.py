@@ -201,7 +201,7 @@ def _make_win32_mock(
     def EnumChildWindows(parent_hwnd, callback, lparam):
         if parent_hwnd != hwnd:
             return 1
-        for ch_hwnd, _cls_name, _ch_pid in (child_windows or []):
+        for ch_hwnd, _cls_name, _ch_pid in child_windows or []:
             if not callback(ch_hwnd, lparam):
                 break
         return 1
@@ -237,11 +237,13 @@ def _make_win32_mock(
 def test_list_running_process_names_win32_unicode_without_tasklist(monkeypatch):
     from app import game_guard as gg
 
-    fake_windll, closed = _make_win32_mock([
-        (101, "CS2.exe"),
-        (202, "Ação_Jogo_Ü.exe"),
-        (303, "obs64.exe"),
-    ])
+    fake_windll, closed = _make_win32_mock(
+        [
+            (101, "CS2.exe"),
+            (202, "Ação_Jogo_Ü.exe"),
+            (303, "obs64.exe"),
+        ]
+    )
     monkeypatch.setattr(gg, "os", _OsNT())
     monkeypatch.setattr(gg.ctypes, "windll", fake_windll, raising=False)
     monkeypatch.setattr(

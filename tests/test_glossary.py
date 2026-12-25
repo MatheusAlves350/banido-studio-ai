@@ -1,4 +1,5 @@
 """Glossário do grupo (A5): arquivo, prompt do Whisper e rotas."""
+
 from fastapi.testclient import TestClient
 
 from app.transcription import glossary
@@ -57,6 +58,7 @@ def test_prompt_respeita_limite_e_nao_corta_termo(monkeypatch):
 def test_rotas(tmp_path, monkeypatch):
     from app.main import app, API_AUTH_TOKEN
     from app.routers import glossary as rota
+
     monkeypatch.setattr(glossary, "GLOSSARY_PATH", tmp_path / "glossario.txt")
     cliente = TestClient(app)
     token = {"X-Banido-Token": API_AUTH_TOKEN}

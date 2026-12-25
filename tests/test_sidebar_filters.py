@@ -1,4 +1,5 @@
 """Testes automatizados dos filtros da barra lateral, ordenação e busca por metadados."""
+
 import json
 import subprocess
 from pathlib import Path

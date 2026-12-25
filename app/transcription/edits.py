@@ -4,6 +4,7 @@ As edições ficam em um arquivo separado por vídeo (database/transcript_edits/
 com o texto original e a data. Assim dá para desfazer e as correções não se perdem se o
 vídeo for processado de novo.
 """
+
 import difflib
 import json
 import re
@@ -123,7 +124,9 @@ def corrected_words(original: str, new: str) -> list[str]:
     """Palavras que entraram no lugar de outras (ignora trechos só apagados ou só incluídos)."""
     a, b = _words(original), _words(new)
     out: list[str] = []
-    for tag, _i1, _i2, j1, j2 in difflib.SequenceMatcher(a=[w.lower() for w in a], b=[w.lower() for w in b]).get_opcodes():
+    for tag, _i1, _i2, j1, j2 in difflib.SequenceMatcher(
+        a=[w.lower() for w in a], b=[w.lower() for w in b]
+    ).get_opcodes():
         if tag == "replace":
             out.extend(b[j1:j2])
     return out

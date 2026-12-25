@@ -1,4 +1,5 @@
 """Testes do layout recolhível de configuração e logs em vídeos concluídos."""
+
 import json
 import subprocess
 from pathlib import Path
@@ -33,8 +34,14 @@ def test_html_preserva_ids_e_tem_barra_de_resumo_e_console_recolhido():
     ):
         assert f'id="{required_id}"' in html, f"ID ausente em index.html: {required_id}"
 
-    assert 'id="btn-toggle-setup" class="btn-secondary btn-sm" aria-expanded="false" aria-controls="setup-form-body">Reconfigurar</button>' in html
-    assert 'id="btn-toggle-console-body" class="btn-secondary btn-sm" aria-expanded="false" aria-controls="console-output">Mostrar log</button>' in html
+    assert (
+        'id="btn-toggle-setup" class="btn-secondary btn-sm" aria-expanded="false" aria-controls="setup-form-body">Reconfigurar</button>'
+        in html
+    )
+    assert (
+        'id="btn-toggle-console-body" class="btn-secondary btn-sm" aria-expanded="false" aria-controls="console-output">Mostrar log</button>'
+        in html
+    )
     assert 'id="console-output" style="display: none;"' in html
 
 

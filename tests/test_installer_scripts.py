@@ -1,4 +1,5 @@
 """Verificações simples dos scripts de instalação (não rodam o instalador, que é só para Windows)."""
+
 import json
 import re
 import shutil
@@ -91,7 +92,9 @@ def test_robocopy_encerra_python_do_runtime_e_limita_retentativas():
     assert "StartsWith($runtimeNorm" in corpo
     assert "Stop-Process" in corpo
 
-    idx_kill = ps1.index("EncerrarPythonDaInstalacao\r\n") if "\r\n" in ps1 else ps1.index("EncerrarPythonDaInstalacao\n")
+    idx_kill = (
+        ps1.index("EncerrarPythonDaInstalacao\r\n") if "\r\n" in ps1 else ps1.index("EncerrarPythonDaInstalacao\n")
+    )
     idx_robo = ps1.index("& robocopy $FonteDir $CodigoDir")
     assert idx_kill < idx_robo
     assert re.search(r"& robocopy \$FonteDir \$CodigoDir .*?/R:3\s+/W:2", ps1)
@@ -156,8 +159,8 @@ def test_iniciar_bat_usa_get_nettcpconnection_sem_depender_de_listening():
 def test_desinstalar_bat_detecta_install_dir_em_codigo_com_marcadores():
     bat = (RAIZ / "Desinstalar_Banido_Studio.bat").read_text(encoding="utf-8")
     assert 'if /i "%LEAF_NAME%"=="codigo"' in bat
-    assert 'Banido_Studio.bat' in bat
-    assert 'runtime\\' in bat
+    assert "Banido_Studio.bat" in bat
+    assert "runtime\\" in bat
     assert '-InstallDir "%INSTALL_DIR%"' in bat
     # Fallback sem -InstallDir quando executado fora de uma instalacao (clone/ZIP).
     assert re.search(
@@ -465,7 +468,18 @@ def test_robocopy_usa_mir_com_guarda_de_destino_e_protecao_de_dados():
     cmd = m_robo.group(0)
     assert " /MIR " in cmd
     assert " /E " not in cmd
-    for pasta in (".git", ".github", ".venv", "venv", "data", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis"):
+    for pasta in (
+        ".git",
+        ".github",
+        ".venv",
+        "venv",
+        "data",
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".hypothesis",
+    ):
         assert pasta in cmd, f"Pasta protegida ausente em /XD: {pasta}"
     assert "/XF .env" in cmd
 
@@ -559,5 +573,3 @@ def test_ci_e_release_compartilham_build_installer_e_ci_executa_psscriptanalyzer
     assert "./installer/build_installer.ps1 -Version $v -InstallInnoSetup" in release
     assert "BanidoStudio-Setup.exe" in release
     assert "BanidoStudio-Setup.exe.sha256" in release
-
-

@@ -1,4 +1,5 @@
 """Configuração global da suíte pytest."""
+
 import os
 
 # Durante a coleta dos testes, alguns módulos importam `app.main` no nível do módulo

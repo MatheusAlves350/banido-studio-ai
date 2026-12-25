@@ -1,4 +1,5 @@
 """Utilitários centrais de parsing e formatação de timestamps HH:MM:SS."""
+
 import math
 from typing import Any, Literal
 

@@ -1,4 +1,5 @@
 """Item E5: conferir e ajustar o OBS pela interface, com edição antes de aplicar."""
+
 import copy
 import json
 
@@ -9,7 +10,12 @@ from app import obs_fixer, obs_panel
 from app.main import app, API_AUTH_TOKEN
 
 CENA = {
-    "AuxAudioDevice1": {"name": "Mic/Aux", "mixers": 255, "volume": 0.8, "filters": [{"name": "RNNoise", "id": "noise_suppress_filter"}]},
+    "AuxAudioDevice1": {
+        "name": "Mic/Aux",
+        "mixers": 255,
+        "volume": 0.8,
+        "filters": [{"name": "RNNoise", "id": "noise_suppress_filter"}],
+    },
     "DesktopAudioDevice1": {"name": "Áudio do desktop", "mixers": 255, "volume": 1.0},
     "sources": [
         {"name": "Discord", "id": "wasapi_process_output_capture", "mixers": 255, "volume": 0.5},
@@ -38,7 +44,9 @@ def _resumo(data):
     """Só o que importa para o roteamento: faixas, volume e nomes dos filtros de cada fonte."""
     itens = {k: v for k, v in data.items() if isinstance(v, dict)}
     itens.update({f"s{i}": s for i, s in enumerate(data["sources"])})
-    return {k: (v.get("mixers"), v.get("volume"), sorted(f["name"] for f in v.get("filters", []))) for k, v in itens.items()}
+    return {
+        k: (v.get("mixers"), v.get("volume"), sorted(f["name"] for f in v.get("filters", []))) for k, v in itens.items()
+    }
 
 
 def test_plano_padrao_e_igual_ao_que_o_obs_fixer_aplica(obs_dir):
@@ -60,10 +68,10 @@ def test_estado_descreve_fontes_e_funcoes_detectadas(obs_dir):
     assert funcoes["Mic/Aux"] == "mic" and funcoes["Discord"] == "discord"
     assert funcoes["Jogo Overwatch"] == "game" and funcoes["Soundpad"] == "soundpad"
     assert funcoes["Janela do navegador"] == "desktop"
-    assert funcoes["Música"] == "keep"          # fonte de áudio que o programa não mexe por padrão
-    assert "Webcam" not in funcoes               # não é áudio
+    assert funcoes["Música"] == "keep"  # fonte de áudio que o programa não mexe por padrão
+    assert "Webcam" not in funcoes  # não é áudio
     assert estado["sources"][0]["tracks_now"] == [1, 2, 3, 4, 5, 6]
-    assert estado["diff"]                        # há o que mudar no cenário de teste
+    assert estado["diff"]  # há o que mudar no cenário de teste
 
 
 def test_preview_nao_grava_nada(obs_dir):
@@ -105,13 +113,13 @@ def test_obs_aberto_impede_gravar(obs_dir, monkeypatch):
     with pytest.raises(obs_panel.ObsPanelError) as e:
         obs_panel.apply("6", None, True, "", confirm=True)
     assert e.value.status == 409
-    assert obs_panel.read_state()["obs_running"] is True   # mas ler continua funcionando
+    assert obs_panel.read_state()["obs_running"] is True  # mas ler continua funcionando
 
 
 def test_arquivo_mudou_depois_de_abrir_a_tela(obs_dir):
     estado = obs_panel.read_state()
     cena = json.loads(obs_dir.read_text(encoding="utf-8"))
-    cena["AuxAudioDevice1"]["volume"] = 0.3                # alguém mexeu no OBS enquanto a tela estava aberta
+    cena["AuxAudioDevice1"]["volume"] = 0.3  # alguém mexeu no OBS enquanto a tela estava aberta
     obs_dir.write_text(json.dumps(cena), encoding="utf-8")
     with pytest.raises(obs_panel.ObsPanelError) as e:
         obs_panel.apply("6", None, True, estado["base_hash"], confirm=True)
@@ -331,8 +339,16 @@ def test_permission_error_retorna_409_e_erro_amigavel(obs_dir, monkeypatch):
     assert resp_undo.status_code == 409
 
 
-def _setup_obs_completo(tmp_path, monkeypatch, *, scene_name="Minha_Live.json", profile_dir="MeuPerfil",
-                        profile_display="Meu Perfil", basic_ini_text="", use_global_ini=False):
+def _setup_obs_completo(
+    tmp_path,
+    monkeypatch,
+    *,
+    scene_name="Minha_Live.json",
+    profile_dir="MeuPerfil",
+    profile_display="Meu Perfil",
+    basic_ini_text="",
+    use_global_ini=False,
+):
     base = tmp_path / "obs-studio"
     scenes = base / "basic" / "scenes"
     profiles = base / "basic" / "profiles"
@@ -397,9 +413,7 @@ def test_rectracks_leitura_previa_e_aplicacao_6_2_1_preservando_basic_ini(tmp_pa
         "RecTracks=1\r\n"
         "RecBitrate=12000\r\n"
     )
-    _base, _scene, basic_ini = _setup_obs_completo(
-        tmp_path, monkeypatch, basic_ini_text=ini_original
-    )
+    _base, _scene, basic_ini = _setup_obs_completo(tmp_path, monkeypatch, basic_ini_text=ini_original)
 
     estado = obs_panel.read_state()
     assert estado["profile_name"] == "Meu Perfil"
@@ -435,9 +449,7 @@ def test_rectracks_leitura_previa_e_aplicacao_6_2_1_preservando_basic_ini(tmp_pa
 
 def test_rectype_ffmpeg_usa_ffaudiomixes(tmp_path, monkeypatch):
     ini_ffmpeg = "[Output]\nMode=Advanced\n\n[AdvOut]\nRecType=FFmpeg\nFFAudioMixes=1\n"
-    _base, _scene, basic_ini = _setup_obs_completo(
-        tmp_path, monkeypatch, basic_ini_text=ini_ffmpeg
-    )
+    _base, _scene, basic_ini = _setup_obs_completo(tmp_path, monkeypatch, basic_ini_text=ini_ffmpeg)
     estado = obs_panel.read_state()
     assert estado["profile"]["tracks_key"] == "FFAudioMixes"
     assert estado["rec_tracks_now"] == 1 and estado["rec_tracks_new"] == 63
@@ -449,9 +461,7 @@ def test_rectype_ffmpeg_usa_ffaudiomixes(tmp_path, monkeypatch):
 
 def test_modo_simples_retorna_aviso_sem_modificar_mode(tmp_path, monkeypatch):
     ini_simples = "[Output]\nMode=Simple\n\n[SimpleOutput]\nVBitrate=6000\n\n[AdvOut]\nRecTracks=1\n"
-    _base, _scene, basic_ini = _setup_obs_completo(
-        tmp_path, monkeypatch, basic_ini_text=ini_simples
-    )
+    _base, _scene, basic_ini = _setup_obs_completo(tmp_path, monkeypatch, basic_ini_text=ini_simples)
 
     estado = obs_panel.read_state()
     assert estado["simple_mode_warning"]
@@ -484,9 +494,7 @@ def test_base_hash_detecta_alteracao_externa_no_basic_ini(tmp_path, monkeypatch)
 @pytest.mark.parametrize("erro_cls", [PermissionError, OSError])
 def test_backup_conjunto_rollback_em_falha_no_basic_ini_e_undo(tmp_path, monkeypatch, erro_cls):
     ini_original = "[Output]\nMode=Advanced\n\n[AdvOut]\nRecTracks=1\n"
-    _base, scene_file, basic_ini = _setup_obs_completo(
-        tmp_path, monkeypatch, basic_ini_text=ini_original
-    )
+    _base, scene_file, basic_ini = _setup_obs_completo(tmp_path, monkeypatch, basic_ini_text=ini_original)
     cena_original = scene_file.read_text(encoding="utf-8")
 
     # 1) Falha ao gravar basic.ini reverte a cena imediatamente e retorna 409
@@ -542,4 +550,3 @@ def test_colecao_com_colchetes_mantem_can_undo_e_restaura_cena_e_perfil(tmp_path
     obs_panel.undo(confirm=True)
     assert scene_file.read_text(encoding="utf-8") == cena_original
     assert basic_ini.read_text(encoding="utf-8") == ini_original
-

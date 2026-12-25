@@ -1,4 +1,5 @@
 """Aviso claro quando a transcrição passa do limite do modelo escolhido (issue #128)."""
+
 from app.ai.tokens import explain_ai_failure, warn_if_over_limit
 
 GRANDE = "fala " * 140_000  # ~700 mil caracteres, ~175 mil tokens

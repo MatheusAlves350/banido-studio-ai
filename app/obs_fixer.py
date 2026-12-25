@@ -75,11 +75,7 @@ def _effective_obs_layout_paths() -> tuple[Path, Path, Path, Path]:
     )
     if has_override:
         user_ini = OBS_USER_INI
-        global_ini = (
-            OBS_GLOBAL_INI
-            if OBS_GLOBAL_INI != _INITIAL_OBS_GLOBAL_INI
-            else user_ini.parent / "global.ini"
-        )
+        global_ini = OBS_GLOBAL_INI if OBS_GLOBAL_INI != _INITIAL_OBS_GLOBAL_INI else user_ini.parent / "global.ini"
         scenes_dir = OBS_SCENES_DIR
         if OBS_PROFILES_DIR != _INITIAL_OBS_PROFILES_DIR:
             profiles_dir = OBS_PROFILES_DIR
@@ -157,12 +153,13 @@ def atomic_write_text(target: Path, text: str, encoding: str = "utf-8") -> None:
     """Grava texto de forma atômica no arquivo de destino."""
     atomic_write_bytes(target, text.encode(encoding))
 
+
 # Bitmasks padrão de 6 faixas do OBS Studio (bits 0..5 -> faixas 1..6)
-MIXER_TRACK_1_2 = 1 | 2    # 3  (Mix Geral + Microfone)
-MIXER_TRACK_1_3 = 1 | 4    # 5  (Mix Geral + Discord)
-MIXER_TRACK_1_4 = 1 | 8    # 9  (Mix Geral + Jogo)
-MIXER_TRACK_1_5 = 1 | 16   # 17 (Mix Geral + Desktop/Navegador)
-MIXER_TRACK_1_6 = 1 | 32   # 33 (Mix Geral + Soundpad)
+MIXER_TRACK_1_2 = 1 | 2  # 3  (Mix Geral + Microfone)
+MIXER_TRACK_1_3 = 1 | 4  # 5  (Mix Geral + Discord)
+MIXER_TRACK_1_4 = 1 | 8  # 9  (Mix Geral + Jogo)
+MIXER_TRACK_1_5 = 1 | 16  # 17 (Mix Geral + Desktop/Navegador)
+MIXER_TRACK_1_6 = 1 | 32  # 33 (Mix Geral + Soundpad)
 
 
 def _is_obs_running() -> bool:
@@ -170,13 +167,21 @@ def _is_obs_running() -> bool:
         if os.name == "nt":
             res = run_silent(
                 ["tasklist", "/FI", "IMAGENAME eq obs64.exe", "/NH"],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=3,
             )
             if "obs64.exe" in (res.stdout or "").lower():
                 return True
             res32 = run_silent(
                 ["tasklist", "/FI", "IMAGENAME eq obs32.exe", "/NH"],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=3,
             )
             return "obs32.exe" in (res32.stdout or "").lower()
         return False
@@ -207,7 +212,7 @@ def _make_obs_filter(name: str, fid: str, settings: dict) -> dict:
         "deinterlace_mode": 0,
         "deinterlace_field_order": 0,
         "monitoring_type": 0,
-        "private_settings": {}
+        "private_settings": {},
     }
 
 
@@ -270,7 +275,7 @@ def apply_obs_audio_routing():
     if _is_obs_running():
         return {
             "success": False,
-            "message": "OBS Studio está aberto. Feche o OBS antes de aplicar o roteamento para evitar que suas alterações sejam sobrescritas ao sair."
+            "message": "OBS Studio está aberto. Feche o OBS antes de aplicar o roteamento para evitar que suas alterações sejam sobrescritas ao sair.",
         }
 
     scene_file = get_active_scene_file()
@@ -301,20 +306,24 @@ def apply_obs_audio_routing():
         mic = data["AuxAudioDevice1"]
         mic["mixers"] = MIXER_TRACK_1_2
         mic["volume"] = 1.0
-        mic["filters"] = _merge_obs_filters(mic.get("filters"), [
-            _make_obs_filter("Compressor (Voz)", "compressor_filter", {
-                "ratio": 3.0,
-                "threshold": -22.0,
-                "attack_time": 6,
-                "release_time": 80,
-                "output_gain": 6.0,
-                "sidechain_source": "none"
-            }),
-            _make_obs_filter("Limitador (Segurança)", "limiter_filter", {
-                "threshold": -1.5,
-                "release_time": 60
-            })
-        ])
+        mic["filters"] = _merge_obs_filters(
+            mic.get("filters"),
+            [
+                _make_obs_filter(
+                    "Compressor (Voz)",
+                    "compressor_filter",
+                    {
+                        "ratio": 3.0,
+                        "threshold": -22.0,
+                        "attack_time": 6,
+                        "release_time": 80,
+                        "output_gain": 6.0,
+                        "sidechain_source": "none",
+                    },
+                ),
+                _make_obs_filter("Limitador (Segurança)", "limiter_filter", {"threshold": -1.5, "release_time": 60}),
+            ],
+        )
         modified = True
 
     if "DesktopAudioDevice1" in data and isinstance(data["DesktopAudioDevice1"], dict):
@@ -329,21 +338,27 @@ def apply_obs_audio_routing():
         if name_low == "discord" or ("discord" in name_low and source.get("id") == "wasapi_process_output_capture"):
             source["mixers"] = MIXER_TRACK_1_3
             source["volume"] = 1.0
-            source["filters"] = _merge_obs_filters(source.get("filters"), [
-                _make_obs_filter("Ganho (Discord)", "gain_filter", {"db": 20.0}),
-                _make_obs_filter("Compressor (Discord)", "compressor_filter", {
-                    "ratio": 4.0,
-                    "threshold": -24.0,
-                    "attack_time": 6,
-                    "release_time": 80,
-                    "output_gain": 12.0,
-                    "sidechain_source": "none"
-                }),
-                _make_obs_filter("Limitador (Segurança)", "limiter_filter", {
-                    "threshold": -1.5,
-                    "release_time": 60
-                })
-            ])
+            source["filters"] = _merge_obs_filters(
+                source.get("filters"),
+                [
+                    _make_obs_filter("Ganho (Discord)", "gain_filter", {"db": 20.0}),
+                    _make_obs_filter(
+                        "Compressor (Discord)",
+                        "compressor_filter",
+                        {
+                            "ratio": 4.0,
+                            "threshold": -24.0,
+                            "attack_time": 6,
+                            "release_time": 80,
+                            "output_gain": 12.0,
+                            "sidechain_source": "none",
+                        },
+                    ),
+                    _make_obs_filter(
+                        "Limitador (Segurança)", "limiter_filter", {"threshold": -1.5, "release_time": 60}
+                    ),
+                ],
+            )
             modified = True
         elif any(k in name_low for k in ["jogo", "game", "overwatch", "forza", "captura de áudio de aplicativo"]):
             source["mixers"] = MIXER_TRACK_1_4

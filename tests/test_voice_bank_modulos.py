@@ -1,4 +1,5 @@
 """Garante que os submódulos do banco de vozes importam isoladamente e preservam regras de refinamento."""
+
 import subprocess
 import sys
 
@@ -32,11 +33,13 @@ def test_regras_de_margem_e_janelas_ruidosas():
     assert _margin_ok_2dp(0.451, 0.394, 0.06) is True
     assert _margin_ok_2dp(0.451, 0.404, 0.06) is False
 
-    janelas = _build_noisy_windows([
-        {"start": 10.0, "soundpad": True},
-        {"start": 25.0, "is_chaos": True},
-        {"start": 40.0, "soundpad": False, "is_chaos": False},
-    ])
+    janelas = _build_noisy_windows(
+        [
+            {"start": 10.0, "soundpad": True},
+            {"start": 25.0, "is_chaos": True},
+            {"start": 40.0, "soundpad": False, "is_chaos": False},
+        ]
+    )
     assert janelas == {2, 5}
     assert _overlaps_noisy_window({"start": 9.5, "end": 10.2}, janelas) is True
     assert _overlaps_noisy_window({"start": 30.0, "end": 34.0}, janelas) is False
@@ -55,8 +58,7 @@ def test_select_stable_pairs_preserva_exato_ate_teto(capsys):
     assert MAX_CLUSTERING_STABLE_SEGMENTS == 500
     n = 25
     segments = [
-        {"start": float(i * 4), "end": float(i * 4 + 2.5), "text": f"fala {i}", "speaker": "Discord"}
-        for i in range(n)
+        {"start": float(i * 4), "end": float(i * 4 + 2.5), "text": f"fala {i}", "speaker": "Discord"} for i in range(n)
     ]
     unmatched = list(range(n))
     embs = {i: _unit_vec(16, {0: 1.0}) for i in unmatched}
@@ -139,13 +141,17 @@ def test_cluster_4000_segmentos_detecta_locutor_tardio_classifica_todos_e_limita
             spk_id = 3 if i >= late_start else (i % 3)
             expected_spk[i] = spk_id
             start_t = float(i * 4.5)
-            dur = 2.4 if (i % 10 != 0) else 0.7  # inclui falas curtas que não entram no clustering mas devem ser classificadas
-            segments.append({
-                "start": start_t,
-                "end": start_t + dur,
-                "text": f"seg {i}",
-                "speaker": "Discord",
-            })
+            dur = (
+                2.4 if (i % 10 != 0) else 0.7
+            )  # inclui falas curtas que não entram no clustering mas devem ser classificadas
+            segments.append(
+                {
+                    "start": start_t,
+                    "end": start_t + dur,
+                    "text": f"seg {i}",
+                    "speaker": "Discord",
+                }
+            )
             noise = local_rng.normal(0.0, 0.03, size=dim).astype(np.float32)
             v = protos[spk_id] + noise
             embs[i] = (v / np.linalg.norm(v)).astype(np.float32)
@@ -165,9 +171,7 @@ def test_cluster_4000_segmentos_detecta_locutor_tardio_classifica_todos_e_limita
     segs_4k, unm_4k, embs_4k, msub_4k, expected_4k, late_start = _build_session(4000)
     tracemalloc.start()
     t0 = time.perf_counter()
-    centroids_4k, _ = _cluster_unmatched_segments(
-        segs_4k, unm_4k, set(), embs_4k, msub_4k, set(), {}, {}, {}
-    )
+    centroids_4k, _ = _cluster_unmatched_segments(segs_4k, unm_4k, set(), embs_4k, msub_4k, set(), {}, {}, {})
     dt_4k = time.perf_counter() - t0
     _, peak_4k = tracemalloc.get_traced_memory()
     tracemalloc.stop()
@@ -194,5 +198,3 @@ def test_cluster_4000_segmentos_detecta_locutor_tardio_classifica_todos_e_limita
     peak_500_mib = peak_500 / (1024 * 1024)
     assert peak_4k_mib < 15.0, f"pico tracemalloc alto demais: {peak_4k_mib:.2f} MiB (500={peak_500_mib:.2f} MiB)"
     assert dt_4k < max(1.0, dt_500 * 15.0), f"tempo 4k alto demais: {dt_4k:.3f}s (500={dt_500:.3f}s)"
-
-

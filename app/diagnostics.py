@@ -5,6 +5,7 @@ Remove automaticamente chaves de API, tokens, senhas, nomes de usuário em camin
 locais, endereços IP e (por padrão) falas transcritas da call antes de exibir ao
 usuário para revisão, download (.txt) ou abertura de Issue pré-preenchida no GitHub.
 """
+
 import platform
 import re
 import shutil
@@ -32,7 +33,10 @@ _SECRET_PATTERNS = [
     (re.compile(r"hf_[0-9A-Za-z]{10,}"), "<HF_TOKEN>"),
     (re.compile(r"sk-[0-9A-Za-z\-_]{16,}"), "<API_KEY>"),
     (re.compile(r"(Bearer\s+)[A-Za-z0-9._\-]{12,}", re.IGNORECASE), r"\1<TOKEN>"),
-    (re.compile(r"https://(?:(?:canary|ptb)\.)?(?:discord|discordapp)\.com/api/webhooks/\d+/[\w-]+", re.IGNORECASE), "<DISCORD_WEBHOOK>"),
+    (
+        re.compile(r"https://(?:(?:canary|ptb)\.)?(?:discord|discordapp)\.com/api/webhooks/\d+/[\w-]+", re.IGNORECASE),
+        "<DISCORD_WEBHOOK>",
+    ),
     (
         re.compile(
             r"((?:GOOGLE_API_KEY|NVIDIA_API_KEY|BANIDO_API_TOKEN|BANIDO_ACCESS_PASSWORD|X-Banido-Token)\s*[:=]\s*['\"]?)([^\s'\",;}{]+)",
@@ -47,9 +51,7 @@ _WIN_USER_PATH_RE = re.compile(
     r"([^\\/\r\n\"'<>|:*?\s](?:[^\\/\r\n\"'<>|:*?]*[^\\/\r\n\"'<>|:*?\s])?(?=[\\/])|[^\\/\r\n\"'<>|\s]+)",
     re.IGNORECASE,
 )
-_POSIX_USER_PATH_RE = re.compile(
-    r"(/(?:home|Users)/)([^/\r\n\"'<>|]+(?=/)|[^/\r\n\"'<>|\s]+)"
-)
+_POSIX_USER_PATH_RE = re.compile(r"(/(?:home|Users)/)([^/\r\n\"'<>|]+(?=/)|[^/\r\n\"'<>|\s]+)")
 _IPV4_RE = re.compile(r"(?<!\d\.)\b(\d{1,3}(?:\.\d{1,3}){3})\b(?!\.\d)")
 _VERSION_CONTEXT_PREFIX_RE = re.compile(
     r"(?:"
@@ -110,6 +112,7 @@ def _runtime_literal_secrets() -> list[str]:
         valores.append(access_password)
     try:
         from app import worker_control
+
         api_token = str(getattr(worker_control, "API_AUTH_TOKEN", "") or "").strip()
         if len(api_token) >= MIN_LITERAL_SECRET_LEN:
             valores.append(api_token)
@@ -216,6 +219,7 @@ def build_diagnostic_report(
     has_ffmpeg = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
     try:
         from app.lossless_media import find_mkvpropedit
+
         has_mkvpropedit = bool(find_mkvpropedit())
     except Exception:
         has_mkvpropedit = bool(shutil.which("mkvpropedit"))
@@ -236,9 +240,7 @@ def build_diagnostic_report(
         ),
     ]
     gpu_versions = gpu_library_versions()
-    env_lines.append(
-        "- **Bibliotecas de GPU:** " + " | ".join(f"{nome} `{ver}`" for nome, ver in gpu_versions)
-    )
+    env_lines.append("- **Bibliotecas de GPU:** " + " | ".join(f"{nome} `{ver}`" for nome, ver in gpu_versions))
     mismatch = cudnn_mismatch_hint(gpu_versions)
     if mismatch:
         env_lines.append(f"- **{mismatch}**")
@@ -301,7 +303,10 @@ def build_diagnostic_report(
     # Limita o body na URL do GitHub para evitar estouro de tamanho de URL (~5500 chars)
     url_body = report_md
     if len(url_body) > 5200:
-        url_body = url_body[:5000] + "\n```\n\n*(Log truncado por limite de URL — se necessário, anexe o arquivo .txt baixado pelo painel.)*"
+        url_body = (
+            url_body[:5000]
+            + "\n```\n\n*(Log truncado por limite de URL — se necessário, anexe o arquivo .txt baixado pelo painel.)*"
+        )
 
     qs = urlencode({"title": issue_title, "labels": "bug", "body": url_body})
     github_issue_url = f"https://github.com/{updater.UPDATE_REPO}/issues/new?{qs}"

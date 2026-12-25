@@ -1,13 +1,20 @@
 """B4: validador de metadados do YouTube e tag 4K 60fps só quando confirmada."""
+
 import pytest
 
 from app.ai.validator import validate_youtube_metadata, is_4k60
 from app.ai.youtube import build_youtube_tags_csv, get_fixed_tags
 
 BASE = {
-    "main_game": "GTA V", "session_summary": "Noite de perseguições absurdas entre amigos.",
-    "chapters": [{"timestamp": "00:00:00", "title": "a"}, {"timestamp": "00:05:00", "title": "b"}, {"timestamp": "00:10:00", "title": "c"}],
-    "youtube_tags_csv": "GTA V, Discord", "youtube_description": "🎮 Noite de perseguições absurdas entre amigos.\n...",
+    "main_game": "GTA V",
+    "session_summary": "Noite de perseguições absurdas entre amigos.",
+    "chapters": [
+        {"timestamp": "00:00:00", "title": "a"},
+        {"timestamp": "00:05:00", "title": "b"},
+        {"timestamp": "00:10:00", "title": "c"},
+    ],
+    "youtube_tags_csv": "GTA V, Discord",
+    "youtube_description": "🎮 Noite de perseguições absurdas entre amigos.\n...",
 }
 
 
@@ -213,7 +220,9 @@ def test_validate_metadata_endpoint_equivalencia_404_probe_unico_e_sem_parse_de_
     video_file.write_bytes(b"video-bytes")
 
     large_transcript = "FALANTE_01: " + ("teste de transcricao muito longa " * 500)
-    large_segments = [{"start": float(i), "end": float(i + 1), "speaker": "Host", "text": f"fala {i}"} for i in range(1500)]
+    large_segments = [
+        {"start": float(i), "end": float(i + 1), "speaker": "Host", "text": f"fala {i}"} for i in range(1500)
+    ]
     payload = dict(
         BASE,
         youtube_tags_csv="GTA V, 4K 60fps",
@@ -373,7 +382,12 @@ def test_benchmark_latencia_validate_metadata_antes_e_depois(tmp_path, monkeypat
         BASE,
         raw_transcript_prompt="FALANTE_01: " + ("conversa longa de gameplay em grupo " * 4000),
         segments=[
-            {"start": float(i), "end": float(i + 1.5), "speaker": f"Amigo_{i % 5}", "text": f"frase numero {i} da partida"}
+            {
+                "start": float(i),
+                "end": float(i + 1.5),
+                "speaker": f"Amigo_{i % 5}",
+                "text": f"frase numero {i} da partida",
+            }
             for i in range(6000)
         ],
         hype_scores=[0.25] * 6000,
@@ -409,4 +423,3 @@ def test_benchmark_latencia_validate_metadata_antes_e_depois(tmp_path, monkeypat
     elapsed_after = time.perf_counter() - t0_after
 
     assert elapsed_after < elapsed_before
-

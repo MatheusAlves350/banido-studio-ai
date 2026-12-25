@@ -1,6 +1,8 @@
 import os
+
 os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
 import warnings
+
 warnings.filterwarnings("ignore", category=FutureWarning, module="speechbrain")
 warnings.filterwarnings("ignore", category=UserWarning, module="speechbrain")
 warnings.filterwarnings("ignore", category=UserWarning, module="torchaudio")
@@ -27,7 +29,10 @@ def _normalize_name_key(name: str) -> str:
 
 
 WINDOWS_RESERVED_NAMES = {
-    "con", "prn", "aux", "nul",
+    "con",
+    "prn",
+    "aux",
+    "nul",
     *(f"com{i}" for i in range(1, 10)),
     *(f"lpt{i}" for i in range(1, 10)),
 }
@@ -129,7 +134,9 @@ def rename_voice_profile(old_name: str, new_name: str) -> dict[str, Any]:
     sanitized_new = _sanitize_friend_folder_name(new_name, auto_title=False)
     if not sanitized_new:
         raise ValueError("Informe um novo nome válido para o perfil.")
-    if sanitized_new == sanitized_new.lower() and _normalize_name_key(sanitized_new) != _normalize_name_key(src_dir.name):
+    if sanitized_new == sanitized_new.lower() and _normalize_name_key(sanitized_new) != _normalize_name_key(
+        src_dir.name
+    ):
         sanitized_new = sanitized_new.title()
 
     if sanitized_new == src_dir.name:
@@ -144,7 +151,9 @@ def rename_voice_profile(old_name: str, new_name: str) -> dict[str, Any]:
     if not same_key:
         for existing in VOICE_BANK_DIR.iterdir():
             if existing.is_dir() and _normalize_name_key(existing.name) == _normalize_name_key(sanitized_new):
-                raise FileExistsError(f"Já existe um perfil chamado '{existing.name}'. Use Mesclar para unir as pastas.")
+                raise FileExistsError(
+                    f"Já existe um perfil chamado '{existing.name}'. Use Mesclar para unir as pastas."
+                )
 
     if same_key and src_dir.name.lower() == sanitized_new.lower():
         # Renomeação em duas etapas para sistemas de arquivos case-insensitive (Windows)
@@ -219,11 +228,7 @@ def delete_voice_profile(friend_name: str) -> dict[str, Any]:
 
 
 def extract_speaker_preview_wav(
-    mkv_path: Path,
-    start_sec: float,
-    end_sec: float,
-    out_wav: Path,
-    is_host: bool = False
+    mkv_path: Path, start_sec: float, end_sec: float, out_wav: Path, is_host: bool = False
 ) -> bool:
     """
     Extrai um trecho curto (3s a 12s) direto do MKV com seek instantâneo do FFmpeg
@@ -243,11 +248,16 @@ def extract_speaker_preview_wav(
     dur = min(12.0, raw_dur)
 
     cmd = [
-        "ffmpeg", "-y",
-        "-ss", f"{s:.2f}",
-        "-t", f"{dur:.2f}",
-        "-i", str(mkv_path),
-        "-map", map_spec,
+        "ffmpeg",
+        "-y",
+        "-ss",
+        f"{s:.2f}",
+        "-t",
+        f"{dur:.2f}",
+        "-i",
+        str(mkv_path),
+        "-map",
+        map_spec,
         "-vn",
     ]
     if not is_host:
@@ -263,11 +273,7 @@ def extract_speaker_preview_wav(
 
 
 def extract_highlight_preview_wav(
-    mkv_path: Path,
-    start_sec: float,
-    end_sec: float,
-    out_wav: Path,
-    max_duration: float = 30.0
+    mkv_path: Path, start_sec: float, end_sec: float, out_wav: Path, max_duration: float = 30.0
 ) -> bool:
     """
     Extrai uma prévia de áudio (até 30s) de um Melhor Momento direto do MKV para o usuário
@@ -282,17 +288,24 @@ def extract_highlight_preview_wav(
     dur = max(2.0, min(float(max_duration), float(end_sec) - float(start_sec)))
 
     cmd = [
-        "ffmpeg", "-y",
-        "-ss", f"{s:.2f}",
-        "-t", f"{dur:.2f}",
-        "-i", str(mkv_path),
+        "ffmpeg",
+        "-y",
+        "-ss",
+        f"{s:.2f}",
+        "-t",
+        f"{dur:.2f}",
+        "-i",
+        str(mkv_path),
     ]
     if stream_count >= 3:
-        cmd.extend([
-            "-filter_complex",
-            f"[0:a:0]volume=1.0[a1];[0:a:2]{DISCORD_NORM_FILTER}[a3];[a1][a3]amix=inputs=2:duration=longest:normalize=0:weights=1.0 0.9,alimiter=limit=0.92[aout]",
-            "-map", "[aout]",
-        ])
+        cmd.extend(
+            [
+                "-filter_complex",
+                f"[0:a:0]volume=1.0[a1];[0:a:2]{DISCORD_NORM_FILTER}[a3];[a1][a3]amix=inputs=2:duration=longest:normalize=0:weights=1.0 0.9,alimiter=limit=0.92[aout]",
+                "-map",
+                "[aout]",
+            ]
+        )
     else:
         cmd.extend(["-map", "0:a:0", "-af", "alimiter=limit=0.92"])
 
@@ -307,11 +320,13 @@ def extract_highlight_preview_wav(
 
 def _ensure_cuda_dll_dirs() -> None:
     from app.transcription.runtime import _register_cuda_dll_dirs
+
     _register_cuda_dll_dirs()
 
 
 def _configure_utf8_stdio() -> None:
     import sys
+
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
         if callable(reconfigure):
@@ -324,6 +339,7 @@ def _configure_utf8_stdio() -> None:
 def _get_device_str() -> str:
     _ensure_cuda_dll_dirs()
     import torch
+
     return "cuda:0" if torch.cuda.is_available() else "cpu"
 
 
@@ -333,6 +349,7 @@ def get_classifier():
         _ensure_cuda_dll_dirs()
         from speechbrain.inference.speaker import EncoderClassifier
         from speechbrain.utils.fetching import LocalStrategy
+
         model_dir = MODELS_DIR / "spkrec"
         model_dir.mkdir(parents=True, exist_ok=True)
         device_str = _get_device_str()
@@ -346,7 +363,7 @@ def get_classifier():
                 source=source_target,
                 savedir=str(model_dir),
                 run_opts={"device": device_str},
-                local_strategy=LocalStrategy.COPY
+                local_strategy=LocalStrategy.COPY,
             )
             print(f"[VOZES] Modelo SpeechBrain pronto em {device_str}!", flush=True)
         except Exception as e:
@@ -355,7 +372,7 @@ def get_classifier():
                 source="speechbrain/spkrec-ecapa-voxceleb",
                 savedir=str(model_dir),
                 run_opts={"device": device_str},
-                local_strategy=LocalStrategy.COPY
+                local_strategy=LocalStrategy.COPY,
             )
     return _classifier
 
@@ -536,12 +553,12 @@ def _select_best_voice_window(audio_data: np.ndarray, sample_rate: int = 16000, 
     best_start = 0
     best_energy = -1.0
     for s in range(0, len(audio_data) - max_samples + 1, step):
-        win = audio_data[s:s + max_samples]
+        win = audio_data[s : s + max_samples]
         energy = float(np.mean(win * win))
         if energy > best_energy:
             best_energy = energy
             best_start = s
-    return audio_data[best_start:best_start + max_samples]
+    return audio_data[best_start : best_start + max_samples]
 
 
 def _build_sub_windows(audio_data: np.ndarray, sample_rate: int = 16000) -> list[np.ndarray]:
@@ -571,6 +588,7 @@ def extract_embedding_for_segment(
     trimmed = _select_best_voice_window(voiced, sample_rate, max_sec=8.0)
     try:
         import torch
+
         device = next(classifier.parameters()).device
         with torch.inference_mode():
             tensor = torch.tensor(trimmed, dtype=torch.float32, device=device).unsqueeze(0)
@@ -595,6 +613,7 @@ def extract_embeddings_batch(
     if not items:
         return {}
     import torch
+
     device = next(classifier.parameters()).device
     results: dict[int, np.ndarray] = {}
     min_samples = int(sample_rate * min_sec)
@@ -608,7 +627,7 @@ def extract_embeddings_batch(
     prepared.sort(key=lambda x: len(x[1]))
 
     for b_start in range(0, len(prepared), batch_size):
-        batch = prepared[b_start:b_start + batch_size]
+        batch = prepared[b_start : b_start + batch_size]
         if len(batch) == 1:
             idx0, arr0 = batch[0]
             emb0 = extract_embedding_for_segment(classifier, arr0, sample_rate, min_sec=min_sec)
@@ -689,7 +708,9 @@ def _cli_main():
     import argparse
     import json
 
-    parser = argparse.ArgumentParser(description="Subprocesso isolado de coleta e recálculo de amostras vocais (SpeechBrain)")
+    parser = argparse.ArgumentParser(
+        description="Subprocesso isolado de coleta e recálculo de amostras vocais (SpeechBrain)"
+    )
     parser.add_argument("--mode", choices=["friend", "host", "rebuild", "cluster"], required=True)
     parser.add_argument("--mkv", default="")
     parser.add_argument("--segments-json", default="")
@@ -725,7 +746,10 @@ def _cli_main():
             )
 
         known_profiles = load_known_voice_profiles(exclude_host=exclude_host)
-        print(f"[VOZES] Perfis já conhecidos em vozes_amigos/: {list(known_profiles.keys()) or 'Nenhum ainda'}", flush=True)
+        print(
+            f"[VOZES] Perfis já conhecidos em vozes_amigos/: {list(known_profiles.keys()) or 'Nenhum ainda'}",
+            flush=True,
+        )
         enriched_segments, speaker_samples = cluster_and_identify_speakers(
             audio_path,
             raw_segments,

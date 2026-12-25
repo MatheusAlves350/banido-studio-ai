@@ -1,4 +1,5 @@
 """Testes automatizados dos guardas de polling, transmissão banido:status e pausa por visibilidade."""
+
 import json
 import shutil
 import subprocess

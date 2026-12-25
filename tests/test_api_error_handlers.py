@@ -1,4 +1,5 @@
 """Testes dos handlers globais de erro da API, confirmação parcial de falantes e cliente apiJson."""
+
 import json
 import subprocess
 import uuid
@@ -111,7 +112,7 @@ def test_raw_runtime_error_em_obs_router_vira_json_amigavel(monkeypatch):
 
 
 def test_http_4xx_de_dominio_preserva_detail_e_anexa_error_info(tmp_path, monkeypatch):
-    monkeypatch.setattr(cut_batch, "free_bytes", lambda d: 100 * 1024 ** 2)
+    monkeypatch.setattr(cut_batch, "free_bytes", lambda d: 100 * 1024**2)
     vid, _ = _insert_video(tmp_path)
     r = client.post("/api/cut", headers=H, json={"video_id": vid, "start_sec": 0, "end_sec": 30, "title": "Teste"})
     assert r.status_code == 400 or r.status_code == 409

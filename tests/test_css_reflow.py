@@ -1,4 +1,5 @@
 """Garante que os grids responsivos e linhas flex atendem WCAG 2.2 SC 1.4.10 Reflow (320px)."""
+
 import re
 from pathlib import Path
 

@@ -1,15 +1,12 @@
 """Cortes entre blocos e refinamento de segmentos do Whisper."""
+
 import numpy as np
 import soundfile as sf
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
-from app.config import (
-    HOST_SPEAKER_NAME
-)
-from app.audio_pipeline import (
-    is_host_speaking
-)
+from app.config import HOST_SPEAKER_NAME
+from app.audio_pipeline import is_host_speaking
 from app.transcription.hallucination import (
     _is_whisper_hallucination,
 )
@@ -18,9 +15,7 @@ _WordEntry = tuple[float, float, str, str | None]
 
 
 def _find_chunk_boundaries(
-    wav_path: Path,
-    target_chunk_sec: float = 300.0,
-    search_window_sec: float = 20.0
+    wav_path: Path, target_chunk_sec: float = 300.0, search_window_sec: float = 20.0
 ) -> tuple[list[tuple[int, int]], int]:
     """
     Divide áudios longos em blocos de ~5 minutos escolhendo o ponto mais silencioso
@@ -56,8 +51,8 @@ def _find_chunk_boundaries(
 
             n_steps = len(seg_audio) // step_frames
             if n_steps > 0:
-                mat = seg_audio[:n_steps * step_frames].reshape(n_steps, step_frames)
-                rms = np.sqrt(np.mean(mat ** 2, axis=1))
+                mat = seg_audio[: n_steps * step_frames].reshape(n_steps, step_frames)
+                rms = np.sqrt(np.mean(mat**2, axis=1))
                 quiet_idx = int(np.argmin(rms))
                 split_frame = search_start + quiet_idx * step_frames + (step_frames // 2)
             else:
@@ -70,10 +65,7 @@ def _find_chunk_boundaries(
 
 
 def _find_tail_silence_split(
-    mix_audio: np.ndarray,
-    sample_rate: int = 16000,
-    tail_window_sec: float = 18.0,
-    step_sec: float = 0.25
+    mix_audio: np.ndarray, sample_rate: int = 16000, tail_window_sec: float = 18.0, step_sec: float = 0.25
 ) -> int:
     """
     Localiza o ponto mais silencioso dentro dos últimos `tail_window_sec` segundos de um bloco,
@@ -92,7 +84,7 @@ def _find_tail_silence_split(
     if n_steps <= 0:
         return total_len
 
-    mat = tail_slice[:n_steps * step].reshape(n_steps, step)
+    mat = tail_slice[: n_steps * step].reshape(n_steps, step)
     rms = np.sqrt(np.mean(mat * mat, axis=1))
     quiet_idx = int(np.argmin(rms))
     split_sample = search_start + quiet_idx * step + (step // 2)
@@ -200,7 +192,7 @@ def _refine_whisper_segment(
     use_local_dynamics: bool = True,
     max_chars: int = 92,
     max_dur_sec: float = 8.5,
-    forced_speaker: str | None = None
+    forced_speaker: str | None = None,
 ) -> list[dict[str, Any]]:
     """
     Usa `word_timestamps` do Whisper large-v3 para:
