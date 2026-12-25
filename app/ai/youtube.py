@@ -1,9 +1,9 @@
 """Montagem de título, descrição, tags e capítulos para o YouTube a partir da resposta da IA."""
-import math
 import os
 import re
 from typing import Any
 from app.config import PC_SPECS, OBS_SPECS, AI_SPECS, HOST_SPEAKER_NAME
+from app.timecode import format_seconds_to_hhmmss, parse_timestamp_to_seconds
 
 
 YT_MAX_DESC_CHARS = 5000
@@ -41,45 +41,6 @@ def sanitize_video_title(title: str) -> str:
     txt = re.sub(r"\s*-\s*-\s*", " - ", txt)
     txt = re.sub(r"\s{2,}", " ", txt).strip(" -")
     return txt
-
-
-def _parse_ts_to_seconds_raw(value: Any) -> float | None:
-    if isinstance(value, (int, float)):
-        return float(value)
-    if not isinstance(value, str):
-        return None
-    txt = value.strip()
-    if not txt:
-        return None
-    try:
-        return float(txt)
-    except ValueError:
-        pass
-    parts = txt.split(":")
-    try:
-        if len(parts) == 3:
-            return float(parts[0]) * 3600 + float(parts[1]) * 60 + float(parts[2])
-        if len(parts) == 2:
-            return float(parts[0]) * 60 + float(parts[1])
-    except ValueError:
-        return None
-    return None
-
-
-def _parse_ts_to_seconds(value: Any) -> float | None:
-    """Como _parse_ts_to_seconds_raw, mas recusa 'Infinity'/'NaN' vindos da IA (viravam erro adiante)."""
-    sec = _parse_ts_to_seconds_raw(value)
-    if sec is None or not math.isfinite(sec):
-        return None
-    return sec
-
-
-def _seconds_to_hhmmss(seconds: float) -> str:
-    s = max(0, int(round(seconds)))
-    hrs = s // 3600
-    mins = (s % 3600) // 60
-    rem = s % 60
-    return f"{hrs:02d}:{mins:02d}:{rem:02d}"
 
 
 def extract_video_participants(ai_data: dict[str, Any]) -> list[str]:
@@ -196,7 +157,7 @@ def normalize_youtube_chapters(
         if not isinstance(c, dict):
             continue
         ts_raw = str(c.get("timestamp") or c.get("time") or "00:00:00").strip()
-        ts_sec = _parse_ts_to_seconds(ts_raw)
+        ts_sec = parse_timestamp_to_seconds(ts_raw)
         if ts_sec is None or ts_sec < 0:
             continue
         if duration_sec and duration_sec > 0 and ts_sec > duration_sec + 5:
@@ -226,7 +187,7 @@ def normalize_youtube_chapters(
             clean_entries.insert(0, (0, "Início da Sessão"))
 
     return [
-        {"timestamp": _seconds_to_hhmmss(sec_val), "title": title}
+        {"timestamp": format_seconds_to_hhmmss(sec_val, mode="round"), "title": title}
         for sec_val, title in clean_entries
     ]
 
@@ -330,12 +291,12 @@ def normalize_ai_data(data: dict[str, Any], duration_sec: float | None = None) -
     for h in raw_highlights:
         if not isinstance(h, dict):
             continue
-        start_val = _parse_ts_to_seconds(h.get("start"))
+        start_val = parse_timestamp_to_seconds(h.get("start"))
         if start_val is None:
-            start_val = _parse_ts_to_seconds(h.get("start_time"))
-        end_val = _parse_ts_to_seconds(h.get("end"))
+            start_val = parse_timestamp_to_seconds(h.get("start_time"))
+        end_val = parse_timestamp_to_seconds(h.get("end"))
         if end_val is None:
-            end_val = _parse_ts_to_seconds(h.get("end_time"))
+            end_val = parse_timestamp_to_seconds(h.get("end_time"))
 
         start_sec = max(0.0, start_val if start_val is not None else 0.0)
         if duration_sec and duration_sec > 0 and start_sec >= duration_sec:
@@ -359,8 +320,8 @@ def normalize_ai_data(data: dict[str, Any], duration_sec: float | None = None) -
         norm_highlights.append({
             "start": round(start_sec, 2),
             "end": round(end_sec, 2),
-            "start_time": _seconds_to_hhmmss(start_sec),
-            "end_time": _seconds_to_hhmmss(end_sec),
+            "start_time": format_seconds_to_hhmmss(start_sec, mode="round"),
+            "end_time": format_seconds_to_hhmmss(end_sec, mode="round"),
             "score": score,
             "title": sanitize_video_title(str(h.get("title") or "Melhor Momento").strip()),
             "reason": str(h.get("reason") or "").strip()
@@ -404,8 +365,8 @@ def build_youtube_description(ai_data: dict[str, Any], max_chars: int = YT_MAX_D
     highlights_lines = []
     for h in ai_data.get("highlights") or []:
         if isinstance(h, dict):
-            st = h.get("start_time") or _seconds_to_hhmmss(float(h.get("start") or 0))
-            et = h.get("end_time") or _seconds_to_hhmmss(float(h.get("end") or 0))
+            st = h.get("start_time") or format_seconds_to_hhmmss(float(h.get("start") or 0), mode="round")
+            et = h.get("end_time") or format_seconds_to_hhmmss(float(h.get("end") or 0), mode="round")
             score = h.get("score", 90)
             title = h.get("title", "Melhor Momento")
             highlights_lines.append(f"• {st} a {et} - {title} (Hype: {score}/100)")

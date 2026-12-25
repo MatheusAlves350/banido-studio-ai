@@ -35,9 +35,9 @@ from app.transcription.hallucination import (
 from app.transcription.prompt import (
     build_whisper_initial_prompt,
 )
+from app.timecode import format_seconds_to_hhmmss
 from app.transcription.runtime import (
     _log_memory_status,
-    format_hhmmss,
     get_whisper_model,
     release_whisper_model,
 )
@@ -149,7 +149,7 @@ def _transcribe_block(
     d_rms = block_dynamics["discord_rms"]
     host_segs: list[dict[str, Any]] = []
     discord_segs: list[dict[str, Any]] = []
-    ts_block = format_hhmmss(eff_offset_sec)
+    ts_block = format_seconds_to_hhmmss(eff_offset_sec, mode="truncate")
     if _track_has_speech(m_rms):
         print(f"[WHISPER] [{ts_block}] Transcrevendo faixa isolada ({HOST_SPEAKER_NAME})...", flush=True)
         if track_status_cb:
@@ -288,7 +288,7 @@ def run_transcription_pipeline(
 
     # 4. Transcrição com Whisper large-v3 Full em blocos de ~5 min (~80 MiB RAM/bloco) + checkpoint automático
     total_duration = max(1.0, dynamics["duration"])
-    total_hhmmss = format_hhmmss(total_duration)
+    total_hhmmss = format_seconds_to_hhmmss(total_duration, mode="truncate")
     chunk_bounds, wav_sr = _find_chunk_boundaries(mix_wav, target_chunk_sec=300.0)
     num_chunks = len(chunk_bounds)
 
@@ -354,7 +354,7 @@ def run_transcription_pipeline(
             if num_chunks > 1:
                 print(
                     f"[WHISPER] Processando bloco {c_idx}/{num_chunks} "
-                    f"[{format_hhmmss(chunk_offset_sec)} -> {format_hhmmss(chunk_end_sec)}]...",
+                    f"[{format_seconds_to_hhmmss(chunk_offset_sec, mode='truncate')} -> {format_seconds_to_hhmmss(chunk_end_sec, mode='truncate')}]...",
                     flush=True
                 )
 
@@ -393,9 +393,9 @@ def run_transcription_pipeline(
                     abs_start = seg_dict["start"]
                     abs_end = seg_dict["end"]
                     text_clean = seg_dict["text"]
-                    ts_cur = format_hhmmss(abs_end)
+                    ts_cur = format_seconds_to_hhmmss(abs_end, mode="truncate")
                     preview = text_clean if len(text_clean) <= 85 else text_clean[:82] + "..."
-                    print(f"[FALA #{seg_counter:04d}] [{format_hhmmss(abs_start)} -> {ts_cur}] [{seg_dict['speaker']}]: {preview}", flush=True)
+                    print(f"[FALA #{seg_counter:04d}] [{format_seconds_to_hhmmss(abs_start, mode='truncate')} -> {ts_cur}] [{seg_dict['speaker']}]: {preview}", flush=True)
 
                     now_w = time.time()
                     if progress_callback and (now_w - last_cb_wall) >= 1.5:
@@ -566,7 +566,7 @@ def _run_parallel_segmented_pipeline(
             extractor.wait_for_prebuffer(min_chunks=prebuffer_chunks, progress_callback=progress_callback)
 
         total_duration = max(1.0, total_duration)
-        total_hhmmss = format_hhmmss(total_duration)
+        total_hhmmss = format_seconds_to_hhmmss(total_duration, mode="truncate")
         est_num_chunks = total_saved_chunks if reused_seg_extract else max(1, int(np.ceil(total_duration / float(segment_sec))))
 
         # Retomar checkpoint de blocos Whisper já concluídos, se houver
@@ -738,7 +738,7 @@ def _run_parallel_segmented_pipeline(
             carry_note = f" | corte silêncio (-{next_carry_sec:.1f}s)" if next_carry_sec > 0 else ""
             print(
                 f"[WHISPER] Processando bloco {idx + 1}/{est_num_chunks} "
-                f"[{format_hhmmss(eff_offset_sec)} -> {format_hhmmss(eff_end_sec)}]{carry_note}{extra_buf_txt}...",
+                f"[{format_seconds_to_hhmmss(eff_offset_sec, mode='truncate')} -> {format_seconds_to_hhmmss(eff_end_sec, mode='truncate')}]{carry_note}{extra_buf_txt}...",
                 flush=True
             )
 
@@ -783,7 +783,7 @@ def _run_parallel_segmented_pipeline(
                 if progress_callback:
                     base_pct = 0.34 + min(0.44, (eff_offset_sec / total_duration) * 0.44)
                     progress_callback(
-                        f"Transcrevendo bloco {idx + 1}/{est_num_chunks} ({track_label}) [{format_hhmmss(eff_offset_sec)} / {total_hhmmss}]...",
+                        f"Transcrevendo bloco {idx + 1}/{est_num_chunks} ({track_label}) [{format_seconds_to_hhmmss(eff_offset_sec, mode='truncate')} / {total_hhmmss}]...",
                         base_pct,
                     )
 
@@ -805,9 +805,9 @@ def _run_parallel_segmented_pipeline(
                 abs_start = seg_dict["start"]
                 abs_end = seg_dict["end"]
                 text_clean = seg_dict["text"]
-                ts_cur = format_hhmmss(abs_end)
+                ts_cur = format_seconds_to_hhmmss(abs_end, mode="truncate")
                 preview = text_clean if len(text_clean) <= 85 else text_clean[:82] + "..."
-                print(f"[FALA #{seg_counter:04d}] [{format_hhmmss(abs_start)} -> {ts_cur}] [{seg_dict['speaker']}]: {preview}", flush=True)
+                print(f"[FALA #{seg_counter:04d}] [{format_seconds_to_hhmmss(abs_start, mode='truncate')} -> {ts_cur}] [{seg_dict['speaker']}]: {preview}", flush=True)
 
                 now_w = time.time()
                 if progress_callback and (now_w - last_cb_wall) >= 1.5:

@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
+from app.timecode import format_seconds_to_hhmmss
 from app.win_subproc import run_silent
 
 DEFAULT_CUDA_BATCH_SIZE = 4
@@ -33,14 +34,6 @@ def get_video_duration(video_path: Path) -> float:
     res = run_silent(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
     data = json.loads(res.stdout or "{}")
     return float(data["format"]["duration"])
-
-
-def format_timestamp(seconds: float) -> str:
-    s = max(0, int(seconds))
-    hrs = s // 3600
-    mins = (s % 3600) // 60
-    secs = s % 60
-    return f"{hrs:02d}:{mins:02d}:{secs:02d}"
 
 
 def _load_timestamp_font(size: int = 22):
@@ -251,7 +244,7 @@ def generate_video_mosaic(
                         img = raw_img.convert("RGB")
                     draw = ImageDraw.Draw(img)
 
-                    label = format_timestamp(ts)
+                    label = format_seconds_to_hhmmss(ts, mode="truncate")
                     bbox = draw.textbbox((0, 0), label, font=font)
                     tw = bbox[2] - bbox[0]
                     th = bbox[3] - bbox[1]

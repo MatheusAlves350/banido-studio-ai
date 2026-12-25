@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 from collections.abc import Callable, Iterable
 
+from app.timecode import format_seconds_to_hhmmss, parse_timestamp_to_seconds
 from app.win_subproc import popen_silent, run_silent
 
 DISCORD_NORM_FILTER = "dynaudnorm=f=150:g=15:p=0.90:m=20"
@@ -45,13 +46,10 @@ YOUTUBE_GOLD_FILTER_SINGLE = (
 
 
 def parse_time_to_seconds(time_str: str) -> float:
-    try:
-        parts = time_str.split(":")
-        if len(parts) == 3:
-            return float(parts[0]) * 3600 + float(parts[1]) * 60 + float(parts[2])
-    except Exception:
-        pass
-    return 0.0
+    if not isinstance(time_str, str) or len(time_str.split(":")) != 3:
+        return 0.0
+    sec = parse_timestamp_to_seconds(time_str)
+    return sec if sec is not None else 0.0
 
 
 def read_stderr_tail(stderr_log: Path, max_lines: int = 15) -> str:
@@ -118,10 +116,7 @@ def extract_audio_tracks(
     if stream_count == 0:
         raise RuntimeError(f"O vídeo '{mkv_path.name}' não possui nenhuma faixa de áudio.")
 
-    hrs = int(total_dur // 3600)
-    mins = int((total_dur % 3600) // 60)
-    secs = int(total_dur % 60)
-    total_str = f"{hrs:02d}:{mins:02d}:{secs:02d}"
+    total_str = format_seconds_to_hhmmss(total_dur, mode="truncate")
 
     print(f"[FFMPEG] Vídeo possui {stream_count} faixa(s) de áudio | Duração total: {total_str} ({total_dur:.1f}s)", flush=True)
 
@@ -460,10 +455,6 @@ class SegmentedAudioExtractor:
         self._stall_since: float = 0.0
         self._stall_checked_at: float = 0.0
 
-    def _fmt_hhmmss(self, sec: float) -> str:
-        s = max(0, int(sec))
-        return f"{s // 3600:02d}:{(s % 3600) // 60:02d}:{s % 60:02d}"
-
     def _build_single_pass_filter_complex(self) -> str:
         """
         Grafo unificado para Passada Única: decodifica o áudio do MKV UMA ÚNICA VEZ e alimenta
@@ -510,7 +501,7 @@ class SegmentedAudioExtractor:
             except Exception:
                 pass
 
-        total_str = self._fmt_hhmmss(self.total_dur)
+        total_str = format_seconds_to_hhmmss(self.total_dur, mode="truncate")
         sp_tag = " + Normalização YouTube Gold (PASSADA ÚNICA)" if self.norm_output_mkv else ""
         print(
             f"[FFMPEG] Extração paralela{sp_tag} iniciada -> {self.seg_dir} | "
@@ -685,12 +676,12 @@ class SegmentedAudioExtractor:
         parado = now_t - self._stall_since
         if parado >= self.STALL_TIMEOUT_SEC:
             minutos = max(1, int(round(parado / 60)))
-            onde = self._fmt_hhmmss(self.current_sec)
+            onde = format_seconds_to_hhmmss(self.current_sec, mode="truncate")
             print(f"[FFMPEG] Extração parada há {minutos} min em {onde}. Encerrando o FFmpeg.", flush=True)
             self.terminate()
             raise RuntimeError(
                 f"A extração do áudio parou de avançar há {minutos} minutos (parou em {onde} de "
-                f"{self._fmt_hhmmss(self.total_dur)}). Confira se há espaço livre no disco e se o "
+                f"{format_seconds_to_hhmmss(self.total_dur, mode='truncate')}). Confira se há espaço livre no disco e se o "
                 f"arquivo '{self.mkv_path.name}' abre normalmente, e tente processar de novo."
             )
 
@@ -731,7 +722,7 @@ class SegmentedAudioExtractor:
         Aguarda o pré-buffer de segurança (padrão: 3 blocos = 15 minutos de áudio já extraídos
         e fechados no SSD) — ou o término completo do FFmpeg em vídeos menores que 15 min.
         """
-        total_str = self._fmt_hhmmss(self.total_dur)
+        total_str = format_seconds_to_hhmmss(self.total_dur, mode="truncate")
         est_total_chunks = max(1, int(np.ceil(self.total_dur / float(self.segment_sec))))
         target = min(min_chunks, est_total_chunks)
         print(
@@ -757,7 +748,7 @@ class SegmentedAudioExtractor:
             now_t = time.time()
             if progress_callback and (now_t - last_cb) >= 1.5:
                 last_cb = now_t
-                curr_str = self._fmt_hhmmss(self.current_sec)
+                curr_str = format_seconds_to_hhmmss(self.current_sec, mode="truncate")
                 spd = f" ({self.current_speed})" if self.current_speed else ""
                 pct = 0.06 + min(0.24, (ready / max(1, target)) * 0.14 + (self.current_sec / max(1.0, self.total_dur)) * 0.10)
                 progress_callback(

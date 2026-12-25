@@ -20,12 +20,30 @@ def test_sanitize_filename_and_unique_path(tmp_path):
 
 
 def test_timestamp_and_chapter_entries():
-    from app.lossless_media import _parse_ts_sec, _build_chapter_entries
+    import pytest
+    from app.lossless_media import _build_chapter_entries
+    from app.timecode import format_seconds_to_hhmmss, parse_timestamp_to_seconds
 
-    assert _parse_ts_sec("00:01:30") == 90.0
-    assert _parse_ts_sec("02:15") == 135.0
-    assert _parse_ts_sec(45.5) == 45.5
-    assert _parse_ts_sec("invalid") is None
+    assert parse_timestamp_to_seconds("00:01:30") == 90.0
+    assert parse_timestamp_to_seconds("02:15") == 135.0
+    assert parse_timestamp_to_seconds(45.5) == 45.5
+    assert parse_timestamp_to_seconds("invalid") is None
+    assert parse_timestamp_to_seconds(float("nan")) is None
+    assert parse_timestamp_to_seconds(float("inf")) is None
+    assert parse_timestamp_to_seconds(float("-inf")) is None
+    assert parse_timestamp_to_seconds("NaN") is None
+    assert parse_timestamp_to_seconds("Infinity") is None
+    assert parse_timestamp_to_seconds("-Infinity") is None
+    assert parse_timestamp_to_seconds("00:nan:00") is None
+    assert parse_timestamp_to_seconds(True) is None
+
+    assert format_seconds_to_hhmmss(59.9, mode="truncate") == "00:00:59"
+    assert format_seconds_to_hhmmss(59.9, mode="round") == "00:01:00"
+    assert format_seconds_to_hhmmss(-10.0, mode="truncate") == "00:00:00"
+    assert format_seconds_to_hhmmss(-10.0, mode="round") == "00:00:00"
+    assert format_seconds_to_hhmmss(float("nan"), mode="truncate") == "00:00:00"
+    with pytest.raises(ValueError):
+        format_seconds_to_hhmmss(10.0, mode="invalid")  # type: ignore[arg-type]
 
     entries = _build_chapter_entries(
         chapters=[{"timestamp": "00:00:00", "title": "Intro"}, {"timestamp": "00:05:00", "title": "Partida"}],
@@ -38,6 +56,31 @@ def test_timestamp_and_chapter_entries():
     assert entries[1]["start_ms"] == 120000
     assert entries[1]["end_ms"] == 180000
     assert entries[2]["start_ms"] == 300000
+
+    non_finite_entries = _build_chapter_entries(
+        chapters=[
+            {"timestamp": float("nan"), "title": "NaN float"},
+            {"timestamp": float("inf"), "title": "Inf float"},
+            {"timestamp": float("-inf"), "title": "-Inf float"},
+            {"timestamp": "NaN", "title": "NaN str"},
+            {"timestamp": "Infinity", "title": "Inf str"},
+            {"timestamp": "-Infinity", "title": "-Inf str"},
+            {"timestamp": "00:01:00", "title": "Válido"},
+        ],
+        highlights=[
+            {"start": float("nan"), "end": 30.0, "title": "Start NaN"},
+            {"start": float("inf"), "end": 30.0, "title": "Start Inf"},
+            {"start": "-Infinity", "end": 30.0, "title": "Start -Inf"},
+            {"start": 10.0, "end": float("inf"), "title": "End Inf"},
+            {"start": 20.0, "end": "NaN", "title": "End NaN"},
+        ],
+        total_duration_sec=300.0,
+        mode="both",
+    )
+    assert [e["start_ms"] for e in non_finite_entries] == [10000, 20000, 60000]
+    assert non_finite_entries[0]["end_ms"] == 40000
+    assert non_finite_entries[1]["end_ms"] == 50000
+    assert non_finite_entries[2]["end_ms"] == 300000
 
 
 def test_ai_helpers():
