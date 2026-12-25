@@ -137,7 +137,6 @@ try {
     $dadosBruto = LerEnv $envFile 'BANIDO_BASE_DIR'
     $dados = ResolverCaminhoDados $dadosBruto $codigo
     $prefixoInstall = PrefixoDiretorio $InstallDir
-    $dadosDentro = (CaminhosIguais $dados $InstallDir) -or (CaminhoDentroDe $dados $InstallDir)
 
     $apagarDados = $false
     if (-not $Quieto) {
