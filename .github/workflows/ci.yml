@@ -80,29 +80,54 @@ jobs:
       - name: Validate PowerShell installer scripts syntax
         shell: pwsh
         run: |
-          $scripts = @(
-            "installer/Instalar.ps1",
-            "installer/InstalarSemPerguntas.ps1",
-            "installer/Desinstalar.ps1"
-          )
+          $scripts = @(Get-ChildItem -Path installer -Filter '*.ps1' | Sort-Object Name)
+          if ($scripts.Count -eq 0) {
+            Write-Error "Nenhum script PowerShell encontrado em installer/"
+            exit 1
+          }
           $hasErrors = $false
           foreach ($script in $scripts) {
-            $fullPath = (Resolve-Path $script).Path
             $tokens = $null
             $errors = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile($fullPath, [ref]$tokens, [ref]$errors)
+            [void][System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$errors)
             if ($errors -and $errors.Count -gt 0) {
               $hasErrors = $true
               foreach ($err in $errors) {
-                Write-Error "${script}: $($err.Message) (linha $($err.Extent.StartLineNumber))"
+                Write-Error "installer/$($script.Name): $($err.Message) (linha $($err.Extent.StartLineNumber))"
               }
             } else {
-              Write-Host "OK: $script"
+              Write-Host "OK: installer/$($script.Name)"
             }
           }
           if ($hasErrors) {
             exit 1
           }
+
+      - name: Lint PowerShell installer scripts (PSScriptAnalyzer)
+        shell: pwsh
+        run: |
+          if (-not (Get-Module -ListAvailable -Name PSScriptAnalyzer)) {
+            Install-Module -Name PSScriptAnalyzer -Scope CurrentUser -Force -Repository PSGallery -ErrorAction Stop
+          }
+          Import-Module PSScriptAnalyzer -ErrorAction Stop
+          $scripts = @(Get-ChildItem -Path installer -Filter '*.ps1' | Sort-Object Name)
+          if ($scripts.Count -eq 0) {
+            Write-Error "Nenhum script PowerShell encontrado em installer/"
+            exit 1
+          }
+          $results = @()
+          foreach ($script in $scripts) {
+            $results += @(Invoke-ScriptAnalyzer -Path $script.FullName -Settings installer/PSScriptAnalyzerSettings.psd1)
+          }
+          if ($results.Count -gt 0) {
+            foreach ($r in $results) {
+              $level = if ($r.Severity -eq 'Error') { 'error' } else { 'warning' }
+              Write-Output "::${level} file=installer/$($r.ScriptName),line=$($r.Line)::$($r.RuleName): $($r.Message)"
+            }
+            $results | Format-Table ScriptName, Line, Severity, RuleName, Message -AutoSize
+            exit 1
+          }
+          Write-Host "OK: PSScriptAnalyzer sem ocorrencias em $($scripts.Count) scripts de installer/"
 
       - name: Run unit & API tests (Windows, sem GPU)
         shell: pwsh
@@ -121,3 +146,8 @@ jobs:
             }
             exit $exitCode
           }
+
+      - name: Compile Inno Setup installer (ISCC)
+        shell: pwsh
+        run: |
+          & ./installer/build_installer.ps1 -Version 0.0.0-ci -InstallInnoSetup

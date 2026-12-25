@@ -14,7 +14,16 @@ param(
 )
 
 # Uma funcao com este nome tem precedencia sobre o cmdlet; devolve vazio => Instalar.ps1 usa o padrao.
-function Read-Host { param([string]$Prompt) return '' }
+function Read-Host {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+        'PSAvoidOverwritingBuiltInCmdlets',
+        '',
+        Justification = 'Sobrescrita intencional para responder vazio nas perguntas do Instalar.ps1 em modo nao interativo.'
+    )]
+    param([string]$Prompt)
+    $null = $Prompt
+    return ''
+}
 
 $args2 = @{ InstallDir = $InstallDir; FonteDir = $FonteDir }
 if ($DadosDir) { $args2['DadosDir'] = $DadosDir }

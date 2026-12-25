@@ -81,9 +81,9 @@ try {
     # Fecha o que estiver rodando a partir da pasta de instalacao (servidor, workers).
     Write-Host 'Encerrando processos do Banido Studio...'
     Get-Process -ErrorAction SilentlyContinue | Where-Object {
-        $p = $null; try { $p = $_.Path } catch {}
+        $p = $null; try { $p = $_.Path } catch { Write-Verbose "Processo sem caminho acessivel: $($_.Exception.Message)" }
         $p -and $p.StartsWith($InstallDir + '\', [StringComparison]::OrdinalIgnoreCase)
-    } | ForEach-Object { try { Stop-Process -Id $_.Id -Force -ErrorAction Stop } catch {} }
+    } | ForEach-Object { try { Stop-Process -Id $_.Id -Force -ErrorAction Stop } catch { Write-Verbose "Nao foi possivel encerrar processo $($_.Id): $($_.Exception.Message)" } }
     Start-Sleep -Seconds 2
 
     Write-Host 'Removendo atalho...'
@@ -100,7 +100,9 @@ try {
                 $shell = New-Object -ComObject WScript.Shell
                 $alvo = $shell.CreateShortcut($lnkPadrao).TargetPath
                 if ($alvo -ieq (Join-Path $InstallDir 'Banido_Studio.bat')) { Remover $lnkPadrao }
-            } catch {}
+            } catch {
+                Write-Verbose "Nao foi possivel inspecionar atalho padrao: $($_.Exception.Message)"
+            }
         }
     }
 
@@ -128,7 +130,7 @@ try {
     }
 
     # Remove a pasta de instalacao se ficou vazia.
-    try { if (-not (Get-ChildItem -LiteralPath $InstallDir -Force)) { Remove-Item -LiteralPath $InstallDir -Force } } catch {}
+    try { if (-not (Get-ChildItem -LiteralPath $InstallDir -Force)) { Remove-Item -LiteralPath $InstallDir -Force } } catch { Write-Verbose "Nao foi possivel remover pasta de instalacao vazia: $($_.Exception.Message)" }
 
     Write-Host ''
     Write-Host 'DESINSTALACAO CONCLUIDA.' -ForegroundColor Green
