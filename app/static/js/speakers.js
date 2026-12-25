@@ -34,7 +34,7 @@ function createVoicePreviewControl(videoId, tag, startSec) {
             const res = await fetch(url);
             if (!res.ok) {
                 const err = await res.json().catch(() => ({}));
-                throw new Error(err.detail || `HTTP ${res.status}`);
+                throw new Error(formatApiError(res, err));
             }
             const blob = await res.blob();
             const objUrl = URL.createObjectURL(blob);
@@ -197,8 +197,8 @@ async function embedChaptersIntoMkv() {
     const modeLabel = modeSelect ? modeSelect.options[modeSelect.selectedIndex].text : mode;
 
     if (!(await confirmDialog({
-        title: "Gravar capítulos no arquivo MKV",
-        message: `Deseja embutir "${modeLabel}" como capítulos diretamente dentro do arquivo MKV original (100% lossless, sem re-renderizar vídeo/áudio)?\n\nObs: Capítulos embutidos funcionam em players locais (VLC, MPV, PotPlayer). No YouTube, os capítulos são lidos da Descrição copiada abaixo.`,
+        title: "Gravar capítulos no arquivo do vídeo",
+        message: `Deseja gravar "${modeLabel}" como capítulos diretamente dentro do arquivo do vídeo (sem mexer na qualidade da imagem ou do áudio)?\n\nObs.: Capítulos gravados no arquivo funcionam em players locais (VLC, MPV, PotPlayer). No YouTube, os capítulos são lidos da descrição que você copia na aba Publicar.`,
         confirmLabel: "Gravar capítulos",
     }))) {
         return;
@@ -287,7 +287,7 @@ async function confirmSpeakerName(videoId, tag, inputEl, btnEl) {
 async function rebuildVoiceBank() {
     if (!(await confirmDialog({
         title: "Recalcular banco de vozes",
-        message: "Recalcular todos os embeddings (embedding.npy e embeddings_bank.npy) a partir dos arquivos .wav nas pastas de vozes_amigos/?\n\nAmostras com menos de 1s, fala misturada ou muito fora do timbre serão ignoradas automaticamente.",
+        message: "Recalcular o perfil de voz de todos os amigos usando as amostras de áudio já salvas?\n\nTrechos muito curtos, com falas misturadas ou fora do padrão de voz serão ignorados automaticamente.",
         confirmLabel: "Recalcular",
     }))) {
         return;
@@ -311,20 +311,20 @@ async function rebuildVoiceBank() {
         });
         const d = await res.json().catch(() => ({}));
         if (!res.ok || !d.success) {
-            throw new Error(d.detail || `HTTP ${res.status}`);
+            throw new Error(formatApiError(res, d));
         }
         const info = d.rebuild || {};
         const details = Array.isArray(info.details) ? info.details : [];
         const totalUsed = details.reduce((acc, item) => acc + (Number(item.wav_used) || 0), 0);
         const totalWav = details.reduce((acc, item) => acc + (Number(item.wav_total) || 0), 0);
         const lines = details.map(item =>
-            `${item.friend}: ${item.wav_used}/${item.wav_total} .wav válidos (${item.prototypes_saved} protótipos)`
+            `${item.friend}: ${item.wav_used}/${item.wav_total} amostra(s) válida(s) (${item.prototypes_saved} referência(s) de voz)`
         );
         const skipped = (info.skipped_friends || []).length;
-        const skippedMsg = skipped > 0 ? `Ignorados (sem .wav válido): ${skipped}` : "";
+        const skippedMsg = skipped > 0 ? `Ignorados (sem amostras válidas): ${skipped}` : "";
         await showSummaryDialog({
             title: "Banco de vozes recalculado",
-            summary: `${details.length} perfil(is) atualizado(s) (${totalUsed}/${totalWav} .wav válidos).`,
+            summary: `${details.length} perfil(is) atualizado(s) (${totalUsed}/${totalWav} amostra(s) válida(s)).`,
             items: lines,
             footerNote: skippedMsg,
         });
@@ -368,13 +368,13 @@ function closeVoiceCleanupModal() {
 async function refreshVoiceCleanupPreview(preferredFriend = null) {
     const listPane = document.getElementById("voice-cleanup-friends-pane");
     const detailTitle = document.getElementById("voice-cleanup-selected-title");
-    if (listPane) listPane.innerHTML = '<div class="cleanup-empty-msg">Analisando pastas em vozes_amigos/...</div>';
+    if (listPane) listPane.innerHTML = '<div class="cleanup-empty-msg">Analisando amostras de voz salvas...</div>';
     if (detailTitle) detailTitle.textContent = "Carregando...";
 
     try {
         const res = await fetch(`/api/speakers/cleanup-preview?t=${Date.now()}`, { cache: "no-store" });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        if (!res.ok) throw new Error(formatApiError(res, data));
         voiceCleanupPlan = data;
         const friends = Array.isArray(data.friends) ? data.friends : [];
         const target = preferredFriend || voiceCleanupSelectedFriend;
@@ -405,8 +405,8 @@ function renderVoiceCleanupModal() {
     listPane.replaceChildren();
 
     if (!friends.length) {
-        listPane.innerHTML = '<div class="cleanup-empty-msg">Nenhuma pasta encontrada em vozes_amigos/.</div>';
-        if (titleEl) titleEl.textContent = "Nenhuma pasta disponível";
+        listPane.innerHTML = '<div class="cleanup-empty-msg">Nenhuma amostra de voz encontrada.</div>';
+        if (titleEl) titleEl.textContent = "Nenhuma voz disponível";
         if (summaryEl) summaryEl.replaceChildren();
         if (deleteListEl) deleteListEl.replaceChildren();
         if (keepListEl) keepListEl.replaceChildren();
@@ -429,7 +429,7 @@ function renderVoiceCleanupModal() {
                 <span class="history-item-file">${escapeHtml(item.friend)}</span>
                 <span class="status-badge ${badgeCls}">${escapeHtml(badgeTxt)}</span>
             </span>
-            <span class="history-item-sub">${Number(item.total_wavs) || 0} .wav (${_formatCleanupSize(item.total_bytes)}) · mantém ${Number(item.keep_count) || 0}</span>
+            <span class="history-item-sub">${Number(item.total_wavs) || 0} amostra(s) (${_formatCleanupSize(item.total_bytes)}) · mantém ${Number(item.keep_count) || 0}</span>
         `;
         btn.addEventListener("click", () => {
             voiceCleanupSelectedFriend = item.friend;
@@ -439,15 +439,15 @@ function renderVoiceCleanupModal() {
     });
 
     const current = friends.find(f => f.friend === voiceCleanupSelectedFriend) || friends[0];
-    if (titleEl) titleEl.textContent = `vozes_amigos/${current.friend}/`;
+    if (titleEl) titleEl.textContent = `Amostras de ${current.friend}`;
     if (summaryEl) {
-        const embState = current.has_embedding ? "embedding.npy OK" : "sem embedding.npy";
-        const bankState = current.has_prototypes_bank ? "embeddings_bank.npy OK" : "sem embeddings_bank.npy";
+        const embState = current.has_embedding ? "perfil principal salvo" : "sem perfil principal";
+        const bankState = current.has_prototypes_bank ? "referências extras salvas" : "sem referências extras";
         summaryEl.innerHTML =
-            `<strong>Total:</strong> ${Number(current.total_wavs) || 0} .wav (${_formatCleanupSize(current.total_bytes)}) · ` +
+            `<strong>Total:</strong> ${Number(current.total_wavs) || 0} amostra(s) (${_formatCleanupSize(current.total_bytes)}) · ` +
             `<strong>Permanecem:</strong> ${Number(current.keep_count) || 0} (${_formatCleanupSize(current.keep_bytes)}) · ` +
-            `<strong>Elegíveis p/ exclusão:</strong> ${Number(current.delete_count) || 0} (${_formatCleanupSize(current.delete_bytes)})` +
-            `<br>Preservados intactos: ${escapeHtml(embState)} · ${escapeHtml(bankState)}`;
+            `<strong>Elegíveis para exclusão:</strong> ${Number(current.delete_count) || 0} (${_formatCleanupSize(current.delete_bytes)})` +
+            `<br>Reconhecimento preservado: ${escapeHtml(embState)} · ${escapeHtml(bankState)}`;
     }
 
     const updateExecuteLabel = () => {
@@ -465,7 +465,7 @@ function renderVoiceCleanupModal() {
     if (deleteListEl) {
         deleteListEl.replaceChildren();
         if (!current.delete.length) {
-            deleteListEl.innerHTML = `<div class="cleanup-empty-msg">Nenhum .wav excedente ou inválido nesta pasta (limite: ${Number(voiceCleanupPlan.keep_max) || 0}).</div>`;
+            deleteListEl.innerHTML = `<div class="cleanup-empty-msg">Nenhuma amostra excedente ou inválida para este amigo (limite: ${Number(voiceCleanupPlan.keep_max) || 0}).</div>`;
         } else {
             current.delete.forEach(file => {
                 const label = document.createElement("label");
@@ -502,7 +502,7 @@ function renderVoiceCleanupModal() {
     if (keepListEl) {
         keepListEl.replaceChildren();
         if (!current.keep.length) {
-            keepListEl.innerHTML = '<div class="cleanup-empty-msg">Nenhum .wav válido mantido nesta pasta.</div>';
+            keepListEl.innerHTML = '<div class="cleanup-empty-msg">Nenhuma amostra válida mantida para este amigo.</div>';
         } else {
             current.keep.forEach(file => {
                 const row = document.createElement("div");
@@ -532,8 +532,8 @@ async function executeFriendVoiceCleanup() {
     const friend = voiceCleanupSelectedFriend;
     if (!(await confirmDialog({
         title: "Excluir amostras de voz",
-        message: `Excluir definitivamente ${selectedFiles.length} arquivo(s) .wav da pasta "${friend}"?\n\nOs arquivos embedding.npy, embeddings_bank.npy e as amostras mantidas NÃO serão apagados.`,
-        confirmLabel: "Excluir arquivos",
+        message: `Excluir definitivamente ${selectedFiles.length} amostra(s) de áudio de "${friend}"?\n\nO perfil de voz já aprendido e as amostras mantidas NÃO serão apagados.`,
+        confirmLabel: "Excluir amostras",
         danger: true,
     }))) {
         return;
@@ -551,7 +551,7 @@ async function executeFriendVoiceCleanup() {
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.success) {
-            throw new Error(data.detail || `HTTP ${res.status}`);
+            throw new Error(formatApiError(res, data));
         }
         const cl = data.cleanup || {};
         showInlineFeedback(

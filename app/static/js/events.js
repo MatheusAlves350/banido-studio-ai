@@ -208,8 +208,8 @@ function setupEventListeners() {
         const btn = e.currentTarget;
         try {
             const res = await fetch(`/api/chapters/text/${activeVideoId}`);
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(formatApiError(res, data));
             await copyWithFeedback(btn, data.text, {
                 okLabel: "Capítulos copiados!",
                 extraNote: data.warning ? `Atenção: ${data.warning}` : "",
@@ -222,8 +222,8 @@ function setupEventListeners() {
         if (!activeVideoId) return;
         try {
             const res = await fetch(`/api/chapters/export/${activeVideoId}`, { method: "POST" });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(formatApiError(res, data));
             showToast(
                 `Arquivo salvo em: ${data.path}` + (data.warning ? ` — Atenção: ${data.warning}` : ""),
                 { kind: data.warning ? "warn" : "ok", persistent: true }

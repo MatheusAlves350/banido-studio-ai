@@ -148,7 +148,7 @@
             });
             if (!res.ok) {
                 const err = await res.json().catch(() => ({}));
-                throw new Error((err && err.detail) || `HTTP ${res.status}`);
+                throw new Error(formatApiError(res, err));
             }
             const url = URL.createObjectURL(await res.blob());
             const a = document.createElement("a");

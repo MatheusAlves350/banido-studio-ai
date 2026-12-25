@@ -18,14 +18,52 @@
         if (btn) { btn.disabled = true; btn.textContent = "Verificando..."; }
         try {
             const res = await fetch("/api/setup/check", { cache: "no-store" });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(formatApiError(res, data));
             renderSetup(data);
         } catch (e) {
-            summary.textContent = "Não foi possível verificar agora. O servidor está aberto?";
+            summary.textContent = "Não foi possível verificar agora. Confira se o Banido Studio está aberto.";
         } finally {
             if (btn) { btn.disabled = false; btn.textContent = "Verificar de novo"; }
         }
+    }
+
+    function buildSetupAction(item) {
+        if (item.status === "ok" || !item.action) return null;
+        const defaultLabels = {
+            "open-settings": "Abrir configurações",
+            "open-env-settings": "Abrir configurações avançadas",
+            "open-installer": "Baixar instalador oficial",
+        };
+        const label = item.action_label || defaultLabels[item.action] || "Abrir configurações";
+        if (item.action === "open-installer") {
+            const rawUrl = typeof item.action_url === "string" && /^https:\/\//i.test(item.action_url)
+                ? item.action_url
+                : "https://github.com/MatheusAlves350/banido-studio-ai/releases/latest";
+            const a = document.createElement("a");
+            a.className = "btn-secondary btn-sm setup-action";
+            a.href = rawUrl;
+            a.target = "_blank";
+            a.rel = "noopener";
+            a.textContent = label;
+            return a;
+        }
+        if (item.action === "open-settings" || item.action === "open-env-settings") {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn-secondary btn-sm setup-action";
+            btn.dataset.action = item.action;
+            btn.textContent = label;
+            btn.addEventListener("click", () => {
+                if (item.action === "open-env-settings" && window.BanidoEnvSettings && typeof window.BanidoEnvSettings.open === "function") {
+                    window.BanidoEnvSettings.open();
+                } else {
+                    $("btn-open-settings")?.click();
+                }
+            });
+            return btn;
+        }
+        return null;
     }
 
     function renderSetup(data) {
@@ -49,20 +87,68 @@
             summary.className = "setup-summary is-ok";
         }
 
-        list.innerHTML = sorted.map(i => `
-            <li class="setup-item is-${escapeHtml(i.status)}">
-                <span class="setup-dot" aria-hidden="true"></span>
-                <div class="setup-body">
-                    <div class="setup-title"><span class="sr-only">${escapeHtml(STATUS_TEXT[i.status] || "")}: </span>${escapeHtml(i.title)}</div>
-                    ${i.detail ? `<div class="setup-detail">${escapeHtml(i.detail)}</div>` : ""}
-                    ${i.status !== "ok" && i.fix ? `<div class="setup-fix">${escapeHtml(i.fix)}</div>` : ""}
-                    ${i.status !== "ok" && i.action === "open-settings" ? `<button type="button" class="btn-secondary btn-sm setup-action" data-action="open-settings">Abrir configurações</button>` : ""}
-                </div>
-            </li>`).join("");
+        const frag = document.createDocumentFragment();
+        sorted.forEach(i => {
+            const li = document.createElement("li");
+            li.className = `setup-item is-${i.status || "warn"}`;
 
-        list.querySelectorAll('[data-action="open-settings"]').forEach(b => {
-            b.addEventListener("click", () => $("btn-open-settings")?.click());
+            const dot = document.createElement("span");
+            dot.className = "setup-dot";
+            dot.setAttribute("aria-hidden", "true");
+            li.appendChild(dot);
+
+            const body = document.createElement("div");
+            body.className = "setup-body";
+
+            const titleEl = document.createElement("div");
+            titleEl.className = "setup-title";
+            const sr = document.createElement("span");
+            sr.className = "sr-only";
+            sr.textContent = `${STATUS_TEXT[i.status] || ""}: `;
+            titleEl.appendChild(sr);
+            titleEl.appendChild(document.createTextNode(i.title || ""));
+            body.appendChild(titleEl);
+
+            if (i.detail) {
+                const detailEl = document.createElement("div");
+                detailEl.className = "setup-detail";
+                detailEl.textContent = i.detail;
+                body.appendChild(detailEl);
+            }
+
+            if (i.status !== "ok" && i.fix) {
+                const fixEl = document.createElement("div");
+                fixEl.className = "setup-fix";
+                fixEl.textContent = i.fix;
+                body.appendChild(fixEl);
+            }
+
+            const actionEl = buildSetupAction(i);
+            let techEl = null;
+            if (i.status !== "ok" && i.technical) {
+                techEl = document.createElement("details");
+                techEl.className = "setup-tech";
+                const sum = document.createElement("summary");
+                sum.textContent = "Ver detalhes técnicos";
+                const pre = document.createElement("pre");
+                pre.className = "setup-tech-text";
+                pre.textContent = i.technical;
+                techEl.appendChild(sum);
+                techEl.appendChild(pre);
+            }
+
+            if (actionEl || techEl) {
+                const actionsWrap = document.createElement("div");
+                actionsWrap.className = "setup-actions";
+                if (actionEl) actionsWrap.appendChild(actionEl);
+                if (techEl) actionsWrap.appendChild(techEl);
+                body.appendChild(actionsWrap);
+            }
+
+            li.appendChild(body);
+            frag.appendChild(li);
         });
+        list.replaceChildren(frag);
     }
 
     // ------------------------------------------------------------------

@@ -1,7 +1,7 @@
 async function loadVideos(sync = true) {
     try {
         const res = await fetch(`/api/videos?sync=${sync ? "1" : "0"}`);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) throw new Error(formatApiError(res));
         const data = await res.json();
         allVideos = data.videos || [];
         filterVideos();
@@ -119,7 +119,7 @@ async function removeGameFromHistory(gameName) {
         const res = await fetch(`/api/games/${encodeURIComponent(gameName)}`, { method: "DELETE" });
         const d = await res.json().catch(() => ({}));
         if (!res.ok) {
-            throw new Error(d.detail || `HTTP ${res.status}`);
+            throw new Error(formatApiError(res, d));
         }
         gameHistory = d.games || [];
         renderGameHistoryChips();
@@ -153,7 +153,7 @@ async function saveVideoGameAndContext(saveDefaultContext = false) {
                     body: JSON.stringify({ name: gameVal, default_context: saveDefaultContext ? ctxVal : null })
                 });
                 const d = await res.json().catch(() => ({}));
-                if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+                if (!res.ok) throw new Error(formatApiError(res, d));
                 gameHistory = d.games || [];
                 renderGameHistoryChips();
                 showStatus("Salvo");
@@ -177,7 +177,7 @@ async function saveVideoGameAndContext(saveDefaultContext = false) {
             })
         });
         const d = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+        if (!res.ok) throw new Error(formatApiError(res, d));
         const idx = allVideos.findIndex(v => v.id === reqVideoId);
         if (idx !== -1) {
             allVideos[idx].game_name = d.game_name;
@@ -488,9 +488,8 @@ async function fetchVideoLogs(videoId) {
             cancelled: "Cancelado",
             interrupted: "Interrompido"
         };
-        const stLabel = statusMap[j.status] || String(j.status || "").toUpperCase();
-        const pidTxt = j.pid ? ` • PID ${j.pid}` : "";
-        jobBadge.innerText = `Processamento #${j.id}: ${stLabel}${pidTxt}, ${formatDuration(j.elapsed_sec)}, ${j.model || j.engine}`;
+        const stLabel = statusMap[j.status] || "Em execução";
+        jobBadge.innerText = `Execução #${j.id}: ${stLabel}, ${formatDuration(j.elapsed_sec)}, ${j.model || j.engine}`;
 
         if (d.log_text !== lastRawLogText) {
             lastRawLogText = d.log_text || "";
@@ -595,7 +594,7 @@ async function fetchVideoDetails(videoId, includeData = true) {
             const progressMeta = document.getElementById("progress-meta");
             if (progressMeta) {
                 progressMeta.innerText = v.latest_job
-                    ? `(Job #${v.latest_job.id} • PID ${v.latest_job.pid} • Tempo: ${formatDuration(v.latest_job.elapsed_sec)})`
+                    ? `(Execução #${v.latest_job.id} • Tempo: ${formatDuration(v.latest_job.elapsed_sec)})`
                     : "";
             }
 

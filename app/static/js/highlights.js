@@ -117,7 +117,7 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0) {
                 const res = await fetch(url);
                 if (!res.ok) {
                     const err = await res.json().catch(() => ({}));
-                    throw new Error(err.detail || `HTTP ${res.status}`);
+                    throw new Error(formatApiError(res, err));
                 }
                 const blob = await res.blob();
                 const objUrl = URL.createObjectURL(blob);

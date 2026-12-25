@@ -3,7 +3,7 @@ async function pollServerStatus() {
     const pulseDot = document.getElementById("server-pulse-dot");
     try {
         const stRes = await fetch("/api/status");
-        if (!stRes.ok) throw new Error("HTTP " + stRes.status);
+        if (!stRes.ok) throw new Error(formatApiError(stRes));
         const st = await stRes.json();
 
         if (st.config) {
@@ -72,7 +72,7 @@ async function pollServerStatus() {
         pulseDot.style.backgroundColor = "var(--danger)";
         pulseDot.style.boxShadow = "0 0 10px var(--danger)";
         statusText.style.color = "var(--danger)";
-        statusText.innerText = "Desconectado: abra o Iniciar_Banido_Studio.bat";
+        statusText.innerText = "Desconectado: abra o Banido Studio novamente";
     }
 }
 

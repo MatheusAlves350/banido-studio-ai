@@ -162,7 +162,7 @@ function openClipPreview(opts) {
             const res = await fetch(`/api/video/preview/${videoId}?start=${a.toFixed(2)}&end=${b.toFixed(2)}`);
             if (!res.ok) {
                 const err = await res.json().catch(() => ({}));
-                throw new Error(err.detail || `HTTP ${res.status}`);
+                throw new Error(formatApiError(res, err));
             }
             const blob = await res.blob();
             if (closed || !dialog.open || seq !== loadSeq) return;

@@ -16,8 +16,28 @@ from app.config import (
 OK, WARN, ERROR = "ok", "warn", "error"
 
 
-def _item(key: str, status: str, title: str, detail: str, fix: str = "", action: str = "") -> dict[str, str]:
-    return {"key": key, "status": status, "title": title, "detail": detail, "fix": fix, "action": action}
+INSTALLER_RELEASES_URL = "https://github.com/MatheusAlves350/banido-studio-ai/releases/latest"
+
+
+def _item(
+    key: str,
+    status: str,
+    title: str,
+    detail: str,
+    fix: str = "",
+    action: str = "",
+    action_label: str = "",
+    action_url: str = "",
+    technical: str = "",
+) -> dict[str, str]:
+    item = {"key": key, "status": status, "title": title, "detail": detail, "fix": fix, "action": action}
+    if action_label:
+        item["action_label"] = action_label
+    if action_url:
+        item["action_url"] = action_url
+    if technical:
+        item["technical"] = technical
+    return item
 
 
 def _install_hint(winget_id: str) -> str:
@@ -28,11 +48,15 @@ def _check_ffmpeg() -> dict[str, str]:
     missing = [b for b in ("ffmpeg", "ffprobe") if not shutil.which(b)]
     if missing:
         return _item(
-            "ffmpeg", ERROR, "FFmpeg não encontrado",
-            "Sem o FFmpeg não dá para ler o áudio das gravações nem exportar cortes.",
-            _install_hint("Gyan.FFmpeg"),
+            "ffmpeg", ERROR, "Componente de vídeo não encontrado (FFmpeg)",
+            "Sem esse componente, o programa não consegue ler o áudio nem exportar cortes.",
+            "Reinstale o Banido Studio pelo instalador oficial para incluir tudo automaticamente.",
+            action="open-installer",
+            action_label="Baixar instalador oficial",
+            action_url=INSTALLER_RELEASES_URL,
+            technical=_install_hint("Gyan.FFmpeg"),
         )
-    return _item("ffmpeg", OK, "FFmpeg instalado", "Leitura de áudio e cortes de vídeo funcionando.")
+    return _item("ffmpeg", OK, "Componente de vídeo instalado (FFmpeg)", "Leitura de áudio e cortes de vídeo funcionando.")
 
 
 def _check_mkvpropedit() -> dict[str, str]:
@@ -45,7 +69,11 @@ def _check_mkvpropedit() -> dict[str, str]:
         return _item(
             "mkvtoolnix", WARN, "MKVToolNix não instalado (opcional)",
             "Gravar capítulos no arquivo continua funcionando, só que mais devagar (o arquivo é copiado inteiro).",
-            _install_hint("MoritzBunkus.MKVToolNix"),
+            "Para gravar capítulos em segundos, reinstale pelo instalador oficial do Banido Studio.",
+            action="open-installer",
+            action_label="Baixar instalador oficial",
+            action_url=INSTALLER_RELEASES_URL,
+            technical=_install_hint("MoritzBunkus.MKVToolNix"),
         )
     return _item("mkvtoolnix", OK, "MKVToolNix instalado", "Capítulos são gravados no arquivo em menos de 1 segundo.")
 
@@ -56,19 +84,24 @@ def _check_gpu() -> dict[str, str]:
     if not probe.get("has_nvidia"):
         return _item(
             "gpu", WARN, "Sem placa de vídeo NVIDIA",
-            "A transcrição vai rodar no processador. Funciona, mas uma sessão de 2 horas pode levar horas.",
-            "Se o PC tem placa NVIDIA, atualize o driver. Sem GPU, use BANIDO_WHISPER_MODEL=medium no arquivo .env para ganhar velocidade.",
+            "A transcrição vai rodar no processador, o que leva mais tempo.",
+            "Se o computador tem placa NVIDIA, atualize o driver. Sem placa NVIDIA, escolha um modelo mais leve nas configurações para ganhar velocidade.",
+            action="open-env-settings",
+            action_label="Ajustar modelo nas configurações",
         )
     if not probe.get("cuda_ready"):
-        issue = str(probe.get("issue") or "Bibliotecas CUDA/cuDNN indisponíveis ou incompatíveis no ambiente Python.")
-        fix = str(probe.get("fix") or "Reinstale as dependências de GPU pelo instalador oficial do Banido Studio.")
+        issue = str(probe.get("issue") or "Os recursos de aceleração da placa de vídeo precisam de reparo.")
+        fix = str(probe.get("fix") or "Reinstale o Banido Studio pelo instalador oficial para reparar a aceleração da placa de vídeo.")
         detail = f"{gpu_label}. {issue}" if gpu_label else issue
         return _item(
-            "gpu", WARN, "GPU NVIDIA detectada, mas CUDA/cuDNN requer atenção",
+            "gpu", WARN, "Placa NVIDIA detectada, mas precisa de reparo",
             detail,
             fix,
+            action="open-installer",
+            action_label="Baixar instalador oficial",
+            action_url=INSTALLER_RELEASES_URL,
         )
-    return _item("gpu", OK, "Placa de vídeo NVIDIA detectada", f"{gpu_label}. A transcrição vai usar a GPU (bem mais rápido).")
+    return _item("gpu", OK, "Placa de vídeo NVIDIA detectada", f"{gpu_label}. A transcrição vai usar a placa de vídeo (bem mais rápido).")
 
 
 def _check_whisper_model() -> dict[str, str]:
@@ -95,22 +128,28 @@ def _check_ai_key() -> dict[str, str]:
         "A legenda é gerada mesmo assim, mas títulos, capítulos e melhores momentos precisam de uma IA.",
         "Crie uma chave gratuita em aistudio.google.com e cole em Configurações. Ou use a opção Claude Web (copiar e colar).",
         action="open-settings",
+        action_label="Abrir configurações",
     )
 
 
 def _check_obs_folder() -> dict[str, str]:
     if not OBS_RECORDINGS_DIR.exists():
         return _item(
-            "obs_folder", ERROR, "Pasta de gravações não existe",
-            f"O sistema procura vídeos em: {OBS_RECORDINGS_DIR}",
-            "Crie a pasta ou ajuste BANIDO_OBS_DIR no arquivo .env para a pasta onde o OBS salva as gravações.",
+            "obs_folder", ERROR, "Pasta de gravações não encontrada",
+            "A pasta configurada para as gravações ainda não existe neste computador.",
+            "Escolha a pasta onde o OBS salva suas gravações nas configurações do programa.",
+            action="open-env-settings",
+            action_label="Escolher pasta das gravações",
+            technical=f"Pasta configurada: {OBS_RECORDINGS_DIR}",
         )
     count = sum(1 for _ in OBS_RECORDINGS_DIR.glob("*.mkv"))
     if count == 0:
         return _item(
-            "obs_folder", WARN, "Nenhuma gravação .mkv na pasta",
-            f"Pasta usada: {OBS_RECORDINGS_DIR}",
-            "No OBS, em Configurações › Saída › Gravação, escolha o formato MKV e esta pasta. Ou copie seus .mkv para ela.",
+            "obs_folder", WARN, "Nenhuma gravação encontrada na pasta",
+            "Escolha no OBS a pasta de gravações em formato MKV ou selecione outra pasta no programa.",
+            action="open-env-settings",
+            action_label="Escolher pasta das gravações",
+            technical=f"Pasta usada: {OBS_RECORDINGS_DIR}",
         )
     plural = "gravação encontrada" if count == 1 else "gravações encontradas"
     return _item("obs_folder", OK, f"{count} {plural}", f"Pasta: {OBS_RECORDINGS_DIR}")
@@ -146,7 +185,9 @@ def _check_disk() -> dict[str, str]:
         return _item(
             "disk", WARN, "Não foi possível medir o espaço em disco",
             f"{detail} Não foi possível acessar: {' e '.join(inaccessible)}.",
-            "Verifique se as pastas configuradas existem e se os discos estão conectados (ajuste BANIDO_OBS_DIR ou BANIDO_TEMP_DIR no arquivo .env se necessário).",
+            "Verifique se as pastas configuradas existem e se os discos estão conectados, ou escolha outras pastas nas configurações.",
+            action="open-env-settings",
+            action_label="Escolher pastas nas configurações",
         )
 
     if biggest > 0 and rec_free < biggest + 2:
@@ -156,7 +197,13 @@ def _check_disk() -> dict[str, str]:
             "Libere espaço no disco das gravações. Transcrever e criar títulos continua funcionando.",
         )
     if tmp_free < 5:
-        return _item("disk", WARN, "Pouco espaço temporário", detail, "Libere espaço ou aponte BANIDO_TEMP_DIR para outro disco no .env.")
+        return _item(
+            "disk", WARN, "Pouco espaço temporário",
+            detail,
+            "Libere espaço neste disco ou escolha outra pasta temporária nas configurações.",
+            action="open-env-settings",
+            action_label="Trocar pasta temporária",
+        )
     return _item("disk", OK, "Espaço em disco suficiente", detail)
 
 

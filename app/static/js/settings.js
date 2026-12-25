@@ -139,7 +139,7 @@ async function clearSavedApiKey(provider) {
                 nvidia_model: nvidiaModel
             })
         });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) throw new Error(formatApiError(res));
         await loadModelCatalog(true);
         await loadSettings(false);
         const fbId = provider === "google" ? "google-key-feedback" : "nvidia-key-feedback";
@@ -175,7 +175,7 @@ async function saveSettings() {
         });
         if (!res.ok) {
             const err = await res.json().catch(() => ({}));
-            throw new Error(err.detail || `HTTP ${res.status}`);
+            throw new Error(formatApiError(res, err));
         }
         if (googleKey || nvidiaKey) {
             await loadModelCatalog(true);
@@ -209,7 +209,7 @@ async function removeVideoAudioBackup() {
         }
         const res = await fetch(`/api/audio/remove-backup/${activeVideoId}`, { method: "POST" });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        if (!res.ok) throw new Error(formatApiError(res, data));
         showToast(data.message || "Backup removido com sucesso.", { kind: "ok" });
         if (btn && !data.skipped) btn.style.display = "none";
         await loadVideos(false);
@@ -233,7 +233,7 @@ async function resumePausedProcessing() {
         }
         const res = await fetch(`/api/process/${activeVideoId}/resume-override`, { method: "POST" });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        if (!res.ok) throw new Error(formatApiError(res, data));
         if (btn) btn.style.display = "none";
     } catch (e) {
         showToast("Não foi possível retomar o processamento: " + e.message, { kind: "error" });

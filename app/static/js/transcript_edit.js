@@ -77,7 +77,7 @@ function startTranscriptEdit(row, seg, idx) {
             });
             const data = await res.json().catch(() => ({}));
             if (reqVideoId !== activeVideoId) return;
-            if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+            if (!res.ok) throw new Error(formatApiError(res, data));
             transcriptEdits = data.edits || {};
             const e = getSegmentEdit(seg, idx);
             seg.text = typeof data.text === "string" ? data.text : (e ? e.text : (edit ? edit.original : area.value));
@@ -125,7 +125,7 @@ function showGlossarySuggestions(terms) {
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ text: [...(cur.terms || []), term].join("\n") })
                 });
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                if (!res.ok) throw new Error(formatApiError(res));
                 if (typeof removeOrHideWithFocus === "function") {
                     removeOrHideWithFocus(btn, {
                         mode: "remove",

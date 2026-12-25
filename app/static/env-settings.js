@@ -272,5 +272,7 @@
         host.parentNode.insertBefore(btn, host.nextSibling);
     }
 
+    window.BanidoEnvSettings = { open };
+
     document.addEventListener("DOMContentLoaded", addOpenButton);
 })();

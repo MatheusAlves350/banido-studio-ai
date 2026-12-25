@@ -55,12 +55,12 @@
                     <div class="btn-with-help">
                         <button type="button" id="btn-rebuild-voice-bank-sidebar" class="btn-settings">Recalcular banco de vozes</button>
                         <button type="button" class="help" popovertarget="help-rebuild-voices-sidebar" popovertargetaction="toggle" interestfor="help-rebuild-voices-sidebar" aria-label="Mais sobre recalcular banco de vozes" aria-expanded="false">?</button>
-                        <div id="help-rebuild-voices-sidebar" class="help-popover" popover="hint" role="tooltip">Recalcula os arquivos de voz (embedding.npy e embeddings_bank.npy) de todas as pastas em vozes_amigos/, usando todos os .wav válidos.</div>
+                        <div id="help-rebuild-voices-sidebar" class="help-popover" popover="hint" role="tooltip">Reprocessa o perfil de voz de cada amigo usando as amostras de áudio salvas, para melhorar o reconhecimento nas próximas gravações.</div>
                     </div>
                     <div class="btn-with-help">
                         <button type="button" id="btn-open-voice-cleanup-sidebar" class="btn-settings">Limpar amostras antigas</button>
                         <button type="button" class="help" popovertarget="help-voice-cleanup-sidebar" popovertargetaction="toggle" interestfor="help-voice-cleanup-sidebar" aria-label="Mais sobre limpar amostras antigas" aria-expanded="false">?</button>
-                        <div id="help-voice-cleanup-sidebar" class="help-popover" popover="hint" role="tooltip">Mostra e limpa amostras .wav antigas ou curtas, pasta por pasta de cada amigo.</div>
+                        <div id="help-voice-cleanup-sidebar" class="help-popover" popover="hint" role="tooltip">Mostra e permite remover amostras de áudio antigas ou curtas de cada amigo, liberando espaço sem perder o reconhecimento.</div>
                     </div>
                     <div id="batch-audio-status" class="batch-status" style="display: none;"></div>
                 </details>
@@ -162,7 +162,7 @@
                                 <span>Deixar o volume no padrão do YouTube ao processar</span>
                             </label>
                             <button type="button" class="help" popovertarget="help-normalize-on-process" popovertargetaction="toggle" interestfor="help-normalize-on-process" aria-label="Mais sobre volume padrão do YouTube" aria-expanded="false">?</button>
-                            <div id="help-normalize-on-process" class="help-popover" popover="hint" role="tooltip">Equilibra a sua voz e a do Discord e coloca o volume no nível que o YouTube espera (-15,5 LUFS), para ninguém ficar alto ou baixo demais. A imagem do vídeo não é recodificada, então a qualidade não muda. Precisa de espaço livre igual ao tamanho do arquivo.</div>
+                            <div id="help-normalize-on-process" class="help-popover" popover="hint" role="tooltip">Equilibra a sua voz e a do Discord e coloca o volume no nível ideal para o YouTube, para ninguém ficar alto ou baixo demais. A imagem do vídeo não é refeita, então a qualidade não muda. Precisa de espaço livre igual ao tamanho do arquivo.</div>
                         </div>
                         <p id="normalize-on-process-hint" class="field-hint"></p>
 
@@ -316,10 +316,10 @@
                                     <div class="yt-actions" style="margin: 0;">
                                         <button type="button" id="btn-rebuild-voice-bank" class="btn-secondary btn-sm">Recalcular banco de vozes</button>
                                         <button type="button" class="help" popovertarget="help-rebuild-voices" popovertargetaction="toggle" interestfor="help-rebuild-voices" aria-label="Mais sobre recalcular banco de vozes" aria-expanded="false">?</button>
-                                        <div id="help-rebuild-voices" class="help-popover" popover="hint" role="tooltip">Recalcula os arquivos de voz (embedding.npy e embeddings_bank.npy) de todas as pastas em vozes_amigos/, usando todos os .wav válidos.</div>
+                                        <div id="help-rebuild-voices" class="help-popover" popover="hint" role="tooltip">Reprocessa o perfil de voz de cada amigo usando as amostras de áudio salvas, para melhorar o reconhecimento nas próximas gravações.</div>
                                         <button type="button" id="btn-open-voice-cleanup" class="btn-secondary btn-sm">Limpar amostras antigas</button>
                                         <button type="button" class="help" popovertarget="help-voice-cleanup" popovertargetaction="toggle" interestfor="help-voice-cleanup" aria-label="Mais sobre limpar amostras antigas" aria-expanded="false">?</button>
-                                        <div id="help-voice-cleanup" class="help-popover" popover="hint" role="tooltip">Mostra e limpa amostras .wav antigas ou curtas, pasta por pasta de cada amigo.</div>
+                                        <div id="help-voice-cleanup" class="help-popover" popover="hint" role="tooltip">Mostra e permite remover amostras de áudio antigas ou curtas de cada amigo, liberando espaço sem perder o reconhecimento.</div>
                                     </div>
                                 </div>
                                 <p class="section-desc">Ouça o trecho de cada voz e confirme o nome. As amostras só são salvas quando você confirma, e o sistema passa a reconhecer essa pessoa nas próximas gravações.</p>
