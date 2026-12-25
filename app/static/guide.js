@@ -151,6 +151,7 @@
             if (panel?.id) selectTab(panel.id);
         });
 
+        window.selectResultTab = selectTab;
         selectTab("tab-titulo");
     }
 

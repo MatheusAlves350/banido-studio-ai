@@ -878,6 +878,10 @@ function showToast(message, options = {}) {
             if (!opts.silentUpdate) {
                 announceStatus(message, { hasActions: Boolean(opts.actionLabel) });
             }
+            const existingState = _toastState.get(existing);
+            if (existingState && typeof existingState.scheduleDismiss === "function") {
+                existingState.scheduleDismiss();
+            }
             layoutToastStack();
             return existing;
         }
@@ -932,6 +936,7 @@ function showToast(message, options = {}) {
         clearTimeout(state.timer);
         state.timer = setTimeout(() => dismissToast(el, { restoreFocus: true }), durationMs);
     };
+    state.scheduleDismiss = scheduleDismiss;
 
     const pauseDismiss = () => {
         state.paused = true;
