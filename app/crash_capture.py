@@ -108,23 +108,25 @@ def ram_mb() -> dict[str, int | None]:
     except Exception:
         pass
     try:
-        if sys.platform == "win32":
-            class PMC(ctypes.Structure):
-                _fields_ = [("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong),
-                            ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
-                            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
-                            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
-                            ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
-            pmc = PMC()
-            pmc.cb = ctypes.sizeof(PMC)
-            get_cur = ctypes.windll.kernel32.GetCurrentProcess
-            get_cur.restype = ctypes.c_void_p
-            get_mem = ctypes.windll.psapi.GetProcessMemoryInfo
-            get_mem.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong]
-            get_mem.restype = ctypes.c_int
-            handle = get_cur()
-            if get_mem(handle, ctypes.byref(pmc), pmc.cb):
-                proc = int(pmc.WorkingSetSize // (1024 * 1024))
+        if os.name == "nt":
+            windll = getattr(ctypes, "windll", None)
+            if windll is not None:
+                class PMC(ctypes.Structure):
+                    _fields_ = [("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong),
+                                ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                                ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
+                pmc = PMC()
+                pmc.cb = ctypes.sizeof(PMC)
+                get_cur = windll.kernel32.GetCurrentProcess
+                get_cur.restype = ctypes.c_void_p
+                get_mem = windll.psapi.GetProcessMemoryInfo
+                get_mem.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong]
+                get_mem.restype = ctypes.c_int
+                handle = get_cur()
+                if get_mem(handle, ctypes.byref(pmc), pmc.cb):
+                    proc = int(pmc.WorkingSetSize // (1024 * 1024))
     except Exception:
         pass
     return {"free": free, "proc": proc}

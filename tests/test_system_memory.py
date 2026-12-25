@@ -118,6 +118,23 @@ def test_crash_capture_ram_mb_usa_snapshot_e_fallback(monkeypatch):
     assert res_none["free"] is None
 
 
+def test_crash_capture_ram_mb_respeita_os_name_posix_em_windows(monkeypatch):
+    def fake_get_mem(_handle, pmc_ptr, _cb):
+        pmc_ptr._obj.WorkingSetSize = 64 * 1024 * 1024
+        return 1
+
+    fake_windll = SimpleNamespace(
+        kernel32=SimpleNamespace(GetCurrentProcess=lambda: 1),
+        psapi=SimpleNamespace(GetProcessMemoryInfo=fake_get_mem),
+    )
+    monkeypatch.setattr(crash_capture.sys, "platform", "win32")
+    monkeypatch.setattr(crash_capture.ctypes, "windll", fake_windll, raising=False)
+    monkeypatch.setattr(crash_capture.os, "name", "posix")
+    monkeypatch.setattr(crash_capture, "get_system_memory", lambda: None)
+
+    assert crash_capture.ram_mb() == {"free": None, "proc": None}
+
+
 def test_runtime_log_memory_status_windows_e_linux_e_falha(monkeypatch, capsys):
     g = 1024 ** 3
 

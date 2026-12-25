@@ -183,7 +183,7 @@ def kill_process_tree(pid: int):
     if pid <= 0:
         return
     try:
-        if sys.platform == "win32":
+        if os.name == "nt":
             run_silent(
                 ["taskkill", "/F", "/T", "/PID", str(pid)],
                 capture_output=True,
@@ -193,7 +193,11 @@ def kill_process_tree(pid: int):
             )
         else:
             try:
-                os.killpg(pid, signal.SIGTERM)
+                killpg = getattr(os, "killpg", None)
+                if killpg is not None:
+                    killpg(pid, signal.SIGTERM)
+                else:
+                    os.kill(pid, signal.SIGTERM)
             except ProcessLookupError:
                 pass
             except Exception:
