@@ -45,7 +45,7 @@ function getSeparateTracksRequestValue() {
     return _readSeparateTracksOverride();
 }
 
-function setupEventListeners() {
+function _setupSidebarToggle() {
     const appLayout = document.getElementById("app-layout");
     const btnToggleSidebar = document.getElementById("btn-toggle-sidebar");
     if (appLayout && btnToggleSidebar) {
@@ -67,7 +67,9 @@ function setupEventListeners() {
             } catch (_) { /* armazenamento local indisponível */ }
         });
     }
+}
 
+function _setupVideoSearch() {
     document.getElementById("btn-refresh").addEventListener("click", () => loadVideos(true));
     const videoSearchInput = document.getElementById("video-search");
     const btnClearVideoSearch = document.getElementById("btn-clear-video-search");
@@ -101,7 +103,9 @@ function setupEventListeners() {
     if (typeof setupSidebarFilters === "function") {
         setupSidebarFilters();
     }
+}
 
+function _setupGameContextListeners() {
     const gameInput = document.getElementById("custom-game-input");
     const ctxInput = document.getElementById("session-context-input");
 
@@ -141,7 +145,9 @@ function setupEventListeners() {
     if (btnSaveGame) {
         btnSaveGame.addEventListener("click", () => saveVideoGameAndContext(true));
     }
+}
 
+function _setupCutAndTranscriptListeners() {
     // Manual Cut & Transcript Explorer
     const btnManualCut = document.getElementById("btn-manual-cut-export");
     if (btnManualCut) {
@@ -197,7 +203,9 @@ function setupEventListeners() {
     document.getElementById("select-engine").addEventListener("change", () => {
         updateActiveModelDropdown();
     });
+}
 
+function _setupVoiceListeners() {
     document.getElementById("btn-rebuild-voice-bank")?.addEventListener("click", rebuildVoiceBank);
     document.getElementById("btn-rebuild-voice-bank-sidebar")?.addEventListener("click", rebuildVoiceBank);
     if (typeof confirmAllSpeakers === "function") {
@@ -217,7 +225,9 @@ function setupEventListeners() {
     if (typeof deleteSelectedVoiceProfile === "function") {
         document.getElementById("btn-delete-voice-profile")?.addEventListener("click", deleteSelectedVoiceProfile);
     }
+}
 
+function _setupProcessingOptions() {
     // Process, Normalize Audio & Cancel/Reset buttons
     const chkNormProcess = document.getElementById("chk-normalize-on-process");
     if (chkNormProcess) {
@@ -264,7 +274,9 @@ function setupEventListeners() {
             } catch (_) { /* armazenamento local indisponível */ }
         });
     }
+}
 
+function _setupProcessingButtons() {
     document.getElementById("btn-start-process").addEventListener("click", startProcessing);
     document.getElementById("btn-normalize-audio").addEventListener("click", normalizeVideoAudio);
     document.getElementById("btn-remove-audio-backup")?.addEventListener("click", removeVideoAudioBackup);
@@ -309,7 +321,9 @@ function setupEventListeners() {
         }
         if (cc) scrollIntoViewRespectingMotion(cc);
     });
+}
 
+function _setupConsoleListeners() {
     // Console controls
     document.getElementById("btn-toggle-console-body").addEventListener("click", (e) => {
         const out = document.getElementById("console-output");
@@ -334,7 +348,9 @@ function setupEventListeners() {
     document.getElementById("btn-copy-log").addEventListener("click", (e) => {
         copyWithFeedback(e.currentTarget, lastRawLogText || "", { okLabel: "Log copiado!" });
     });
+}
 
+function _setupPublishListeners() {
     // Rename, Embed Chapters & YouTube
     document.getElementById("btn-apply-rename").addEventListener("click", applyRename);
     document.getElementById("btn-embed-chapters").addEventListener("click", embedChaptersIntoMkv);
@@ -369,7 +385,9 @@ function setupEventListeners() {
     // Claude Web
     document.getElementById("btn-copy-claude-prompt").addEventListener("click", copyClaudePrompt);
     document.getElementById("btn-import-claude-response").addEventListener("click", importClaudeResponse);
+}
 
+function _setupHistoryListeners() {
     // History Modal
     const historyModal = document.getElementById("history-modal");
     document.getElementById("btn-open-history").addEventListener("click", openHistoryModal);
@@ -382,7 +400,9 @@ function setupEventListeners() {
         const txt = document.getElementById("history-log-viewer").innerText;
         copyWithFeedback(e.currentTarget, txt, { okLabel: "Copiado!" });
     });
+}
 
+function _setupSettingsListeners() {
     // Settings Modal
     const settingsModal = document.getElementById("settings-modal");
     document.getElementById("btn-open-settings").addEventListener("click", () => {
@@ -436,5 +456,19 @@ function setupEventListeners() {
 
     document.getElementById("btn-test-google-key").addEventListener("click", () => testGoogleKey(true));
     document.getElementById("btn-test-nvidia-key").addEventListener("click", () => testNvidiaKey(true));
+}
+
+function setupEventListeners() {
+    _setupSidebarToggle();
+    _setupVideoSearch();
+    _setupGameContextListeners();
+    _setupCutAndTranscriptListeners();
+    _setupVoiceListeners();
+    _setupProcessingOptions();
+    _setupProcessingButtons();
+    _setupConsoleListeners();
+    _setupPublishListeners();
+    _setupHistoryListeners();
+    _setupSettingsListeners();
 }
 

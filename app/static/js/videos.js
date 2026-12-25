@@ -1094,6 +1094,183 @@ async function fetchVideoLogs(videoId, options = {}) {
     }
 }
 
+function _syncFetchedVideo(v, includeData) {
+    const prevStatus = activeVideoStatus;
+    activeVideoStatus = v.status;
+    activeVideoLatestJob = Object.prototype.hasOwnProperty.call(v, "latest_job") ? v.latest_job : undefined;
+    if (prevStatus === "processing" && v.status === "completed") {
+        isSetupExpandedForCompleted = false;
+        isConsoleExpanded = false;
+    }
+
+    // Sincronizar item na barra lateral sem recarregar tudo
+    const idx = allVideos.findIndex(item => String(item.id) === String(v.id));
+    if (idx !== -1) {
+        allVideos[idx] = { ...allVideos[idx], ...v };
+        updateVideoListRowById(v.id);
+    }
+
+    if (includeData) {
+        syncGameSelectorInput(v.game_name || "", v.session_context || "");
+    }
+}
+
+function _renderActiveVideoHeader(v) {
+    const rec = describeRecording(v.filename);
+    const statusCls = { completed: "status-completed", processing: "status-processing", error: "status-error" }[v.status] || "status-unprocessed";
+    const facts = [`${Number(v.size_gb) || 0} GB`];
+    if (v.srt_path) facts.push("legenda pronta");
+    facts.push(v.audio_normalized ? "volume ajustado para o YouTube" : "volume original do OBS");
+    if (rec.title !== v.filename) facts.push(`arquivo: ${v.filename}`);
+    document.getElementById("active-video-header").innerHTML = `
+        <h2 title="${escapeHtml(v.filename)}">${escapeHtml(rec.title)}</h2>
+        <div class="active-video-meta">
+            <span class="status-badge ${statusCls}">${escapeHtml(STATUS_LABELS[v.status] || v.status)}</span>
+            <span>${escapeHtml([rec.when, ...facts].filter(Boolean).join(", "))}</span>
+        </div>
+    `;
+
+    const normHint = document.getElementById("normalize-on-process-hint");
+    if (normHint) {
+        normHint.innerHTML = v.audio_normalized
+            ? `<span class="text-ok">Este vídeo já está com o volume ajustado. Essa etapa será pulada.</span>`
+            : "";
+    }
+
+    const btnRemoveBackup = document.getElementById("btn-remove-audio-backup");
+    if (btnRemoveBackup) {
+        btnRemoveBackup.style.display = (v.audio_normalized && v.status !== "processing") ? "inline-flex" : "none";
+    }
+}
+
+function _renderProgressDetails(v) {
+    const pMsg = v.progress_msg || "Processando...";
+    document.getElementById("progress-msg").innerText = pMsg;
+    const btnResumePaused = document.getElementById("btn-resume-paused");
+    if (btnResumePaused) {
+        btnResumePaused.style.display = pMsg.startsWith("⏸️ Pausado") ? "inline-flex" : "none";
+    }
+    const hasPct = typeof v.progress_pct === "number" && Number.isFinite(v.progress_pct);
+    const pct = hasPct ? Math.max(0, Math.min(100, Math.round(v.progress_pct * 100))) : 0;
+    document.getElementById("progress-pct").innerText = hasPct ? `${pct}%` : "...";
+    const progressBar = document.getElementById("progress-bar");
+    if (progressBar) {
+        if (hasPct) progressBar.value = pct;
+        else progressBar.removeAttribute("value");
+    }
+
+    const progressMeta = document.getElementById("progress-meta");
+    if (progressMeta) {
+        progressMeta.innerText = v.latest_job
+            ? `(Execução #${v.latest_job.id} • Tempo: ${formatDuration(v.latest_job.elapsed_sec)})`
+            : "";
+    }
+}
+
+function _renderProcessingState(v) {
+    const progressContainer = document.getElementById("progress-container");
+    const resultsContainer = document.getElementById("results-container");
+    const errorContainer = document.getElementById("error-container");
+    const btnStart = document.getElementById("btn-start-process");
+    const btnNormAudio = document.getElementById("btn-normalize-audio");
+    const btnReanalyze = document.getElementById("btn-reanalyze-ai");
+    const btnReset = document.getElementById("btn-reset-process");
+
+    progressContainer.style.display = "block";
+    resultsContainer.style.display = "none";
+    errorContainer.style.display = "none";
+
+    btnStart.disabled = true;
+    btnStart.innerText = "Processando...";
+    if (btnNormAudio) {
+        btnNormAudio.disabled = true;
+    }
+    btnReanalyze.style.display = "none";
+
+    btnReset.style.display = "inline-block";
+    btnReset.className = "btn-secondary btn-danger";
+    btnReset.innerText = "Cancelar processamento";
+    _renderProgressDetails(v);
+
+    // Expandir console automaticamente durante execução
+    setConsoleExpanded(true);
+}
+
+function _renderIdleButtons(v) {
+    const btnStart = document.getElementById("btn-start-process");
+    const btnNormAudio = document.getElementById("btn-normalize-audio");
+    const btnReset = document.getElementById("btn-reset-process");
+    btnStart.disabled = false;
+    btnStart.innerText = v.status === "completed" ? "Processar de novo" : "Processar vídeo";
+    if (btnNormAudio) {
+        if (v.audio_normalized) {
+            btnNormAudio.disabled = true;
+            btnNormAudio.innerText = "Volume já ajustado";
+            btnNormAudio.style.opacity = "0.75";
+        } else {
+            btnNormAudio.disabled = false;
+            btnNormAudio.innerText = "Ajustar volume deste vídeo";
+            btnNormAudio.style.opacity = "1";
+        }
+    }
+    btnReset.className = "btn-secondary";
+    btnReset.innerText = "Reiniciar";
+}
+
+function _renderIdleState(v) {
+    const progressContainer = document.getElementById("progress-container");
+    const resultsContainer = document.getElementById("results-container");
+    const errorContainer = document.getElementById("error-container");
+    const btnReanalyze = document.getElementById("btn-reanalyze-ai");
+    const btnReset = document.getElementById("btn-reset-process");
+    _renderIdleButtons(v);
+
+    if (v.status === "completed") {
+        progressContainer.style.display = "none";
+        errorContainer.style.display = "none";
+        resultsContainer.style.display = "block";
+        btnReanalyze.style.display = "inline-block";
+        btnReset.style.display = "inline-block";
+        setConsoleExpanded(isConsoleExpanded);
+        applyWorkspaceLayoutForStatus(v);
+        renderCompletedVideo(v);
+    } else if (v.status === "error") {
+        progressContainer.style.display = "none";
+        resultsContainer.style.display = "none";
+        errorContainer.style.display = "block";
+        btnReanalyze.style.display = v.has_video_data ? "inline-block" : "none";
+        btnReset.style.display = "inline-block";
+        showFriendlyError("O processamento falhou:", v);
+        setConsoleExpanded(true);
+        applyWorkspaceLayoutForStatus(v);
+    } else {
+        // unprocessed
+        progressContainer.style.display = "none";
+        resultsContainer.style.display = "none";
+        btnReanalyze.style.display = "none";
+        btnReset.style.display = "none";
+
+        if (v.progress_msg && v.progress_msg.includes("interrompido")) {
+            errorContainer.style.display = "block";
+            showFriendlyError("O processamento anterior foi interrompido:", v);
+        } else {
+            errorContainer.style.display = "none";
+        }
+        applyWorkspaceLayoutForStatus(v);
+    }
+}
+
+async function _finishVideoPolling(videoId) {
+    if (videoPollTargetId !== null || pollInterval !== null) {
+        stopVideoPolling();
+        await fetchVideoLogs(videoId);
+        if (videoId !== activeVideoId) return false;
+        pollServerStatus();
+        loadGameHistory();
+    }
+    return true;
+}
+
 async function fetchVideoDetails(videoId, includeData = true) {
     if (videoId !== activeVideoId) return;
     try {
@@ -1109,162 +1286,16 @@ async function fetchVideoDetails(videoId, includeData = true) {
             return fetchVideoDetails(videoId, true);
         }
 
-        const prevStatus = activeVideoStatus;
-        activeVideoStatus = v.status;
-        activeVideoLatestJob = Object.prototype.hasOwnProperty.call(v, "latest_job") ? v.latest_job : undefined;
-        if (prevStatus === "processing" && v.status === "completed") {
-            isSetupExpandedForCompleted = false;
-            isConsoleExpanded = false;
-        }
-
-        // Sincronizar item na barra lateral sem recarregar tudo
-        const idx = allVideos.findIndex(item => String(item.id) === String(v.id));
-        if (idx !== -1) {
-            allVideos[idx] = { ...allVideos[idx], ...v };
-            updateVideoListRowById(v.id);
-        }
-
-        if (includeData) {
-            syncGameSelectorInput(v.game_name || "", v.session_context || "");
-        }
-
-        const rec = describeRecording(v.filename);
-        const statusCls = { completed: "status-completed", processing: "status-processing", error: "status-error" }[v.status] || "status-unprocessed";
-        const facts = [`${Number(v.size_gb) || 0} GB`];
-        if (v.srt_path) facts.push("legenda pronta");
-        facts.push(v.audio_normalized ? "volume ajustado para o YouTube" : "volume original do OBS");
-        if (rec.title !== v.filename) facts.push(`arquivo: ${v.filename}`);
-        document.getElementById("active-video-header").innerHTML = `
-            <h2 title="${escapeHtml(v.filename)}">${escapeHtml(rec.title)}</h2>
-            <div class="active-video-meta">
-                <span class="status-badge ${statusCls}">${escapeHtml(STATUS_LABELS[v.status] || v.status)}</span>
-                <span>${escapeHtml([rec.when, ...facts].filter(Boolean).join(", "))}</span>
-            </div>
-        `;
-
-        const normHint = document.getElementById("normalize-on-process-hint");
-        if (normHint) {
-            normHint.innerHTML = v.audio_normalized
-                ? `<span class="text-ok">Este vídeo já está com o volume ajustado. Essa etapa será pulada.</span>`
-                : "";
-        }
-
-        const progressContainer = document.getElementById("progress-container");
-        const resultsContainer = document.getElementById("results-container");
-        const errorContainer = document.getElementById("error-container");
-        const btnStart = document.getElementById("btn-start-process");
-        const btnNormAudio = document.getElementById("btn-normalize-audio");
-        const btnRemoveBackup = document.getElementById("btn-remove-audio-backup");
-        if (btnRemoveBackup) {
-            btnRemoveBackup.style.display = (v.audio_normalized && v.status !== "processing") ? "inline-flex" : "none";
-        }
-        const btnReanalyze = document.getElementById("btn-reanalyze-ai");
-        const btnReset = document.getElementById("btn-reset-process");
+        _syncFetchedVideo(v, includeData);
+        _renderActiveVideoHeader(v);
 
         if (v.status === "processing") {
-            progressContainer.style.display = "block";
-            resultsContainer.style.display = "none";
-            errorContainer.style.display = "none";
-
-            btnStart.disabled = true;
-            btnStart.innerText = "Processando...";
-            if (btnNormAudio) {
-                btnNormAudio.disabled = true;
-            }
-            btnReanalyze.style.display = "none";
-
-            btnReset.style.display = "inline-block";
-            btnReset.className = "btn-secondary btn-danger";
-            btnReset.innerText = "Cancelar processamento";
-
-            const pMsg = v.progress_msg || "Processando...";
-            document.getElementById("progress-msg").innerText = pMsg;
-            const btnResumePaused = document.getElementById("btn-resume-paused");
-            if (btnResumePaused) {
-                btnResumePaused.style.display = pMsg.startsWith("⏸️ Pausado") ? "inline-flex" : "none";
-            }
-            const hasPct = typeof v.progress_pct === "number" && Number.isFinite(v.progress_pct);
-            const pct = hasPct ? Math.max(0, Math.min(100, Math.round(v.progress_pct * 100))) : 0;
-            document.getElementById("progress-pct").innerText = hasPct ? `${pct}%` : "...";
-            const progressBar = document.getElementById("progress-bar");
-            if (progressBar) {
-                if (hasPct) progressBar.value = pct;
-                else progressBar.removeAttribute("value");
-            }
-
-            const progressMeta = document.getElementById("progress-meta");
-            if (progressMeta) {
-                progressMeta.innerText = v.latest_job
-                    ? `(Execução #${v.latest_job.id} • Tempo: ${formatDuration(v.latest_job.elapsed_sec)})`
-                    : "";
-            }
-
-            // Expandir console automaticamente durante execução
-            setConsoleExpanded(true);
-
+            _renderProcessingState(v);
             startVideoPolling(videoId);
-        } else {
-            if (videoPollTargetId !== null || pollInterval !== null) {
-                stopVideoPolling();
-                await fetchVideoLogs(videoId);
-                if (videoId !== activeVideoId) return;
-                pollServerStatus();
-                loadGameHistory();
-            }
-
-            btnStart.disabled = false;
-            btnStart.innerText = v.status === "completed" ? "Processar de novo" : "Processar vídeo";
-            if (btnNormAudio) {
-                if (v.audio_normalized) {
-                    btnNormAudio.disabled = true;
-                    btnNormAudio.innerText = "Volume já ajustado";
-                    btnNormAudio.style.opacity = "0.75";
-                } else {
-                    btnNormAudio.disabled = false;
-                    btnNormAudio.innerText = "Ajustar volume deste vídeo";
-                    btnNormAudio.style.opacity = "1";
-                }
-            }
-            btnReset.className = "btn-secondary";
-            btnReset.innerText = "Reiniciar";
-
-            if (v.status === "completed") {
-                progressContainer.style.display = "none";
-                errorContainer.style.display = "none";
-                resultsContainer.style.display = "block";
-                btnReanalyze.style.display = "inline-block";
-                btnReset.style.display = "inline-block";
-                setConsoleExpanded(isConsoleExpanded);
-                applyWorkspaceLayoutForStatus(v);
-                renderCompletedVideo(v);
-            } else if (v.status === "error") {
-                progressContainer.style.display = "none";
-                resultsContainer.style.display = "none";
-                errorContainer.style.display = "block";
-                btnReanalyze.style.display = v.has_video_data ? "inline-block" : "none";
-                btnReset.style.display = "inline-block";
-                showFriendlyError("O processamento falhou:", v);
-                setConsoleExpanded(true);
-                applyWorkspaceLayoutForStatus(v);
-            } else {
-                // unprocessed
-                progressContainer.style.display = "none";
-                resultsContainer.style.display = "none";
-                btnReanalyze.style.display = "none";
-                btnReset.style.display = "none";
-
-                if (v.progress_msg && v.progress_msg.includes("interrompido")) {
-                    errorContainer.style.display = "block";
-                    showFriendlyError("O processamento anterior foi interrompido:", v);
-                } else {
-                    errorContainer.style.display = "none";
-                }
-                applyWorkspaceLayoutForStatus(v);
-            }
-        }
-
-        if (v.status === "processing") {
             applyWorkspaceLayoutForStatus(v);
+        } else {
+            if (!(await _finishVideoPolling(videoId))) return;
+            _renderIdleState(v);
         }
     } catch (e) {
         if (e && e.status) return;
