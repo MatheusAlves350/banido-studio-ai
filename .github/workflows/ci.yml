@@ -46,6 +46,9 @@ jobs:
       - name: Lint with Ruff
         run: ruff check app tests
 
+      - name: Check formatting with Ruff
+        run: ruff format --check app tests
+
       - name: Run unit & API tests (com medição de cobertura)
         env:
           BANIDO_BASE_DIR: /tmp/banido_ci_data

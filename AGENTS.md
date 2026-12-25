@@ -31,8 +31,12 @@ export BANIDO_BASE_DIR=/tmp/banido_data BANIDO_OBS_DIR=/tmp/banido_obs BANIDO_TE
 mypy app
 find app/static -name '*.js' -print0 | xargs -0 -n1 node --check
 ruff check app tests
+ruff format --check app tests                  # formatar localmente: ruff format app tests
+pytest -q
 coverage run -m pytest -q && coverage report   # piso: 55%
 ```
+
+- **Pre-commit local:** `.pre-commit-config.yaml` executa `ruff check` e `ruff format --check` usando o ambiente Python ativo (`pre-commit install` / `pre-commit run --all-files`).
 
 - **Rodar o painel:** `python -m app.main` (ou `Iniciar_Banido_Studio.bat`), em `http://127.0.0.1:8765`.
 - **Instalação completa:** `requirements.txt`, com PyTorch CUDA instalado antes. Ver `README.md`.
