@@ -23,7 +23,7 @@ function createVoicePreviewControl(videoId, tag, startSec) {
     btnPlay.addEventListener("click", async () => {
         if (audioEl.dataset.loaded === "1") {
             audioEl.currentTime = 0;
-            audioEl.play().catch(() => {});
+            audioEl.play().catch(() => { /* autoplay bloqueado pelo navegador */ });
             return;
         }
         const origTxt = btnPlay.textContent;
@@ -43,7 +43,7 @@ function createVoicePreviewControl(videoId, tag, startSec) {
             audioEl.dataset.loaded = "1";
             audioEl.style.display = "block";
             btnPlay.textContent = `Ouvir de novo${tsLabel}`;
-            await audioEl.play().catch(() => {});
+            await audioEl.play().catch(() => { /* autoplay bloqueado pelo navegador */ });
         } catch (e) {
             showToast("Não foi possível carregar o áudio deste trecho: " + e.message, { kind: "error" });
             btnPlay.textContent = origTxt;
@@ -108,7 +108,7 @@ function renderSpeakers(videoId, data, knownFriends = []) {
             : (isKnown
                 ? tag
                 : (deduced && !deduced.toLowerCase().startsWith("desconhecid")
-                    ? deduced.split(/[\(—:]/)[0].trim()
+                    ? deduced.split(/[(—:]/)[0].trim()
                     : ""));
 
         let badgeHtml = `<span class="speaker-suggestion">Ainda sem nome</span>`;

@@ -262,7 +262,7 @@
         try {
             snap = await apiJson("/api/queue");
             render();
-        } catch (_) {}
+        } catch (_) { /* polling silencioso da fila */ }
     }
 
     async function act(path) {

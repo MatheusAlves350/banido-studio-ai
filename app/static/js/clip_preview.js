@@ -112,7 +112,7 @@ function openClipPreview(opts) {
         closed = true;
         loadSeq += 1;
         if (objUrl) {
-            try { URL.revokeObjectURL(objUrl); } catch (_) {}
+            try { URL.revokeObjectURL(objUrl); } catch (_) { /* URL já revogada */ }
             objUrl = null;
         }
         dialog.remove();
@@ -144,7 +144,7 @@ function openClipPreview(opts) {
 
     function refresh() {
         rangeLabel.textContent = `${formatSecondsToHHMMSS(startSec)} até ${formatSecondsToHHMMSS(endSec)} (${Math.max(1, Math.round(endSec - startSec))} s)`;
-        drawTimeline(windowStart, windowStart + (video.duration && isFinite(video.duration) ? video.duration : CLIP_PREVIEW_EDGE_SEC * 2));
+        drawTimeline(windowStart, windowStart + (video.duration && Number.isFinite(video.duration) ? video.duration : CLIP_PREVIEW_EDGE_SEC * 2));
     }
 
     async function loadPreview([a, b]) {
@@ -168,16 +168,16 @@ function openClipPreview(opts) {
             if (closed || !dialog.open || seq !== loadSeq) return;
             const nextUrl = URL.createObjectURL(blob);
             if (closed || !dialog.open || seq !== loadSeq) {
-                try { URL.revokeObjectURL(nextUrl); } catch (_) {}
+                try { URL.revokeObjectURL(nextUrl); } catch (_) { /* URL já revogada */ }
                 return;
             }
-            if (objUrl) { try { URL.revokeObjectURL(objUrl); } catch (_) {} }
+            if (objUrl) { try { URL.revokeObjectURL(objUrl); } catch (_) { /* URL já revogada */ } }
             objUrl = nextUrl;
             windowStart = a;
             video.src = objUrl;
             video.onloadedmetadata = refresh;
             status.textContent = `Prévia de ${formatSecondsToHHMMSS(a)} a ${formatSecondsToHHMMSS(b)}.`;
-            video.play().catch(() => {});
+            video.play().catch(() => { /* autoplay bloqueado pelo navegador */ });
         } catch (e) {
             if (!closed && seq === loadSeq) {
                 status.textContent = "Não foi possível gerar a prévia: " + e.message;

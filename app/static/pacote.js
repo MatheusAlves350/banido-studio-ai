@@ -71,7 +71,7 @@
             area.value = text;
             document.body.appendChild(area);
             area.select();
-            try { document.execCommand("copy"); } catch (_) {}
+            try { document.execCommand("copy"); } catch { /* fallback de cópia sem suporte */ }
             area.remove();
         }
         flash(button, label || "Copiado!");

@@ -106,7 +106,7 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0) {
             const key = `${Math.round(startSec)}_${Math.round(endSec)}`;
             if (audioPrev.dataset.loadedKey === key) {
                 audioPrev.currentTime = 0;
-                audioPrev.play().catch(() => {});
+                audioPrev.play().catch(() => { /* autoplay bloqueado pelo navegador */ });
                 return;
             }
             const orig = btnPrev.textContent;
@@ -126,7 +126,7 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0) {
                 audioPrev.dataset.loadedKey = key;
                 audioPrev.style.display = "block";
                 btnPrev.textContent = "Ouvir de novo";
-                await audioPrev.play().catch(() => {});
+                await audioPrev.play().catch(() => { /* autoplay bloqueado pelo navegador */ });
             } catch (e) {
                 showToast("Não foi possível carregar prévia do momento: " + e.message, { kind: "error" });
                 btnPrev.textContent = orig;

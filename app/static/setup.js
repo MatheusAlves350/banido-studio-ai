@@ -206,7 +206,7 @@
         if (ctx.skip) ctx.skip.disabled = true;
         try {
             await apiJson("/api/setup", "POST", { skip: true });
-        } catch (_) {}
+        } catch (_) { /* prossegue fechando o modal mesmo se o endpoint falhar */ }
         if (ctx.skip) ctx.skip.disabled = false;
         if (info) info.needs_setup = false;
         if (ctx.mode === "modal") close();

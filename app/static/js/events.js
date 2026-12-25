@@ -11,13 +11,13 @@ function setupEventListeners() {
             if (localStorage.getItem("banido_sidebar_collapsed") === "1") {
                 applySidebarState(true);
             }
-        } catch (_) {}
+        } catch (_) { /* armazenamento local indisponível */ }
         btnToggleSidebar.addEventListener("click", () => {
             const nextCollapsed = !appLayout.classList.contains("sidebar-collapsed");
             applySidebarState(nextCollapsed);
             try {
                 localStorage.setItem("banido_sidebar_collapsed", nextCollapsed ? "1" : "0");
-            } catch (_) {}
+            } catch (_) { /* armazenamento local indisponível */ }
         });
     }
 
@@ -125,11 +125,11 @@ function setupEventListeners() {
     if (chkNormProcess) {
         try {
             chkNormProcess.checked = localStorage.getItem("banido_normalize_on_process") === "1";
-        } catch (_) {}
+        } catch (_) { /* armazenamento local indisponível */ }
         chkNormProcess.addEventListener("change", () => {
             try {
                 localStorage.setItem("banido_normalize_on_process", chkNormProcess.checked ? "1" : "0");
-            } catch (_) {}
+            } catch (_) { /* armazenamento local indisponível */ }
         });
     }
     const chkSeparateTracks = document.getElementById("chk-separate-tracks");
@@ -137,33 +137,33 @@ function setupEventListeners() {
         try {
             const savedSep = localStorage.getItem("banido_separate_tracks");
             if (savedSep !== null) chkSeparateTracks.checked = savedSep === "1";
-        } catch (_) {}
+        } catch (_) { /* armazenamento local indisponível */ }
         chkSeparateTracks.addEventListener("change", () => {
             try {
                 localStorage.setItem("banido_separate_tracks", chkSeparateTracks.checked ? "1" : "0");
-            } catch (_) {}
+            } catch (_) { /* armazenamento local indisponível */ }
         });
     }
     const chkKeepTracks = document.getElementById("chk-keep-all-tracks");
     if (chkKeepTracks) {
         try {
             chkKeepTracks.checked = localStorage.getItem("banido_keep_all_tracks") === "1";
-        } catch (_) {}
+        } catch (_) { /* armazenamento local indisponível */ }
         chkKeepTracks.addEventListener("change", () => {
             try {
                 localStorage.setItem("banido_keep_all_tracks", chkKeepTracks.checked ? "1" : "0");
-            } catch (_) {}
+            } catch (_) { /* armazenamento local indisponível */ }
         });
     }
     const chkExactCut = document.getElementById("chk-exact-cut");
     if (chkExactCut) {
         try {
             chkExactCut.checked = localStorage.getItem("banido_exact_cut") === "1";
-        } catch (_) {}
+        } catch (_) { /* armazenamento local indisponível */ }
         chkExactCut.addEventListener("change", () => {
             try {
                 localStorage.setItem("banido_exact_cut", chkExactCut.checked ? "1" : "0");
-            } catch (_) {}
+            } catch (_) { /* armazenamento local indisponível */ }
         });
     }
 

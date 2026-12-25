@@ -69,7 +69,7 @@ async function loadSettings(applyToActionBar = false) {
     }
 }
 
-async function testGoogleKey(showAlert = true) {
+async function testGoogleKey(_showAlert = true) {
     const key = document.getElementById("input-google-key").value.trim();
     const model = document.getElementById("select-google-default-model").value;
     const feedback = document.getElementById("google-key-feedback");
@@ -92,7 +92,7 @@ async function testGoogleKey(showAlert = true) {
     }
 }
 
-async function testNvidiaKey(showAlert = true) {
+async function testNvidiaKey(_showAlert = true) {
     const key = document.getElementById("input-nvidia-key").value.trim();
     const model = document.getElementById("select-nvidia-default-model").value;
     const feedback = document.getElementById("nvidia-key-feedback");

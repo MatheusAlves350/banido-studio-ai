@@ -21,7 +21,7 @@
             const data = await res.json();
             if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
             renderSetup(data);
-        } catch (e) {
+        } catch {
             summary.textContent = "Não foi possível verificar agora. O servidor está aberto?";
         } finally {
             if (btn) { btn.disabled = false; btn.textContent = "Verificar de novo"; }
@@ -287,7 +287,7 @@
                             trigger.dataset.escDismissed = "1";
                         });
                     }
-                    try { pop.hidePopover(); } catch (_) {}
+                    try { pop.hidePopover(); } catch (_) { /* popover já fechado */ }
                 });
             }, true);
             return;

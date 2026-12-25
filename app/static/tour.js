@@ -41,7 +41,7 @@
         } catch (_) { return padrao; }
     }
     function gravarLS(chave, valor) {
-        try { window.localStorage.setItem(chave, valor); } catch (_) {}
+        try { window.localStorage.setItem(chave, valor); } catch (_) { /* armazenamento local indisponível */ }
     }
     function dicasVistas() {
         try { return JSON.parse(lerLS(K_DICAS, "[]")) || []; } catch (_) { return []; }
@@ -83,7 +83,7 @@
     }
 
     function limparDestaque() {
-        document.querySelectorAll(".tour-destaque").forEach(e => e.classList.remove("tour-destaque"));
+        document.querySelectorAll(".tour-destaque").forEach(e => { e.classList.remove("tour-destaque"); });
         if (anchorTargetEl) {
             anchorTargetEl.style.removeProperty("anchor-name");
             anchorTargetEl = null;
@@ -142,7 +142,7 @@
         focoAnterior = null;
         if (card) {
             if (supportsPop() && card.matches(":popover-open")) {
-                try { card.hidePopover(); } catch (_) {}
+                try { card.hidePopover(); } catch (_) { /* popover já fechado */ }
             }
             card.remove();
         }
@@ -195,7 +195,7 @@
                 </span>
             </div>`;
         if (supportsPop() && !card.matches(":popover-open")) {
-            try { card.showPopover(); } catch (_) {}
+            try { card.showPopover(); } catch (_) { /* fallback sem suporte a popover */ }
         }
         destacarEPosicionar(p.alvo, card);
         if (moveFocus) {

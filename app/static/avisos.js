@@ -23,7 +23,7 @@
     }
 
     async function loadState() {
-        try { showState(await apiJson("/api/notify")); } catch (_) {}
+        try { showState(await apiJson("/api/notify")); } catch (_) { /* servidor ainda indisponível */ }
     }
 
     async function saveWebhook() {
@@ -80,7 +80,7 @@
                 const j = (h.jobs || [])[0];
                 if (j && j.status === "completed") banner(`Processamento concluído: ${j.filename}`, "ok");
                 else if (j && j.status === "error") banner(`O processamento falhou: ${j.filename}. ${j.error_friendly || ""}`, "error");
-            } catch (_) {}
+            } catch (_) { /* falha transitória ao consultar histórico */ }
         }
         wasBusy = busy;
     }

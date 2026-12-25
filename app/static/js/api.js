@@ -41,7 +41,7 @@ async function apiJson(path, method = "GET", body = undefined, options = {}) {
     }
     const res = await window.fetch(path, opts);
     let data = {};
-    try { data = await res.json(); } catch (_) {}
+    try { data = await res.json(); } catch (_) { /* resposta sem corpo JSON */ }
     if (!res.ok) {
         const err = new Error((data && data.detail) || `Erro ${res.status}`);
         err.errors = (data && data.errors) || null;
