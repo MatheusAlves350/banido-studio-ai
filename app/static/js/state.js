@@ -8,6 +8,7 @@ let isBatchAudioRunning = false;
 let wasBatchAudioRunning = false;
 let gameHistory = [];
 let activeSegments = [];
+let activeKnownFriends = [];
 let activePreviewUrls = [];
 let separateTracksServerDefault = null;
 let studioConfig = {
@@ -22,6 +23,9 @@ let studioConfig = {
 };
 
 function revokeAllPreviewUrls() {
+    if (typeof resetTranscriptAudioPlayer === "function") {
+        resetTranscriptAudioPlayer();
+    }
     while (activePreviewUrls.length > 0) {
         const u = activePreviewUrls.pop();
         try {

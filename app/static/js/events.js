@@ -176,8 +176,23 @@ function setupEventListeners() {
     }
     const trSpeaker = document.getElementById("transcript-speaker-filter");
     if (trSpeaker) {
-        trSpeaker.addEventListener("change", renderTranscriptResults);
+        trSpeaker.addEventListener("change", () => renderTranscriptResults());
     }
+    document.getElementById("btn-transcript-load-more")?.addEventListener("click", () => {
+        if (typeof loadMoreTranscriptResults === "function") {
+            loadMoreTranscriptResults();
+        }
+    });
+    document.getElementById("btn-download-srt")?.addEventListener("click", () => {
+        if (typeof downloadTranscriptFile === "function") {
+            downloadTranscriptFile("srt");
+        }
+    });
+    document.getElementById("btn-download-txt")?.addEventListener("click", () => {
+        if (typeof downloadTranscriptFile === "function") {
+            downloadTranscriptFile("txt");
+        }
+    });
 
     document.getElementById("select-engine").addEventListener("change", () => {
         updateActiveModelDropdown();

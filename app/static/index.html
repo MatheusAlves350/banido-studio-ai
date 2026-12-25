@@ -534,17 +534,22 @@
                         <!-- ABA: LEGENDA / TRANSCRIÇÃO -->
                         <div class="tab-panel" role="tabpanel" id="tab-transcricao" aria-labelledby="tab-btn-transcricao" hidden="until-found">
                             <section class="card">
-                                <div class="card-title-group">
-                                    <h3>Procurar na legenda</h3>
-                                    <div class="transcript-badge-group">
-                                        <span class="tag-badge" id="transcript-count-badge">0 falas</span>
-                                        <span class="tag-badge tag-overlap" id="transcript-overlap-badge" hidden></span>
+                                <div class="card-title-group transcript-card-header">
+                                    <div class="transcript-header-title">
+                                        <h3>Procurar na legenda</h3>
+                                        <div class="transcript-badge-group">
+                                            <span class="tag-badge" id="transcript-count-badge">0 falas</span>
+                                            <span class="tag-badge tag-overlap" id="transcript-overlap-badge" hidden></span>
+                                        </div>
+                                    </div>
+                                    <div class="transcript-export-actions">
+                                        <button type="button" id="btn-download-srt" class="btn-secondary btn-sm">Baixar .srt</button>
+                                        <button type="button" id="btn-download-txt" class="btn-secondary btn-sm">Baixar .txt</button>
                                     </div>
                                 </div>
-                                <p class="section-desc">Ache aquela frase ou piada e veja em que momento do vídeo ela aconteceu. Para corrigir uma palavra, clique em Editar na fala: o arquivo .srt ao lado do vídeo é refeito e dá para desfazer.</p>
+                                <p class="section-desc">Ache aquela frase ou piada, ouça o trecho na hora e corrija texto ou quem falou: o arquivo .srt ao lado do vídeo é refeito e dá para desfazer.</p>
                                 <div id="glossary-suggestions" class="field-hint" style="display: none;"></div>
-                                <button type="button" id="btn-toggle-transcript" class="btn-secondary btn-sm" aria-expanded="false" aria-controls="transcript-explorer-body">Abrir busca</button>
-                                <div id="transcript-explorer-body" style="display: none; margin-top: 14px;">
+                                <div id="transcript-explorer-body" class="transcript-explorer-body">
                                     <div class="transcript-search-bar">
                                         <label class="sr-only" for="transcript-search-input">Buscar na legenda</label>
                                         <input type="search" id="transcript-search-input" placeholder="Digite uma palavra ou frase">
@@ -558,7 +563,18 @@
                                         </label>
                                         <span id="transcript-match-count" class="field-hint"></span>
                                     </div>
+                                    <div id="transcript-audio-bar" class="transcript-audio-bar" hidden>
+                                        <span id="transcript-audio-label" class="transcript-audio-label"></span>
+                                        <button type="button" id="btn-transcript-audio-toggle" class="transcript-audio-toggle" aria-label="Reproduzir ou pausar">▶</button>
+                                        <label class="sr-only" for="transcript-audio-seek">Progresso do áudio</label>
+                                        <input type="range" id="transcript-audio-seek" class="transcript-audio-seek" min="0" max="100" value="0" step="0.1">
+                                        <span id="transcript-audio-time" class="transcript-audio-time">0:00 / 0:00</span>
+                                        <audio id="transcript-audio-el" preload="none"></audio>
+                                    </div>
                                     <div class="transcript-results-list" id="transcript-results-list"></div>
+                                    <div id="transcript-pagination" class="transcript-pagination" hidden>
+                                        <button type="button" id="btn-transcript-load-more" class="btn-secondary btn-sm">Carregar mais falas</button>
+                                    </div>
                                 </div>
                             </section>
                         </div>

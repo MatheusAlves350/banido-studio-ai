@@ -875,6 +875,11 @@ function showToast(message, options = {}) {
             const msgEl = existing.querySelector(".toast-msg");
             if (msgEl) msgEl.textContent = message;
             existing.className = `toast-item is-${kind}`;
+            const st = _toastState.get(existing);
+            if (st && !persistent && !st.paused && !st.closing) {
+                clearTimeout(st.timer);
+                st.timer = setTimeout(() => dismissToast(existing, { restoreFocus: true }), durationMs);
+            }
             if (!opts.silentUpdate) {
                 announceStatus(message, { hasActions: Boolean(opts.actionLabel) });
             }

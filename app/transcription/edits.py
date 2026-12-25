@@ -16,12 +16,17 @@ from app.win_fs import safe_replace_windows
 
 EDITS_DIR = DATABASE_DIR / "transcript_edits"
 MAX_TEXT_LEN = 1000
+MAX_SPEAKER_LEN = 80
 START_TOLERANCE_SEC = 0.5
 _WORD_RE = re.compile(r"[\wÀ-ÿ'-]+", re.UNICODE)
 
 
 def clean_text(text: str) -> str:
     return " ".join(str(text or "").split())[:MAX_TEXT_LEN]
+
+
+def clean_speaker(speaker: str | None) -> str:
+    return " ".join(str(speaker or "").split())[:MAX_SPEAKER_LEN]
 
 
 def _edits_path(video_id: int, directory: Path | None = None) -> Path:
@@ -89,6 +94,13 @@ def reapply_edits(
         if best_idx is not None:
             seg = segments[best_idx]
             seg["text"] = edit.get("text", seg.get("text", ""))
+            edited_speaker = clean_speaker(edit.get("speaker")) if edit.get("speaker") is not None else ""
+            if edited_speaker:
+                seg["speaker"] = edited_speaker
+                if "multi_speaker" in edit:
+                    seg["multi_speaker"] = bool(edit["multi_speaker"])
+                elif edited_speaker.lower() not in ("vários", "varios") and seg.get("multi_speaker"):
+                    seg["multi_speaker"] = False
             used_indices.add(best_idx)
             new_entry = dict(edit)
             new_entry["start"] = seg.get("start", edit.get("start", 0.0))

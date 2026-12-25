@@ -3,6 +3,17 @@ let indexedSegments = [];
 let transcriptSearchTimer = null;
 let lastManualCutInputId = "manual-cut-start";
 const TRANSCRIPT_SEARCH_DEBOUNCE_MS = 150;
+const TRANSCRIPT_PAGE_SIZE = 150;
+
+let transcriptVisiblePages = 1;
+let lastTranscriptFilterKey = "";
+let lastMatchedEntries = [];
+let lastRenderedMatchCount = 0;
+
+let transcriptAudioUrlCache = new Map();
+let transcriptAudioRequestSeq = 0;
+let activeTranscriptAudioIdx = null;
+let activeTranscriptAudioLoadingIdx = null;
 
 function notifyManualCutTimestampSet(boundary, formattedTs) {
     lastManualCutInputId = boundary === "end" ? "manual-cut-end" : "manual-cut-start";
@@ -93,6 +104,26 @@ function updateTranscriptSegmentIndex(idx) {
     entry.isOverlap = isOverlapSegment(seg);
 }
 
+function refreshTranscriptSpeakerFilter() {
+    const sel = document.getElementById("transcript-speaker-filter");
+    if (!sel) return;
+    const entries = ensureTranscriptIndex();
+    const speakerSet = new Set();
+    for (let i = 0; i < entries.length; i++) {
+        speakerSet.add(entries[i].speaker);
+    }
+    const prev = sel.value;
+    const speakers = Array.from(speakerSet).sort();
+    sel.innerHTML = `<option value="">Todos os Participantes (${speakers.length})</option>`;
+    speakers.forEach(spk => {
+        const opt = document.createElement("option");
+        opt.value = spk;
+        opt.textContent = spk;
+        sel.appendChild(opt);
+    });
+    if (speakers.includes(prev)) sel.value = prev;
+}
+
 function cancelScheduledTranscriptSearch() {
     if (transcriptSearchTimer !== null) {
         clearTimeout(transcriptSearchTimer);
@@ -106,6 +137,269 @@ function scheduleTranscriptSearchRender() {
         transcriptSearchTimer = null;
         renderTranscriptResults();
     }, TRANSCRIPT_SEARCH_DEBOUNCE_MS);
+}
+
+function formatAudioClock(sec) {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${m}:${String(r).padStart(2, "0")}`;
+}
+
+function syncTranscriptAudioRowsUI() {
+    const list = document.getElementById("transcript-results-list");
+    if (!list || typeof list.querySelectorAll !== "function") return;
+    const audioEl = document.getElementById("transcript-audio-el");
+    const isActuallyPlaying = Boolean(audioEl && !audioEl.paused && !audioEl.ended && audioEl.src);
+    list.querySelectorAll(".transcript-row").forEach(row => {
+        const idx = Number(row.dataset.segmentIndex);
+        const isCurrent = activeTranscriptAudioIdx !== null && idx === activeTranscriptAudioIdx;
+        const isLoading = activeTranscriptAudioLoadingIdx !== null && idx === activeTranscriptAudioLoadingIdx;
+        row.classList.toggle("is-playing", isCurrent && isActuallyPlaying);
+        const playBtn = row.querySelector('[data-act="play"]');
+        if (playBtn) {
+            if (isLoading) {
+                playBtn.textContent = "Carregando...";
+                playBtn.disabled = true;
+                playBtn.setAttribute("aria-pressed", "false");
+            } else if (isCurrent && isActuallyPlaying) {
+                playBtn.textContent = "Ouvindo";
+                playBtn.disabled = false;
+                playBtn.setAttribute("aria-pressed", "true");
+            } else {
+                playBtn.textContent = "Ouvir";
+                playBtn.disabled = false;
+                playBtn.setAttribute("aria-pressed", "false");
+            }
+        }
+    });
+}
+
+function syncTranscriptAudioControls() {
+    const audioEl = document.getElementById("transcript-audio-el");
+    const toggleBtn = document.getElementById("btn-transcript-audio-toggle");
+    const seekEl = document.getElementById("transcript-audio-seek");
+    const timeEl = document.getElementById("transcript-audio-time");
+    if (!audioEl) return;
+
+    const playing = !audioEl.paused && !audioEl.ended;
+    if (toggleBtn) {
+        toggleBtn.textContent = playing ? "❚❚" : "▶";
+        toggleBtn.setAttribute("aria-label", playing ? "Pausar áudio" : "Reproduzir áudio");
+        toggleBtn.setAttribute("aria-pressed", playing ? "true" : "false");
+    }
+    const dur = Number.isFinite(audioEl.duration) && audioEl.duration > 0 ? audioEl.duration : 0;
+    const cur = Number.isFinite(audioEl.currentTime) && audioEl.currentTime > 0 ? audioEl.currentTime : 0;
+    if (seekEl) {
+        seekEl.max = String(dur > 0 ? dur : 100);
+        seekEl.value = String(dur > 0 ? Math.min(cur, dur) : 0);
+    }
+    if (timeEl) {
+        timeEl.textContent = `${formatAudioClock(cur)} / ${formatAudioClock(dur)}`;
+    }
+    syncTranscriptAudioRowsUI();
+}
+
+function ensureTranscriptAudioBindings() {
+    const audioEl = document.getElementById("transcript-audio-el");
+    if (!audioEl || audioEl.dataset.bound === "1") return;
+    audioEl.dataset.bound = "1";
+
+    audioEl.addEventListener("play", syncTranscriptAudioControls);
+    audioEl.addEventListener("pause", syncTranscriptAudioControls);
+    audioEl.addEventListener("ended", () => {
+        syncTranscriptAudioControls();
+    });
+    audioEl.addEventListener("loadedmetadata", syncTranscriptAudioControls);
+    audioEl.addEventListener("timeupdate", syncTranscriptAudioControls);
+
+    const toggleBtn = document.getElementById("btn-transcript-audio-toggle");
+    if (toggleBtn && toggleBtn.dataset.bound !== "1") {
+        toggleBtn.dataset.bound = "1";
+        toggleBtn.addEventListener("click", () => {
+            if (!audioEl.src) return;
+            if (audioEl.paused) {
+                audioEl.play().catch(() => {});
+            } else {
+                audioEl.pause();
+            }
+        });
+    }
+
+    const seekEl = document.getElementById("transcript-audio-seek");
+    if (seekEl && seekEl.dataset.bound !== "1") {
+        seekEl.dataset.bound = "1";
+        seekEl.addEventListener("input", () => {
+            const target = Number(seekEl.value);
+            if (Number.isFinite(target) && Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
+                audioEl.currentTime = Math.max(0, Math.min(audioEl.duration, target));
+            }
+        });
+    }
+}
+
+function resetTranscriptAudioPlayer() {
+    transcriptAudioRequestSeq++;
+    transcriptAudioUrlCache.clear();
+    activeTranscriptAudioIdx = null;
+    activeTranscriptAudioLoadingIdx = null;
+    if (typeof document === "undefined") return;
+    const audioEl = document.getElementById("transcript-audio-el");
+    if (audioEl) {
+        try { audioEl.pause(); } catch (_) {}
+        if (typeof audioEl.removeAttribute === "function") audioEl.removeAttribute("src");
+        if (typeof audioEl.load === "function") {
+            try { audioEl.load(); } catch (_) {}
+        }
+    }
+    const bar = document.getElementById("transcript-audio-bar");
+    if (bar) bar.hidden = true;
+    const seekEl = document.getElementById("transcript-audio-seek");
+    if (seekEl) seekEl.value = "0";
+    const timeEl = document.getElementById("transcript-audio-time");
+    if (timeEl) timeEl.textContent = "0:00 / 0:00";
+    syncTranscriptAudioRowsUI();
+}
+
+async function playTranscriptSegment(seg, idx) {
+    const currentVideoId = typeof activeVideoId !== "undefined" ? activeVideoId : null;
+    if (!currentVideoId) return;
+    const bar = document.getElementById("transcript-audio-bar");
+    const labelEl = document.getElementById("transcript-audio-label");
+    const audioEl = document.getElementById("transcript-audio-el");
+    if (!bar || !audioEl) return;
+
+    ensureTranscriptAudioBindings();
+
+    if (activeTranscriptAudioIdx === idx && audioEl.src) {
+        if (audioEl.paused) {
+            await audioEl.play().catch(() => {});
+        } else {
+            audioEl.pause();
+        }
+        syncTranscriptAudioControls();
+        return;
+    }
+
+    const startSec = Math.max(0, Number(seg?.start) || 0);
+    const rawEnd = Number(seg?.end);
+    const endSec = Number.isFinite(rawEnd) && rawEnd > startSec
+        ? Math.min(startSec + 30, Math.max(startSec + 2, rawEnd))
+        : startSec + 4;
+    const speaker = (seg && seg.speaker) || "Discord";
+    const cacheKey = `${currentVideoId}:${Math.floor(startSec)}:${Math.floor(endSec)}`;
+
+    bar.hidden = false;
+    if (labelEl) {
+        labelEl.textContent = `${formatSecondsToHHMMSS(startSec)} · [${speaker}]`;
+    }
+
+    const cachedUrl = transcriptAudioUrlCache.get(cacheKey);
+    if (cachedUrl) {
+        activeTranscriptAudioLoadingIdx = null;
+        activeTranscriptAudioIdx = idx;
+        audioEl.src = cachedUrl;
+        audioEl.currentTime = 0;
+        syncTranscriptAudioControls();
+        await audioEl.play().catch(() => {});
+        syncTranscriptAudioControls();
+        return;
+    }
+
+    const reqSeq = ++transcriptAudioRequestSeq;
+    activeTranscriptAudioLoadingIdx = idx;
+    syncTranscriptAudioRowsUI();
+
+    try {
+        const url = `/api/audio/preview/${currentVideoId}?start=${startSec.toFixed(2)}&end=${endSec.toFixed(2)}`;
+        const res = await fetch(url);
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.detail || (typeof formatHttpStatus === "function" ? formatHttpStatus(res.status) : "Não foi possível concluir o pedido."));
+        }
+        const blob = await res.blob();
+        if (reqSeq !== transcriptAudioRequestSeq || currentVideoId !== activeVideoId) {
+            return;
+        }
+        const objUrl = URL.createObjectURL(blob);
+        if (typeof activePreviewUrls !== "undefined" && Array.isArray(activePreviewUrls)) {
+            activePreviewUrls.push(objUrl);
+        }
+        transcriptAudioUrlCache.set(cacheKey, objUrl);
+        activeTranscriptAudioLoadingIdx = null;
+        activeTranscriptAudioIdx = idx;
+        audioEl.src = objUrl;
+        audioEl.currentTime = 0;
+        syncTranscriptAudioControls();
+        await audioEl.play().catch(() => {});
+        syncTranscriptAudioControls();
+    } catch (err) {
+        if (reqSeq !== transcriptAudioRequestSeq) return;
+        activeTranscriptAudioLoadingIdx = null;
+        syncTranscriptAudioRowsUI();
+        if (typeof showToast === "function") {
+            showToast("Não foi possível carregar o áudio desta fala: " + (err?.message || err), { kind: "error" });
+        }
+    }
+}
+
+function _parseDownloadFilename(disposition, fallbackName) {
+    if (!disposition) return fallbackName;
+    const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+    if (utf8Match && utf8Match[1]) {
+        try {
+            return decodeURIComponent(utf8Match[1].trim());
+        } catch (_) {}
+    }
+    const plainMatch = disposition.match(/filename="([^"]+)"/i) || disposition.match(/filename=([^;]+)/i);
+    if (plainMatch && plainMatch[1]) {
+        return plainMatch[1].trim().replace(/^"|"$/g, "");
+    }
+    return fallbackName;
+}
+
+async function downloadTranscriptFile(format = "srt") {
+    const currentVideoId = typeof activeVideoId !== "undefined" ? activeVideoId : null;
+    if (!currentVideoId) return;
+    const fmt = format === "txt" ? "txt" : "srt";
+    const btn = document.getElementById(fmt === "txt" ? "btn-download-txt" : "btn-download-srt");
+    const origText = btn ? btn.textContent : "";
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Baixando...";
+    }
+    try {
+        const res = await fetch(`/api/video/${currentVideoId}/transcript/download?format=${fmt}`);
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.detail || (typeof formatHttpStatus === "function" ? formatHttpStatus(res.status) : "Não foi possível concluir o pedido."));
+        }
+        const blob = await res.blob();
+        const filename = _parseDownloadFilename(
+            res.headers && typeof res.headers.get === "function" ? res.headers.get("Content-Disposition") : "",
+            `legenda-${currentVideoId}.${fmt}`
+        );
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename;
+        link.style.display = "none";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => {
+            try { URL.revokeObjectURL(url); } catch (_) {}
+        }, 1000);
+    } catch (err) {
+        if (typeof showToast === "function") {
+            showToast("Não foi possível baixar a legenda: " + (err?.message || err), { kind: "error" });
+        }
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = origText;
+        }
+    }
 }
 
 function setupTranscriptExplorer(segments) {
@@ -141,11 +435,18 @@ function setupTranscriptExplorer(segments) {
     const currentVideoId = typeof activeVideoId !== "undefined" ? activeVideoId : null;
     const videoChanged = currentVideoId !== lastTranscriptVideoId;
     lastTranscriptVideoId = currentVideoId;
+    transcriptVisiblePages = 1;
+    lastTranscriptFilterKey = "";
+    lastMatchedEntries = [];
+    lastRenderedMatchCount = 0;
+    if (videoChanged) {
+        resetTranscriptAudioPlayer();
+    }
 
     const overlapChk = document.getElementById("transcript-overlap-only");
     if (overlapChk) {
         if (overlapChk.dataset.bound !== "1") {
-            overlapChk.addEventListener("change", renderTranscriptResults);
+            overlapChk.addEventListener("change", () => renderTranscriptResults());
             overlapChk.dataset.bound = "1";
         }
         if (videoChanged || overlapCount === 0) {
@@ -160,7 +461,7 @@ function setupTranscriptExplorer(segments) {
 
     const sel = document.getElementById("transcript-speaker-filter");
     if (sel) {
-        const prev = sel.value;
+        const prev = videoChanged ? "" : sel.value;
         const speakers = Array.from(speakerSet).sort();
         sel.innerHTML = `<option value="">Todos os Participantes (${speakers.length})</option>`;
         speakers.forEach(spk => {
@@ -171,136 +472,203 @@ function setupTranscriptExplorer(segments) {
         });
         if (speakers.includes(prev)) sel.value = prev;
     }
+
     const body = document.getElementById("transcript-explorer-body");
-    if (body && body.style.display !== "none") {
+    if (!body || body.style.display !== "none") {
         renderTranscriptResults();
     }
+}
+
+function _buildTranscriptRowElement(entry) {
+    const { seg, idx, speaker, isOverlap } = entry;
+    const safeSeg = seg || {};
+    const tsStart = formatSecondsToHHMMSS(safeSeg.start);
+    const tsEnd = formatSecondsToHHMMSS(safeSeg.end);
+    const row = document.createElement("div");
+    row.className = "transcript-row";
+    row.dataset.segmentIndex = String(idx);
+    row.innerHTML = `
+        <div class="transcript-row-text">
+            <span class="chapter-ts">${escapeHtml(tsStart)}</span>
+            <span class="transcript-row-speaker">[${escapeHtml(speaker)}]</span>
+            <span>${escapeHtml(safeSeg.text || "")}</span>
+        </div>
+    `;
+
+    const actions = document.createElement("div");
+    actions.className = "transcript-row-actions";
+
+    const audioEl = document.getElementById("transcript-audio-el");
+    const isActuallyPlaying = Boolean(audioEl && !audioEl.paused && !audioEl.ended && audioEl.src);
+    const isCurrentPlaying = activeTranscriptAudioIdx !== null && idx === activeTranscriptAudioIdx && isActuallyPlaying;
+    const isCurrentLoading = activeTranscriptAudioLoadingIdx !== null && idx === activeTranscriptAudioLoadingIdx;
+
+    if (isCurrentPlaying) {
+        row.classList.add("is-playing");
+    }
+
+    const btnPlay = document.createElement("button");
+    btnPlay.type = "button";
+    btnPlay.className = "btn-tweak transcript-play-btn";
+    btnPlay.dataset.act = "play";
+    btnPlay.textContent = isCurrentLoading ? "Carregando..." : (isCurrentPlaying ? "Ouvindo" : "Ouvir");
+    btnPlay.disabled = isCurrentLoading;
+    btnPlay.title = "Ouvir o áudio desta fala";
+    btnPlay.setAttribute("aria-pressed", isCurrentPlaying ? "true" : "false");
+    btnPlay.addEventListener("click", () => playTranscriptSegment(safeSeg, idx));
+
+    const btnSetStart = document.createElement("button");
+    btnSetStart.type = "button";
+    btnSetStart.className = "btn-tweak";
+    btnSetStart.textContent = "Início";
+    btnSetStart.title = "Definir este instante como início do Corte Manual";
+    btnSetStart.addEventListener("click", () => {
+        const startInp = document.getElementById("manual-cut-start");
+        const endInp = document.getElementById("manual-cut-end");
+        const titleInp = document.getElementById("manual-cut-title");
+        const startFormatted = formatSecondsToHHMMSS(Math.max(0, (safeSeg.start || 0) - 2));
+        if (startInp) startInp.value = startFormatted;
+        if (endInp && !endInp.value.trim()) {
+            endInp.value = formatSecondsToHHMMSS((safeSeg.start || 0) + 45);
+        }
+        if (titleInp && !titleInp.value.trim()) {
+            titleInp.value = String(safeSeg.text || "").slice(0, 45);
+        }
+        notifyManualCutTimestampSet("start", startFormatted);
+    });
+
+    const btnSetEnd = document.createElement("button");
+    btnSetEnd.type = "button";
+    btnSetEnd.className = "btn-tweak";
+    btnSetEnd.textContent = "Fim";
+    btnSetEnd.title = `Definir ${tsEnd} como fim do Corte Manual`;
+    btnSetEnd.addEventListener("click", () => {
+        const endInp = document.getElementById("manual-cut-end");
+        const endFormatted = formatSecondsToHHMMSS((safeSeg.end || safeSeg.start || 0) + 2);
+        if (endInp) endInp.value = endFormatted;
+        notifyManualCutTimestampSet("end", endFormatted);
+    });
+
+    const edit = typeof getSegmentEdit === "function" ? getSegmentEdit(safeSeg, idx) : null;
+    const textBox = row.querySelector(".transcript-row-text");
+    if (edit && textBox) {
+        const mark = document.createElement("span");
+        mark.className = "tag-badge";
+        mark.textContent = "editada";
+        mark.title = edit.original_speaker
+            ? `Original: [${edit.original_speaker}] ${edit.original}`
+            : `Original: ${edit.original}`;
+        textBox.appendChild(mark);
+    }
+    if (isOverlap) {
+        row.classList.add("is-overlap");
+        if (textBox) {
+            const overlapMark = document.createElement("span");
+            overlapMark.className = "tag-badge tag-overlap";
+            const isMulti = Boolean(safeSeg.multi_speaker || safeSeg.speaker === "Vários");
+            overlapMark.textContent = isMulti ? "Várias vozes" : "Sobreposta";
+            overlapMark.title = isMulti
+                ? "Mais de uma pessoa falando ao mesmo tempo no Discord"
+                : "Fala simultânea entre o seu microfone e o Discord";
+            textBox.appendChild(overlapMark);
+        }
+    }
+
+    const btnEdit = document.createElement("button");
+    btnEdit.type = "button";
+    btnEdit.className = "btn-tweak";
+    btnEdit.dataset.act = "edit";
+    btnEdit.textContent = "Editar";
+    btnEdit.title = "Corrigir texto ou locutor desta fala";
+    btnEdit.addEventListener("click", () => startTranscriptEdit(row, safeSeg, idx));
+
+    actions.appendChild(btnPlay);
+    actions.appendChild(btnEdit);
+    actions.appendChild(btnSetStart);
+    actions.appendChild(btnSetEnd);
+    row.appendChild(actions);
+    return row;
+}
+
+function _updateTranscriptCountAndPagination(shownCount, totalMatched) {
+    const countEl = document.getElementById("transcript-match-count");
+    if (countEl) {
+        countEl.textContent = totalMatched > shownCount
+            ? `Mostrando ${shownCount} de ${totalMatched} falas`
+            : `${totalMatched} fala(s) encontrada(s)`;
+    }
+    const pagination = document.getElementById("transcript-pagination");
+    const loadMoreBtn = document.getElementById("btn-transcript-load-more");
+    const remaining = Math.max(0, totalMatched - shownCount);
+    if (pagination) {
+        pagination.hidden = remaining <= 0;
+    }
+    if (loadMoreBtn && remaining > 0) {
+        loadMoreBtn.textContent = `Carregar mais falas (${remaining.toLocaleString("pt-BR")} restantes)`;
+    }
+}
+
+function loadMoreTranscriptResults() {
+    const list = document.getElementById("transcript-results-list");
+    if (!list) return;
+    if (lastRenderedMatchCount >= lastMatchedEntries.length) {
+        _updateTranscriptCountAndPagination(lastRenderedMatchCount, lastMatchedEntries.length);
+        return;
+    }
+    transcriptVisiblePages++;
+    const nextLimit = Math.min(lastMatchedEntries.length, transcriptVisiblePages * TRANSCRIPT_PAGE_SIZE);
+    const fragment = document.createDocumentFragment();
+    for (let i = lastRenderedMatchCount; i < nextLimit; i++) {
+        fragment.appendChild(_buildTranscriptRowElement(lastMatchedEntries[i]));
+    }
+    list.appendChild(fragment);
+    lastRenderedMatchCount = nextLimit;
+    _updateTranscriptCountAndPagination(lastRenderedMatchCount, lastMatchedEntries.length);
 }
 
 function renderTranscriptResults() {
     cancelScheduledTranscriptSearch();
     const list = document.getElementById("transcript-results-list");
-    const countEl = document.getElementById("transcript-match-count");
     if (!list) return;
 
     const q = (document.getElementById("transcript-search-input")?.value || "").trim().toLowerCase();
     const spkFilter = document.getElementById("transcript-speaker-filter")?.value || "";
     const overlapOnly = Boolean(document.getElementById("transcript-overlap-only")?.checked);
+    const currentVideoId = typeof activeVideoId !== "undefined" ? activeVideoId : null;
+    const filterKey = `${currentVideoId ?? ""}::${q}::${spkFilter}::${overlapOnly ? "1" : "0"}`;
+    if (filterKey !== lastTranscriptFilterKey) {
+        transcriptVisiblePages = 1;
+        lastTranscriptFilterKey = filterKey;
+    }
 
     const entries = ensureTranscriptIndex();
-    const maxRender = 150;
-    const shown = [];
-    let totalMatched = 0;
+    const maxRender = transcriptVisiblePages * TRANSCRIPT_PAGE_SIZE;
+    const matched = [];
 
     for (let i = 0; i < entries.length; i++) {
         const entry = entries[i];
         if (spkFilter && entry.speaker !== spkFilter) continue;
         if (overlapOnly && !entry.isOverlap) continue;
         if (q && !entry.textLower.includes(q) && !entry.speakerLower.includes(q)) continue;
-        totalMatched++;
-        if (shown.length < maxRender) {
-            shown.push(entry);
-        }
+        matched.push(entry);
     }
 
-    if (countEl) {
-        countEl.textContent = totalMatched > maxRender
-            ? `Mostrando ${maxRender} de ${totalMatched} falas (refine a busca)`
-            : `${totalMatched} fala(s) encontrada(s)`;
-    }
+    lastMatchedEntries = matched;
+    const totalMatched = matched.length;
+    const shownCount = Math.min(totalMatched, maxRender);
+    lastRenderedMatchCount = shownCount;
 
-    if (shown.length === 0) {
+    _updateTranscriptCountAndPagination(shownCount, totalMatched);
+
+    if (shownCount === 0) {
         list.replaceChildren();
         list.innerHTML = `<p class="ui-empty-note">Nenhuma fala encontrada com esse filtro.</p>`;
         return;
     }
 
     const fragment = document.createDocumentFragment();
-    for (let i = 0; i < shown.length; i++) {
-        const { seg, idx, speaker, isOverlap } = shown[i];
-        const safeSeg = seg || {};
-        const tsStart = formatSecondsToHHMMSS(safeSeg.start);
-        const tsEnd = formatSecondsToHHMMSS(safeSeg.end);
-        const row = document.createElement("div");
-        row.className = "transcript-row";
-        row.dataset.segmentIndex = String(idx);
-        row.innerHTML = `
-            <div class="transcript-row-text">
-                <span class="chapter-ts">${escapeHtml(tsStart)}</span>
-                <span class="transcript-row-speaker">[${escapeHtml(speaker)}]</span>
-                <span>${escapeHtml(safeSeg.text || "")}</span>
-            </div>
-        `;
-
-        const actions = document.createElement("div");
-        actions.className = "transcript-row-actions";
-
-        const btnSetStart = document.createElement("button");
-        btnSetStart.type = "button";
-        btnSetStart.className = "btn-tweak";
-        btnSetStart.textContent = "Início";
-        btnSetStart.title = "Definir este instante como início do Corte Manual";
-        btnSetStart.addEventListener("click", () => {
-            const startInp = document.getElementById("manual-cut-start");
-            const endInp = document.getElementById("manual-cut-end");
-            const titleInp = document.getElementById("manual-cut-title");
-            const formattedStart = formatSecondsToHHMMSS(Math.max(0, (safeSeg.start || 0) - 2));
-            if (startInp) startInp.value = formattedStart;
-            if (endInp && !endInp.value.trim()) {
-                endInp.value = formatSecondsToHHMMSS((safeSeg.start || 0) + 45);
-            }
-            if (titleInp && !titleInp.value.trim()) {
-                titleInp.value = String(safeSeg.text || "").slice(0, 45);
-            }
-            notifyManualCutTimestampSet("start", formattedStart);
-        });
-
-        const btnSetEnd = document.createElement("button");
-        btnSetEnd.type = "button";
-        btnSetEnd.className = "btn-tweak";
-        btnSetEnd.textContent = "Fim";
-        btnSetEnd.title = `Definir ${tsEnd} como fim do Corte Manual`;
-        btnSetEnd.addEventListener("click", () => {
-            const endInp = document.getElementById("manual-cut-end");
-            const formattedEnd = formatSecondsToHHMMSS((safeSeg.end || safeSeg.start || 0) + 2);
-            if (endInp) endInp.value = formattedEnd;
-            notifyManualCutTimestampSet("end", formattedEnd);
-        });
-
-        const edit = getSegmentEdit(safeSeg, idx);
-        const textBox = row.querySelector(".transcript-row-text");
-        if (edit && textBox) {
-            const mark = document.createElement("span");
-            mark.className = "tag-badge";
-            mark.textContent = "editada";
-            mark.title = `Original: ${edit.original}`;
-            textBox.appendChild(mark);
-        }
-        if (isOverlap) {
-            row.classList.add("is-overlap");
-            if (textBox) {
-                const overlapMark = document.createElement("span");
-                overlapMark.className = "tag-badge tag-overlap";
-                const isMulti = Boolean(safeSeg.multi_speaker || safeSeg.speaker === "Vários");
-                overlapMark.textContent = isMulti ? "Várias vozes" : "Sobreposta";
-                overlapMark.title = isMulti
-                    ? "Mais de uma pessoa falando ao mesmo tempo no Discord"
-                    : "Fala simultânea entre o seu microfone e o Discord";
-                textBox.appendChild(overlapMark);
-            }
-        }
-        const btnEdit = document.createElement("button");
-        btnEdit.type = "button";
-        btnEdit.className = "btn-tweak";
-        btnEdit.dataset.act = "edit";
-        btnEdit.textContent = "Editar";
-        btnEdit.title = "Corrigir o texto desta fala";
-        btnEdit.addEventListener("click", () => startTranscriptEdit(row, safeSeg, idx));
-        actions.appendChild(btnEdit);
-        actions.appendChild(btnSetStart);
-        actions.appendChild(btnSetEnd);
-        row.appendChild(actions);
-        fragment.appendChild(row);
+    for (let i = 0; i < shownCount; i++) {
+        fragment.appendChild(_buildTranscriptRowElement(matched[i]));
     }
     list.replaceChildren(fragment);
 }

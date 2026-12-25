@@ -75,7 +75,11 @@ class MockElement {
     }
     appendChild(child) {
         this.appendChildCalls++;
-        this.children.push(child);
+        if (child && child.isFragment) {
+            this.children.push(...child.children);
+        } else {
+            this.children.push(child);
+        }
         return child;
     }
     insertBefore(child) {
@@ -406,7 +410,7 @@ const lateEditIndices = seenEditLookups.map(x => x.idx);
 // Simular clique no botão Editar da segunda linha (idx 205)
 const secondRow = list.children[1];
 const actionsDiv = secondRow.children[0];
-const btnEdit = actionsDiv.children[0];
+const btnEdit = actionsDiv.children.find(c => c.dataset && c.dataset.act === "edit");
 btnEdit.dispatch("click");
 
 // 5. Filtro overlapOnly combinado com busca
@@ -446,7 +450,7 @@ console.log(JSON.stringify({
 
     out = _run_node(node_code)
     assert out["initialChildren"] == 150
-    assert out["initialCountText"] == "Mostrando 150 de 206 falas (refine a busca)"
+    assert out["initialCountText"] == "Mostrando 150 de 206 falas"
     assert out["initialAppendCalls"] == 0
     assert out["initialReplaceCalls"] == 1
     assert out["usedFragment"] is True
@@ -704,10 +708,206 @@ console.log(JSON.stringify(results));
     for key in ("5000", "10000"):
         r = out[key]
         assert r["legacyCount"] == "Mostrando 150 de 200 falas (refine a busca)"
-        assert r["optimizedCount"] == r["legacyCount"]
+        assert r["optimizedCount"] == "Mostrando 150 de 200 falas"
         assert r["appendChildCalls"] == 0
         # 1 aquecimento + 10 execuções = 11 chamadas únicas de replaceChildren
         assert r["replaceChildrenCalls"] == 11
         assert r["afterMs"] < r["beforeMs"], (
             f"N={key}: esperado afterMs ({r['afterMs']:.3f}ms) < beforeMs ({r['beforeMs']:.3f}ms)"
         )
+
+
+def test_paginacao_locutor_e_toast_corte_manual():
+    utils_js = (STATIC_JS / "utils.js").read_text(encoding="utf-8")
+    transcript_js = (STATIC_JS / "transcript.js").read_text(encoding="utf-8")
+    edit_js = (STATIC_JS / "transcript_edit.js").read_text(encoding="utf-8")
+
+    node_code = (
+        _dom_harness_js()
+        + r"""
+MockElement.prototype.querySelector = function (sel) {
+    if (sel === ".transcript-row-text") {
+        if (!this._textBox) this._textBox = new MockElement("div");
+        return this._textBox;
+    }
+    if (sel === ".transcript-row-actions") {
+        return this.children.find(c => c.className === "transcript-row-actions") || new MockElement("div");
+    }
+    if (sel === ".transcript-edit-speaker") {
+        if (!this._speakerSel) this._speakerSel = new MockElement("select");
+        return this._speakerSel;
+    }
+    if (sel === "textarea") {
+        if (!this._textarea) this._textarea = new MockElement("textarea");
+        return this._textarea;
+    }
+    if (sel === "[data-role=msg]") {
+        if (!this._msg) this._msg = new MockElement("small");
+        return this._msg;
+    }
+    return null;
+};
+
+global.document = createMockDocument([
+    "transcript-count-badge", "transcript-overlap-badge", "transcript-overlap-only",
+    "transcript-speaker-filter", "transcript-explorer-body", "transcript-search-input",
+    "transcript-results-list", "transcript-match-count", "transcript-pagination",
+    "btn-transcript-load-more", "glossary-suggestions", "manual-cut-start",
+    "manual-cut-end", "manual-cut-title",
+]);
+global.activeSegments = [];
+global.activeKnownFriends = ["Rafael", "Gabriel"];
+global.studioConfig = { host_name: "Matheus" };
+global.activeVideoId = 77;
+global.allVideos = [];
+global.activePreviewUrls = [];
+
+let selectedTab = null;
+let focusedManualStart = false;
+global.window = {
+    selectResultTab(panelId) { selectedTab = panelId; },
+    matchMedia: () => ({ matches: true }),
+};
+global.document.getElementById("manual-cut-start").focus = () => { focusedManualStart = true; };
+
+const shownToasts = [];
+global.showToast = (message, opts) => {
+    shownToasts.push({ message, opts });
+    return { id: opts.id };
+};
+global.dismissToast = () => {};
+
+const sentPayloads = [];
+global.fetch = async (url, init) => {
+    sentPayloads.push({ url, body: JSON.parse(init.body) });
+    if (url.endsWith("/edit")) {
+        return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+                text: "fala 0 editada",
+                speaker: "Rafael",
+                edits: {
+                    "0": {
+                        start: 0,
+                        original: "fala 0",
+                        text: "fala 0 editada",
+                        original_speaker: "Matheus",
+                        speaker: "Rafael",
+                    },
+                },
+                glossary_suggestions: [],
+            }),
+        };
+    }
+    return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+            text: "fala 0",
+            speaker: "Matheus",
+            edits: {},
+            glossary_suggestions: [],
+        }),
+    };
+};
+"""
+        + utils_js
+        + (STATIC_JS / "api.js").read_text(encoding="utf-8")
+        + "\n"
+        + transcript_js
+        + "\n"
+        + edit_js
+        + r"""
+(async () => {
+    const segs = [];
+    for (let i = 0; i < 210; i++) {
+        segs.push({ start: i * 2, end: i * 2 + 1.5, speaker: i % 2 === 0 ? "Matheus" : "Lucas", text: `fala ${i}` });
+    }
+    setupTranscriptExplorer(segs);
+
+    const list = document.getElementById("transcript-results-list");
+    const pagination = document.getElementById("transcript-pagination");
+    const loadMoreBtn = document.getElementById("btn-transcript-load-more");
+    const searchInp = document.getElementById("transcript-search-input");
+
+    const page1Count = list.children.length;
+    const paginationVisiblePage1 = !pagination.hidden;
+    const loadMoreLabelPage1 = loadMoreBtn.textContent;
+
+    // Carregar página 2 (anexa os 60 restantes)
+    loadMoreTranscriptResults();
+    const page2Count = list.children.length;
+    const paginationVisiblePage2 = !pagination.hidden;
+
+    // Alterar busca reinicia para página 1
+    searchInp.value = "fala";
+    renderTranscriptResults();
+    const afterFilterResetCount = list.children.length;
+
+    // Testar edição de locutor + desfazer
+    const row0 = list.children[0];
+    startTranscriptEdit(row0, activeSegments[0], 0);
+    const editBox = row0.children[0];
+    const spkSel = editBox.querySelector(".transcript-edit-speaker");
+    const spkOptions = spkSel.children.map(o => o.value);
+    spkSel.value = "Rafael";
+    editBox.querySelector("textarea").value = "fala 0 editada";
+    editBox.dispatch("click", { target: { dataset: { act: "save" } } });
+    await new Promise(r => setImmediate(r));
+    const speakerAfterSave = activeSegments[0].speaker;
+
+    // Desfazer edição
+    const row0After = list.children[0];
+    startTranscriptEdit(row0After, activeSegments[0], 0);
+    const undoBox = row0After.children[0];
+    undoBox.dispatch("click", { target: { dataset: { act: "undo" } } });
+    await new Promise(r => setImmediate(r));
+    const speakerAfterUndo = activeSegments[0].speaker;
+
+    // Clicar em Início e acionar "Ir para Corte manual" no toast
+    const rowForCut = list.children[5];
+    const actionsDiv = rowForCut.children[0];
+    const btnStart = actionsDiv.children.find(b => b.textContent === "Início");
+    btnStart.dispatch("click");
+    const toastMessage = shownToasts[0].message;
+    const toastActionLabel = shownToasts[0].opts.actionLabel;
+    shownToasts[0].opts.onAction({ id: "transcript-manual-cut-toast" });
+
+    console.log(JSON.stringify({
+        page1Count,
+        paginationVisiblePage1,
+        loadMoreLabelPage1,
+        page2Count,
+        paginationVisiblePage2,
+        afterFilterResetCount,
+        spkOptions,
+        sentEditSpeaker: sentPayloads[0].body.speaker,
+        speakerAfterSave,
+        speakerAfterUndo,
+        toastMessage,
+        toastActionLabel,
+        selectedTab,
+        focusedManualStart,
+        manualCutStartValue: document.getElementById("manual-cut-start").value,
+    }));
+})();
+"""
+    )
+
+    out = _run_node(node_code)
+    assert out["page1Count"] == 150
+    assert out["paginationVisiblePage1"] is True
+    assert "60 restantes" in out["loadMoreLabelPage1"]
+    assert out["page2Count"] == 210
+    assert out["paginationVisiblePage2"] is False
+    assert out["afterFilterResetCount"] == 150
+    assert set(out["spkOptions"]) >= {"Gabriel", "Lucas", "Matheus", "Rafael"}
+    assert out["sentEditSpeaker"] == "Rafael"
+    assert out["speakerAfterSave"] == "Rafael"
+    assert out["speakerAfterUndo"] == "Matheus"
+    assert out["toastMessage"] == "Início do corte manual definido em 00:00:08"
+    assert out["toastActionLabel"] == "Ir para Corte manual"
+    assert out["selectedTab"] == "tab-momentos"
+    assert out["focusedManualStart"] is True
+    assert out["manualCutStartValue"] == "00:00:08"
