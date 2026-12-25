@@ -348,14 +348,9 @@ async function undoSpeakerConfirmation(videoId, receiptId, toastEl = null) {
         if (toastEl && typeof dismissToast === "function") {
             dismissToast(toastEl);
         }
-        const res = await fetch("/api/speakers/undo", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ video_id: videoId, receipt_id: receiptId || null }),
-        });
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok || !d.success) {
-            throw new Error(d.detail || formatHttpStatus(res.status));
+        const d = await apiJson("/api/speakers/undo", "POST", { video_id: videoId, receipt_id: receiptId || null });
+        if (!d.success) {
+            throw new Error(d.detail || "Não foi possível concluir a ação.");
         }
         const removedTotal = Array.isArray(d.removed_files)
             ? d.removed_files.reduce((acc, item) => acc + ((item.filenames && item.filenames.length) || 0), 0)
@@ -383,14 +378,9 @@ async function confirmAllSpeakers() {
             btn.disabled = true;
             btn.textContent = "Confirmando todos...";
         }
-        const res = await fetch("/api/speakers/confirm-batch", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ video_id: videoId, assignments }),
-        });
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok || !d.success) {
-            throw new Error(d.detail || formatHttpStatus(res.status));
+        const d = await apiJson("/api/speakers/confirm-batch", "POST", { video_id: videoId, assignments });
+        if (!d.success) {
+            throw new Error(d.detail || "Não foi possível concluir a ação.");
         }
         const confirmedCount = Array.isArray(d.confirmed) ? d.confirmed.length : assignments.length;
         const toastOpts = { kind: "ok", durationMs: 12000 };
@@ -942,14 +932,9 @@ async function renameSelectedVoiceProfile() {
 
     try {
         stopVoiceBankSamplePlayback();
-        const res = await fetch("/api/speakers/profiles/rename", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ old_name: oldName, new_name: newName }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.success) {
-            throw new Error(data.detail || formatHttpStatus(res.status));
+        const data = await apiJson("/api/speakers/profiles/rename", "POST", { old_name: oldName, new_name: newName });
+        if (!data.success) {
+            throw new Error(data.detail || "Não foi possível concluir a ação.");
         }
         const finalName = (data.profile && data.profile.new_name) || newName;
         voiceCleanupSelectedFriend = finalName;
@@ -999,14 +984,9 @@ async function mergeSelectedVoiceProfile() {
 
     try {
         stopVoiceBankSamplePlayback();
-        const res = await fetch("/api/speakers/profiles/merge", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ source_name: sourceName, target_name: targetName }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.success) {
-            throw new Error(data.detail || formatHttpStatus(res.status));
+        const data = await apiJson("/api/speakers/profiles/merge", "POST", { source_name: sourceName, target_name: targetName });
+        if (!data.success) {
+            throw new Error(data.detail || "Não foi possível concluir a ação.");
         }
         const m = data.merge || {};
         voiceCleanupSelectedFriend = m.target_name || targetName;
@@ -1046,12 +1026,9 @@ async function deleteSelectedVoiceProfile() {
 
     try {
         stopVoiceBankSamplePlayback();
-        const res = await fetch(`/api/speakers/profiles/${encodeURIComponent(friend)}`, {
-            method: "DELETE",
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.success) {
-            throw new Error(data.detail || formatHttpStatus(res.status));
+        const data = await apiJson(`/api/speakers/profiles/${encodeURIComponent(friend)}`, "DELETE");
+        if (!data.success) {
+            throw new Error(data.detail || "Não foi possível concluir a ação.");
         }
         showInlineFeedback("voice-cleanup-feedback", `Perfil "${friend}" excluído definitivamente.`, "ok");
         if (data.plan) {

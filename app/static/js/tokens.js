@@ -29,7 +29,7 @@ async function refreshTokenEstimate() {
             `Envio estimado: cerca de ${formatTokenCount(d.total_tokens)} tokens (${pct}% do limite de ${formatTokenCount(d.limit_tokens)}), ${TOKEN_LEVEL_TEXT[d.level] || ""}. Valor aproximado.` +
             (d.suggestion ? ` ${d.suggestion}` : "");
     } catch (_) {
-        box.textContent = "";
+        if (videoId === activeVideoId) box.textContent = "";
     }
 }
 

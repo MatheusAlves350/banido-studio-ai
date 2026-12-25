@@ -479,6 +479,8 @@ global.document = createMockDocument([
     "transcript-speaker-filter", "transcript-explorer-body", "transcript-search-input",
     "transcript-results-list", "transcript-match-count", "glossary-suggestions",
 ]);
+if (!global.document.querySelector) global.document.querySelector = () => null;
+global.window = global;
 global.document.getElementById("transcript-explorer-body").style.display = "block";
 global.activeSegments = [];
 global.activeVideoId = 42;

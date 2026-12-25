@@ -512,7 +512,10 @@ def test_sidebar_in_place_updates_for_selection_and_polling():
     script = (
         _MINI_DOM_JS
         + "\nconst { document, stats, ensureEl } = createMiniDom();\n"
+        + "if (!document.querySelector) document.querySelector = () => null;\n"
         + "global.document = document;\n"
+        + "global.window = global;\n"
+        + "if (typeof global.fetch !== 'function') global.fetch = async () => ({ ok: true, json: async () => ({}) });\n"
         + "let allVideos = [];\n"
         + "let activeVideoId = null;\n"
         + "let pollInterval = null;\n"

@@ -232,6 +232,7 @@ async function loadGameHistory() {
         gameHistory = data.games || [];
         renderGameHistoryChips();
     } catch (e) {
+        if (e && e.status) return;
         console.error("Erro ao carregar histórico de jogos:", e);
         reportLoadError("games", "o histórico de jogos", loadGameHistory);
     }
@@ -1084,6 +1085,7 @@ async function fetchVideoLogs(videoId, options = {}) {
             }
         }
     } catch (e) {
+        if (e && e.status) return;
         console.error("Erro ao ler logs:", e);
         if (videoId === activeVideoId) {
             _videoLogsLoadFailed = true;
@@ -1265,6 +1267,7 @@ async function fetchVideoDetails(videoId, includeData = true) {
             applyWorkspaceLayoutForStatus(v);
         }
     } catch (e) {
+        if (e && e.status) return;
         console.error("Erro ao obter detalhes:", e);
         if (videoId === activeVideoId) {
             _videoDetailsLoadFailed = true;
