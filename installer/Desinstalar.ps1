@@ -179,7 +179,7 @@ try {
                 $shell = New-Object -ComObject WScript.Shell
                 $alvo = $shell.CreateShortcut($lnkPadrao).TargetPath
                 if ($alvo -and (CaminhosIguais $alvo (Join-Path $InstallDir 'Banido_Studio.bat'))) { Remover $lnkPadrao }
-            } catch {}
+            } catch { Write-Verbose "Nao foi possivel inspecionar atalho: $($_.Exception.Message)" }
         }
     }
 
