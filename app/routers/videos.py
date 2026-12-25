@@ -11,7 +11,7 @@ from app.config import (
 from app.database import (
     sync_obs_videos, get_all_videos, get_video_by_id, get_job_count, get_job_by_id,
     now_str, set_video_audio_normalized, get_game_history, record_game_history,
-    delete_game_from_history, update_video_game_and_context
+    delete_game_from_history, update_video_game_and_context, has_video_data
 )
 from app.ai.youtube import (
     build_youtube_description, build_youtube_tags_csv,
@@ -149,6 +149,7 @@ def get_video_details(video_id: int, include_data: bool = True):
         raise HTTPException(status_code=404, detail="Vídeo não encontrado")
     with PROCESS_LOCK:
         video["is_worker_alive"] = video_id in ACTIVE_PROCESSES
+    video["has_video_data"] = has_video_data(video_id)
     msg = video.get("progress_msg") or ""
     if video.get("status") == "error" or (video.get("status") == "unprocessed" and "interrompido" in msg):
         video["error_info"] = explain(msg)

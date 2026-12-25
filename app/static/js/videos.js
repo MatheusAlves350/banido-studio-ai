@@ -1249,7 +1249,7 @@ async function fetchVideoDetails(videoId, includeData = true) {
                 progressContainer.style.display = "none";
                 resultsContainer.style.display = "none";
                 errorContainer.style.display = "block";
-                btnReanalyze.style.display = "none";
+                btnReanalyze.style.display = v.has_video_data ? "inline-block" : "none";
                 btnReset.style.display = "inline-block";
                 showFriendlyError("O processamento falhou:", v);
                 setConsoleExpanded(true);
@@ -1386,6 +1386,10 @@ function showFriendlyError(title, v) {
     const info = v.error_info;
     const todo = document.getElementById("error-todo");
     const tech = document.getElementById("error-tech");
+    const ctxWrap = document.getElementById("error-contextual-actions");
+    const btnRetryNow = document.getElementById("btn-retry-now");
+    if (ctxWrap) ctxWrap.replaceChildren();
+    if (btnRetryNow) btnRetryNow.className = "btn-primary";
     document.getElementById("error-title").innerText = title;
     if (!info) {
         document.getElementById("error-msg").innerText = v.progress_msg || "Ocorreu um erro durante o processamento.";
@@ -1398,4 +1402,37 @@ function showFriendlyError(title, v) {
     todo.hidden = false;
     document.getElementById("error-tech-text").innerText = info.technical || v.progress_msg || "";
     tech.hidden = !(info.technical || v.progress_msg);
+
+    if (!ctxWrap) return;
+    const code = info.code || "";
+    const canReanalyzeAi = Boolean(v && v.has_video_data);
+
+    if (canReanalyzeAi && (code === "limite_ia" || code === "resposta_ia_invalida" || code === "chave_ia_ausente")) {
+        const btnAi = document.createElement("button");
+        btnAi.type = "button";
+        btnAi.id = "btn-err-reanalyze-ai";
+        btnAi.className = "btn-primary";
+        btnAi.textContent = "Re-analisar só com IA";
+        btnAi.addEventListener("click", () => {
+            if (typeof reanalyzeAiOnly === "function") reanalyzeAiOnly();
+        });
+        ctxWrap.appendChild(btnAi);
+        if (btnRetryNow) btnRetryNow.className = "btn-secondary";
+    }
+
+    if (code === "chave_ia_invalida" || code === "chave_ia_ausente" || code === "limite_ia") {
+        const btnSettings = document.createElement("button");
+        btnSettings.type = "button";
+        btnSettings.id = "btn-err-open-settings";
+        btnSettings.className = "btn-secondary";
+        btnSettings.textContent = "Abrir configurações";
+        btnSettings.addEventListener("click", () => {
+            if (typeof loadSettings === "function") loadSettings(false);
+            const settingsModal = document.getElementById("settings-modal");
+            if (settingsModal && typeof openDialogModal === "function") {
+                openDialogModal(settingsModal);
+            }
+        });
+        ctxWrap.appendChild(btnSettings);
+    }
 }
