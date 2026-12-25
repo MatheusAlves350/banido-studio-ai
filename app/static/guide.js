@@ -326,7 +326,8 @@
         });
     }
 
-    window.BanidoGuide = { loadSetupCheck };
+    window.selectTab = selectTab;
+    window.BanidoGuide = { loadSetupCheck, selectTab };
 
     document.addEventListener("DOMContentLoaded", () => {
         setupTabs();

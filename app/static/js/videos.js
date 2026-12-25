@@ -435,15 +435,6 @@ async function selectVideo(videoId) {
     const matched = allVideos.find(v => String(v.id) === String(videoId));
     syncGameSelectorInput(matched ? matched.game_name : "", matched ? matched.session_context : "");
 
-    // Recolher busca da transcrição ao trocar de vídeo
-    const trBody = document.getElementById("transcript-explorer-body");
-    const trBtn = document.getElementById("btn-toggle-transcript");
-    if (trBody && trBtn) {
-        trBody.style.display = "none";
-        trBtn.textContent = "Abrir busca";
-        trBtn.setAttribute("aria-expanded", "false");
-    }
-
     document.getElementById("empty-state").style.display = "none";
     document.getElementById("video-workspace").style.display = "block";
 
@@ -762,7 +753,8 @@ function renderCompletedVideo(v) {
         titleInput.value = (data.title_options || []).length > 0 ? data.title_options[0] : "";
     }
 
-    renderSpeakers(v.id, data, v.known_friends || []);
+    activeKnownFriends = Array.isArray(v.known_friends) ? v.known_friends : [];
+    renderSpeakers(v.id, data, activeKnownFriends);
     renderHighlights(v.id, data.highlights || [], v.duration_sec || 0);
     renderChapters(data.chapters || []);
     renderTopics(data.topics || []);
