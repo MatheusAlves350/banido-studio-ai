@@ -235,7 +235,7 @@ def _normalize_vec(vec: np.ndarray) -> np.ndarray | None:
 
 
 def load_known_voice_profiles(exclude_host: bool = False) -> dict[str, np.ndarray]:
-    profiles = {}
+    profiles: dict[str, np.ndarray] = {}
     if not VOICE_BANK_DIR.exists():
         return profiles
     host_low = HOST_SPEAKER_NAME.strip().lower()

@@ -114,7 +114,10 @@ def _known_dirs() -> list[tuple]:
 def mask_known_paths(text: str) -> str:
     """Troca as pastas configuradas por apelidos (<BASE_DIR>, <OBS_DIR>...)."""
     for texto, apelido in _known_dirs():
-        text = re.sub(re.escape(texto), lambda _m, a=apelido: a, text, flags=re.IGNORECASE)
+        def _replace(_m: re.Match[str], a: str = apelido) -> str:
+            return a
+
+        text = re.sub(re.escape(texto), _replace, text, flags=re.IGNORECASE)
     return text
 
 

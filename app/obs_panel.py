@@ -291,12 +291,18 @@ def apply(layout: Any, roles: dict[str, str] | None, add_filters: bool, base_has
         if not item["changes"]:
             continue
         src = _target(data, item["key"])
+        if src is None:
+            continue
         src["mixers"] = mask_from_tracks(item["tracks_new"])
         if item["reset_volume"]:
             src["volume"] = 1.0
         if item["new_filters"]:
             wanted = [f for f in _filters_for(item["role"]) if f["name"] in item["new_filters"]]
-            src["filters"] = obs_fixer._merge_obs_filters(src.get("filters"), wanted)
+            existing_filters = src.get("filters")
+            src["filters"] = obs_fixer._merge_obs_filters(
+                existing_filters if isinstance(existing_filters, list) else [],
+                wanted,
+            )
 
     try:
         obs_fixer.OBS_BACKUP_DIR.mkdir(parents=True, exist_ok=True)

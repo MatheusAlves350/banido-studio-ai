@@ -108,7 +108,7 @@ def ram_mb() -> dict[str, int | None]:
     except Exception:
         pass
     try:
-        if os.name == "nt":
+        if sys.platform == "win32":
             class PMC(ctypes.Structure):
                 _fields_ = [("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong),
                             ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
@@ -288,9 +288,11 @@ def collect_crash_info(job_id: int, exit_code: int, logs_dir: Path, pid: int = 0
         parts.append(f"\n--- {label} ---\n{txt or 'sem registro (o worker caiu antes de gravar)'}")
 
     report_text = "\n".join(parts) + "\n"
-    report_path: Path | None = files["report"]
+    report_path: Path | None = None
     try:
-        report_path.write_text(report_text, encoding="utf-8")
+        target_path = files["report"]
+        target_path.write_text(report_text, encoding="utf-8")
+        report_path = target_path
     except Exception:
         report_path = None
     for key in ("crash", "resources"):

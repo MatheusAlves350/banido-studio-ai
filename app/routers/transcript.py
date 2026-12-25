@@ -95,7 +95,11 @@ def edit_transcript_segment(video_id: int, req: TranscriptEditRequest):
         edits = load_edits(video_id)
         key = str(req.index)
         existing = edits.get(key)
-        original = existing["original"] if edit_matches_segment(existing, seg) else str(seg.get("text", "")).strip()
+        original = (
+            existing["original"]
+            if existing is not None and edit_matches_segment(existing, seg)
+            else str(seg.get("text", "")).strip()
+        )
         if text == original:
             if edit_matches_segment(existing, seg):
                 edits.pop(key, None)

@@ -183,7 +183,7 @@ def kill_process_tree(pid: int):
     if pid <= 0:
         return
     try:
-        if os.name == "nt":
+        if sys.platform == "win32":
             run_silent(
                 ["taskkill", "/F", "/T", "/PID", str(pid)],
                 capture_output=True,

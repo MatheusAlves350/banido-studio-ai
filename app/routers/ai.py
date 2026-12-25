@@ -81,8 +81,12 @@ def regenerate_video_title(video_id: int, req: RegenerateTitleRequest):
     if not key:
         raise HTTPException(status_code=400, detail="Configure a chave da IA escolhida para refazer títulos.")
 
+    generator = make_generator(req.engine, key, model)
+    if generator is None:
+        raise HTTPException(status_code=400, detail="Para refazer um título, escolha Gemini ou NVIDIA (o Claude Web é manual).")
+
     try:
-        new_title = regenerate_title(ai_data, req.index, req.mode, make_generator(req.engine, key, model))
+        new_title = regenerate_title(ai_data, req.index, req.mode, generator)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

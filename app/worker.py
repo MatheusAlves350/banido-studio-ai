@@ -6,6 +6,7 @@ import argparse
 import traceback
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 # Garantir UTF-8 no Windows
 os.environ["PYTHONIOENCODING"] = "utf-8"
@@ -354,7 +355,7 @@ def run_worker(
             extra_context=effective_context
         )
 
-        ai_data = {
+        ai_data: dict[str, Any] = {
             "main_game": manual_game or video.get("game_name") or "Gameplay",
             "other_games": [],
             "title_options": [f"{manual_game or GROUP_NAME} - Sessão com Amigos no Discord ({mkv_path.stem})"],

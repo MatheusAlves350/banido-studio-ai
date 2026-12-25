@@ -136,13 +136,12 @@ def _transcribe_block(
         return out
 
     use_separate = SEPARATE_TRACK_TRANSCRIPTION if separate_tracks is None else bool(separate_tracks)
-    separate = (
+    if not (
         use_separate
         and bool(block_dynamics.get("has_isolated_mic"))
         and mic_work is not None
         and len(mic_work) > 0
-    )
-    if not separate:
+    ):
         return _run(mix_chunk, None)
 
     m_rms = block_dynamics["mic_rms"]
@@ -209,7 +208,7 @@ def run_transcription_pipeline(
 
     mic_wav = temp_dir / "track2_mic.wav"
     discord_wav = temp_dir / "track3_discord.wav"
-    soundpad_wav = temp_dir / "track6_soundpad.wav"
+    soundpad_wav: Path | None = temp_dir / "track6_soundpad.wav"
     mix_wav = temp_dir / "balanced_mix.wav"
 
     # Se existir checkpoint no formato antigo (WAV único + balanced_mix.wav), mantém compatibilidade;
@@ -264,7 +263,7 @@ def run_transcription_pipeline(
             "stream_count": stream_count
         }), encoding="utf-8")
     else:
-        soundpad_wav = soundpad_wav if soundpad_wav.exists() else None
+        soundpad_wav = soundpad_wav if (soundpad_wav is not None and soundpad_wav.exists()) else None
 
     if progress_callback:
         progress_callback("Analisando telemetria de energia, risadas e Soundpad...", 0.26)
@@ -632,9 +631,8 @@ def _run_parallel_segmented_pipeline(
             if reused_seg_extract:
                 if idx >= total_saved_chunks:
                     break
-            else:
-                if not extractor.wait_for_chunk(idx):
-                    break
+            elif extractor is None or not extractor.wait_for_chunk(idx):
+                break
 
             disc_p = seg_dir / f"disc_{idx:04d}.wav"
             mic_p = seg_dir / f"mic_{idx:04d}.wav"
@@ -771,12 +769,20 @@ def _run_parallel_segmented_pipeline(
             if AUTO_PAUSE_ON_RECORDING:
                 from app.game_guard import wait_while_paused
                 base_pause_pct = 0.34 + min(0.44, (eff_offset_sec / total_duration) * 0.44)
+                pause_cb: Callable[[str], None] | None = None
+                if progress_callback is not None:
+                    def _make_pause_cb(
+                        cb: Callable[[str, float], None], pct: float
+                    ) -> Callable[[str], None]:
+                        return lambda msg: cb(msg, pct)
+
+                    pause_cb = _make_pause_cb(progress_callback, base_pause_pct)
                 wait_while_paused(
                     obs_dir=OBS_RECORDINGS_DIR,
                     resume_flag_path=temp_dir / "force_resume.flag",
                     exclude_path=mkv_path,
                     watched_processes=PAUSE_PROCESSES,
-                    progress_cb=(lambda m, pct=base_pause_pct: progress_callback(m, pct)) if progress_callback else None,
+                    progress_cb=pause_cb,
                 )
 
             def _track_cb(track_label: str, idx=idx, eff_offset_sec=eff_offset_sec):
