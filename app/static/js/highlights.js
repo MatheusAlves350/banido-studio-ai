@@ -183,20 +183,15 @@ async function exportManualCut() {
         }
         const keepAllTracks = Boolean(document.getElementById("chk-keep-all-tracks")?.checked);
         const exactCut = Boolean(document.getElementById("chk-exact-cut")?.checked);
-        const res = await fetch("/api/cut", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                video_id: activeVideoId,
-                start_sec: startSec,
-                end_sec: endSec,
-                title: title,
-                boost_discord: true,
-                keep_all_tracks: keepAllTracks,
-                exact_cut: exactCut
-            })
+        const data = await apiJson("/api/cut", "POST", {
+            video_id: activeVideoId,
+            start_sec: startSec,
+            end_sec: endSec,
+            title: title,
+            boost_discord: true,
+            keep_all_tracks: keepAllTracks,
+            exact_cut: exactCut
         });
-        const data = await res.json().catch(() => ({}));
         if (data.success) {
             const clipsDir = studioConfig.clips_dir || "Cortes";
             const savedTarget = data.clip_path || `${clipsDir}/${data.filename}`;
@@ -210,7 +205,8 @@ async function exportManualCut() {
             showToast(errMsg, { kind: "error" });
         }
     } catch (e) {
-        const errMsg = "Erro ao gerar corte manual: " + e;
+        const detail = (e && e.data && (e.data.detail || e.data.error)) || (e && e.message) || String(e);
+        const errMsg = "Erro ao gerar corte manual: " + detail;
         showInlineFeedback("manual-cut-feedback", errMsg, "error");
         showToast(errMsg, { kind: "error" });
     } finally {
@@ -228,20 +224,15 @@ async function cutHighlight(btn, videoId, startSec, endSec, title) {
 
         const keepAllTracks = Boolean(document.getElementById("chk-keep-all-tracks")?.checked);
         const exactCut = Boolean(document.getElementById("chk-exact-cut")?.checked);
-        const res = await fetch("/api/cut", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                video_id: videoId,
-                start_sec: startSec,
-                end_sec: endSec,
-                title: title,
-                boost_discord: true,
-                keep_all_tracks: keepAllTracks,
-                exact_cut: exactCut
-            })
+        const data = await apiJson("/api/cut", "POST", {
+            video_id: videoId,
+            start_sec: startSec,
+            end_sec: endSec,
+            title: title,
+            boost_discord: true,
+            keep_all_tracks: keepAllTracks,
+            exact_cut: exactCut
         });
-        const data = await res.json().catch(() => ({}));
         if (data.success) {
             const clipsDir = studioConfig.clips_dir || "Cortes";
             const savedTarget = data.clip_path || `${clipsDir}/${data.filename}`;
@@ -251,7 +242,11 @@ async function cutHighlight(btn, videoId, startSec, endSec, title) {
             showToast("Erro ao gerar corte: " + (data.detail || data.error || "Desconhecido"), { kind: "error" });
         }
     } catch (e) {
-        showToast("Erro ao cortar: " + e, { kind: "error" });
+        if (e && e.status) {
+            showToast("Erro ao gerar corte: " + ((e.data && (e.data.detail || e.data.error)) || e.message || "Desconhecido"), { kind: "error" });
+        } else {
+            showToast("Erro ao cortar: " + (e && e.message ? e.message : e), { kind: "error" });
+        }
     } finally {
         btn.innerText = "Exportar corte";
         btn.disabled = false;

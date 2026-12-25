@@ -504,12 +504,16 @@ def test_sidebar_document_fragment_delegation_and_fallbacks():
 
 
 def test_sidebar_in_place_updates_for_selection_and_polling():
+    api_js = (JS_DIR / "api.js").read_text(encoding="utf-8")
     utils_js = (JS_DIR / "utils.js").read_text(encoding="utf-8")
     videos_js = (JS_DIR / "videos.js").read_text(encoding="utf-8")
     script = (
         _MINI_DOM_JS
         + "\nconst { document, stats, ensureEl } = createMiniDom();\n"
+        + "if (!document.querySelector) document.querySelector = () => null;\n"
         + "global.document = document;\n"
+        + "global.window = global;\n"
+        + "if (typeof global.fetch !== 'function') global.fetch = async () => ({ ok: true, json: async () => ({}) });\n"
         + "let allVideos = [];\n"
         + "let activeVideoId = null;\n"
         + "let pollInterval = null;\n"
@@ -519,6 +523,8 @@ def test_sidebar_in_place_updates_for_selection_and_polling():
         + "function pollServerStatus() {}\n"
         + "function loadGameHistory() {}\n"
         + "function renderCompletedVideo() {}\n"
+        + api_js
+        + "\n"
         + utils_js
         + "\n"
         + videos_js

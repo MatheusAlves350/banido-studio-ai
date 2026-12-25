@@ -460,6 +460,7 @@ console.log(JSON.stringify({
 
 
 def test_edicao_e_desfazer_atualizam_indice_de_busca():
+    api_js = (STATIC_JS / "api.js").read_text(encoding="utf-8")
     utils_js = (STATIC_JS / "utils.js").read_text(encoding="utf-8")
     transcript_js = (STATIC_JS / "transcript.js").read_text(encoding="utf-8")
     edit_js = (STATIC_JS / "transcript_edit.js").read_text(encoding="utf-8")
@@ -472,6 +473,8 @@ global.document = createMockDocument([
     "transcript-speaker-filter", "transcript-explorer-body", "transcript-search-input",
     "transcript-results-list", "transcript-match-count", "glossary-suggestions",
 ]);
+if (!global.document.querySelector) global.document.querySelector = () => null;
+global.window = global;
 global.document.getElementById("transcript-explorer-body").style.display = "block";
 global.activeSegments = [];
 global.activeVideoId = 42;
@@ -499,6 +502,8 @@ const fetchResponses = [
 ];
 global.fetch = async () => fetchResponses.shift();
 """
+        + api_js
+        + "\n"
         + utils_js
         + "\n"
         + transcript_js

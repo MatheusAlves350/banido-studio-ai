@@ -10,20 +10,17 @@ async function regenerateTitle(index, mode, button) {
     if (status) status.textContent = "Pedindo um novo título à IA...";
     if (button) button.disabled = true;
     try {
-        const res = await fetch(`/api/titles/regenerate/${activeVideoId}`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ index, mode, engine, model })
-        });
-        const d = await res.json();
-        if (!res.ok) {
-            if (status) status.textContent = d.detail || "Não foi possível refazer o título.";
-            return;
-        }
+        await apiJson(`/api/titles/regenerate/${activeVideoId}`, "POST", { index, mode, engine, model });
         if (status) status.textContent = "Título atualizado.";
         await fetchVideoDetails(activeVideoId, true);
     } catch (e) {
-        if (status) status.textContent = "Não foi possível falar com a IA agora.";
+        if (status) {
+            if (e && e.status) {
+                status.textContent = (e.data && e.data.detail) || "Não foi possível refazer o título.";
+            } else {
+                status.textContent = "Não foi possível falar com a IA agora.";
+            }
+        }
     } finally {
         if (button) button.disabled = false;
     }

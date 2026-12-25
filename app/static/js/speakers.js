@@ -172,8 +172,7 @@ async function harvestHostSamples(videoId, btnEl) {
             btnEl.disabled = true;
             btnEl.textContent = `Salvando amostras de ${hostName}...`;
         }
-        const res = await fetch(`/api/speakers/harvest-host/${videoId}`, { method: "POST" });
-        const d = await res.json().catch(() => ({}));
+        const d = await apiJson(`/api/speakers/harvest-host/${videoId}`, "POST");
         if (d.success) {
             const countSaved = (d.harvest && d.harvest.samples_saved) ? d.harvest.samples_saved.length : 0;
             showToast(`${countSaved} amostra(s) da voz de ${hostName} salvas.`, { kind: "ok" });
@@ -181,7 +180,7 @@ async function harvestHostSamples(videoId, btnEl) {
             showToast(`Erro ao salvar amostras de ${hostName}: ` + (d.detail || "Falha desconhecida"), { kind: "error" });
         }
     } catch (e) {
-        showToast(`Erro ao salvar amostras de ${hostName}: ` + e, { kind: "error" });
+        showToast(`Erro ao salvar amostras de ${hostName}: ` + ((e && e.data && e.data.detail) || (e && e.message) || e), { kind: "error" });
     } finally {
         if (btnEl) {
             btnEl.disabled = false;
@@ -211,19 +210,14 @@ async function embedChaptersIntoMkv() {
             btn.disabled = true;
             btn.textContent = "Gravando capítulos...";
         }
-        const res = await fetch(`/api/embed-chapters/${activeVideoId}`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ mode: mode })
-        });
-        const d = await res.json().catch(() => ({}));
-        if (res.ok && d.success) {
+        const d = await apiJson(`/api/embed-chapters/${activeVideoId}`, "POST", { mode: mode });
+        if (d.success) {
             showToast(`${d.chapters_count} capítulo(s) gravados em ${d.filename} (${d.method}).`, { kind: "ok", persistent: true });
         } else {
             showToast("Erro ao embutir capítulos: " + (d.detail || d.error || "Falha desconhecida"), { kind: "error" });
         }
     } catch (e) {
-        showToast("Erro ao embutir capítulos: " + e, { kind: "error" });
+        showToast("Erro ao embutir capítulos: " + ((e && e.data && (e.data.detail || e.data.error)) || (e && e.message) || e), { kind: "error" });
     } finally {
         if (btn) {
             btn.disabled = false;
@@ -256,16 +250,11 @@ async function confirmSpeakerName(videoId, tag, inputEl, btnEl) {
             btnEl.disabled = true;
             btnEl.textContent = "Salvando...";
         }
-        const res = await fetch("/api/speakers/confirm", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                video_id: videoId,
-                speaker_tag: tag,
-                friend_name: name
-            })
+        const d = await apiJson("/api/speakers/confirm", "POST", {
+            video_id: videoId,
+            speaker_tag: tag,
+            friend_name: name
         });
-        const d = await res.json().catch(() => ({}));
         if (d.success) {
             const countSaved = (d.harvest && d.harvest.samples_saved) ? d.harvest.samples_saved.length : 0;
             showToast(`Pronto: ${d.updated_segments || 0} falas agora aparecem como ${d.friend_name || name} na legenda, e ${countSaved} amostra(s) salvas.`, { kind: "ok" });
@@ -274,7 +263,7 @@ async function confirmSpeakerName(videoId, tag, inputEl, btnEl) {
             showToast("Erro ao confirmar voz: " + (d.detail || "Falha desconhecida"), { kind: "error" });
         }
     } catch (e) {
-        showToast("Erro ao confirmar voz: " + e, { kind: "error" });
+        showToast("Erro ao confirmar voz: " + ((e && e.data && e.data.detail) || (e && e.message) || e), { kind: "error" });
     } finally {
         if (btnEl) {
             btnEl.disabled = false;
@@ -304,14 +293,9 @@ async function rebuildVoiceBank() {
             b.disabled = true;
             b.textContent = "Recalculando banco...";
         });
-        const res = await fetch("/api/speakers/rebuild-bank", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({})
-        });
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok || !d.success) {
-            throw new Error(d.detail || `HTTP ${res.status}`);
+        const d = await apiJson("/api/speakers/rebuild-bank", "POST", {});
+        if (!d.success) {
+            throw new Error(d.detail || "Falha desconhecida");
         }
         const info = d.rebuild || {};
         const details = Array.isArray(info.details) ? info.details : [];
@@ -372,9 +356,7 @@ async function refreshVoiceCleanupPreview(preferredFriend = null) {
     if (detailTitle) detailTitle.textContent = "Carregando...";
 
     try {
-        const res = await fetch(`/api/speakers/cleanup-preview?t=${Date.now()}`, { cache: "no-store" });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        const data = await apiJson(`/api/speakers/cleanup-preview?t=${Date.now()}`, "GET", undefined, { cache: "no-store" });
         voiceCleanupPlan = data;
         const friends = Array.isArray(data.friends) ? data.friends : [];
         const target = preferredFriend || voiceCleanupSelectedFriend;
@@ -544,14 +526,9 @@ async function executeFriendVoiceCleanup() {
             btnExec.disabled = true;
             btnExec.textContent = "Excluindo...";
         }
-        const res = await fetch("/api/speakers/cleanup", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ friend_name: friend, filenames: selectedFiles })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.success) {
-            throw new Error(data.detail || `HTTP ${res.status}`);
+        const data = await apiJson("/api/speakers/cleanup", "POST", { friend_name: friend, filenames: selectedFiles });
+        if (!data.success) {
+            throw new Error(data.detail || "Falha desconhecida");
         }
         const cl = data.cleanup || {};
         showInlineFeedback(

@@ -70,14 +70,8 @@ function startTranscriptEdit(row, seg, idx) {
         if (act === "save") payload.text = area.value;
         msg.textContent = "Salvando...";
         try {
-            const res = await fetch(url, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload)
-            });
-            const data = await res.json().catch(() => ({}));
+            const data = await apiJson(url, "POST", payload);
             if (reqVideoId !== activeVideoId) return;
-            if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
             transcriptEdits = data.edits || {};
             const e = getSegmentEdit(seg, idx);
             seg.text = typeof data.text === "string" ? data.text : (e ? e.text : (edit ? edit.original : area.value));
@@ -119,13 +113,8 @@ function showGlossarySuggestions(terms) {
             btn.dataset.saving = "1";
             btn.setAttribute("aria-disabled", "true");
             try {
-                const cur = await (await fetch("/api/glossary")).json();
-                const res = await fetch("/api/glossary", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ text: [...(cur.terms || []), term].join("\n") })
-                });
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const cur = await apiJson("/api/glossary");
+                await apiJson("/api/glossary", "POST", { text: [...(cur.terms || []), term].join("\n") });
                 if (typeof removeOrHideWithFocus === "function") {
                     removeOrHideWithFocus(btn, {
                         mode: "remove",

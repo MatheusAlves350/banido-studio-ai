@@ -50,8 +50,8 @@ function fillModelSelect(select, models, selected) {
 async function loadModelCatalog(refresh = false) {
     const q = refresh ? "?refresh=true" : "";
     const [g, n] = await Promise.all([
-        fetch(`/api/models/gemini${q}`).then(r => r.json()).catch(() => null),
-        fetch(`/api/models/nvidia${q}`).then(r => r.json()).catch(() => null)
+        apiJson(`/api/models/gemini${q}`).catch(() => null),
+        apiJson(`/api/models/nvidia${q}`).catch(() => null)
     ]);
     if (g && Array.isArray(g.models)) GOOGLE_MODELS = g.models;
     if (n && Array.isArray(n.models)) NVIDIA_MODELS = n.models;

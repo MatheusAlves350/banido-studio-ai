@@ -4,9 +4,8 @@ async function refreshMosaicFiles(videoId) {
     const list = document.getElementById("claude-mosaic-list");
     if (!box || !list) return;
     try {
-        const res = await fetch(`/api/mosaics/${videoId}`);
-        if (videoId !== activeVideoId || !res.ok) return;
-        const d = await res.json();
+        const d = await apiJson(`/api/mosaics/${videoId}`);
+        if (videoId !== activeVideoId) return;
         list.replaceChildren();
         (d.files || []).forEach(f => {
             const li = document.createElement("li");
@@ -18,7 +17,8 @@ async function refreshMosaicFiles(videoId) {
             list.appendChild(li);
         });
         box.hidden = list.children.length === 0;
-    } catch (_) {
+    } catch (e) {
+        if (videoId !== activeVideoId || (e && e.status)) return;
         box.hidden = true;
     }
 }

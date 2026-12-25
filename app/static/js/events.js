@@ -207,9 +207,7 @@ function setupEventListeners() {
         if (!activeVideoId) return;
         const btn = e.currentTarget;
         try {
-            const res = await fetch(`/api/chapters/text/${activeVideoId}`);
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+            const data = await apiJson(`/api/chapters/text/${activeVideoId}`);
             await copyWithFeedback(btn, data.text, {
                 okLabel: "Capítulos copiados!",
                 extraNote: data.warning ? `Atenção: ${data.warning}` : "",
@@ -221,9 +219,7 @@ function setupEventListeners() {
     document.getElementById("btn-save-chapters-txt")?.addEventListener("click", async () => {
         if (!activeVideoId) return;
         try {
-            const res = await fetch(`/api/chapters/export/${activeVideoId}`, { method: "POST" });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+            const data = await apiJson(`/api/chapters/export/${activeVideoId}`, "POST");
             showToast(
                 `Arquivo salvo em: ${data.path}` + (data.warning ? ` — Atenção: ${data.warning}` : ""),
                 { kind: data.warning ? "warn" : "ok", persistent: true }

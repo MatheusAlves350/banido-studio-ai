@@ -12,9 +12,8 @@ async function refreshMetadataValidation(videoId) {
     const titleInput = document.getElementById("custom-title-input");
     const title = titleInput ? titleInput.value.trim() : "";
     try {
-        const res = await fetch(`/api/validate-metadata/${id}?title=${encodeURIComponent(title)}`);
-        if (id !== activeVideoId || !res.ok) return;
-        const d = await res.json();
+        const d = await apiJson(`/api/validate-metadata/${id}?title=${encodeURIComponent(title)}`);
+        if (id !== activeVideoId) return;
         box.replaceChildren();
         if (!d.issues.length) {
             box.className = "validation-box validation-ok";
@@ -31,7 +30,8 @@ async function refreshMetadataValidation(videoId) {
         });
         box.appendChild(list);
         box.hidden = false;
-    } catch (_) {
+    } catch (e) {
+        if (id !== activeVideoId || (e && e.status)) return;
         box.hidden = true;
     }
 }

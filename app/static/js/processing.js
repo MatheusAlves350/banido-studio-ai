@@ -13,23 +13,14 @@ async function startProcessing() {
 
     try {
         lastRawLogText = "";
-        const res = await fetch(`/api/process/${activeVideoId}`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                manual_game: manualGame,
-                extra_context: extraContext,
-                engine: engine,
-                custom_model: activeModel,
-                normalize_audio: normalizeAudio,
-                separate_tracks: separateTracks
-            })
+        const data = await apiJson(`/api/process/${activeVideoId}`, "POST", {
+            manual_game: manualGame,
+            extra_context: extraContext,
+            engine: engine,
+            custom_model: activeModel,
+            normalize_audio: normalizeAudio,
+            separate_tracks: separateTracks
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-            showToast("Não foi possível iniciar: " + (data.detail || `HTTP ${res.status}`), { kind: "error" });
-            return;
-        }
         if (data.already_running) {
             showToast(data.message, { kind: "info" });
         } else if (data.space_warning) {
@@ -40,7 +31,11 @@ async function startProcessing() {
         await fetchVideoLogs(activeVideoId);
         pollServerStatus();
     } catch (e) {
-        showToast("Erro ao iniciar processamento: " + e, { kind: "error" });
+        if (e && e.status) {
+            showToast("Não foi possível iniciar: " + (e.message || `HTTP ${e.status}`), { kind: "error" });
+        } else {
+            showToast("Erro ao iniciar processamento: " + (e && e.message ? e.message : e), { kind: "error" });
+        }
     }
 }
 
@@ -69,12 +64,7 @@ async function normalizeVideoAudio() {
 
     try {
         lastRawLogText = "";
-        const res = await fetch(`/api/normalize-audio/${activeVideoId}`, { method: "POST" });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-            showToast("Não foi possível iniciar: " + (data.detail || `HTTP ${res.status}`), { kind: "error" });
-            return;
-        }
+        const data = await apiJson(`/api/normalize-audio/${activeVideoId}`, "POST");
         if (data.already_running) {
             showToast(data.message, { kind: "info" });
         }
@@ -82,7 +72,11 @@ async function normalizeVideoAudio() {
         await fetchVideoLogs(activeVideoId);
         pollServerStatus();
     } catch (e) {
-        showToast("Erro ao iniciar normalização de áudio: " + e, { kind: "error" });
+        if (e && e.status) {
+            showToast("Não foi possível iniciar: " + (e.message || `HTTP ${e.status}`), { kind: "error" });
+        } else {
+            showToast("Erro ao iniciar normalização de áudio: " + (e && e.message ? e.message : e), { kind: "error" });
+        }
     }
 }
 
@@ -98,17 +92,12 @@ async function toggleBatchAudioNormalize() {
             return;
         }
         try {
-            const res = await fetch("/api/normalize-audio-batch/cancel", { method: "POST" });
-            const d = await res.json().catch(() => ({}));
-            if (!res.ok) {
-                showToast("Erro ao cancelar lote: " + (d.detail || `HTTP ${res.status}`), { kind: "error" });
-                return;
-            }
+            const d = await apiJson("/api/normalize-audio-batch/cancel", "POST");
             showToast(d.message || "Lote cancelado.", { kind: "info" });
             pollServerStatus();
             loadVideos();
         } catch (e) {
-            showToast("Erro ao cancelar lote: " + e, { kind: "error" });
+            showToast("Erro ao cancelar lote: " + (e && e.message ? e.message : e), { kind: "error" });
         }
         return;
     }
@@ -130,18 +119,17 @@ async function toggleBatchAudioNormalize() {
     }
 
     try {
-        const res = await fetch("/api/normalize-audio-batch", { method: "POST" });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-            showToast("Não foi possível iniciar o lote: " + (data.detail || `HTTP ${res.status}`), { kind: "error" });
-            return;
-        }
+        const data = await apiJson("/api/normalize-audio-batch", "POST");
         pollServerStatus();
         if (data.job_id) {
             openHistoryModal();
         }
     } catch (e) {
-        showToast("Erro ao iniciar normalização em lote: " + e, { kind: "error" });
+        if (e && e.status) {
+            showToast("Não foi possível iniciar o lote: " + (e.message || `HTTP ${e.status}`), { kind: "error" });
+        } else {
+            showToast("Erro ao iniciar normalização em lote: " + (e && e.message ? e.message : e), { kind: "error" });
+        }
     }
 }
 
@@ -157,21 +145,12 @@ async function reanalyzeAiOnly() {
 
     try {
         lastRawLogText = "";
-        const res = await fetch(`/api/reanalyze-ai/${activeVideoId}`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                manual_game: manualGame,
-                extra_context: extraContext,
-                engine: engine,
-                custom_model: activeModel
-            })
+        const data = await apiJson(`/api/reanalyze-ai/${activeVideoId}`, "POST", {
+            manual_game: manualGame,
+            extra_context: extraContext,
+            engine: engine,
+            custom_model: activeModel
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-            showToast("Não foi possível iniciar reanálise de IA: " + (data.detail || `HTTP ${res.status}`), { kind: "error" });
-            return;
-        }
         if (data.already_running) {
             showToast(data.message, { kind: "info" });
         }
@@ -180,7 +159,11 @@ async function reanalyzeAiOnly() {
         await fetchVideoLogs(activeVideoId);
         pollServerStatus();
     } catch (e) {
-        showToast("Erro ao iniciar reanálise de IA: " + e, { kind: "error" });
+        if (e && e.status) {
+            showToast("Não foi possível iniciar reanálise de IA: " + (e.message || `HTTP ${e.status}`), { kind: "error" });
+        } else {
+            showToast("Erro ao iniciar reanálise de IA: " + (e && e.message ? e.message : e), { kind: "error" });
+        }
     }
 }
 
@@ -200,7 +183,7 @@ async function resetProcessing(skipConfirm = false) {
     }
 
     try {
-        await fetch(`/api/reset/${activeVideoId}`, { method: "POST" });
+        await apiJson(`/api/reset/${activeVideoId}`, "POST");
         if (pollInterval) {
             clearInterval(pollInterval);
             pollInterval = null;
@@ -210,7 +193,7 @@ async function resetProcessing(skipConfirm = false) {
         await loadVideos(true);
         pollServerStatus();
     } catch (e) {
-        showToast("Erro ao resetar/cancelar: " + e, { kind: "error" });
+        showToast("Erro ao resetar/cancelar: " + (e && e.message ? e.message : e), { kind: "error" });
     }
 }
 
@@ -229,12 +212,7 @@ async function applyRename() {
     const gameName = document.getElementById("custom-game-input").value.trim() || (currentVideo ? currentVideo.game_name : "") || "";
 
     try {
-        const res = await fetch(`/api/rename/${activeVideoId}`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ title: title, game_name: gameName })
-        });
-        const d = await res.json().catch(() => ({}));
+        const d = await apiJson(`/api/rename/${activeVideoId}`, "POST", { title: title, game_name: gameName });
         if (d.success) {
             const obsDir = studioConfig.obs_dir || "pasta OBS configurada";
             const msg = `Arquivo renomeado em ${obsDir} para: ${d.new_name}`;
@@ -249,7 +227,8 @@ async function applyRename() {
             showToast(err, { kind: "error" });
         }
     } catch (e) {
-        const err = "Erro ao renomear: " + e;
+        const detail = (e && e.data && (e.data.detail || e.data.error)) || (e && e.message) || String(e);
+        const err = "Erro ao renomear: " + detail;
         showInlineFeedback("rename-feedback", err, "error");
         showToast(err, { kind: "error" });
     }
@@ -259,12 +238,10 @@ async function copyClaudePrompt() {
     if (!activeVideoId) return;
     const btn = document.getElementById("btn-copy-claude-prompt");
     try {
-        const res = await fetch(`/api/claude-prompt/${activeVideoId}`);
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+        const d = await apiJson(`/api/claude-prompt/${activeVideoId}`);
         await copyWithFeedback(btn, d.prompt, { okLabel: "Prompt copiado! Cole no claude.ai (Ctrl+V)." });
     } catch (e) {
-        showToast("Erro ao copiar prompt: " + e, { kind: "error" });
+        showToast("Erro ao copiar prompt: " + (e && e.message ? e.message : e), { kind: "error" });
     }
 }
 
@@ -280,12 +257,7 @@ async function importClaudeResponse() {
     }
 
     try {
-        const res = await fetch(`/api/claude-import/${activeVideoId}`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ claude_response: respText })
-        });
-        const d = await res.json().catch(() => ({}));
+        const d = await apiJson(`/api/claude-import/${activeVideoId}`, "POST", { claude_response: respText });
         if (d.success) {
             showInlineFeedback("claude-import-feedback", "Resposta do Claude aplicada com sucesso!", "ok");
             showToast("Resposta do Claude aplicada com sucesso no vídeo!", { kind: "ok" });
@@ -295,7 +267,12 @@ async function importClaudeResponse() {
             showInlineFeedback("claude-import-feedback", err, "error");
         }
     } catch (e) {
-        showInlineFeedback("claude-import-feedback", "Erro ao aplicar resposta do Claude: " + e, "error");
+        if (e && e.status) {
+            const err = "Erro ao interpretar JSON do Claude: " + ((e.data && e.data.detail) || e.message || "Formato inválido");
+            showInlineFeedback("claude-import-feedback", err, "error");
+        } else {
+            showInlineFeedback("claude-import-feedback", "Erro ao aplicar resposta do Claude: " + (e && e.message ? e.message : e), "error");
+        }
     }
 }
 

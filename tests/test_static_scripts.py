@@ -3,7 +3,9 @@
 O antigo app.js foi dividido em app/static/js/*.js. Sao scripts classicos (sem
 `type="module"`), que compartilham o mesmo escopo global, como antes.
 """
+import json
 import re
+import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -111,3 +113,115 @@ def test_scripts_raiz_nao_redefinem_helpers_compartilhados():
             linha = texto.count("\n", 0, match.start()) + 1
             duplicados.append(f"{arquivo.name}:{linha} redefine {match.group(1)}")
     assert not duplicados, "Helpers compartilhados redefinidos em app/static/*.js:\n" + "\n".join(duplicados)
+
+
+def test_modulos_js_usam_api_json_e_preservam_apenas_excecoes_nao_json():
+    fetch_matches = []
+    json_matches = []
+    for arquivo in sorted((ESTATICOS / "js").glob("*.js")):
+        if arquivo.name == "api.js":
+            continue
+        for idx, linha in enumerate(arquivo.read_text(encoding="utf-8").splitlines(), start=1):
+            if "fetch(" in linha:
+                fetch_matches.append((arquivo.name, idx, linha.strip()))
+            if ".json(" in linha:
+                json_matches.append((arquivo.name, idx, linha.strip()))
+
+    assert [m[0] for m in fetch_matches] == [
+        "clip_preview.js",
+        "highlights.js",
+        "speakers.js",
+        "utils.js",
+    ], f"Chamadas fetch() inesperadas em app/static/js/: {fetch_matches}"
+
+    assert [m[0] for m in json_matches] == [
+        "clip_preview.js",
+        "highlights.js",
+        "speakers.js",
+    ], f"Chamadas .json() inesperadas em app/static/js/: {json_matches}"
+    for nome, idx, linha in json_matches:
+        assert ".catch(" in linha, f".json() sem proteção em {nome}:{idx}: {linha}"
+
+
+def test_modulos_migrados_tratam_erro_http_html_sem_syntax_error():
+    api_js = (ESTATICOS / "js" / "api.js").read_text(encoding="utf-8")
+    settings_js = (ESTATICOS / "js" / "settings.js").read_text(encoding="utf-8")
+    processing_js = (ESTATICOS / "js" / "processing.js").read_text(encoding="utf-8")
+    script = (
+        r"""
+const elements = new Map();
+function makeEl(id, extra = {}) {
+    const el = { id, value: "", textContent: "", innerHTML: "", style: {}, checked: false, hidden: false, ...extra };
+    elements.set(id, el);
+    return el;
+}
+makeEl("input-google-key", { value: "AIzaTest" });
+makeEl("select-google-default-model", { value: "gemini-2.5-flash" });
+makeEl("google-key-feedback");
+makeEl("custom-game-input", { value: "Valorant" });
+makeEl("session-context-input", { value: "" });
+makeEl("select-engine", { value: "gemini" });
+makeEl("select-active-model", { value: "gemini-2.5-flash" });
+makeEl("chk-normalize-on-process", { checked: false });
+makeEl("chk-separate-tracks", { checked: true });
+
+global.document = {
+    getElementById: (id) => elements.get(id) || null,
+    querySelector: () => null,
+};
+global.window = global;
+global.activeVideoId = 7;
+global.lastRawLogText = "";
+global.allVideos = [];
+global.studioConfig = {};
+global.escapeHtml = (s) => String(s);
+global.confirmTokenLimitIfNeeded = async () => true;
+const toasts = [];
+global.showToast = (msg, opts) => toasts.push({ msg, opts });
+
+const calls = [];
+global.fetch = async (url, opts = {}) => {
+    const headers = opts.headers instanceof Headers ? Object.fromEntries(opts.headers.entries()) : (opts.headers || {});
+    calls.push({ url, method: opts.method, headers, body: opts.body });
+    if (url === "/api/test-google-key") {
+        return {
+            ok: false,
+            status: 502,
+            json: async () => { throw new SyntaxError("Unexpected token '<'"); },
+        };
+    }
+    return {
+        ok: false,
+        status: 500,
+        json: async () => { throw new SyntaxError("Unexpected end of JSON input"); },
+    };
+};
+"""
+        + api_js
+        + "\n"
+        + settings_js
+        + "\n"
+        + processing_js
+        + r"""
+(async () => {
+    await testGoogleKey();
+    await startProcessing();
+    console.log(JSON.stringify({
+        calls,
+        googleFeedback: elements.get("google-key-feedback").innerHTML,
+        toasts,
+    }));
+})();
+"""
+    )
+    res = subprocess.run(["node"], input=script, encoding="utf-8", capture_output=True, text=True)
+    assert res.returncode == 0, f"Node falhou: {res.stderr}"
+    out = json.loads(res.stdout.strip())
+    assert len(out["calls"]) == 2
+    assert out["calls"][0]["headers"]["content-type"] == "application/json"
+    assert json.loads(out["calls"][0]["body"]) == {"key": "AIzaTest", "model": "gemini-2.5-flash"}
+    assert "Erro 502" in out["googleFeedback"]
+    assert "SyntaxError" not in out["googleFeedback"]
+    assert out["calls"][1]["headers"]["content-type"] == "application/json"
+    assert out["toasts"] == [{"msg": "Não foi possível iniciar: Erro 500", "opts": {"kind": "error"}}]
+

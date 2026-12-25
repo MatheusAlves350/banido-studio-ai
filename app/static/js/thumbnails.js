@@ -71,20 +71,18 @@ async function suggestThumbnails() {
     status.textContent = "Escolhendo quadros... pode levar alguns segundos.";
     btn.disabled = true;
     try {
-        const res = await fetch(`/api/thumbnails/${activeVideoId}`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ engine: engine === "manual_claude" ? "" : engine, model: modelSel ? modelSel.value : "" })
+        const d = await apiJson(`/api/thumbnails/${activeVideoId}`, "POST", {
+            engine: engine === "manual_claude" ? "" : engine,
+            model: modelSel ? modelSel.value : ""
         });
-        const d = await res.json();
-        if (!res.ok) {
-            status.textContent = d.detail || "Não foi possível gerar as miniaturas.";
-            return;
-        }
         renderThumbnails(d);
         status.textContent = d.note || "Pronto.";
-    } catch (_) {
-        status.textContent = "Não foi possível gerar as miniaturas agora.";
+    } catch (err) {
+        if (err && err.status) {
+            status.textContent = (err.data && err.data.detail) || "Não foi possível gerar as miniaturas.";
+        } else {
+            status.textContent = "Não foi possível gerar as miniaturas agora.";
+        }
     } finally {
         btn.disabled = false;
     }

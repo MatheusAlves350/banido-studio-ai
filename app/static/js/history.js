@@ -10,9 +10,7 @@ async function openHistoryModal() {
 async function loadHistoryList(autoSelectFirst = false) {
     const pane = document.getElementById("history-list-pane");
     try {
-        const res = await fetch("/api/history?limit=60");
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        const data = await apiJson("/api/history?limit=60");
         const jobs = data.jobs || [];
 
         if (jobs.length === 0) {
@@ -61,7 +59,7 @@ async function loadHistoryList(autoSelectFirst = false) {
             selectHistoryJob(activeHistoryJobId);
         }
     } catch (e) {
-        pane.innerHTML = `<div class="ui-error-note">Erro ao carregar histórico: ${escapeHtml(String(e))}</div>`;
+        pane.innerHTML = `<div class="ui-error-note">Erro ao carregar histórico: ${escapeHtml((e && e.message) || String(e))}</div>`;
     }
 }
 
@@ -78,18 +76,15 @@ async function selectHistoryJob(jobId) {
     headerTitle.innerText = `Carregando log do Job #${jobId}...`;
 
     try {
-        const res = await fetch(`/api/logs/job/${jobId}?tail=1000`);
+        const d = await apiJson(`/api/logs/job/${jobId}?tail=1000`);
         if (activeHistoryJobId !== jobId) return;
-        const d = await res.json().catch(() => ({}));
-        if (activeHistoryJobId !== jobId) return;
-        if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
         const j = d.job;
         headerTitle.innerText = `Job #${j.id} — ${j.filename} (${String(j.status || "").toUpperCase()} • ${formatDuration(j.elapsed_sec)})`;
         viewer.innerHTML = colorizeLogHtml(d.log_text || "(Arquivo de log vazio)");
         viewer.scrollTop = viewer.scrollHeight;
     } catch (e) {
         if (activeHistoryJobId === jobId) {
-            viewer.innerText = "Erro ao abrir log: " + e;
+            viewer.innerText = "Erro ao abrir log: " + ((e && e.message) || e);
         }
     }
 }

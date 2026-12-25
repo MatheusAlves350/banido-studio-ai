@@ -7,9 +7,7 @@ async function loadGlossaryEditor() {
     const feedback = document.getElementById("glossary-feedback");
     if (!box) return;
     try {
-        const res = await fetch("/api/glossary");
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        const data = await apiJson("/api/glossary");
         box.value = (data.terms || []).join("\n");
         if (feedback) feedback.textContent = `${data.count} de ${data.max_terms} termos.`;
     } catch (e) {
@@ -23,13 +21,7 @@ async function saveGlossaryEditor() {
     const feedback = document.getElementById("glossary-feedback");
     if (!box) return;
     try {
-        const res = await fetch("/api/glossary", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text: box.value })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        const data = await apiJson("/api/glossary", "POST", { text: box.value });
         box.value = data.terms.join("\n");
         if (feedback) feedback.textContent = `Salvo: ${data.count} de ${data.max_terms} termos. Vale a partir da próxima transcrição.`;
     } catch (e) {
