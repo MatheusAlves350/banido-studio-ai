@@ -50,14 +50,14 @@ async function normalizeVideoAudio() {
     const fname = current ? current.filename : `Vídeo #${activeVideoId}`;
     const sizeGb = current ? current.size_gb : "?";
     const ok = await confirmDialog({
-        title: "Normalizar áudio (YouTube Gold)",
+        title: "Ajustar volume para o YouTube",
         message:
-            `Normalizar o áudio de "${fname}" (${sizeGb} GB) no padrão YouTube Gold?\n\n` +
-            `• Vídeo 4K 60fps AV1: 100% lossless (sem re-renderizar)\n` +
-            `• Faixa 1 (Mix Geral / YouTube): Mic + Discord equilibrados em ~-15,5 LUFS\n` +
-            `• Faixas 2–6 originais, capítulos e transcrições: 100% preservados\n` +
-            `• Validação automática com ffprobe antes de substituir o arquivo`,
-        confirmLabel: "Normalizar áudio",
+            `Ajustar o volume de "${fname}" (${sizeGb} GB) para o padrão do YouTube?\n\n` +
+            `• Imagem do vídeo: preservada sem perda de qualidade (sem reprocessar o vídeo)\n` +
+            `• Faixa 1 (áudio principal): sua voz e o Discord equilibrados no volume ideal do YouTube\n` +
+            `• Demais faixas de áudio, capítulos e legendas: 100% preservados\n` +
+            `• Verificação automática do arquivo antes de substituir o original`,
+        confirmLabel: "Ajustar volume",
     });
     if (!ok) {
         return;
@@ -103,13 +103,13 @@ async function toggleBatchAudioNormalize() {
     const pendingCount = allVideos.filter(v => !v.audio_normalized).length;
     const obsDir = studioConfig.obs_dir || "pasta OBS configurada";
     const ok = await confirmDialog({
-        title: "Normalizar lote (YouTube Gold)",
+        title: "Ajustar volume em lote",
         message:
-            `Iniciar normalização de áudio YouTube Gold em LOTE para todos os vídeos pendentes em ${obsDir} (${pendingCount} vídeo(s))?\n\n` +
+            `Ajustar o volume para o padrão do YouTube em todos os vídeos pendentes (${pendingCount} vídeo(s))?\n\n` +
             `• Processa 1 vídeo por vez (seguro para o espaço livre em disco)\n` +
-            `• Vídeo 4K 60fps AV1: 100% lossless (-c:v copy)\n` +
-            `• Pula automaticamente vídeos que já foram normalizados\n` +
-            `• Você pode acompanhar o log ao vivo no botão "Histórico & Logs" ou cancelar a qualquer momento`,
+            `• Imagem do vídeo: preservada sem perda de qualidade\n` +
+            `• Pula automaticamente vídeos que já estão com o volume ajustado\n` +
+            `• Você pode acompanhar o andamento no botão "Histórico de processamentos" ou cancelar a qualquer momento`,
         confirmLabel: "Iniciar lote",
     });
     if (!ok) {

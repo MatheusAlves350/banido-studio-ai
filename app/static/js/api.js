@@ -36,6 +36,37 @@ class ApiError extends Error {
     }
 }
 
+const HTTP_STATUS_MESSAGES = {
+    0: "Não foi possível falar com o Banido Studio. Confira se o programa está aberto e tente de novo.",
+    400: "O pedido não pôde ser entendido. Confira os dados preenchidos e tente de novo.",
+    401: "Acesso não autorizado. Recarregue a página ou abra o Banido Studio novamente.",
+    403: "Sua sessão expirou ou o acesso foi recusado. Recarregue a página e tente de novo.",
+    404: "Não encontramos o item pedido. Atualize a lista e tente de novo.",
+    408: "A operação demorou demais para responder. Tente de novo em instantes.",
+    409: "Já existe outra operação parecida em andamento. Aguarde terminar e tente de novo.",
+    413: "O arquivo enviado é grande demais. Tente com um arquivo menor.",
+    422: "Algum campo foi preenchido em formato inválido. Revise os dados e tente de novo.",
+    429: "Muitos pedidos em pouco tempo. Espere alguns instantes e tente de novo.",
+    500: "Ocorreu um erro interno no Banido Studio. Tente de novo; se continuar, clique em “Relatar um problema”.",
+    502: "O servidor não respondeu como esperado. Espere alguns segundos e tente de novo.",
+    503: "O serviço está temporariamente indisponível. Espere um pouco e tente de novo.",
+    504: "O servidor demorou demais para responder. Tente de novo em instantes.",
+};
+
+function formatHttpStatus(status) {
+    const code = Number(status);
+    if (Number.isFinite(code) && Object.prototype.hasOwnProperty.call(HTTP_STATUS_MESSAGES, code)) {
+        return HTTP_STATUS_MESSAGES[code];
+    }
+    if (Number.isFinite(code) && code >= 400 && code < 500) {
+        return "Não foi possível concluir o pedido. Revise os dados e tente de novo.";
+    }
+    if (Number.isFinite(code) && code >= 500) {
+        return "O servidor encontrou um problema inesperado. Tente de novo em instantes.";
+    }
+    return "Não foi possível concluir a operação. Tente de novo.";
+}
+
 function _extractApiDetail(data, status) {
     if (data && typeof data === "object") {
         if (typeof data.detail === "string" && data.detail.trim()) {
@@ -49,7 +80,7 @@ function _extractApiDetail(data, status) {
             return data.error.trim();
         }
     }
-    return status ? `Não foi possível concluir a ação (erro ${status}).` : "Algo deu errado. Tente de novo.";
+    return status ? formatHttpStatus(status) : "Algo deu errado. Tente de novo.";
 }
 
 async function apiErrorFromResponse(res) {
@@ -66,8 +97,23 @@ async function apiErrorFromResponse(res) {
     });
 }
 
+function formatFetchError(err) {
+    const msg = typeof err === "string" ? err : ((err && err.message) || "");
+    if (!msg || /failed to fetch|networkerror|load failed|fetch failed|network request failed/i.test(msg)) {
+        return API_NETWORK_ERROR_MSG;
+    }
+    return msg;
+}
+
 function formatApiError(err, fallback = "Algo deu errado. Tente de novo.") {
     if (!err) return fallback;
+    // Forma (resposta ou status, corpo JSON), usada por chamadas que leem a resposta direto.
+    if (typeof err === "object" && !(err instanceof Error) && "status" in err) {
+        const body = fallback && typeof fallback === "object" ? fallback : {};
+        const detail = String(body.detail || body.error || "").trim();
+        if (detail && !/^(?:HTTP|Erro)\s+\d{3}$/i.test(detail)) return detail;
+        return formatHttpStatus(err.status);
+    }
     if (typeof err === "string") {
         const cleaned = err.replace(/^Error:\s*/i, "").trim();
         return cleaned || fallback;

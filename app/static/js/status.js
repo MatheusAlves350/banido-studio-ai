@@ -92,7 +92,7 @@ function pollServerStatus() {
             }
             if (statusText) {
                 statusText.style.color = "var(--danger)";
-                statusText.innerText = "Desconectado: abra o Iniciar_Banido_Studio.bat";
+                statusText.innerText = "Desconectado: abra o Banido Studio novamente";
             }
         } finally {
             statusPollInFlight = null;

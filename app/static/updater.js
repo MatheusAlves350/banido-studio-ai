@@ -92,7 +92,7 @@
                 <div class="modal-body">
                     <dl class="upd-facts">
                         <div><dt>Versão instalada</dt><dd id="upd-local"></dd></div>
-                        <div><dt>Repositório</dt><dd><a id="upd-repo-link" target="_blank" rel="noopener"></a></dd></div>
+                        <div><dt>Página oficial</dt><dd><a id="upd-repo-link" target="_blank" rel="noopener"></a></dd></div>
                         <div><dt>Última verificação</dt><dd id="upd-checked"></dd></div>
                     </dl>
                     <p id="upd-summary" class="upd-summary"></p>
@@ -102,9 +102,9 @@
                         <div id="upd-changes-wrap" hidden>
                             <h4>Lista das mudanças</h4>
                             <ul id="upd-changes" class="upd-changes"></ul>
-                            <p class="upd-note-link"><a id="upd-release-link" target="_blank" rel="noopener">Ver a lista completa no GitHub</a></p>
+                            <p class="upd-note-link"><a id="upd-release-link" target="_blank" rel="noopener">Ver a lista completa de novidades</a></p>
                         </div>
-                        <p id="upd-deps-note" class="upd-note" hidden>Esta atualização instala dependências novas do Python (pode levar alguns minutos).</p>
+                        <p id="upd-deps-note" class="upd-note" hidden>Esta atualização instala componentes adicionais do programa (pode levar alguns minutos).</p>
                     </div>
                     <div id="upd-progress-wrap" hidden>
                         <h4>Andamento</h4>
@@ -145,7 +145,7 @@
         const installed = local.mode === "installed";
 
         const shaEl = document.getElementById("upd-version-sha");
-        if (shaEl) shaEl.textContent = installed ? `v${local.version}` : (local.mode === "zip" ? "ZIP" : (local.sha || "?"));
+        if (shaEl) shaEl.textContent = installed ? `v${local.version}` : (local.mode === "zip" ? "Manual" : (local.sha || "?"));
         const dot = document.getElementById("upd-version-dot");
         if (dot) dot.hidden = !info.update_available;
 
@@ -193,8 +193,8 @@
         document.getElementById("upd-local").textContent = installed
             ? `Versão ${local.version} (instalada pelo instalador)`
             : (local.mode === "zip"
-                ? "Cópia baixada como ZIP (sem Git)"
-                : `${local.sha || "?"} — ${local.subject || ""} (${fmtDate(local.date)})`);
+                ? "Instalação manual (sem atualização automática)"
+                : `${local.subject || "Versão de desenvolvimento"} (${fmtDate(local.date)})`);
         const link = document.getElementById("upd-repo-link");
         const rawUrl = (installed && info.release_url) || (local.mode === "zip" && info.releases_url) || info.repo_url || "";
         if (typeof rawUrl === "string" && /^https:\/\//i.test(rawUrl)) {
@@ -202,7 +202,7 @@
         } else {
             link.removeAttribute("href");
         }
-        link.textContent = (local.mode === "zip" && info.releases_url) ? `${info.repo || ""} (Releases)` : (info.repo || "");
+        link.textContent = (local.mode === "zip" && info.releases_url) ? `${info.repo || ""} (Downloads)` : (info.repo || "");
         document.getElementById("upd-checked").textContent = info.checked_at || "";
 
         const summary = document.getElementById("upd-summary");

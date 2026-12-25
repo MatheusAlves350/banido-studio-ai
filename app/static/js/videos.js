@@ -779,9 +779,8 @@ function formatConsoleJobBadge(j) {
         cancelled: "Cancelado",
         interrupted: "Interrompido"
     };
-    const stLabel = statusMap[j.status] || String(j.status || "").toUpperCase();
-    const pidTxt = j.pid ? ` • PID ${j.pid}` : "";
-    return `Processamento #${j.id}: ${stLabel}${pidTxt}, ${formatDuration(j.elapsed_sec)}, ${j.model || j.engine}`;
+    const stLabel = statusMap[j.status] || "Em execução";
+    return `Processamento #${j.id}: ${stLabel}, ${formatDuration(j.elapsed_sec)}, ${j.model || j.engine}`;
 }
 
 function updateSetupSummaryBar(v) {
@@ -1203,7 +1202,7 @@ async function fetchVideoDetails(videoId, includeData = true) {
             const progressMeta = document.getElementById("progress-meta");
             if (progressMeta) {
                 progressMeta.innerText = v.latest_job
-                    ? `(Job #${v.latest_job.id} • PID ${v.latest_job.pid} • Tempo: ${formatDuration(v.latest_job.elapsed_sec)})`
+                    ? `(Execução #${v.latest_job.id} • Tempo: ${formatDuration(v.latest_job.elapsed_sec)})`
                     : "";
             }
 

@@ -32,6 +32,44 @@
         }
     }
 
+    function buildSetupAction(item) {
+        if (item.status === "ok" || !item.action) return null;
+        const defaultLabels = {
+            "open-settings": "Abrir configurações",
+            "open-env-settings": "Abrir configurações avançadas",
+            "open-installer": "Baixar instalador oficial",
+        };
+        const label = item.action_label || defaultLabels[item.action] || "Abrir configurações";
+        if (item.action === "open-installer") {
+            const rawUrl = typeof item.action_url === "string" && /^https:\/\//i.test(item.action_url)
+                ? item.action_url
+                : "https://github.com/MatheusAlves350/banido-studio-ai/releases/latest";
+            const a = document.createElement("a");
+            a.className = "btn-secondary btn-sm setup-action";
+            a.href = rawUrl;
+            a.target = "_blank";
+            a.rel = "noopener";
+            a.textContent = label;
+            return a;
+        }
+        if (item.action === "open-settings" || item.action === "open-env-settings") {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn-secondary btn-sm setup-action";
+            btn.dataset.action = item.action;
+            btn.textContent = label;
+            btn.addEventListener("click", () => {
+                if (item.action === "open-env-settings" && window.BanidoEnvSettings && typeof window.BanidoEnvSettings.open === "function") {
+                    window.BanidoEnvSettings.open();
+                } else {
+                    $("btn-open-settings")?.click();
+                }
+            });
+            return btn;
+        }
+        return null;
+    }
+
     function renderSetup(data) {
         const list = $("setup-items");
         const summary = $("setup-summary");
@@ -83,14 +121,26 @@
                 body.appendChild(fixEl);
             }
 
-            if (status !== "ok" && i.action === "open-settings") {
-                const actionBtn = document.createElement("button");
-                actionBtn.type = "button";
-                actionBtn.className = "btn-secondary btn-sm setup-action";
-                actionBtn.dataset.action = "open-settings";
-                actionBtn.textContent = "Abrir configurações";
-                actionBtn.addEventListener("click", () => $("btn-open-settings")?.click());
-                body.appendChild(actionBtn);
+            const actionEl = buildSetupAction(i);
+            let techEl = null;
+            if (status !== "ok" && i.technical) {
+                techEl = document.createElement("details");
+                techEl.className = "setup-tech";
+                const sum = document.createElement("summary");
+                sum.textContent = "Ver detalhes técnicos";
+                const pre = document.createElement("pre");
+                pre.className = "setup-tech-text";
+                pre.textContent = i.technical;
+                techEl.appendChild(sum);
+                techEl.appendChild(pre);
+            }
+
+            if (actionEl || techEl) {
+                const actionsWrap = document.createElement("div");
+                actionsWrap.className = "setup-actions";
+                if (actionEl) actionsWrap.appendChild(actionEl);
+                if (techEl) actionsWrap.appendChild(techEl);
+                body.appendChild(actionsWrap);
             }
 
             li.appendChild(body);
