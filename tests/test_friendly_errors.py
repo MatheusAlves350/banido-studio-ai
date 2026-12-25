@@ -162,3 +162,16 @@ def test_erro_de_disco_identifica_pasta_e_espaco_do_volume_afetado(monkeypatch, 
     assert str(win_obs) in info_win["todo"]
     assert "0,8 GB" in info_win["todo"]
 
+
+def test_explain_nao_falha_quando_os_name_simulado_como_nt(monkeypatch):
+    import os
+
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(friendly_errors, "TEMP_DIR", "/tmp/banido_temp_simulado")
+    info_generico = explain("Já existe uma janela de seleção de pasta aberta.")
+    assert info_generico["known"] is False
+    info_disco = explain("OSError: [Errno 28] No space left on device")
+    assert info_disco["code"] == "sem_espaco_disco"
+    assert "/tmp/banido_temp_simulado" in info_disco["todo"]
+
+
