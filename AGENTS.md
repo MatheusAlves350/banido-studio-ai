@@ -91,6 +91,12 @@ Get-ChildItem installer -Filter '*.ps1' | ForEach-Object {
 ```
 
 - **Biome local (sem `node_modules`):** baixe o binário da versão fixada em `biome.json` (ex.: `curl -sSL -o /tmp/biome https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.12/biome-linux-x64 && chmod +x /tmp/biome`) e execute `/tmp/biome lint app/static` (ou `biome lint app/static` se estiver no `PATH`).
+ruff format --check app tests                  # formatar localmente: ruff format app tests
+pytest -q
+coverage run -m pytest -q && coverage report   # piso: 55%
+```
+
+- **Pre-commit local:** `.pre-commit-config.yaml` executa `ruff check` e `ruff format --check` usando o ambiente Python ativo (`pre-commit install` / `pre-commit run --all-files`).
 
 - **Rodar o painel:** `python -m app.main` (ou `Iniciar_Banido_Studio.bat`), em `http://127.0.0.1:8765`.
 - **Instalação completa:** `requirements.txt`, com PyTorch CUDA instalado antes. Ver `README.md`.
