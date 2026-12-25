@@ -10,7 +10,7 @@
     function fmtDate(iso) {
         if (!iso) return "";
         const d = new Date(iso);
-        if (isNaN(d.getTime())) return iso;
+        if (Number.isNaN(d.getTime())) return iso;
         return d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" }) +
             " " + d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
     }
@@ -63,7 +63,7 @@
                 const key = dismissKey(state.info);
                 state.dismissedSha = key;
                 if (key) {
-                    try { localStorage.setItem("banido-upd-dismissed", key); } catch (_) {}
+                    try { localStorage.setItem("banido-upd-dismissed", key); } catch (_) { /* armazenamento local indisponível */ }
                 }
                 if (typeof removeOrHideWithFocus === "function") {
                     removeOrHideWithFocus(banner, {
@@ -154,7 +154,7 @@
         if (banner) {
             const newest = dismissKey(info);
             let dismissed = state.dismissedSha;
-            try { dismissed = dismissed || localStorage.getItem("banido-upd-dismissed"); } catch (_) {}
+            try { dismissed = dismissed || localStorage.getItem("banido-upd-dismissed"); } catch (_) { /* armazenamento local indisponível */ }
             const show = info.update_available && apply.state !== "done" && newest !== dismissed;
             const shouldHide = !show && apply.state !== "done";
             if (shouldHide) {

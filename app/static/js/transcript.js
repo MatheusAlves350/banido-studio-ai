@@ -219,7 +219,7 @@ function ensureTranscriptAudioBindings() {
         toggleBtn.addEventListener("click", () => {
             if (!audioEl.src) return;
             if (audioEl.paused) {
-                audioEl.play().catch(() => {});
+                audioEl.play().catch(() => { /* falha ignorada */ });
             } else {
                 audioEl.pause();
             }
@@ -246,10 +246,10 @@ function resetTranscriptAudioPlayer() {
     if (typeof document === "undefined") return;
     const audioEl = document.getElementById("transcript-audio-el");
     if (audioEl) {
-        try { audioEl.pause(); } catch (_) {}
+        try { audioEl.pause(); } catch (_) { /* falha ignorada */ }
         if (typeof audioEl.removeAttribute === "function") audioEl.removeAttribute("src");
         if (typeof audioEl.load === "function") {
-            try { audioEl.load(); } catch (_) {}
+            try { audioEl.load(); } catch (_) { /* falha ignorada */ }
         }
     }
     const bar = document.getElementById("transcript-audio-bar");
@@ -273,7 +273,7 @@ async function playTranscriptSegment(seg, idx) {
 
     if (activeTranscriptAudioIdx === idx && audioEl.src) {
         if (audioEl.paused) {
-            await audioEl.play().catch(() => {});
+            await audioEl.play().catch(() => { /* falha ignorada */ });
         } else {
             audioEl.pause();
         }
@@ -301,7 +301,7 @@ async function playTranscriptSegment(seg, idx) {
         audioEl.src = cachedUrl;
         audioEl.currentTime = 0;
         syncTranscriptAudioControls();
-        await audioEl.play().catch(() => {});
+        await audioEl.play().catch(() => { /* falha ignorada */ });
         syncTranscriptAudioControls();
         return;
     }
@@ -331,7 +331,7 @@ async function playTranscriptSegment(seg, idx) {
         audioEl.src = objUrl;
         audioEl.currentTime = 0;
         syncTranscriptAudioControls();
-        await audioEl.play().catch(() => {});
+        await audioEl.play().catch(() => { /* falha ignorada */ });
         syncTranscriptAudioControls();
     } catch (err) {
         if (reqSeq !== transcriptAudioRequestSeq) return;
@@ -349,7 +349,7 @@ function _parseDownloadFilename(disposition, fallbackName) {
     if (utf8Match && utf8Match[1]) {
         try {
             return decodeURIComponent(utf8Match[1].trim());
-        } catch (_) {}
+        } catch (_) { /* falha ignorada */ }
     }
     const plainMatch = disposition.match(/filename="([^"]+)"/i) || disposition.match(/filename=([^;]+)/i);
     if (plainMatch && plainMatch[1]) {
@@ -388,7 +388,7 @@ async function downloadTranscriptFile(format = "srt") {
         link.click();
         link.remove();
         setTimeout(() => {
-            try { URL.revokeObjectURL(url); } catch (_) {}
+            try { URL.revokeObjectURL(url); } catch (_) { /* falha ignorada */ }
         }, 1000);
     } catch (err) {
         if (typeof showToast === "function") {

@@ -30,7 +30,7 @@ function revokeAllPreviewUrls() {
         const u = activePreviewUrls.pop();
         try {
             URL.revokeObjectURL(u);
-        } catch (_) {}
+        } catch (_) { /* URL já revogada */ }
     }
 }
 

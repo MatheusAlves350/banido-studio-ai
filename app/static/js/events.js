@@ -6,7 +6,7 @@ function _readSeparateTracksOverride() {
         const val = sessionStorage.getItem(SEPARATE_TRACKS_OVERRIDE_KEY);
         if (val === "1") return true;
         if (val === "0") return false;
-    } catch (_) {}
+    } catch (_) { /* falha ignorada */ }
     return null;
 }
 
@@ -18,7 +18,7 @@ function _writeSeparateTracksOverride(value) {
         } else {
             sessionStorage.setItem(SEPARATE_TRACKS_OVERRIDE_KEY, value ? "1" : "0");
         }
-    } catch (_) {}
+    } catch (_) { /* falha ignorada */ }
 }
 
 function syncSeparateTracksCheckbox(serverDefault) {
@@ -58,13 +58,13 @@ function setupEventListeners() {
             if (localStorage.getItem("banido_sidebar_collapsed") === "1") {
                 applySidebarState(true);
             }
-        } catch (_) {}
+        } catch (_) { /* armazenamento local indisponível */ }
         btnToggleSidebar.addEventListener("click", () => {
             const nextCollapsed = !appLayout.classList.contains("sidebar-collapsed");
             applySidebarState(nextCollapsed);
             try {
                 localStorage.setItem("banido_sidebar_collapsed", nextCollapsed ? "1" : "0");
-            } catch (_) {}
+            } catch (_) { /* armazenamento local indisponível */ }
         });
     }
 
@@ -223,11 +223,11 @@ function setupEventListeners() {
     if (chkNormProcess) {
         try {
             chkNormProcess.checked = localStorage.getItem("banido_normalize_on_process") === "1";
-        } catch (_) {}
+        } catch (_) { /* armazenamento local indisponível */ }
         chkNormProcess.addEventListener("change", () => {
             try {
                 localStorage.setItem("banido_normalize_on_process", chkNormProcess.checked ? "1" : "0");
-            } catch (_) {}
+            } catch (_) { /* armazenamento local indisponível */ }
         });
     }
     const chkSeparateTracks = document.getElementById("chk-separate-tracks");
@@ -246,22 +246,22 @@ function setupEventListeners() {
     if (chkKeepTracks) {
         try {
             chkKeepTracks.checked = localStorage.getItem("banido_keep_all_tracks") === "1";
-        } catch (_) {}
+        } catch (_) { /* armazenamento local indisponível */ }
         chkKeepTracks.addEventListener("change", () => {
             try {
                 localStorage.setItem("banido_keep_all_tracks", chkKeepTracks.checked ? "1" : "0");
-            } catch (_) {}
+            } catch (_) { /* armazenamento local indisponível */ }
         });
     }
     const chkExactCut = document.getElementById("chk-exact-cut");
     if (chkExactCut) {
         try {
             chkExactCut.checked = localStorage.getItem("banido_exact_cut") === "1";
-        } catch (_) {}
+        } catch (_) { /* armazenamento local indisponível */ }
         chkExactCut.addEventListener("change", () => {
             try {
                 localStorage.setItem("banido_exact_cut", chkExactCut.checked ? "1" : "0");
-            } catch (_) {}
+            } catch (_) { /* armazenamento local indisponível */ }
         });
     }
 

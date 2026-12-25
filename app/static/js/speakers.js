@@ -131,7 +131,7 @@ function createVoicePreviewControl(videoId, tag, candidatesOrStart, quoteEl = nu
             audioEl.style.display = "block";
             audioEl.currentTime = 0;
             syncClipUi();
-            await audioEl.play().catch(() => {});
+            await audioEl.play().catch(() => { /* falha ignorada */ });
             return;
         }
         const origTxt = btnPlay.textContent;
@@ -151,7 +151,7 @@ function createVoicePreviewControl(videoId, tag, candidatesOrStart, quoteEl = nu
             audioEl.dataset.loaded = "1";
             audioEl.style.display = "block";
             syncClipUi();
-            await audioEl.play().catch(() => {});
+            await audioEl.play().catch(() => { /* falha ignorada */ });
         } catch (e) {
             showToast("Não foi possível carregar o áudio deste trecho: " + formatApiError(e), { kind: "error" });
             btnPlay.textContent = origTxt;
@@ -170,7 +170,7 @@ function createVoicePreviewControl(videoId, tag, candidatesOrStart, quoteEl = nu
             audioEl.src = loadedBlobs.get(clipIndex);
             if (wasVisible) {
                 audioEl.currentTime = 0;
-                audioEl.play().catch(() => {});
+                audioEl.play().catch(() => { /* falha ignorada */ });
             }
         } else if (wasVisible) {
             loadAndPlayCurrentClip();
@@ -274,7 +274,7 @@ function renderSpeakers(videoId, data, knownFriends = []) {
             : (isKnown
                 ? tag
                 : (deduced && !deduced.toLowerCase().startsWith("desconhecid")
-                    ? deduced.split(/[\(—:]/)[0].trim()
+                    ? deduced.split(/[(—:]/)[0].trim()
                     : ""));
 
         let badgeHtml = `<span class="speaker-suggestion">Ainda sem nome</span>`;
@@ -605,7 +605,7 @@ function stopVoiceBankSamplePlayback() {
         try {
             voiceBankSampleAudio.pause();
             voiceBankSampleAudio.src = "";
-        } catch (_) {}
+        } catch (_) { /* falha ignorada */ }
     }
     if (voiceBankPlayingBtn) {
         voiceBankPlayingBtn.textContent = "Ouvir";
@@ -653,7 +653,7 @@ async function playVoiceBankSample(friendName, filename, btnEl) {
         voiceBankSampleAudio.onended = () => {
             if (voiceBankPlayingKey === key) stopVoiceBankSamplePlayback();
         };
-        await voiceBankSampleAudio.play().catch(() => {});
+        await voiceBankSampleAudio.play().catch(() => { /* falha ignorada */ });
     } catch (e) {
         stopVoiceBankSamplePlayback();
         if (btnEl) {

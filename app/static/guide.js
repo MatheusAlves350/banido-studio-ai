@@ -417,7 +417,7 @@
                             trigger.dataset.escDismissed = "1";
                         });
                     }
-                    try { pop.hidePopover(); } catch (_) {}
+                    try { pop.hidePopover(); } catch (_) { /* popover já fechado */ }
                 });
             }, true);
             return;

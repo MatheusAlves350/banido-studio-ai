@@ -280,13 +280,13 @@ function openClipPreview(opts) {
         shuttleDir = 0;
         shuttleRateIdx = 0;
         if (resetRate) {
-            try { video.playbackRate = 1; } catch (_) {}
+            try { video.playbackRate = 1; } catch (_) { /* falha ignorada */ }
         }
     }
 
     function abortActiveFetch() {
         if (activeAbortController) {
-            try { activeAbortController.abort(); } catch (_) {}
+            try { activeAbortController.abort(); } catch (_) { /* falha ignorada */ }
             activeAbortController = null;
         }
     }
@@ -325,7 +325,7 @@ function openClipPreview(opts) {
         } else if (dragMode === "seek") {
             stopShuttle(true);
             const rel = Math.max(0, Math.min(getVideoSpan(), t - w0));
-            try { video.currentTime = rel; } catch (_) {}
+            try { video.currentTime = rel; } catch (_) { /* falha ignorada */ }
             updatePlayhead();
         }
     }
@@ -458,7 +458,7 @@ function openClipPreview(opts) {
             e.preventDefault();
             stopShuttle(true);
             if (video.paused) {
-                video.play().catch(() => {});
+                video.play().catch(() => { /* falha ignorada */ });
             } else {
                 video.pause();
             }
@@ -497,7 +497,7 @@ function openClipPreview(opts) {
                 shuttleRateIdx = Math.min(CLIP_PREVIEW_SHUTTLE_RATES.length - 1, shuttleRateIdx + 1);
             }
             video.playbackRate = CLIP_PREVIEW_SHUTTLE_RATES[shuttleRateIdx];
-            video.play().catch(() => {});
+            video.play().catch(() => { /* falha ignorada */ });
             return;
         }
 
@@ -565,11 +565,11 @@ function openClipPreview(opts) {
         abortActiveFetch();
         stopShuttle(true);
         stopTimelineDrag();
-        try { video.pause(); } catch (_) {}
-        try { video.playbackRate = 1; } catch (_) {}
+        try { video.pause(); } catch (_) { /* falha ignorada */ }
+        try { video.playbackRate = 1; } catch (_) { /* falha ignorada */ }
         video.removeAttribute("src");
         video.src = "";
-        try { video.load(); } catch (_) {}
+        try { video.load(); } catch (_) { /* falha ignorada */ }
         dialog.remove();
     });
 
@@ -610,7 +610,7 @@ function openClipPreview(opts) {
             }
             const headerFps = res.headers && typeof res.headers.get === "function" ? res.headers.get("X-Video-Fps") : null;
             if (res.body && typeof res.body.cancel === "function") {
-                res.body.cancel().catch(() => {});
+                res.body.cancel().catch(() => { /* falha ignorada */ });
             }
             if (closed || !dialog.open || seq !== loadSeq) return;
             if (headerFps) setFps(headerFps);
@@ -623,7 +623,7 @@ function openClipPreview(opts) {
             video.src = streamUrl;
             refresh();
             status.textContent = `Prévia de ${formatSecondsToHHMMSS(a)} a ${formatSecondsToHHMMSS(b)}.`;
-            video.play().catch(() => {});
+            video.play().catch(() => { /* autoplay bloqueado pelo navegador */ });
         } catch (e) {
             if (e && e.name === "AbortError") return;
             if (!closed && seq === loadSeq) {

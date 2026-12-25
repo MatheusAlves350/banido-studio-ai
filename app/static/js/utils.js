@@ -493,7 +493,7 @@ function announceStatus(message, { hasActions = false } = {}) {
         try {
             document.ariaNotify(text);
             return;
-        } catch (_) {}
+        } catch (_) { /* fallback para região live ARIA */ }
     }
     let live = document.getElementById("toast-live");
     if (!live) {
@@ -563,7 +563,7 @@ function _collectFocusCandidates(item, out) {
     if (typeof item === "function") {
         try {
             _collectFocusCandidates(item(), out);
-        } catch (_) {}
+        } catch (_) { /* ignora candidato de foco indisponível */ }
         return;
     }
     if (Array.isArray(item)) {
@@ -575,7 +575,7 @@ function _collectFocusCandidates(item, out) {
             try {
                 const found = document.querySelector(item);
                 if (found) out.push(found);
-            } catch (_) {}
+            } catch (_) { /* seletor inválido ou indisponível */ }
         }
         return;
     }
@@ -967,7 +967,7 @@ function showToast(message, options = {}) {
         });
         try {
             el.showPopover();
-        } catch (_) {}
+        } catch (_) { /* fallback sem suporte a popover */ }
     }
 
     layoutToastStack();

@@ -35,6 +35,7 @@ export BANIDO_BASE_DIR=/tmp/banido_data BANIDO_OBS_DIR=/tmp/banido_obs BANIDO_TE
 mypy app
 python -c "import ast, pathlib; [ast.parse(f.read_text(encoding='utf-8'), filename=str(f)) for f in pathlib.Path('app').rglob('*.py')]"
 find app/static -name '*.js' -print0 | xargs -0 -n1 node --check
+biome lint app/static                          # binário único (versão fixada em biome.json / ci.yml)
 ruff check app tests
 coverage run -m pytest -q -m "not benchmark" && coverage report   # piso: 55%
 ```
@@ -88,6 +89,8 @@ Get-ChildItem installer -Filter '*.ps1' | ForEach-Object {
 # 3. Compilar installer/banido_studio.iss (requer Inno Setup 6.7.1; adicione -InstallInnoSetup para instalar via Chocolatey)
 ./installer/build_installer.ps1 -Version 0.0.0-dev
 ```
+
+- **Biome local (sem `node_modules`):** baixe o binário da versão fixada em `biome.json` (ex.: `curl -sSL -o /tmp/biome https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.12/biome-linux-x64 && chmod +x /tmp/biome`) e execute `/tmp/biome lint app/static` (ou `biome lint app/static` se estiver no `PATH`).
 
 - **Rodar o painel:** `python -m app.main` (ou `Iniciar_Banido_Studio.bat`), em `http://127.0.0.1:8765`.
 - **Instalação completa:** `requirements.txt`, com PyTorch CUDA instalado antes. Ver `README.md`.

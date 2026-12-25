@@ -87,7 +87,7 @@ async function apiErrorFromResponse(res) {
     let data = {};
     try {
         data = await res.json();
-    } catch (_) {}
+    } catch (_) { /* falha ignorada */ }
     const detail = _extractApiDetail(data, res.status);
     return new ApiError(detail, {
         status: res.status,
@@ -207,7 +207,7 @@ async function apiJson(path, methodOrInit = "GET", body = undefined, options = {
     }
 
     let data = {};
-    try { data = await res.json(); } catch (_) {}
+    try { data = await res.json(); } catch (_) { /* falha ignorada */ }
     return data;
 }
 

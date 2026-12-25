@@ -33,7 +33,7 @@ function _writeSidebarStorage(key, value) {
         if (typeof localStorage !== "undefined") {
             localStorage.setItem(key, value);
         }
-    } catch (_) {}
+    } catch (_) { /* falha ignorada */ }
 }
 
 function _syncSidebarStatusPillsUI() {
