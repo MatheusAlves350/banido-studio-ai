@@ -24,19 +24,51 @@ Aplicativo **local** (Windows, abre no navegador) que transforma gravações `.m
 
 ## 3. Comandos
 
-O programa é suportado somente no Windows. O CI roda lint, tipos e testes em Linux e repete os testes em Windows, com Python 3.11 e Node 20, sem torch, Whisper ou SpeechBrain.
+O programa é suportado somente no Windows. O CI (`.github/workflows/ci.yml`) roda `lint-and-test` em `ubuntu-latest` e `windows-test` em `windows-latest` (com Python 3.11 e Node 20, sem torch, Whisper ou SpeechBrain) e consolida ambos no job agregador `ci-gate`.
+
+- **Proteção da branch `main` (`ci-gate`):** o job `ci-gate` (`needs: [lint-and-test, windows-test]`, `if: always()`) exige resultado `success` em todos os jobs obrigatórios e atua como status check único no ruleset `Proteger main` (`id: 28038928`). Ao adicionar qualquer novo job crítico em `.github/workflows/ci.yml`, conecte-o à lista `needs` e à verificação de resultados do `ci-gate` no mesmo PR para que ele passe a bloquear merges automaticamente.
 
 ```bash
 pip install -r requirements-dev.txt
 export BANIDO_BASE_DIR=/tmp/banido_data BANIDO_OBS_DIR=/tmp/banido_obs BANIDO_TEMP_DIR=/tmp/banido_tmp
 
 mypy app
+python -c "import ast, pathlib; [ast.parse(f.read_text(encoding='utf-8'), filename=str(f)) for f in pathlib.Path('app').rglob('*.py')]"
 find app/static -name '*.js' -print0 | xargs -0 -n1 node --check
 ruff check app tests
 coverage run -m pytest -q -m "not benchmark" && coverage report   # piso: 55%
 ```
 
 - **Rodar microbenchmarks sob demanda:** `pytest -m benchmark` (executa localmente os benchmarks de tempo de parede excluídos do CI padrão).
+No Windows (equivalente ao `windows-test`), além de `pytest -q --tb=short`, valide a sintaxe dos scripts PowerShell em `installer/` (`Instalar.ps1`, `InstalarSemPerguntas.ps1` e `Desinstalar.ps1`) via `[System.Management.Automation.Language.Parser]::ParseFile(...)`.
+
+- **Auditar e atualizar o ruleset `Proteger main` (`id: 28038928`):** aplicar a troca de `required_status_checks` em duas etapas seguras — primeiro mesclar a criação de `ci-gate` em `main` e aguardar uma execução verde; depois executar o `PUT` abaixo preservando `enforcement: active`, `deletion` e `non_fast_forward`:
+
+```bash
+# Auditar o ruleset atual (antes e depois da atualização)
+gh api repos/MatheusAlves350/banido-studio-ai/rulesets/28038928 \
+  --jq '{id, name, target, enforcement, conditions, bypass_actors, rules}'
+
+# Atualizar required_status_checks para exigir ci-gate preservando deletion e non_fast_forward
+gh api repos/MatheusAlves350/banido-studio-ai/rulesets/28038928 \
+  --jq '{
+    name,
+    target,
+    enforcement,
+    conditions,
+    bypass_actors: (.bypass_actors // []),
+    rules: (
+      .rules | map(
+        if .type == "required_status_checks" then
+          .parameters.required_status_checks = [{"context": "ci-gate"}]
+        else
+          .
+        end
+      )
+    )
+  }' | gh api --method PUT repos/MatheusAlves350/banido-studio-ai/rulesets/28038928 --input -
+```
+
 - **Rodar o painel:** `python -m app.main` (ou `Iniciar_Banido_Studio.bat`), em `http://127.0.0.1:8765`.
 - **Instalação completa:** `requirements.txt`, com PyTorch CUDA instalado antes. Ver `README.md`.
 - **Release:** `.github/workflows/release.yml` compila o instalador (Inno Setup) em Windows quando uma tag `v*` é enviada.
