@@ -10,15 +10,17 @@ Aplicativo **local** (Windows, abre no navegador) que transforma gravações `.m
 - **Hardware de referência:** GPU NVIDIA com 8 GB de VRAM.
 - **Prioridade:** qualidade acima de velocidade.
 - **Publicação no YouTube é manual** (copiar e colar).
+- **Licença:** GNU GPL-3.0 (repositório público).
 
 ## 2. Regras obrigatórias
 
-1. **Sem coautoria ou atribuição de IA** em commits, PRs, branches, issues e comentários: nada de `Co-Authored-By`, "Generated with …", "Requested by" ou link de sessão.
-2. **Branches** com nome descritivo (`tipo/descricao-curta`, ex.: `fix/capitulo-duracao-zero`). Nunca usar o prefixo `claude/`.
-3. **Não mesclar, não criar tag, não publicar release** sem pedido explícito do mantenedor.
-4. **Nunca pular, desativar ou enfraquecer** teste, lint, tipos ou cobertura para o CI ficar verde.
-5. **Sem dados pessoais ou segredos** no repositório (ele é público): chaves, `.env`, amostras de voz, transcrições reais, caminhos com nome de usuário.
-6. **Não usar `git add -A`.** `Desinstalar_Banido_Studio.bat` pode aparecer como modificado por causa do fim de linha (CRLF). Adicione os arquivos pelo nome.
+1. **Simplicidade em primeiro lugar:** código mínimo para problemas reais, sem recursos extras, abstrações ou configurabilidade não solicitados.
+2. **Sem coautoria ou atribuição de IA** em commits, PRs, branches, issues e comentários: nada de `Co-Authored-By`, "Generated with …", "Requested by" ou link de sessão.
+3. **Branches** com nome descritivo (`tipo/descricao-curta`, ex.: `fix/capitulo-duracao-zero`). Nunca usar o prefixo `claude/`.
+4. **Não mesclar, não criar tag, não publicar release** sem pedido explícito do mantenedor.
+5. **Nunca pular, desativar ou enfraquecer** teste, lint, tipos ou cobertura para o CI ficar verde.
+6. **Sem dados pessoais ou segredos** no repositório (ele é público): chaves, `.env`, amostras de voz, transcrições reais, caminhos com nome de usuário.
+7. **Não usar `git add -A`.** `Desinstalar_Banido_Studio.bat` pode aparecer como modificado por causa do fim de linha (CRLF). Adicione os arquivos pelo nome.
 
 ## 3. Comandos
 
@@ -74,10 +76,11 @@ Detalhes em `docs/ARCHITECTURE.md`.
    - caminhos vindos do usuário ficam contidos nas pastas permitidas;
    - chaves sempre mascaradas; o relatório de problema é sanitizado;
    - atualizador confere tamanho e SHA-256 do instalador. **Não renomear** `BanidoStudio-Setup.exe` nem `BanidoStudio-Setup.exe.sha256`.
-5. **XSS:** todo valor em `innerHTML` passa por `escapeHtml`/`esc` (`tests/test_innerhtml_seguro.py`).
-6. **Nova variável `BANIDO_*`:** incluir no editor de `.env` ou em `FORA_DO_EDITOR`, com o motivo (`tests/test_env_settings.py`).
-7. **Zero chamadores estáticos não prova código morto:** há reexportações e acesso dinâmico. Buscar também pelo nome em texto, inclusive nos testes.
-8. **Windows é o alvo real:** atenção a `cp1252`/UTF-8, caminhos UNC e longos, `subprocess` sem janela. O que depende de Windows ou GPU e não foi testado deve ser declarado como **não verificado**.
+5. **Substituição segura de vídeo original:** nunca sobrescrever ou substituir o arquivo original sem validar **duração e tamanho** do temporário; descartar o temporário inválido e cobrir com teste de temporário truncado (lição do PR `#172`).
+6. **XSS:** todo valor em `innerHTML` passa por `escapeHtml`/`esc` (`tests/test_innerhtml_seguro.py`).
+7. **Nova variável `BANIDO_*`:** incluir no editor de `.env` ou em `FORA_DO_EDITOR`, com o motivo (`tests/test_env_settings.py`).
+8. **Zero chamadores estáticos não prova código morto:** há reexportações e acesso dinâmico. Buscar também pelo nome em texto, inclusive nos testes.
+9. **Windows é o alvo real:** atenção a `cp1252`/UTF-8, caminhos UNC e longos, `subprocess` sem janela. O que depende de Windows ou GPU e não foi testado deve ser declarado como **não verificado**.
 
 ## 6. Interface e texto
 
@@ -97,11 +100,12 @@ Detalhes em `docs/ARCHITECTURE.md`.
 | Publicação via API do YouTube, Shorts/vertical, monetização | Fora de escopo |
 | Assinatura digital do instalador | Sem interesse por ora |
 | Migração para Rust | Descartada (`docs/referencia-rust/` é só referência) |
-| Dividir arquivos apenas por tamanho | Não fazer (issue #14 encerrada) |
-| Normalização de áudio | Manter passada única |
+| Comparação de modelos de transcrição (D6 / PR `#43` / issue `#62`) | Descartada |
+| Dividir arquivos apenas por tamanho | Não fazer (issue `#14` encerrada) |
+| Normalização de áudio | Manter passada única e preservar o mix original (Faixa 1) como faixa extra de backup lossless, com opção de desativar e botão para remover depois |
 | Modo `ai_only` e subpastas do OBS | Manter o comportamento atual |
-| Limite de tokens em vídeo longo (#128) | O aviso atual basta |
-| Versões de `ctranslate2`/`torch` (#127) | Não fixar ainda; observar o subprocesso isolado |
+| Limite de tokens em vídeo longo (`#128`) | O aviso atual basta |
+| Versões de `ctranslate2`/`torch` (`#127`) | Não fixar ainda; observar o subprocesso isolado |
 | `app/obs_fixer.py` | Não alterar sem pedido |
 
 ## 8. Armadilhas conhecidas
