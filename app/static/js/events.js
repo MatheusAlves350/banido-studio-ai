@@ -175,6 +175,7 @@ function setupEventListeners() {
     document.getElementById("btn-reanalyze-ai").addEventListener("click", reanalyzeAiOnly);
     document.getElementById("btn-retry-ai-only").addEventListener("click", reanalyzeAiOnly);
     document.getElementById("btn-reset-process").addEventListener("click", resetProcessing);
+    document.getElementById("btn-retry-now")?.addEventListener("click", startProcessing);
     document.getElementById("btn-retry-process").addEventListener("click", () => resetProcessing(true));
     document.getElementById("btn-clear-google-key")?.addEventListener("click", () => clearSavedApiKey("google"));
     document.getElementById("btn-clear-nvidia-key")?.addEventListener("click", () => clearSavedApiKey("nvidia"));

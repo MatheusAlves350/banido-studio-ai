@@ -240,16 +240,29 @@ def reset_video(video_id: int):
             if v_cur and v_cur.get("file_path"):
                 _cleanup_orphan_audio_norm_temps(Path(v_cur["file_path"]))
 
-    restore_prev = (cancelled_job_id is not None and has_video_data(video_id))
+    restore_prev = has_video_data(video_id)
+    if restore_prev:
+        if cancelled_job_id is not None:
+            status_msg = "Processamento cancelado (transcrição e .SRT já salvos foram preservados! Clique em Re-analisar só com IA)."
+        else:
+            status_msg = "Status de erro limpo (transcrição e .SRT já salvos foram preservados! Clique em Re-analisar só com IA)."
+    else:
+        status_msg = ""
     reset_video_status(
         video_id,
-        "Processamento cancelado (transcrição e .SRT já salvos foram preservados! Clique em Re-analisar só com IA)." if restore_prev else "",
+        status_msg,
         restore_completed=restore_prev
     )
+    if cancelled_job_id is not None:
+        resp_msg = "Processamento cancelado e status restaurado."
+    elif restore_prev:
+        resp_msg = "Status de erro limpo e transcrição salva restaurada."
+    else:
+        resp_msg = "Status do vídeo resetado com sucesso."
     return {
         "success": True,
         "cancelled_job_id": cancelled_job_id,
-        "message": "Processamento cancelado e status restaurado." if cancelled_job_id else "Status do vídeo resetado com sucesso."
+        "message": resp_msg
     }
 
 

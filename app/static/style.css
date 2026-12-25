@@ -719,10 +719,12 @@ progress.progress-bar::-moz-progress-bar {
 .progress-note { margin-top: 10px; font-size: 0.78125rem; color: var(--faint); }
 
 .error-card { border-left: 3px solid var(--err); }
-.error-row, .warning-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.error-row { display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
+.warning-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .error-text { flex: 1; min-width: 240px; font-size: 0.84375rem; }
 #error-title { color: var(--err); margin-right: 6px; }
-.error-actions { display: flex; gap: 8px; }
+.error-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--line-soft); }
+.error-contextual-actions { display: contents; }
 .error-todo { margin: 6px 0 0; color: var(--text); }
 .error-tech { margin-top: 8px; font-size: 0.75rem; color: var(--muted); }
 .error-tech summary { cursor: pointer; }

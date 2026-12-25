@@ -159,3 +159,82 @@ def test_erro_de_disco_identifica_pasta_e_espaco_do_volume_afetado(monkeypatch, 
     assert str(win_obs) in info_win["todo"]
     assert "0,8 GB" in info_win["todo"]
 
+
+def _inserir_video_teste(tmp_path, prefixo="rst"):
+    from app.database import get_connection
+
+    nome = f"{prefixo}_{uuid.uuid4().hex[:8]}.mkv"
+    conn = get_connection()
+    conn.execute(
+        "INSERT INTO videos (filename, file_path, status) VALUES (?, ?, 'unprocessed')",
+        (nome, str(tmp_path / nome)),
+    )
+    conn.commit()
+    vid = conn.execute("SELECT id FROM videos WHERE filename=?", (nome,)).fetchone()[0]
+    conn.close()
+    return vid
+
+
+def test_reset_video_com_erro_preserva_checkpoint_quando_ha_video_data(tmp_path):
+    import json
+    from app.database import get_connection, get_video_by_id, has_video_data
+
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+    vid = _inserir_video_teste(tmp_path, "rst_com_dados")
+    conn = get_connection()
+    conn.execute(
+        "INSERT OR REPLACE INTO video_data (video_id, data_json) VALUES (?, ?)",
+        (vid, json.dumps({"segments": [{"start": 0.0, "end": 2.5, "text": "Fala salva"}]})),
+    )
+    conn.commit()
+    conn.close()
+    update_video_progress(vid, "Erro: 429 RESOURCE_EXHAUSTED", 0.0, "error")
+
+    detalhes_erro = client.get(f"/api/video/{vid}?include_data=false").json()
+    assert detalhes_erro["has_video_data"] is True
+    assert detalhes_erro["error_info"]["code"] == "limite_ia"
+
+    detalhes_completo = client.get(f"/api/video/{vid}?include_data=true").json()
+    assert detalhes_completo["has_video_data"] is True
+
+    resp = client.post(f"/api/reset/{vid}")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["success"] is True
+    assert body["cancelled_job_id"] is None
+    assert "transcrição salva restaurada" in body["message"]
+
+    atual = get_video_by_id(vid, include_data=True)
+    assert atual is not None
+    assert atual["status"] == "completed"
+    assert atual["progress_pct"] == 1.0
+    assert "Re-analisar só com IA" in (atual["progress_msg"] or "")
+    assert has_video_data(vid) is True
+    assert atual["data"]["segments"][0]["text"] == "Fala salva"
+
+
+def test_reset_video_com_erro_sem_video_data_volta_para_unprocessed(tmp_path):
+    from app.database import get_video_by_id, has_video_data
+
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+    vid = _inserir_video_teste(tmp_path, "rst_sem_dados")
+    update_video_progress(vid, "Erro: CUDA out of memory", 0.0, "error")
+
+    detalhes_erro = client.get(f"/api/video/{vid}?include_data=false").json()
+    assert detalhes_erro["has_video_data"] is False
+    assert detalhes_erro["error_info"]["code"] == "sem_memoria_gpu"
+
+    resp = client.post(f"/api/reset/{vid}")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["success"] is True
+    assert body["cancelled_job_id"] is None
+    assert "resetado com sucesso" in body["message"]
+
+    atual = get_video_by_id(vid, include_data=False)
+    assert atual is not None
+    assert atual["status"] == "unprocessed"
+    assert atual["progress_pct"] == 0.0
+    assert has_video_data(vid) is False
+
+
