@@ -952,7 +952,9 @@ async function runVideoPollTick(videoId, generation) {
         }
     } finally {
         videoPollInFlight = false;
-        scheduleVideoPoll(videoId, generation, 1500);
+        // Reagenda o alvo atual: se o acompanhamento foi parado e reiniciado durante a consulta,
+        // o novo ciclo não pode morrer.
+        if (videoPollTargetId !== null) scheduleVideoPoll(videoPollTargetId, videoPollGeneration, 1500);
     }
 }
 

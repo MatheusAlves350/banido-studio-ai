@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from app.system_memory import get_system_memory
+from app.win_fs import safe_replace_windows
 from app.win_subproc import run_silent
 
 SAMPLE_INTERVAL_SEC = 5
@@ -260,7 +261,7 @@ def _find_wevtutil() -> str | None:
 
 
 def _atomic_write_text(target: Path, text: str, encoding: str = "utf-8") -> None:
-    """Grava texto em arquivo temporário na mesma pasta e substitui atomicamente com os.replace."""
+    """Grava texto em arquivo temporário na mesma pasta e substitui atomicamente."""
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp")
     tmp_path = Path(tmp_name)
@@ -271,7 +272,7 @@ def _atomic_write_text(target: Path, text: str, encoding: str = "utf-8") -> None
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp_path, target)
+        safe_replace_windows(tmp_path, target)
     except BaseException:
         if not closed:
             try:

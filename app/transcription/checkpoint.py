@@ -11,6 +11,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from app.win_fs import safe_replace_windows
+
 WHISPER_CHECKPOINT_JSONL = "whisper_checkpoint.jsonl"
 WHISPER_CHECKPOINT_LEGACY_JSON = "whisper_checkpoint.json"
 
@@ -93,7 +95,7 @@ def _write_atomic_jsonl(jsonl_path: Path, records: list[dict[str, Any]]) -> None
         for rec in records:
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
         fh.flush()
-    os.replace(str(tmp_path), str(jsonl_path))
+    safe_replace_windows(tmp_path, jsonl_path)
 
 
 def _safe_unlink(path: Path) -> None:
@@ -246,6 +248,11 @@ def _load_from_jsonl(
                             corrupted_reset = True
                             break
 
+                        # Um bloco que falhou ao gravar deixa um buraco: descarta dali em diante para retranscrever
+                        if chunk_idx > completed_chunks + 1 and not (completed_chunks == 0 and rec.get("migrated")):
+                            needs_truncate = True
+                            break
+
                         # Ignorar índices duplicados ou não monotônicos no carregamento
                         if chunk_idx > completed_chunks:
                             raw_segments.extend(segs)
@@ -333,6 +340,7 @@ def _load_and_migrate_legacy_json(
         discord_count=discord_count,
         carryover_sec=carryover_sec,
     )
+    chunk_rec["migrated"] = True  # um único registro que já reúne os blocos 1..N
     try:
         _write_atomic_jsonl(jsonl_path, [header_rec, chunk_rec])
     except OSError:

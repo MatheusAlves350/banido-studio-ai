@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from app.config import VOICE_BANK_DIR, MODELS_DIR, HOST_SPEAKER_NAME
 from app.audio_pipeline import DISCORD_NORM_FILTER, get_audio_stream_count_and_duration
-from app.win_fs import safe_replace_windows
+from app.win_fs import safe_rename_windows, safe_replace_windows
 from app.win_subproc import run_silent
 
 _classifier = None
@@ -149,10 +149,10 @@ def rename_voice_profile(old_name: str, new_name: str) -> dict[str, Any]:
     if same_key and src_dir.name.lower() == sanitized_new.lower():
         # Renomeação em duas etapas para sistemas de arquivos case-insensitive (Windows)
         tmp_dir = VOICE_BANK_DIR / f".rename_tmp_{uuid.uuid4().hex[:8]}"
-        src_dir.rename(tmp_dir)
-        tmp_dir.rename(dst_dir)
+        safe_rename_windows(src_dir, tmp_dir)
+        safe_rename_windows(tmp_dir, dst_dir)
     else:
-        src_dir.rename(dst_dir)
+        safe_rename_windows(src_dir, dst_dir)
 
     meta_file = dst_dir / "profile_meta.json"
     if meta_file.is_file():

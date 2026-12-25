@@ -56,6 +56,12 @@ _SNAPSHOT_SETTING_KEYS = (K_START_AT, K_AFTER, K_POWER_OK, K_POWER_ACTION, K_POW
 _TICK_SETTING_KEYS = (K_POWER_ACTION, K_POWER_DEADLINE, K_START_AT, K_ACTIVE, K_ROUND_START, K_AFTER)
 
 
+def forget_db_state() -> None:
+    """Faz a tabela da fila ser conferida de novo (usar quando o banco é apagado ou recriado)."""
+    with _schema_lock:
+        _initialized_db_paths.clear()
+
+
 def ensure_table(conn: sqlite3.Connection | None = None) -> None:
     db_key = str(Path(database.DB_PATH).resolve())
     with _schema_lock:

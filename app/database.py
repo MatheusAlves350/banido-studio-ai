@@ -48,6 +48,12 @@ def get_connection() -> sqlite3.Connection:
     return conn
 
 
+def forget_db_state() -> None:
+    """Esquece o que já foi preparado no banco (usar quando o arquivo é apagado ou recriado)."""
+    with _wal_lock:
+        _wal_initialized_paths.clear()
+
+
 DEFAULT_GAMES_HISTORY = [
     "Overwatch 2",
     "Forza Horizon 5",

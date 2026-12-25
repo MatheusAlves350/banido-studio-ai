@@ -570,6 +570,8 @@ def _migrate_restored_db() -> None:
     """
     from app import database, queue_manager
 
+    database.forget_db_state()
+    queue_manager.forget_db_state()
     database.init_db()
     queue_manager.ensure_table()
     database.reset_interrupted_tasks()
@@ -599,6 +601,8 @@ def restore_backup(zip_path: Path) -> dict[str, Any]:
 
         # Recria o banco do zero com o esquema limpo da aplicação antes de importar apenas os dados permitidos
         _remove_db_files(config.DB_PATH)
+        database.forget_db_state()
+        queue_manager.forget_db_state()
         database.init_db()
         queue_manager.ensure_table()
 
