@@ -13,10 +13,10 @@ import soundfile as sf
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
-from app.ai.youtube import _parse_ts_to_seconds, _seconds_to_hhmmss, normalize_youtube_chapters
+from app.ai.youtube import normalize_youtube_chapters
 from app.lossless_media import _build_chapter_entries, _ms_to_mkv_time
+from app.timecode import format_seconds_to_hhmmss, parse_timestamp_to_seconds
 from app.transcription.chunking import _find_chunk_boundaries, _find_tail_silence_split
-from app.transcription.runtime import format_hhmmss
 from app.transcription.srt import seconds_to_srt_time
 
 # Poucos exemplos por teste para o CI continuar rápido; sem limite de tempo por exemplo.
@@ -39,15 +39,15 @@ def _hms_para_seg(txt: str) -> float:
 @given(segundos)
 def test_hhmmss_ida_e_volta(sec):
     """Converter segundos em 00:00:00 e voltar devolve o mesmo valor arredondado."""
-    txt = _seconds_to_hhmmss(sec)
-    assert _parse_ts_to_seconds(txt) == round(sec)
+    txt = format_seconds_to_hhmmss(sec, mode="round")
+    assert parse_timestamp_to_seconds(txt) == round(sec)
 
 
 @RAPIDO
 @given(segundos)
 def test_format_hhmmss_nunca_passa_do_valor(sec):
     """O relógio da transcrição corta as frações; nunca adianta o tempo."""
-    txt = format_hhmmss(sec)
+    txt = format_seconds_to_hhmmss(sec, mode="truncate")
     assert 0 <= sec - _hms_para_seg(txt) < 1
 
 
@@ -77,7 +77,7 @@ def test_tempo_mkv_ida_e_volta(ms):
 
 capitulo_bruto = st.fixed_dictionaries({
     "timestamp": st.one_of(
-        segundos.map(_seconds_to_hhmmss),
+        segundos.map(lambda s: format_seconds_to_hhmmss(s, mode="round")),
         segundos.map(lambda s: f"{s:.1f}"),
         st.sampled_from(["", "abc", "-5", "1:2:3:4", "00:61:00"]),
     ),
@@ -93,7 +93,7 @@ def test_capitulos_youtube_sempre_validos(caps, duracao):
     out = normalize_youtube_chapters(caps, duration_sec=duracao)
     assert out, "sempre há pelo menos o capítulo inicial"
     assert out[0]["timestamp"] == "00:00:00"
-    tempos = [_parse_ts_to_seconds(c["timestamp"]) for c in out]
+    tempos = [parse_timestamp_to_seconds(c["timestamp"]) for c in out]
     assert all(b - a >= 10 for a, b in zip(tempos, tempos[1:]))
     assert all(c["title"].strip() for c in out)
     if duracao:
@@ -110,7 +110,7 @@ momento = st.fixed_dictionaries({
     "title": textos,
 })
 capitulo_mkv = st.fixed_dictionaries({
-    "timestamp": st.one_of(segundos.map(_seconds_to_hhmmss), segundos),
+    "timestamp": st.one_of(segundos.map(lambda s: format_seconds_to_hhmmss(s, mode="round")), segundos),
     "title": textos,
 })
 

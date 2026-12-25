@@ -20,6 +20,7 @@ from app.audio_pipeline import (
     read_stderr_tail,
     run_ffmpeg_with_progress,
 )
+from app.timecode import format_seconds_to_hhmmss, parse_timestamp_to_seconds
 from app.win_fs import (
     is_windows_lock_error,
     safe_rename_windows,
@@ -455,29 +456,6 @@ def export_lossless_highlight(
         }
 
 
-def _parse_ts_sec(val: Any) -> float | None:
-    if isinstance(val, (int, float)):
-        return float(val)
-    if not isinstance(val, str):
-        return None
-    s = val.strip()
-    if not s:
-        return None
-    try:
-        return float(s)
-    except ValueError:
-        pass
-    parts = s.split(":")
-    try:
-        if len(parts) == 3:
-            return float(parts[0]) * 3600 + float(parts[1]) * 60 + float(parts[2])
-        if len(parts) == 2:
-            return float(parts[0]) * 60 + float(parts[1])
-    except ValueError:
-        return None
-    return None
-
-
 def _ms_to_mkv_time(ms: int) -> str:
     ms = max(0, int(ms))
     hrs = ms // 3600000
@@ -507,7 +485,7 @@ def _build_chapter_entries(
         for c in chapters or []:
             if not isinstance(c, dict):
                 continue
-            st = _parse_ts_sec(c.get("timestamp") or c.get("time"))
+            st = parse_timestamp_to_seconds(c.get("timestamp") or c.get("time"))
             # Compara já arredondado: 0,9996 s num vídeo de 1 s viraria um capítulo de duração zero.
             if st is None or st < 0 or int(round(st * 1000)) >= total_ms:
                 continue
@@ -522,12 +500,12 @@ def _build_chapter_entries(
         for h in highlights or []:
             if not isinstance(h, dict):
                 continue
-            st = _parse_ts_sec(h.get("start"))
+            st = parse_timestamp_to_seconds(h.get("start"))
             if st is None:
-                st = _parse_ts_sec(h.get("start_time"))
-            et = _parse_ts_sec(h.get("end"))
+                st = parse_timestamp_to_seconds(h.get("start_time"))
+            et = parse_timestamp_to_seconds(h.get("end"))
             if et is None:
-                et = _parse_ts_sec(h.get("end_time"))
+                et = parse_timestamp_to_seconds(h.get("end_time"))
             if st is None or st < 0 or int(round(st * 1000)) >= total_ms:
                 continue
             start_ms = int(round(st * 1000))
@@ -749,11 +727,6 @@ def embed_chapters_into_mkv(
         }
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
-
-
-def _fmt_hhmmss(sec: float) -> str:
-    s = max(0, int(sec))
-    return f"{s // 3600:02d}:{(s % 3600) // 60:02d}:{s % 60:02d}"
 
 
 def prepare_single_pass_norm(mkv_path: Path) -> dict[str, Any]:
@@ -1025,7 +998,7 @@ def normalize_mkv_audio_lossless(
 
     orig_audio = info["audio_streams"]
     total_dur = info["duration"]
-    total_str = _fmt_hhmmss(total_dur)
+    total_str = format_seconds_to_hhmmss(total_dur, mode="truncate")
 
     filter_complex = YOUTUBE_GOLD_FILTER_MULTI if orig_audio >= 3 else YOUTUBE_GOLD_FILTER_SINGLE
     mode_label = f"Multi-faixa ({orig_audio} faixas: Mix Geral + Discord isolado)" if orig_audio >= 3 else f"Faixa única ({orig_audio} faixa)"

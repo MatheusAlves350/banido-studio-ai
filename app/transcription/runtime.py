@@ -61,13 +61,6 @@ def _register_cuda_dll_dirs():
             pass
 
 
-def format_hhmmss(seconds: float) -> str:
-    hrs = int(seconds // 3600)
-    mins = int((seconds % 3600) // 60)
-    secs = int(seconds % 60)
-    return f"{hrs:02d}:{mins:02d}:{secs:02d}"
-
-
 def _log_memory_status(prefix: str = "[MEMÓRIA]"):
     try:
         snapshot = get_system_memory()

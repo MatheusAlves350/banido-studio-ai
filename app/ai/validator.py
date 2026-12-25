@@ -11,7 +11,8 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
-from app.ai.youtube import YT_MAX_DESC_CHARS, YT_MAX_TAGS_CHARS, _parse_ts_to_seconds
+from app.ai.youtube import YT_MAX_DESC_CHARS, YT_MAX_TAGS_CHARS
+from app.timecode import parse_timestamp_to_seconds
 from app.win_subproc import run_silent
 
 YT_TITLE_MAX = 100
@@ -156,7 +157,7 @@ def validate_youtube_metadata(
         issues.append(_issue("aviso", "tags", f"As tags somam {len(csv)} caracteres; o recomendado é até {YT_MAX_TAGS_CHARS}."))
 
     chapters = ai_data.get("chapters") or []
-    secs = [_parse_ts_to_seconds(c.get("timestamp")) for c in chapters if isinstance(c, dict)]
+    secs = [parse_timestamp_to_seconds(c.get("timestamp")) for c in chapters if isinstance(c, dict)]
     if not secs or secs[0] is None or secs[0] != 0:
         issues.append(_issue("erro", "capitulos", "O primeiro capítulo precisa começar em 00:00:00, senão o YouTube ignora todos."))
     if len(secs) < YT_MIN_CHAPTERS:

@@ -10,8 +10,8 @@ from typing import Any
 
 from PIL import Image, ImageFilter, ImageStat
 
-from app.ai.youtube import _seconds_to_hhmmss
 from app.mosaic_generator import extract_frames
+from app.timecode import format_seconds_to_hhmmss
 
 THUMB_W, THUMB_H = 1280, 720
 CANDIDATES = 10
@@ -163,7 +163,7 @@ def generate_thumbnails(
                 im.convert("RGB").save(dest, quality=92)
             results.append({
                 "name": dest.name, "url": f"/mosaics/{dest.name}", "time": round(t, 1),
-                "time_label": _seconds_to_hhmmss(t), "sharpness": round(q["sharpness"], 1),
+                "time_label": format_seconds_to_hhmmss(t, mode="round"), "sharpness": round(q["sharpness"], 1),
             })
         return results
     finally:

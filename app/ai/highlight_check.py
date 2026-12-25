@@ -9,7 +9,7 @@ início e fim de frase.
 """
 from typing import Any
 
-from app.ai.youtube import _seconds_to_hhmmss
+from app.timecode import format_seconds_to_hhmmss
 
 PAD_BEFORE = 0.5      # folga antes da primeira fala
 PAD_AFTER = 1.0       # folga depois da última fala
@@ -103,7 +103,7 @@ def refine_highlight(
             sug_start = new_start
             new_start = start
         elif abs(new_start - start) >= 0.5:
-            notes.append(f"início ajustado de {_seconds_to_hhmmss(start)} para {_seconds_to_hhmmss(new_start)}")
+            notes.append(f"início ajustado de {format_seconds_to_hhmmss(start, mode='round')} para {format_seconds_to_hhmmss(new_start, mode='round')}")
         start_final = new_start
     else:
         start_final = start
@@ -119,7 +119,7 @@ def refine_highlight(
             sug_end = new_end
             new_end = end
         elif abs(new_end - end) >= 0.5:
-            notes.append(f"fim ajustado de {_seconds_to_hhmmss(end)} para {_seconds_to_hhmmss(new_end)}")
+            notes.append(f"fim ajustado de {format_seconds_to_hhmmss(end, mode='round')} para {format_seconds_to_hhmmss(new_end, mode='round')}")
         end_final = new_end
     else:
         end_final = end
@@ -150,8 +150,8 @@ def refine_highlight(
     out.update({
         "start": round(start_final, 2),
         "end": round(end_final, 2),
-        "start_time": _seconds_to_hhmmss(start_final),
-        "end_time": _seconds_to_hhmmss(end_final),
+        "start_time": format_seconds_to_hhmmss(start_final, mode="round"),
+        "end_time": format_seconds_to_hhmmss(end_final, mode="round"),
         "needs_review": review,
         "adjust_note": "; ".join(notes),
     })

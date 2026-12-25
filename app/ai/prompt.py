@@ -1,6 +1,6 @@
 """Prompt do sistema, formatação da transcrição e prompt manual do Claude Web."""
 from app.config import HOST_SPEAKER_NAME, GROUP_NAME
-from app.ai.youtube import _seconds_to_hhmmss
+from app.timecode import format_seconds_to_hhmmss
 
 
 SYSTEM_PROMPT = f"""Você é o Diretor Criativo e Editor-Chefe do canal gamer "{GROUP_NAME}".
@@ -113,7 +113,7 @@ def format_transcript_for_ai(
 
     for seg in segments:
         s_sec = seg["start"]
-        ts_str = _seconds_to_hhmmss(s_sec)
+        ts_str = format_seconds_to_hhmmss(s_sec, mode="round")
 
         w_idx = int(s_sec // 5)
         hype_tag = ""
