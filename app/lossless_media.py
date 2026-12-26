@@ -267,24 +267,10 @@ def build_vertical_video_filter(
     return f"[0:v:0]crop='min(iw,ih*9/16)':'min(ih,iw*16/9)',scale={w}:{h}:flags=lanczos,setsar=1[vout]"
 
 
-def export_lossless_highlight(
-    mkv_path: Path,
-    start_sec: float,
-    end_sec: float,
-    clip_title: str,
-    boost_discord: bool = True,
-    keep_all_tracks: bool = False,
-    exact_cut: bool = False,
-    orientation: str = "16_9",
-    container: str = "mkv",
-    vertical_layout: str = "center_crop",
-    cam_corner: str = "top_left",
-) -> dict[str, Any]:
-    orientation = orientation if orientation in VALID_ORIENTATIONS else "16_9"
-    container = container if container in VALID_CONTAINERS else "mkv"
-    vertical_layout = vertical_layout if vertical_layout in VALID_VERTICAL_LAYOUTS else "center_crop"
-    cam_corner = cam_corner if cam_corner in VALID_CAM_CORNERS else "top_left"
+_PRIMARY_AAC_ARGS = ("-c:a:0", "aac", "-b:a:0", "320k", "-ar:a:0", "48000", "-ac:a:0", "2")
 
+
+def _build_highlight_output_path(mkv_path: Path, clip_title: str, container: str) -> Path:
     CLIPS_DIR.mkdir(parents=True, exist_ok=True)
     clean_clip_name = sanitize_filename(clip_title, max_len=80) or "Highlight"
 
@@ -292,11 +278,10 @@ def export_lossless_highlight(
     match_date = re.match(r"^(\d{4}-\d{2}-\d{2}\s+\d{2}-\d{2}-\d{2})", mkv_path.stem)
     source_prefix = match_date.group(1) if match_date else sanitize_filename(mkv_path.stem, max_len=45)
     ext = ".mp4" if container == "mp4" else ".mkv"
-    output_clip_path = _unique_path(CLIPS_DIR / f"{source_prefix} - Corte - {clean_clip_name}{ext}")
+    return _unique_path(CLIPS_DIR / f"{source_prefix} - Corte - {clean_clip_name}{ext}")
 
-    dur = max(1.0, float(end_sec) - float(start_sec))
-    start_sec = max(0.0, float(start_sec))
 
+def _probe_highlight_source(mkv_path: Path) -> tuple[int, bool, float, str, int]:
     already_normalized = False
     source_duration = 0.0
     primary_audio_codec = ""
@@ -314,11 +299,62 @@ def export_lossless_highlight(
             primary_audio_channels = int(channels[0] or 0)
     except Exception:
         stream_count = 1
+    return stream_count, already_normalized, source_duration, primary_audio_codec, primary_audio_channels
 
+
+def _build_highlight_audio_args(
+    *,
+    stream_count: int,
+    already_normalized: bool,
+    boost_discord: bool,
+    primary_audio_codec: str,
+    primary_audio_channels: int,
+    effective_keep_all: bool,
+    reencode_video: bool,
+    container: str,
+) -> tuple[str | None, list[str], list[str]]:
+    if already_normalized or not boost_discord:
+        # Se o MKV já teve a Faixa 1 normalizada no padrão YouTube Gold, evita normalizar 2x
+        mp4_audio_needs_transcode = container == "mp4" and (primary_audio_codec != "aac" or primary_audio_channels > 2)
+        map_args = ["-map", "0:a" if effective_keep_all else "0:a:0"]
+        codec_args = list(_PRIMARY_AAC_ARGS) if (reencode_video or mp4_audio_needs_transcode) else ["-c:a", "copy"]
+        if reencode_video and effective_keep_all and stream_count > 1:
+            for a_idx in range(1, stream_count):
+                codec_args.extend([f"-c:a:{a_idx}", "aac", f"-b:a:{a_idx}", "192k"])
+        return None, map_args, codec_args
+
+    audio_filter = YOUTUBE_GOLD_FILTER_MULTI if stream_count >= 3 else YOUTUBE_GOLD_FILTER_SINGLE
+    map_args = ["-map", "[aout]"]
+    codec_args = list(_PRIMARY_AAC_ARGS)
+    if effective_keep_all and stream_count > 1:
+        extra_codec = "aac" if reencode_video else "copy"
+        for a_idx in range(1, stream_count):
+            map_args.extend(["-map", f"0:a:{a_idx}"])
+            codec_args.extend([f"-c:a:{a_idx}", extra_codec])
+    return audio_filter, map_args, codec_args
+
+
+def _build_highlight_ffmpeg_cmd(
+    *,
+    mkv_path: Path,
+    output_clip_path: Path,
+    start_sec: float,
+    dur: float,
+    stream_count: int,
+    already_normalized: bool,
+    boost_discord: bool,
+    primary_audio_codec: str = "",
+    primary_audio_channels: int = 0,
+    keep_all_tracks: bool = False,
+    exact_cut: bool = False,
+    orientation: str = "16_9",
+    container: str = "mkv",
+    vertical_layout: str = "center_crop",
+    cam_corner: str = "top_left",
+) -> list[str]:
     # MP4 sempre força faixa única de áudio estéreo para compatibilidade com players e plataformas
     effective_keep_all = bool(keep_all_tracks) and container == "mkv"
     reencode_video = (orientation == "9_16") or bool(exact_cut)
-    effective_exact_cut = reencode_video
 
     video_codec_args = (
         ["-c:v", "libx264", "-preset", "fast", "-crf", "16", "-pix_fmt", "yuv420p"]
@@ -344,92 +380,126 @@ def export_lossless_highlight(
     )
     video_map = "[vout]" if video_filter else "0:v:0"
 
-    if already_normalized or not boost_discord:
-        # Se o MKV já teve a Faixa 1 normalizada no padrão YouTube Gold, evita normalizar 2x
-        mp4_audio_needs_transcode = container == "mp4" and (primary_audio_codec != "aac" or primary_audio_channels > 2)
-        audio_codec_args = (
-            ["-c:a:0", "aac", "-b:a:0", "320k", "-ar:a:0", "48000", "-ac:a:0", "2"]
-            if (reencode_video or mp4_audio_needs_transcode)
-            else ["-c:a", "copy"]
-        )
-        cmd = [
-            "ffmpeg",
-            "-y",
-            *seek_args,
-            "-t",
-            f"{dur:.2f}",
-        ]
-        if video_filter:
-            cmd.extend(["-filter_complex", video_filter])
-        cmd.extend(
-            [
-                "-map",
-                video_map,
-                "-map",
-                "0:a" if effective_keep_all else "0:a:0",
-                *video_codec_args,
-                *audio_codec_args,
-            ]
-        )
-        if reencode_video and effective_keep_all and stream_count > 1:
-            for a_idx in range(1, stream_count):
-                cmd.extend([f"-c:a:{a_idx}", "aac", f"-b:a:{a_idx}", "192k"])
-        cmd.extend(["-avoid_negative_ts", "make_zero", *mp4_flags, str(output_clip_path)])
-    else:
-        audio_filter = YOUTUBE_GOLD_FILTER_MULTI if stream_count >= 3 else YOUTUBE_GOLD_FILTER_SINGLE
-        combined_filter = f"{video_filter};{audio_filter}" if video_filter else audio_filter
-        cmd = [
-            "ffmpeg",
-            "-y",
-            *seek_args,
-            "-t",
-            f"{dur:.2f}",
-            "-filter_complex",
-            combined_filter,
+    audio_filter, audio_map_args, audio_codec_args = _build_highlight_audio_args(
+        stream_count=stream_count,
+        already_normalized=already_normalized,
+        boost_discord=boost_discord,
+        primary_audio_codec=primary_audio_codec,
+        primary_audio_channels=primary_audio_channels,
+        effective_keep_all=effective_keep_all,
+        reencode_video=reencode_video,
+        container=container,
+    )
+    filter_parts = [f for f in (video_filter, audio_filter) if f]
+    filter_complex = ";".join(filter_parts) if filter_parts else None
+
+    cmd = ["ffmpeg", "-y", *seek_args, "-t", f"{dur:.2f}"]
+    if filter_complex:
+        cmd.extend(["-filter_complex", filter_complex])
+    cmd.extend(
+        [
             "-map",
             video_map,
-            "-map",
-            "[aout]",
+            *audio_map_args,
+            *video_codec_args,
+            *audio_codec_args,
+            "-avoid_negative_ts",
+            "make_zero",
+            *mp4_flags,
+            str(output_clip_path),
         ]
-        if effective_keep_all and stream_count > 1:
-            for a_idx in range(1, stream_count):
-                cmd.extend(["-map", f"0:a:{a_idx}"])
-        cmd.extend(
-            [
-                *video_codec_args,
-                "-c:a:0",
-                "aac",
-                "-b:a:0",
-                "320k",
-                "-ar:a:0",
-                "48000",
-                "-ac:a:0",
-                "2",
-            ]
+    )
+    return cmd
+
+
+def _verify_exported_clip(
+    output_clip_path: Path,
+    start_sec: float,
+    dur: float,
+    source_duration: float,
+    stream_count: int,
+    effective_keep_all: bool,
+    orientation: str,
+) -> dict[str, Any]:
+    # C4: conferência automática (nunca apaga o corte; só informa verde/amarelo/vermelho)
+    expected_dur = dur
+    if source_duration > 0:
+        expected_dur = max(1.0, min(start_sec + dur, source_duration) - start_sec)
+    expected_tracks = max(1, stream_count) if effective_keep_all else 1
+    expected_dims = _VERTICAL_TARGET_SIZE if orientation == "9_16" else None
+    try:
+        return verify_clip(
+            output_clip_path,
+            expected_dur,
+            expected_tracks,
+            expected_dimensions=expected_dims,
         )
-        if effective_keep_all and stream_count > 1:
-            for a_idx in range(1, stream_count):
-                cmd.extend([f"-c:a:{a_idx}", "aac" if reencode_video else "copy"])
-        cmd.extend(["-avoid_negative_ts", "make_zero", *mp4_flags, str(output_clip_path)])
+    except Exception as e:  # a conferência jamais pode derrubar uma exportação que deu certo
+        return {"status": "warn", "message": f"Não foi possível conferir o corte automaticamente: {e}"}
+
+
+def export_lossless_highlight(
+    mkv_path: Path,
+    start_sec: float,
+    end_sec: float,
+    clip_title: str,
+    boost_discord: bool = True,
+    keep_all_tracks: bool = False,
+    exact_cut: bool = False,
+    orientation: str = "16_9",
+    container: str = "mkv",
+    vertical_layout: str = "center_crop",
+    cam_corner: str = "top_left",
+) -> dict[str, Any]:
+    orientation = orientation if orientation in VALID_ORIENTATIONS else "16_9"
+    container = container if container in VALID_CONTAINERS else "mkv"
+    vertical_layout = vertical_layout if vertical_layout in VALID_VERTICAL_LAYOUTS else "center_crop"
+    cam_corner = cam_corner if cam_corner in VALID_CAM_CORNERS else "top_left"
+
+    output_clip_path = _build_highlight_output_path(mkv_path, clip_title, container)
+    dur = max(1.0, float(end_sec) - float(start_sec))
+    start_sec = max(0.0, float(start_sec))
+
+    (
+        stream_count,
+        already_normalized,
+        source_duration,
+        primary_audio_codec,
+        primary_audio_channels,
+    ) = _probe_highlight_source(mkv_path)
+
+    effective_keep_all = bool(keep_all_tracks) and container == "mkv"
+    effective_exact_cut = (orientation == "9_16") or bool(exact_cut)
+    cmd = _build_highlight_ffmpeg_cmd(
+        mkv_path=mkv_path,
+        output_clip_path=output_clip_path,
+        start_sec=start_sec,
+        dur=dur,
+        stream_count=stream_count,
+        already_normalized=already_normalized,
+        boost_discord=boost_discord,
+        primary_audio_codec=primary_audio_codec,
+        primary_audio_channels=primary_audio_channels,
+        keep_all_tracks=keep_all_tracks,
+        exact_cut=exact_cut,
+        orientation=orientation,
+        container=container,
+        vertical_layout=vertical_layout,
+        cam_corner=cam_corner,
+    )
 
     export_timeout = max(300, int(dur * 10))
     try:
         run_silent(cmd, capture_output=True, check=True, timeout=export_timeout)
-        # C4: conferência automática (nunca apaga o corte; só informa verde/amarelo/vermelho)
-        expected_dur = dur
-        if source_duration > 0:
-            expected_dur = max(1.0, min(start_sec + dur, source_duration) - start_sec)
-        expected_tracks = max(1, stream_count) if effective_keep_all else 1
-        expected_dims = _VERTICAL_TARGET_SIZE if orientation == "9_16" else None
-        try:
-            verification = verify_clip(
-                output_clip_path,
-                expected_dur,
-                expected_tracks,
-                expected_dimensions=expected_dims,
-            )
-        except Exception as e:  # a conferência jamais pode derrubar uma exportação que deu certo
-            verification = {"status": "warn", "message": f"Não foi possível conferir o corte automaticamente: {e}"}
+        verification = _verify_exported_clip(
+            output_clip_path=output_clip_path,
+            start_sec=start_sec,
+            dur=dur,
+            source_duration=source_duration,
+            stream_count=stream_count,
+            effective_keep_all=effective_keep_all,
+            orientation=orientation,
+        )
         return {
             "success": True,
             "clip_path": str(output_clip_path),
