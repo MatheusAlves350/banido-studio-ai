@@ -11,7 +11,7 @@ from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from app import config, security
+from app import config, security, worker_control
 from app import voice_bank as vb
 from app.friendly_errors import explain
 from app.ai.prompt import format_transcript_for_ai
@@ -39,6 +39,7 @@ from app.worker_control import (
     RESTORE_RWLOCK,
     VOICE_BANK_LOCK,
     _ensure_not_busy,
+    _run_voice_harvest_batch_subprocess,
     _run_voice_harvest_subprocess,
     _run_voice_rebuild_subprocess,
     get_video_lock,
@@ -222,6 +223,14 @@ def _resolve_video_paths(video: dict[str, Any]) -> tuple[Path, Path]:
     return mkv_path, srt_path
 
 
+def _format_harvest_error(raw_err: str) -> dict[str, Any]:
+    info = explain(raw_err)
+    if not info["known"]:
+        info = explain(f"Erro ao salvar amostras de voz: {raw_err}")
+        info["technical"] = raw_err
+    return info
+
+
 def _apply_speaker_assignments(
     video_id: int,
     raw_assignments: list[tuple[str, str]],
@@ -259,29 +268,55 @@ def _apply_speaker_assignments(
 
         # Fase 2: coleta as amostras de voz sem bloquear edições de transcrição
         harvests: list[tuple[dict[str, Any], dict[str, Any] | None]] = []
+        use_batch_harvest = len(validated) > 1 and (
+            _run_voice_harvest_batch_subprocess is not worker_control._run_voice_harvest_batch_subprocess
+            or _run_voice_harvest_subprocess is worker_control._run_voice_harvest_subprocess
+        )
         with VOICE_BANK_LOCK:
-            for speaker_tag, clean_name in validated:
-                res: dict[str, Any] = {}
-                error: dict[str, Any] | None = None
+            if use_batch_harvest:
                 try:
-                    res = _run_voice_harvest_subprocess(
-                        mode="friend",
+                    batch_items = _run_voice_harvest_batch_subprocess(
                         mkv_path=mkv_path,
                         segments=snapshot_segments,
-                        speaker_tag=speaker_tag,
-                        friend_name=clean_name,
+                        assignments=validated,
                         max_samples=3,
                         video_id=video_id,
                     )
+                    if len(batch_items) != len(validated):
+                        raise RuntimeError(
+                            f"Subprocesso de voz em lote retornou {len(batch_items)} item(ns) para {len(validated)} falante(s)."
+                        )
+                    for item in batch_items:
+                        raw_err = item.get("error")
+                        if raw_err:
+                            harvests.append(({}, _format_harvest_error(str(raw_err))))
+                        else:
+                            res_dict = item.get("result")
+                            harvests.append((res_dict if isinstance(res_dict, dict) else {}, None))
                 except Exception as e:
-                    print(f"[VOZES] Erro no harvest manual isolado: {e}")
+                    print(f"[VOZES] Erro no harvest manual em lote isolado: {e}")
                     raw_err = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
-                    info = explain(raw_err)
-                    if not info["known"]:
-                        info = explain(f"Erro ao salvar amostras de voz: {raw_err}")
-                        info["technical"] = raw_err
-                    error = info
-                harvests.append((res, error))
+                    err_info = _format_harvest_error(raw_err)
+                    harvests = [({}, copy.deepcopy(err_info)) for _ in validated]
+            else:
+                for speaker_tag, clean_name in validated:
+                    res: dict[str, Any] = {}
+                    error: dict[str, Any] | None = None
+                    try:
+                        res = _run_voice_harvest_subprocess(
+                            mode="friend",
+                            mkv_path=mkv_path,
+                            segments=snapshot_segments,
+                            speaker_tag=speaker_tag,
+                            friend_name=clean_name,
+                            max_samples=3,
+                            video_id=video_id,
+                        )
+                    except Exception as e:
+                        print(f"[VOZES] Erro no harvest manual isolado: {e}")
+                        raw_err = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+                        error = _format_harvest_error(raw_err)
+                    harvests.append((res, error))
 
         # Fase 3: recarrega o estado atual e aplica a renomeação
         with get_video_lock(video_id):
@@ -557,7 +592,19 @@ def undo_speaker_confirmation(req: SpeakerUndoRequest):
                 continue
 
         rebuilt_friends: list[str] = []
-        for friend in affected_friends_to_rebuild:
+        if len(affected_friends_to_rebuild) > 1:
+            try:
+                rebuild_res = _run_voice_rebuild_subprocess(friend_names=affected_friends_to_rebuild)
+                rebuilt_list = rebuild_res.get("rebuilt_friends") if isinstance(rebuild_res, dict) else None
+                if isinstance(rebuilt_list, list):
+                    rebuilt_friends.extend(str(f) for f in rebuilt_list if f)
+                else:
+                    rebuilt_friends.extend(affected_friends_to_rebuild)
+            except Exception as e:
+                friends_label = ", ".join(affected_friends_to_rebuild)
+                print(f"[VOZES] Aviso ao reconstruir embeddings após desfazer ({friends_label}): {e}")
+        elif len(affected_friends_to_rebuild) == 1:
+            friend = affected_friends_to_rebuild[0]
             try:
                 _run_voice_rebuild_subprocess(friend_name=friend)
                 rebuilt_friends.append(friend)
