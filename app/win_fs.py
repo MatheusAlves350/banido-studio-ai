@@ -10,6 +10,7 @@ e sem introduzir atrasos desnecessários em Linux/macOS.
 from __future__ import annotations
 
 import os
+import shutil
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -160,6 +161,40 @@ def safe_unlink_windows(
 
     return _retry_windows_fs(
         _do_unlink,
+        max_attempts=max_attempts,
+        initial_delay=initial_delay,
+        max_delay=max_delay,
+        backoff_factor=backoff_factor,
+        max_total_wait=max_total_wait,
+    )
+
+
+def safe_rmtree_windows(
+    path: PathLikeStr,
+    *,
+    missing_ok: bool = True,
+    max_attempts: int = DEFAULT_MAX_ATTEMPTS,
+    initial_delay: float = DEFAULT_INITIAL_DELAY,
+    max_delay: float = DEFAULT_MAX_DELAY,
+    backoff_factor: float = DEFAULT_BACKOFF_FACTOR,
+    max_total_wait: float = DEFAULT_MAX_TOTAL_WAIT,
+) -> bool:
+    """Remove o diretório ``path`` recursivamente com retentativa para bloqueios transitórios no Windows.
+
+    Retorna ``True`` se a pasta foi removida ou ``False`` se não existia (com ``missing_ok=True``).
+    """
+
+    def _do_rmtree() -> bool:
+        try:
+            shutil.rmtree(path)
+            return True
+        except FileNotFoundError:
+            if missing_ok:
+                return False
+            raise
+
+    return _retry_windows_fs(
+        _do_rmtree,
         max_attempts=max_attempts,
         initial_delay=initial_delay,
         max_delay=max_delay,

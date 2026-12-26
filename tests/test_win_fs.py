@@ -7,6 +7,7 @@ from __future__ import annotations
 import ast
 import errno
 import os
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -105,6 +106,32 @@ def test_safe_unlink_windows_retenta_em_winerror_5_e_32(tmp_path, monkeypatch, w
     assert len(sleeps) == 2
 
 
+@pytest.mark.parametrize("winerror", [5, 32])
+def test_safe_rmtree_windows_retenta_em_winerror_5_e_32(tmp_path, monkeypatch, winerror):
+    target_dir = tmp_path / "perfil_bloqueado"
+    target_dir.mkdir()
+    (target_dir / "amostra.wav").write_bytes(b"wav")
+
+    real_rmtree = shutil.rmtree
+    calls = {"n": 0}
+    sleeps = []
+
+    def flaky_rmtree(p):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise _make_win_permission_error(winerror, f"WinError {winerror}")
+        return real_rmtree(p)
+
+    monkeypatch.setattr(win_fs.shutil, "rmtree", flaky_rmtree)
+    monkeypatch.setattr(win_fs.time, "sleep", lambda s: sleeps.append(s))
+
+    removed = win_fs.safe_rmtree_windows(target_dir, max_attempts=5, initial_delay=0.01)
+    assert removed is True
+    assert not target_dir.exists()
+    assert calls["n"] == 3
+    assert sleeps == [0.01, 0.02]
+
+
 def test_erros_nao_transitorios_propagam_imediatamente(tmp_path, monkeypatch):
     sleeps = []
     monkeypatch.setattr(win_fs.time, "sleep", lambda s: sleeps.append(s))
@@ -132,6 +159,25 @@ def test_erros_nao_transitorios_propagam_imediatamente(tmp_path, monkeypatch):
     assert win_fs.safe_unlink_windows(tmp_path / "inexistente.tmp", missing_ok=True) is False
     with pytest.raises(FileNotFoundError):
         win_fs.safe_unlink_windows(tmp_path / "inexistente.tmp", missing_ok=False)
+    assert sleeps == []
+
+    # 4. safe_rmtree_windows com missing_ok=True vs missing_ok=False e ENOSPC
+    assert win_fs.safe_rmtree_windows(tmp_path / "pasta_inexistente", missing_ok=True) is False
+    with pytest.raises(FileNotFoundError):
+        win_fs.safe_rmtree_windows(tmp_path / "pasta_inexistente", missing_ok=False)
+    assert sleeps == []
+
+    rmtree_calls = {"n": 0}
+
+    def raise_enospc_rmtree(p):
+        rmtree_calls["n"] += 1
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(win_fs.shutil, "rmtree", raise_enospc_rmtree)
+    with pytest.raises(OSError) as exc_rmtree:
+        win_fs.safe_rmtree_windows(tmp_path / "dir_enospc", missing_ok=False)
+    assert exc_rmtree.value.errno == errno.ENOSPC
+    assert rmtree_calls["n"] == 1
     assert sleeps == []
 
 
@@ -181,6 +227,17 @@ def test_nenhuma_chamada_direta_os_replace_ou_path_rename_em_app():
             # Path.replace(dest) tem exatamente 1 argumento posicional (str.replace tem 2 ou 3; datetime.replace usa kwargs)
             elif attr == "replace" and len(node.args) == 1 and not node.keywords:
                 violacoes.append(f"app/{rel}:{node.lineno} chama Path.replace() direto")
+            # shutil.move(...) direto sem app/win_fs.py
+            elif attr == "move" and isinstance(node.func.value, ast.Name) and node.func.value.id == "shutil":
+                violacoes.append(f"app/{rel}:{node.lineno} chama shutil.move()")
+            # shutil.rmtree(...) sem ignore_errors=True deve usar safe_rmtree_windows
+            elif attr == "rmtree" and isinstance(node.func.value, ast.Name) and node.func.value.id == "shutil":
+                has_ignore_errors_true = any(
+                    kw.arg == "ignore_errors" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+                    for kw in node.keywords
+                )
+                if not has_ignore_errors_true:
+                    violacoes.append(f"app/{rel}:{node.lineno} chama shutil.rmtree() sem ignore_errors=True")
 
     assert not violacoes, "Chamadas diretas sem app/win_fs.py encontradas:\n" + "\n".join(violacoes)
 

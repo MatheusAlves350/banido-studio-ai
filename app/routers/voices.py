@@ -34,6 +34,7 @@ from app.voice_bank_cleanup import (
     execute_voice_bank_cleanup,
     plan_voice_bank_cleanup,
 )
+from app.win_fs import is_windows_lock_error
 from app.worker_control import (
     ACTIVE_PROCESSES,
     RESTORE_RWLOCK,
@@ -651,6 +652,19 @@ class VoiceProfileMergeRequest(BaseModel):
     target_name: str
 
 
+def _raise_if_windows_lock_error(exc: OSError, action_label: str) -> None:
+    """Converte erros de bloqueio de arquivo/pasta no Windows em HTTP 409 com orientação clara."""
+    if isinstance(exc, PermissionError) or is_windows_lock_error(exc):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Não foi possível {action_label} porque um arquivo ou pasta do Banco de Vozes "
+                "está em uso no Windows. Pause o áudio no painel, feche a pasta no Explorador "
+                "de Arquivos e tente novamente."
+            ),
+        ) from exc
+
+
 @router.get("/api/speakers/cleanup-preview")
 def preview_voice_bank_cleanup(friend_name: str | None = None):
     """
@@ -683,6 +697,9 @@ def cleanup_voice_bank_friend(req: VoiceBankCleanupRequest):
             raise HTTPException(status_code=404, detail=str(e))
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
+        except OSError as e:
+            _raise_if_windows_lock_error(e, "limpar amostras de voz")
+            raise
 
     return {
         "success": True,
@@ -739,6 +756,9 @@ def delete_voice_bank_samples_route(req: VoiceBankDeleteSamplesRequest):
             raise HTTPException(status_code=404, detail=str(e))
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
+        except OSError as e:
+            _raise_if_windows_lock_error(e, "excluir amostras de voz")
+            raise
 
         rebuild_res: dict[str, Any] = {}
         if del_res["deleted_count"] > 0 and del_res["remaining_wavs"] > 0:
@@ -773,6 +793,9 @@ def rename_voice_profile_route(req: VoiceProfileRenameRequest):
             raise HTTPException(status_code=409, detail=str(e))
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
+        except OSError as e:
+            _raise_if_windows_lock_error(e, "renomear o perfil de voz")
+            raise
 
     return {
         "success": True,
@@ -795,6 +818,9 @@ def merge_voice_profiles_route(req: VoiceProfileMergeRequest):
             raise HTTPException(status_code=404, detail=str(e))
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
+        except OSError as e:
+            _raise_if_windows_lock_error(e, "mesclar os perfis de voz")
+            raise
 
         rebuild_res: dict[str, Any] = {}
         if res["total_target_wavs"] > 0:
@@ -825,6 +851,9 @@ def delete_voice_profile_route(friend_name: str):
             raise HTTPException(status_code=404, detail=str(e))
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
+        except OSError as e:
+            _raise_if_windows_lock_error(e, "excluir o perfil de voz")
+            raise
 
     return {
         "success": True,
