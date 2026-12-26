@@ -61,11 +61,15 @@ def _build_fake_windll(
     def _set_suspend(hibernate, force, disable_wake):
         return suspend_ret
 
+    def _set_thread_execution_state(flags):
+        return flags
+
     kernel32 = types.SimpleNamespace(
         GetCurrentProcess=FakeWinFunc("GetCurrentProcess", _get_current_process),
         CloseHandle=FakeWinFunc("CloseHandle", _close_handle),
         SetLastError=FakeWinFunc("SetLastError", _set_last_error),
         GetLastError=FakeWinFunc("GetLastError", _get_last_error),
+        SetThreadExecutionState=FakeWinFunc("SetThreadExecutionState", _set_thread_execution_state),
     )
     advapi32 = types.SimpleNamespace(
         OpenProcessToken=FakeWinFunc("OpenProcessToken", _open_process_token),
@@ -79,15 +83,46 @@ def _build_fake_windll(
     return windll, events
 
 
+def _patch_fake_win_ctypes(
+    monkeypatch,
+    windll,
+    *,
+    ctypes_last_error: int = 0,
+):
+    """Substitui ctypes.WinDLL, get_last_error e set_last_error de forma segura em Linux e Windows."""
+    loaded_dlls: list[tuple[str, bool]] = []
+    set_last_error_calls: list[int] = []
+
+    def fake_win_dll(name: str, use_last_error: bool = False):
+        loaded_dlls.append((name, use_last_error))
+        return getattr(windll, name, None)
+
+    def fake_set_last_error(code: int) -> None:
+        set_last_error_calls.append(code)
+
+    def fake_get_last_error() -> int:
+        return ctypes_last_error
+
+    monkeypatch.setattr(win_power.ctypes, "WinDLL", fake_win_dll, raising=False)
+    monkeypatch.setattr(win_power.ctypes, "set_last_error", fake_set_last_error, raising=False)
+    monkeypatch.setattr(win_power.ctypes, "get_last_error", fake_get_last_error, raising=False)
+    monkeypatch.setattr(win_power.ctypes, "windll", None, raising=False)
+    return loaded_dlls, set_last_error_calls
+
+
 def test_sleep_habilita_se_shutdown_name_antes_de_set_suspend_state(monkeypatch):
     windll, events = _build_fake_windll(suspend_ret=1, last_error=0)
     monkeypatch.setattr(win_power.os, "name", "nt")
-    monkeypatch.setattr(win_power.ctypes, "windll", windll, raising=False)
+    loaded_dlls, set_err_calls = _patch_fake_win_ctypes(monkeypatch, windll, ctypes_last_error=0)
 
     res = win_power.execute_power_action("sleep")
     assert res.ok is True
     assert bool(res) is True
     assert res.action == "sleep"
+    assert ("kernel32", True) in loaded_dlls
+    assert ("advapi32", True) in loaded_dlls
+    assert ("powrprof", True) in loaded_dlls
+    assert 0 in set_err_calls
 
     nomes = [nome for nome, _ in events]
     assert nomes.index("GetCurrentProcess") < nomes.index("OpenProcessToken")
@@ -108,13 +143,18 @@ def test_sleep_habilita_se_shutdown_name_antes_de_set_suspend_state(monkeypatch)
 
 
 def test_sleep_retorna_diagnostico_quando_privilegio_nao_concedido(monkeypatch):
+    # kernel32.GetLastError retorna 0 enquanto ctypes.get_last_error retorna ERROR_NOT_ALL_ASSIGNED (1300)
     windll, events = _build_fake_windll(
         adjust_ok=1,
-        last_error=win_power.ERROR_NOT_ALL_ASSIGNED,
+        last_error=0,
         suspend_ret=0,
     )
     monkeypatch.setattr(win_power.os, "name", "nt")
-    monkeypatch.setattr(win_power.ctypes, "windll", windll, raising=False)
+    loaded_dlls, set_err_calls = _patch_fake_win_ctypes(
+        monkeypatch,
+        windll,
+        ctypes_last_error=win_power.ERROR_NOT_ALL_ASSIGNED,
+    )
 
     res = win_power.execute_power_action("sleep")
     assert res.ok is False
@@ -122,20 +162,23 @@ def test_sleep_retorna_diagnostico_quando_privilegio_nao_concedido(monkeypatch):
     assert res.error_code == win_power.ERROR_NOT_ALL_ASSIGNED
     assert "SE_SHUTDOWN_NAME" in res.reason
     assert any(nome == "CloseHandle" for nome, _ in events)
+    assert all(use_last_error is True for _, use_last_error in loaded_dlls)
+    assert 0 in set_err_calls
+    assert not any(nome == "GetLastError" for nome, _ in events)
 
 
 def test_sleep_retorna_diagnostico_quando_open_token_ou_lookup_falha(monkeypatch):
-    windll_open, _ = _build_fake_windll(open_token_ok=0, last_error=5, suspend_ret=0)
+    windll_open, _ = _build_fake_windll(open_token_ok=0, last_error=0, suspend_ret=0)
     monkeypatch.setattr(win_power.os, "name", "nt")
-    monkeypatch.setattr(win_power.ctypes, "windll", windll_open, raising=False)
+    _patch_fake_win_ctypes(monkeypatch, windll_open, ctypes_last_error=5)
 
     res_open = win_power.execute_power_action("sleep")
     assert res_open.ok is False
     assert res_open.error_code == 5
     assert "token" in res_open.reason.lower()
 
-    windll_lookup, events_lookup = _build_fake_windll(lookup_ok=0, last_error=1313, suspend_ret=0)
-    monkeypatch.setattr(win_power.ctypes, "windll", windll_lookup, raising=False)
+    windll_lookup, events_lookup = _build_fake_windll(lookup_ok=0, last_error=0, suspend_ret=0)
+    _patch_fake_win_ctypes(monkeypatch, windll_lookup, ctypes_last_error=1313)
 
     res_lookup = win_power.execute_power_action("sleep")
     assert res_lookup.ok is False
@@ -147,12 +190,50 @@ def test_sleep_retorna_diagnostico_quando_open_token_ou_lookup_falha(monkeypatch
 def test_sleep_retorna_diagnostico_quando_windows_recusa_suspender(monkeypatch):
     windll, _ = _build_fake_windll(adjust_ok=1, last_error=0, suspend_ret=0)
     monkeypatch.setattr(win_power.os, "name", "nt")
-    monkeypatch.setattr(win_power.ctypes, "windll", windll, raising=False)
+    _patch_fake_win_ctypes(monkeypatch, windll, ctypes_last_error=0)
 
     res = win_power.execute_power_action("sleep")
     assert res.ok is False
     assert res.action == "sleep"
     assert "recusou suspender" in res.reason.lower()
+
+
+def test_set_thread_execution_state_usa_windll_e_tipagem_uint32(monkeypatch):
+    windll, events = _build_fake_windll()
+    monkeypatch.setattr(win_power.os, "name", "nt")
+    loaded_dlls, _ = _patch_fake_win_ctypes(monkeypatch, windll)
+
+    flags = win_power.ES_CONTINUOUS | win_power.ES_SYSTEM_REQUIRED
+    ret = win_power.set_thread_execution_state(flags)
+
+    assert ret == flags
+    assert ret > 0
+    assert loaded_dlls == [("kernel32", True)]
+    assert windll.kernel32.SetThreadExecutionState.argtypes == [ctypes.c_uint32]
+    assert windll.kernel32.SetThreadExecutionState.restype is ctypes.c_uint32
+    assert ("SetThreadExecutionState", (flags,)) in events
+
+
+def test_fallback_seguro_quando_windll_e_ctypes_get_last_error_indisponiveis(monkeypatch):
+    windll, _ = _build_fake_windll(
+        adjust_ok=1,
+        last_error=win_power.ERROR_NOT_ALL_ASSIGNED,
+        suspend_ret=0,
+    )
+    monkeypatch.setattr(win_power.os, "name", "nt")
+    monkeypatch.delattr(win_power.ctypes, "WinDLL", raising=False)
+    monkeypatch.delattr(win_power.ctypes, "get_last_error", raising=False)
+    monkeypatch.delattr(win_power.ctypes, "set_last_error", raising=False)
+    monkeypatch.setattr(win_power.ctypes, "windll", windll, raising=False)
+
+    res = win_power.execute_power_action("sleep")
+    assert res.ok is False
+    assert res.error_code == win_power.ERROR_NOT_ALL_ASSIGNED
+
+    flags = win_power.ES_CONTINUOUS | win_power.ES_SYSTEM_REQUIRED
+    assert win_power.set_thread_execution_state(flags) == flags
+    assert windll.kernel32.SetThreadExecutionState.argtypes == [ctypes.c_uint32]
+    assert windll.kernel32.SetThreadExecutionState.restype is ctypes.c_uint32
 
 
 def test_shutdown_usa_caminho_absoluto_sem_forcar_via_run_silent(monkeypatch):

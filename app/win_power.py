@@ -75,22 +75,65 @@ def _configure_winapi(fn: Any, argtypes: list[Any] | None = None, restype: Any =
         pass
 
 
-def _get_last_error(kernel32: Any) -> int | None:
-    if kernel32 is None:
-        return None
-    get_last_error = getattr(kernel32, "GetLastError", None)
-    if get_last_error is None:
+def _load_win_dll(name: str) -> Any | None:
+    """Carrega uma DLL Win32 com ``use_last_error=True`` e fallback para ``ctypes.windll``."""
+    win_dll = getattr(ctypes, "WinDLL", None)
+    if win_dll is not None:
+        try:
+            return win_dll(name, use_last_error=True)
+        except Exception:
+            return None
+    windll = getattr(ctypes, "windll", None)
+    if windll is None:
         return None
     try:
-        return int(get_last_error())
+        return getattr(windll, name, None)
     except Exception:
         return None
 
 
-def _enable_shutdown_privilege(windll: Any) -> tuple[bool, str, int | None]:
+def _set_last_error(code: int, kernel32: Any = None) -> None:
+    set_last_error = getattr(ctypes, "set_last_error", None)
+    if set_last_error is not None:
+        try:
+            set_last_error(code)
+            return
+        except Exception:
+            pass
+    if kernel32 is None:
+        return
+    k32_set_last_error = getattr(kernel32, "SetLastError", None)
+    if k32_set_last_error is None:
+        return
+    try:
+        k32_set_last_error(code)
+    except Exception:
+        pass
+
+
+def _get_last_error(kernel32: Any = None) -> int | None:
+    get_last_error = getattr(ctypes, "get_last_error", None)
+    if get_last_error is not None:
+        try:
+            return int(get_last_error())
+        except Exception:
+            return None
+    if kernel32 is None:
+        return None
+    k32_get_last_error = getattr(kernel32, "GetLastError", None)
+    if k32_get_last_error is None:
+        return None
+    try:
+        return int(k32_get_last_error())
+    except Exception:
+        return None
+
+
+def _enable_shutdown_privilege(kernel32: Any = None) -> tuple[bool, str, int | None]:
     """Habilita o privilégio SE_SHUTDOWN_NAME no token do processo atual."""
-    advapi32 = getattr(windll, "advapi32", None)
-    kernel32 = getattr(windll, "kernel32", None)
+    advapi32 = _load_win_dll("advapi32")
+    if kernel32 is None:
+        kernel32 = _load_win_dll("kernel32")
     if advapi32 is None or kernel32 is None:
         return (
             False,
@@ -144,6 +187,7 @@ def _enable_shutdown_privilege(windll: Any) -> tuple[bool, str, int | None]:
 
     token_handle = ctypes.c_void_p()
     process_handle = get_current_process()
+    _set_last_error(0, kernel32)
     opened = open_process_token(
         process_handle,
         TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
@@ -158,6 +202,7 @@ def _enable_shutdown_privilege(windll: Any) -> tuple[bool, str, int | None]:
 
     try:
         luid = LUID()
+        _set_last_error(0, kernel32)
         if not lookup_privilege(None, SE_SHUTDOWN_NAME, ctypes.byref(luid)):
             return (
                 False,
@@ -170,13 +215,7 @@ def _enable_shutdown_privilege(windll: Any) -> tuple[bool, str, int | None]:
         tp.Privileges[0].Luid = luid
         tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED
 
-        set_last_error = getattr(kernel32, "SetLastError", None)
-        if set_last_error is not None:
-            try:
-                set_last_error(0)
-            except Exception:
-                pass
-
+        _set_last_error(0, kernel32)
         adjusted = adjust_privileges(token_handle, False, ctypes.byref(tp), 0, None, None)
         err = _get_last_error(kernel32)
         if not adjusted:
@@ -244,18 +283,18 @@ def _execute_shutdown(timeout: float = SHUTDOWN_TIMEOUT_SEC) -> PowerActionResul
 
 
 def _execute_sleep() -> PowerActionResult:
-    windll = getattr(ctypes, "windll", None)
-    if windll is None:
+    if getattr(ctypes, "WinDLL", None) is None and getattr(ctypes, "windll", None) is None:
         return PowerActionResult(
             ok=False,
             action="sleep",
-            reason="API ctypes.windll indisponível neste ambiente.",
+            reason="API ctypes.WinDLL/windll indisponível neste ambiente.",
             error_code=None,
         )
 
-    priv_ok, priv_reason, priv_err = _enable_shutdown_privilege(windll)
+    kernel32 = _load_win_dll("kernel32")
+    priv_ok, priv_reason, priv_err = _enable_shutdown_privilege(kernel32)
 
-    powrprof = getattr(windll, "powrprof", None)
+    powrprof = _load_win_dll("powrprof")
     if powrprof is None:
         return PowerActionResult(
             ok=False,
@@ -264,13 +303,23 @@ def _execute_sleep() -> PowerActionResult:
             error_code=priv_err,
         )
 
-    set_suspend = powrprof.SetSuspendState
-    set_suspend.argtypes = [ctypes.c_ubyte, ctypes.c_ubyte, ctypes.c_ubyte]
-    set_suspend.restype = ctypes.c_ubyte
+    set_suspend = getattr(powrprof, "SetSuspendState", None)
+    if set_suspend is None:
+        return PowerActionResult(
+            ok=False,
+            action="sleep",
+            reason="Função SetSuspendState indisponível na biblioteca powrprof.dll.",
+            error_code=priv_err,
+        )
+    _configure_winapi(
+        set_suspend,
+        argtypes=[ctypes.c_ubyte, ctypes.c_ubyte, ctypes.c_ubyte],
+        restype=ctypes.c_ubyte,
+    )
+    _set_last_error(0, kernel32)
     if bool(set_suspend(False, False, False)):
         return PowerActionResult(ok=True, action="sleep")
 
-    kernel32 = getattr(windll, "kernel32", None)
     suspend_err = _get_last_error(kernel32)
     if not priv_ok and priv_reason:
         reason = priv_reason
@@ -323,13 +372,18 @@ def set_thread_execution_state(flags: int) -> int:
     """Invoca ``kernel32.SetThreadExecutionState`` na thread atual (no-op fora do Windows)."""
     if os.name != "nt":
         return 0
-    windll = getattr(ctypes, "windll", None)
-    if windll is None:
-        return 0
-    kernel32 = getattr(windll, "kernel32", None)
+    kernel32 = _load_win_dll("kernel32")
     if kernel32 is None:
         return 0
-    return int(kernel32.SetThreadExecutionState(ctypes.c_uint(flags)))
+    set_exec_state = getattr(kernel32, "SetThreadExecutionState", None)
+    if set_exec_state is None:
+        return 0
+    _configure_winapi(
+        set_exec_state,
+        argtypes=[ctypes.c_uint32],
+        restype=ctypes.c_uint32,
+    )
+    return int(set_exec_state(int(flags)))
 
 
 class WakeHoldController:
