@@ -216,22 +216,16 @@ def _load_from_jsonl(
                         if not raw_line:
                             break
                         line_end_offset = fh.tell()
-                        is_last_line = line_end_offset >= file_size
 
+                        # Linha ilegível (ex.: disco cheio no meio da gravação): aproveita os blocos anteriores
                         try:
                             rec = json.loads(raw_line.decode("utf-8"))
                         except (UnicodeDecodeError, json.JSONDecodeError):
-                            if is_last_line:
-                                needs_truncate = True
-                                break
-                            corrupted_reset = True
+                            needs_truncate = True
                             break
 
                         if not isinstance(rec, dict) or rec.get("type") != "chunk":
-                            if is_last_line:
-                                needs_truncate = True
-                                break
-                            corrupted_reset = True
+                            needs_truncate = True
                             break
 
                         segs = rec.get("segments")
@@ -242,10 +236,7 @@ def _load_from_jsonl(
                             or chunk_idx <= 0
                             or (max_chunks is not None and chunk_idx > max_chunks)
                         ):
-                            if is_last_line:
-                                needs_truncate = True
-                                break
-                            corrupted_reset = True
+                            needs_truncate = True
                             break
 
                         # Um bloco que falhou ao gravar deixa um buraco: descarta dali em diante para retranscrever
@@ -265,7 +256,7 @@ def _load_from_jsonl(
     except OSError:
         return None
 
-    if corrupted_reset:
+    if corrupted_reset or (needs_truncate and completed_chunks <= 0):
         _safe_unlink(jsonl_path)
         return None
 
