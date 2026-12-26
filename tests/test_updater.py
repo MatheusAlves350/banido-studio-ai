@@ -181,3 +181,79 @@ def test_run_apply_installer_usa_codigo_de_saida_de_atualizacao(tmp_path, monkey
     assert launched == [fake_exe]
     assert scheduled == [(2.5, updater.UPDATE_EXIT_CODE)]
     assert updater.get_apply_state()["state"] == "done"
+
+
+def test_start_apply_despacha_instalador_com_python_exe_informado(tmp_path, monkeypatch):
+    from app import updater
+
+    (tmp_path / "VERSION").write_text("0.1.0\n", encoding="utf-8")
+    fake_exe = tmp_path / "BanidoStudio-Setup.exe"
+    fake_exe.write_bytes(b"MZ")
+    launched = []
+    scheduled = []
+    invalidated = []
+
+    monkeypatch.setattr(updater, "LOGS_DIR", tmp_path)
+    monkeypatch.setattr(
+        updater,
+        "check_for_updates",
+        lambda force=False, root=None: {
+            "can_apply": True,
+            "latest_version": "0.2.0",
+            "asset_url": "https://github.com/o/r/releases/download/v0.2.0/BanidoStudio-Setup.exe",
+            "asset_size": 2,
+            "sha256_url": "https://github.com/o/r/releases/download/v0.2.0/BanidoStudio-Setup.exe.sha256",
+        },
+    )
+    monkeypatch.setattr(updater.release_updater, "download_installer", lambda *a, **kw: fake_exe)
+    monkeypatch.setattr(updater.release_updater, "launch_installer", lambda exe: launched.append(exe))
+    monkeypatch.setattr(updater, "schedule_restart", lambda delay_sec=0.8, code=0: scheduled.append((delay_sec, code)))
+    monkeypatch.setattr(updater, "invalidate_cache", lambda: invalidated.append(True))
+
+    res = updater.start_apply(root=tmp_path, python_exe="/fake/python", background=False)
+    st = updater.get_apply_state()
+
+    assert res["started"] is True
+    assert launched == [fake_exe]
+    assert scheduled == [(2.5, updater.UPDATE_EXIT_CODE)]
+    assert invalidated == [True]
+    assert st["state"] == "done"
+    assert st["needs_restart"] is False
+    assert st["installer_started"] is True
+
+
+def test_run_apply_installer_erro_define_estado_e_invalida_cache(tmp_path, monkeypatch):
+    from app import updater
+
+    invalidated = []
+    scheduled = []
+
+    monkeypatch.setattr(updater, "LOGS_DIR", tmp_path)
+    monkeypatch.setattr(
+        updater,
+        "check_for_updates",
+        lambda force=False, root=None: {
+            "can_apply": True,
+            "latest_version": "0.2.0",
+            "asset_url": "https://github.com/o/r/releases/download/v0.2.0/BanidoStudio-Setup.exe",
+            "asset_size": 2,
+            "sha256_url": "",
+        },
+    )
+
+    def _fail_download(*_a, **_kw):
+        raise RuntimeError("falha no download do instalador")
+
+    monkeypatch.setattr(updater.release_updater, "download_installer", _fail_download)
+    monkeypatch.setattr(updater, "schedule_restart", lambda delay_sec=0.8, code=0: scheduled.append((delay_sec, code)))
+    monkeypatch.setattr(updater, "invalidate_cache", lambda: invalidated.append(True))
+
+    updater._run_apply_installer(root=tmp_path)
+    st = updater.get_apply_state()
+
+    assert st["state"] == "error"
+    assert "falha no download do instalador" in st["error"]
+    assert any("ERRO: falha no download do instalador" in line for line in st["log"])
+    assert Path(st["log_file"]).exists()
+    assert scheduled == []
+    assert invalidated == [True]
