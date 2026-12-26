@@ -243,7 +243,11 @@ const sandbox = {
     setInterval,
     clearInterval,
     BANIDO_API_TOKEN: "tok-secret",
-    activeSegments: [],
+    activeSegments: [
+        { start: 3, end: 7, speaker: "", text: "" },
+        { start: 12, end: 15, speaker: "Matheus", text: "Boa jogada!" },
+        { start: 40, end: 42, speaker: "Amigo", text: "Fora da janela" },
+    ],
     formatSecondsToHHMMSS(s) {
         const total = Math.max(0, Math.floor(s));
         const h = String(Math.floor(total / 3600)).padStart(2, "0");
@@ -293,6 +297,9 @@ vm.runInNewContext(CLIP_PREVIEW_SRC, sandbox);
     const dialog = body.children[0];
     const video = findAll(dialog, el => el.tagName === "VIDEO")[0];
     const fpsBadge = findAll(dialog, el => el.className.includes("clip-preview-fps-badge"))[0];
+    const timeline = findAll(dialog, el => el.className.includes("clip-preview-timeline"))[0];
+    const speechReadout = findAll(dialog, el => el.className.includes("clip-preview-speech-readout"))[0];
+    const speechButtons = findAll(dialog, el => el.className.split(/\s+/).includes("clip-preview-speech"));
     const startHandle = findAll(dialog, el => el.className.includes("is-start"))[0];
     const endHandle = findAll(dialog, el => el.className.includes("is-end"))[0];
     const buttons = findAll(dialog, el => el.tagName === "BUTTON");
@@ -301,6 +308,45 @@ vm.runInNewContext(CLIP_PREVIEW_SRC, sandbox);
     const btnApply = buttons.find(b => b.textContent === "Usar estes tempos");
 
     assert.strictEqual(fpsBadge.textContent, "60 fps");
+    assert.ok(speechReadout, "área de leitura da fala deve existir");
+    assert.strictEqual(speechReadout.getAttribute("aria-live"), "polite");
+    assert.strictEqual(speechReadout.textContent, "");
+    assert.strictEqual(speechButtons.length, 2);
+    assert.strictEqual(speechButtons[0].tagName, "BUTTON");
+    assert.strictEqual(speechButtons[0].type, "button");
+    assert.strictEqual(speechButtons[0].getAttribute("aria-label"), "00:00:03 [Discord]");
+    assert.strictEqual(speechButtons[1].tagName, "BUTTON");
+    assert.strictEqual(speechButtons[1].type, "button");
+    assert.strictEqual(speechButtons[1].getAttribute("aria-label"), "00:00:12 [Matheus] Boa jogada!");
+    assert.strictEqual(speechButtons[1].title, "00:00:12 [Matheus] Boa jogada!");
+
+    // Focus and mouseenter update the live readout
+    speechButtons[1].dispatch("focus");
+    assert.strictEqual(speechReadout.textContent, "00:00:12 [Matheus] Boa jogada!");
+    speechButtons[0].dispatch("mouseenter");
+    assert.strictEqual(speechReadout.textContent, "00:00:03 [Discord]");
+
+    // Pointerdown on a speech button must not trigger timeline seek drag
+    video.currentTime = 9;
+    const speechPointerEvt = timeline.dispatch("pointerdown", {
+        button: 0,
+        pointerId: 9,
+        clientX: 250,
+        target: speechButtons[1],
+    });
+    assert.strictEqual(speechPointerEvt.defaultPrevented, undefined);
+    assert.strictEqual(video.currentTime, 9);
+
+    // Click on speech button jumps video to segment start (windowStart=5 -> 12-5=7) and resets shuttle
+    video.playbackRate = 2;
+    speechButtons[1].dispatch("click");
+    assert.strictEqual(video.playbackRate, 1);
+    assert.strictEqual(video.currentTime, 7);
+
+    // Segment starting before windowStart (3 < 5) clamps currentTime to 0
+    speechButtons[0].dispatch("click");
+    assert.strictEqual(video.currentTime, 0);
+
     assert.strictEqual(fetchCalls.length, 1);
     assert.strictEqual(fetchCalls[0].opts.headers.Range, "bytes=0-0");
 
@@ -314,6 +360,7 @@ vm.runInNewContext(CLIP_PREVIEW_SRC, sandbox);
     await new Promise(r => setImmediate(r));
 
     assert.strictEqual(fpsBadge.textContent, "59.94 fps");
+    assert.strictEqual(speechReadout.textContent, "");
     assert.ok(video.src.includes("/api/video/preview/42?start=5.00&end=25.00"));
     assert.ok(video.src.includes("token=tok-secret"));
 

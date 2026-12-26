@@ -1918,6 +1918,16 @@ dialog.modal-card[open] {
     background: var(--muted);
     opacity: 0.8;
     border-radius: 2px;
+    pointer-events: auto;
+    padding: 0;
+    border: 0;
+    min-height: 0;
+    cursor: pointer;
+}
+.clip-preview-speech:focus-visible {
+    outline: 2px solid var(--text);
+    outline-offset: 1px;
+    opacity: 1;
 }
 .clip-preview-selection {
     position: absolute;
@@ -2022,6 +2032,7 @@ dialog.modal-card[open] {
     font-size: 0.72rem;
     color: var(--text);
 }
+.clip-preview-speech-readout,
 .clip-preview-status,
 .clip-preview-notice { margin: 0; }
 .clip-preview-footer { gap: 8px; }

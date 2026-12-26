@@ -311,12 +311,18 @@ function _createClipDrag(ctx) {
     return { start, stop };
 }
 
+function _isClipSpeechTarget(target) {
+    if (!target || typeof target !== "object") return false;
+    if (typeof target.closest === "function") return Boolean(target.closest(".clip-preview-speech"));
+    return String(target.className || "").split(/\s+/).includes("clip-preview-speech");
+}
+
 function _bindClipDrag(ctx) {
     ctx.drag = _createClipDrag(ctx);
     ctx.startHandle.addEventListener("pointerdown", (e) => ctx.drag.start("start", e));
     ctx.endHandle.addEventListener("pointerdown", (e) => ctx.drag.start("end", e));
     ctx.timeline.addEventListener("pointerdown", (e) => {
-        if (e.target === ctx.startHandle || e.target === ctx.endHandle) return;
+        if (e.target === ctx.startHandle || e.target === ctx.endHandle || _isClipSpeechTarget(e.target)) return;
         ctx.drag.start("seek", e);
     });
 }
@@ -330,16 +336,39 @@ function _updateClipPlayhead(ctx) {
     ctx.playheadReadout.textContent = _formatPreviewTimecode(abs);
 }
 
+function _formatClipSpeechLabel(seg) {
+    const startLabel = formatSecondsToHHMMSS(seg.start);
+    const speaker = String(seg.speaker || "").trim() || "Discord";
+    const text = String(seg.text || "").trim();
+    return text ? `${startLabel} [${speaker}] ${text}` : `${startLabel} [${speaker}]`;
+}
+
 function _drawClipSpeech(ctx, w0, w1) {
     const boundsKey = `${w0.toFixed(2)}_${w1.toFixed(2)}`;
     if (boundsKey === ctx.lastSpeechBoundsKey) return;
     ctx.lastSpeechBoundsKey = boundsKey;
     ctx.speechLayer.replaceChildren();
+    if (ctx.speechReadout) ctx.speechReadout.textContent = "";
     const span = Math.max(1, w1 - w0);
     (typeof activeSegments !== "undefined" ? activeSegments : []).forEach(seg => {
         if (seg.end < w0 || seg.start > w1) return;
-        const el = _clipEl("span", "clip-preview-speech");
-        el.title = `${formatSecondsToHHMMSS(seg.start)} [${seg.speaker || "Discord"}] ${seg.text || ""}`;
+        const label = _formatClipSpeechLabel(seg);
+        const el = _clipEl("button", "clip-preview-speech");
+        el.type = "button";
+        el.setAttribute("aria-label", label);
+        el.title = label;
+        const showReadout = () => {
+            if (ctx.speechReadout) ctx.speechReadout.textContent = label;
+        };
+        el.addEventListener("focus", showReadout);
+        el.addEventListener("mouseenter", showReadout);
+        el.addEventListener("click", () => {
+            _stopClipShuttle(ctx, true);
+            const [curW0] = _getClipWindow(ctx);
+            const rel = Math.max(0, Math.min(_getClipSpan(ctx), seg.start - curW0));
+            try { ctx.video.currentTime = rel; } catch (_) { /* falha ignorada */ }
+            _updateClipPlayhead(ctx);
+        });
         const leftPct = Math.max(0, ((seg.start - w0) / span) * 100);
         const widthPct = Math.max(0.4, ((Math.min(seg.end, w1) - Math.max(seg.start, w0)) / span) * 100);
         el.style.left = `${leftPct}%`;
@@ -584,6 +613,8 @@ function _buildClipFooter(ctx) {
 function _buildClipBody(ctx) {
     const metaRow = _buildClipMetaRow(ctx);
     const timeline = _buildClipTimeline(ctx);
+    ctx.speechReadout = _clipEl("p", "field-hint clip-preview-speech-readout");
+    ctx.speechReadout.setAttribute("aria-live", "polite");
     const startRow = _buildClipTweakRow(ctx, "Início:", _moveClipStart, "Início = ponto atual", _markClipStart);
     const endRow = _buildClipTweakRow(ctx, "Fim:", _moveClipEnd, "Fim = ponto atual", _markClipEnd);
     const loadRow = _buildClipLoadRow(ctx);
@@ -592,7 +623,7 @@ function _buildClipBody(ctx) {
     const notice = _clipEl("p", "field-hint clip-preview-notice", ctx.isVertical
         ? "Prévia no enquadramento vertical 9:16 escolhido. Na exportação final 1080x1920 o corte já começa exatamente no quadro pedido."
         : "Aviso: sem a opção de corte exato, o corte real começa no quadro-chave anterior e pode ter 1 ou 2 segundos a mais no início. A prévia mostra o ponto pedido.");
-    ctx.body.append(ctx.video, metaRow, timeline, startRow, endRow, loadRow,
+    ctx.body.append(ctx.video, metaRow, timeline, ctx.speechReadout, startRow, endRow, loadRow,
         _buildClipShortcutsBar(), ctx.status, notice);
 }
 
