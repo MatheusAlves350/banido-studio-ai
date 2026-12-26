@@ -483,7 +483,14 @@ batchCards[0].checkbox.checked = true;
 """
 
     script = setup_js + "\n" + utils_js + "\n" + cut_batch_js + "\n" + highlights_js + "\n" + run_js
-    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+    proc = subprocess.run(
+        ["node"],
+        input=script,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
     assert proc.returncode == 0, f"Node falhou:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
     out = json.loads(proc.stdout.strip().splitlines()[-1])
 
