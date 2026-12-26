@@ -1360,22 +1360,29 @@ function renderCompletedVideo(v) {
     // Títulos
     const titlesList = document.getElementById("title-options-list");
     titlesList.replaceChildren();
-    (data.title_options || []).forEach((t, i) => {
+    const titleOptions = Array.isArray(data.title_options) ? data.title_options : [];
+    const chosenTitle = typeof v.chosen_title === "string" ? v.chosen_title.trim() : "";
+    const activeTitle = chosenTitle || (titleOptions.length > 0 ? String(titleOptions[0] || "") : "");
+    const matchedIndex = chosenTitle
+        ? titleOptions.findIndex(optTitle => String(optTitle || "").trim() === chosenTitle)
+        : (titleOptions.length > 0 ? 0 : -1);
+
+    titleOptions.forEach((t, i) => {
         const opt = document.createElement("label");
         opt.className = "title-option-item";
         const styleLabel = (typeof TITLE_STYLE_LABELS !== "undefined" && TITLE_STYLE_LABELS[i]) || "";
         opt.innerHTML = `
-            <input type="radio" name="title-option" value="${escapeHtml(t)}" ${i === 0 ? "checked" : ""}>
+            <input type="radio" name="title-option" value="${escapeHtml(t)}" ${i === matchedIndex ? "checked" : ""}>
             <span class="title-option-text">${styleLabel ? `<span class="title-style-tag">${escapeHtml(styleLabel)}</span> ` : ""}${escapeHtml(t)}</span>
             <span class="title-option-actions">
                 <button type="button" class="btn-secondary btn-sm" data-title-action="shorter" data-title-index="${i}" title="Pede à IA uma versão mais curta deste título">Mais curto</button>
                 <button type="button" class="btn-secondary btn-sm" data-title-action="other_tone" data-title-index="${i}" title="Pede à IA um título novo, com outro tom">Outro tom</button>
             </span>
         `;
-        opt.querySelector("input").addEventListener("change", () => {
+        opt.querySelector("input").addEventListener("change", (ev) => {
             const input = document.getElementById("custom-title-input");
             if (input) {
-                input.value = t;
+                input.value = ev.currentTarget.value;
                 input.dispatchEvent(new Event("input", { bubbles: true }));
             }
         });
@@ -1383,7 +1390,7 @@ function renderCompletedVideo(v) {
     });
     const titleInput = document.getElementById("custom-title-input");
     if (titleInput) {
-        titleInput.value = (data.title_options || []).length > 0 ? data.title_options[0] : "";
+        titleInput.value = activeTitle;
     }
 
     const cachedVideo = allVideos.find(item => item.id === v.id);
@@ -1400,10 +1407,10 @@ function renderCompletedVideo(v) {
     showGlossarySuggestions([]);
     setupTranscriptExplorer(data.segments || []);
 
+    if (typeof renderPublishPack === "function") renderPublishPack(data, { chosenTitle: activeTitle });
     if (typeof refreshMetadataValidation === "function") refreshMetadataValidation(v.id);
     if (typeof refreshMosaicFiles === "function") refreshMosaicFiles(v.id);
     if (typeof renderThumbnails === "function") renderThumbnails(data.thumbnails || { frames: [], texts: [] });
-    if (typeof renderPublishPack === "function") renderPublishPack(data);
 }
 
 // Mostra o erro em linguagem simples (o que houve + o que fazer) e guarda o texto original em "Detalhes técnicos".

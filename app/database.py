@@ -728,6 +728,7 @@ _ALLOWED_VIDEO_DATA_FIELDS = frozenset(
         "raw_transcript_prompt",
         "speaker_samples",
         "segments",
+        "publish_edited_fields",
     }
 )
 
@@ -1128,6 +1129,22 @@ def save_video_result(
     for og in ai_data.get("other_games") or []:
         if isinstance(og, str) and og.strip():
             record_game_history(og.strip(), increment=False)
+
+
+def update_video_publish_metadata(
+    video_id: int,
+    ai_data: dict[str, Any],
+    chosen_title: str | None = None,
+) -> None:
+    """Persiste chosen_title (quando informado) e video_data.data_json em uma transação."""
+    conn = get_connection()
+    c = conn.cursor()
+    if chosen_title is not None:
+        c.execute("UPDATE videos SET chosen_title = ? WHERE id = ?", (chosen_title, video_id))
+    data_str = json.dumps(ai_data, ensure_ascii=False)
+    c.execute("INSERT OR REPLACE INTO video_data (video_id, data_json) VALUES (?, ?)", (video_id, data_str))
+    conn.commit()
+    conn.close()
 
 
 # ==============================================================================

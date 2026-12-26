@@ -12,7 +12,7 @@ from app import config, cut_batch, security
 from app.config import TEMP_DIR
 from app.database import get_video_by_id, get_video_data_fields, update_video_paths_after_rename
 from app.ai.validator import probe_video_format
-from app.ai.youtube import build_chapters_text
+from app.ai.youtube import build_chapters_text, format_chapters_list
 from app.lossless_media import rename_mkv_and_srt, export_lossless_highlight, embed_chapters_into_mkv
 from app.clip_preview import build_preview_proxy, clamp_window
 from app.voice_bank import extract_highlight_preview_wav
@@ -294,12 +294,16 @@ def embed_chapters(video_id: int, req: EmbedChaptersRequest):
 
 
 def _chapters_text_for_video(video_id: int):
-    video = get_video_data_fields(video_id, ("chapters",))
+    video = get_video_data_fields(video_id, ("chapters", "publish_edited_fields"))
     if not video or not video.get("has_data") or not video["data"].get("chapters"):
         raise HTTPException(
             status_code=404, detail="Esta gravação ainda não tem capítulos. Analise o vídeo com a IA primeiro."
         )
-    text = build_chapters_text(video["data"]["chapters"], duration_sec=video.get("duration_sec"))
+    edited_fields = video["data"].get("publish_edited_fields")
+    if isinstance(edited_fields, list) and "chapters" in edited_fields:
+        text = format_chapters_list(video["data"]["chapters"])
+    else:
+        text = build_chapters_text(video["data"]["chapters"], duration_sec=video.get("duration_sec"))
     count = len(text.splitlines())
     warning = None
     if count < 3:

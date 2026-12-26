@@ -13,7 +13,7 @@ from app.database import (
 )
 from app.ai.prompt import generate_claude_web_prompt
 from app.ai.parsing import parse_claude_web_response
-from app.ai.youtube import ALLOWED_AI_KEYS, build_youtube_description
+from app.ai.youtube import ALLOWED_AI_KEYS, build_youtube_description, parse_chapters_text
 from app.thumbnails import sanitize_thumbnails
 from app.worker_control import (
     _ensure_not_busy,
@@ -52,6 +52,53 @@ def validate_metadata(video_id: int, title: str = ""):
         if probed and video.get("has_video_data"):
             update_video_info(video_id, probed)
     return validate_youtube_metadata(ai_data, title=title)
+
+
+class ValidateMetadataDraftRequest(BaseModel):
+    title: str = ""
+    youtube_description: str | None = None
+    youtube_tags_csv: str | None = None
+    chapters_text: str | None = None
+    chapters: list[dict[str, str]] | None = None
+
+
+@router.post("/api/validate-metadata/{video_id}")
+def validate_metadata_draft(video_id: int, req: ValidateMetadataDraftRequest):
+    """Valida rascunhos não salvos de título, descrição, tags e capítulos em tempo real."""
+    from pathlib import Path
+    from app.ai.validator import validate_youtube_metadata, probe_video_format
+
+    video = get_video_validation_metadata(video_id)
+    if not video or not video.get("has_data"):
+        raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
+    ai_data = dict(video["data"])
+    if not ai_data.get("video_info") and video.get("file_path"):
+        probed = probe_video_format(Path(video["file_path"]))
+        ai_data["video_info"] = probed
+        if probed and video.get("has_video_data"):
+            update_video_info(video_id, probed)
+
+    chapter_parse_error: str | None = None
+    if req.chapters_text is not None:
+        try:
+            ai_data["chapters"] = parse_chapters_text(req.chapters_text)
+        except ValueError as exc:
+            chapter_parse_error = str(exc)
+            ai_data["chapters"] = []
+    elif req.chapters is not None:
+        ai_data["chapters"] = req.chapters
+
+    result = validate_youtube_metadata(
+        ai_data,
+        title=req.title,
+        description=req.youtube_description,
+        tags_csv=req.youtube_tags_csv,
+    )
+    if chapter_parse_error:
+        issues = [i for i in result["issues"] if i.get("field") != "capitulos"]
+        issues.append({"level": "erro", "field": "capitulos", "message": chapter_parse_error})
+        result = {"ok": False, "issues": issues}
+    return result
 
 
 class RegenerateTitleRequest(BaseModel):
@@ -238,6 +285,8 @@ def import_claude_response(video_id: int, req: ClaudeImportRequest):
 
         check_highlights(ai_data, video.get("duration_sec"))
         rank_highlights(ai_data)
+        ai_data.pop("publish_original", None)
+        ai_data.pop("publish_edited_fields", None)
         ai_data["youtube_description"] = build_youtube_description(ai_data)
 
         save_video_result(

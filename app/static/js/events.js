@@ -350,15 +350,146 @@ function _setupConsoleListeners() {
     });
 }
 
+async function savePublishMetadata(options = {}) {
+    if (!activeVideoId) return false;
+    const reqVideoId = activeVideoId;
+    const silent = Boolean(options && options.silent);
+    const draft = typeof window.getPublishPackDraft === "function"
+        ? window.getPublishPackDraft()
+        : {
+            title: (document.getElementById("custom-title-input")?.value || "").trim(),
+            desc: document.getElementById("pack-desc")?.value || "",
+            tags: document.getElementById("pack-tags")?.value || "",
+            chapters: document.getElementById("pack-chapters")?.value || "",
+        };
+
+    if (typeof showInlineFeedback === "function") showInlineFeedback("pack-save-feedback", "");
+    if (typeof window.setPublishPackSaving === "function") window.setPublishPackSaving(true, "Salvando...");
+    try {
+        const res = await apiJson(`/api/video/${reqVideoId}/publish-metadata`, {
+            method: "PATCH",
+            body: {
+                title: draft.title,
+                youtube_description: draft.desc,
+                youtube_tags_csv: draft.tags,
+                chapters_text: draft.chapters,
+            },
+        });
+        if (String(reqVideoId) !== String(activeVideoId)) return false;
+        const cur = typeof allVideos !== "undefined" && Array.isArray(allVideos)
+            ? allVideos.find(v => String(v.id) === String(reqVideoId))
+            : null;
+        if (cur) {
+            cur.chosen_title = res.chosen_title;
+            if (cur.data && typeof cur.data === "object") {
+                cur.data.youtube_description = res.youtube_description;
+                cur.data.youtube_tags_csv = res.youtube_tags_csv;
+                cur.data.chapters = res.chapters;
+            }
+        }
+        if (typeof window.markPublishPackSaved === "function") {
+            window.markPublishPackSaved(res);
+        }
+        if (typeof renderChapters === "function" && Array.isArray(res.chapters)) {
+            renderChapters(res.chapters);
+        }
+        if (typeof refreshMetadataValidation === "function") {
+            refreshMetadataValidation(reqVideoId);
+        }
+        if (!silent) {
+            if (typeof showInlineFeedback === "function") {
+                showInlineFeedback("pack-save-feedback", "Alterações salvas no vídeo.", "ok");
+            }
+            if (typeof showToast === "function") {
+                showToast("Metadados de publicação salvos no vídeo.", { kind: "ok" });
+            }
+        }
+        return true;
+    } catch (err) {
+        const msg = "Não foi possível salvar as alterações: " + formatApiError(err);
+        if (typeof window.setPublishPackSaving === "function") window.setPublishPackSaving(false);
+        if (typeof showInlineFeedback === "function") {
+            showInlineFeedback("pack-save-feedback", msg, "error");
+        }
+        if (typeof showToast === "function") {
+            showToast(msg, { kind: "error" });
+        }
+        return false;
+    }
+}
+
+async function restoreOriginalPublishMetadata() {
+    if (!activeVideoId) return;
+    const reqVideoId = activeVideoId;
+    if (typeof showInlineFeedback === "function") showInlineFeedback("pack-save-feedback", "");
+    if (typeof window.setPublishPackSaving === "function") window.setPublishPackSaving(true, "Restaurando...");
+    try {
+        const res = await apiJson(`/api/video/${reqVideoId}/publish-metadata`, {
+            method: "PATCH",
+            body: { restore_original: true },
+        });
+        if (String(reqVideoId) !== String(activeVideoId)) return;
+        const cur = typeof allVideos !== "undefined" && Array.isArray(allVideos)
+            ? allVideos.find(v => String(v.id) === String(reqVideoId))
+            : null;
+        if (cur) {
+            cur.chosen_title = res.chosen_title;
+            if (cur.data && typeof cur.data === "object") {
+                cur.data.youtube_description = res.youtube_description;
+                cur.data.youtube_tags_csv = res.youtube_tags_csv;
+                cur.data.chapters = res.chapters;
+            }
+        }
+        if (typeof window.markPublishPackSaved === "function") {
+            window.markPublishPackSaved(res);
+        }
+        if (typeof renderChapters === "function" && Array.isArray(res.chapters)) {
+            renderChapters(res.chapters);
+        }
+        if (typeof refreshMetadataValidation === "function") {
+            refreshMetadataValidation(reqVideoId);
+        }
+        if (typeof showInlineFeedback === "function") {
+            showInlineFeedback("pack-save-feedback", "Texto original da IA restaurado.", "ok");
+        }
+        if (typeof showToast === "function") {
+            showToast("Metadados originais da IA restaurados.", { kind: "ok" });
+        }
+    } catch (err) {
+        const msg = "Não foi possível restaurar o original: " + formatApiError(err);
+        if (typeof window.setPublishPackSaving === "function") window.setPublishPackSaving(false);
+        if (typeof showInlineFeedback === "function") {
+            showInlineFeedback("pack-save-feedback", msg, "error");
+        }
+        if (typeof showToast === "function") {
+            showToast(msg, { kind: "error" });
+        }
+    }
+}
+
 function _setupPublishListeners() {
     // Rename, Embed Chapters & YouTube
     document.getElementById("btn-apply-rename").addEventListener("click", applyRename);
     document.getElementById("btn-embed-chapters").addEventListener("click", embedChaptersIntoMkv);
+    document.getElementById("btn-save-publish")?.addEventListener("click", () => savePublishMetadata());
+    document.getElementById("btn-restore-publish-original")?.addEventListener("click", restoreOriginalPublishMetadata);
 
-    // C5: capítulos prontos para colar na descrição do YouTube
+    // C5: capítulos prontos para colar na descrição do YouTube (usa rascunho atual quando disponível)
     document.getElementById("btn-copy-chapters")?.addEventListener("click", async (e) => {
         if (!activeVideoId) return;
         const btn = e.currentTarget;
+        const localChapters = (document.getElementById("pack-chapters")?.value || "").trim();
+        if (localChapters) {
+            const count = localChapters.split(/\r?\n/).filter(line => line.trim().length > 0).length;
+            const warning = count < 3
+                ? "O YouTube só cria capítulos com 3 ou mais marcações; esta lista tem menos que isso."
+                : "";
+            await copyWithFeedback(btn, localChapters, {
+                okLabel: "Capítulos copiados!",
+                extraNote: warning ? `Atenção: ${warning}` : "",
+            });
+            return;
+        }
         try {
             const data = await apiJson(`/api/chapters/text/${activeVideoId}`);
             await copyWithFeedback(btn, data.text, {
@@ -371,6 +502,10 @@ function _setupPublishListeners() {
     });
     document.getElementById("btn-save-chapters-txt")?.addEventListener("click", async () => {
         if (!activeVideoId) return;
+        if (typeof window.hasUnsavedPublishChanges === "function" && window.hasUnsavedPublishChanges()) {
+            const savedOk = await savePublishMetadata({ silent: true });
+            if (!savedOk) return;
+        }
         try {
             const data = await apiJson(`/api/chapters/export/${activeVideoId}`, { method: "POST" });
             showToast(

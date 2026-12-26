@@ -87,6 +87,7 @@
       "_isVideoActive",
       "_nativeFetch",
       "_recordingWeekdayFormatter",
+      "_renderActiveVideoHeader",
       "_resolveSiblingTarget",
       "_supportsDisplayTransition",
       "_toastQueue",

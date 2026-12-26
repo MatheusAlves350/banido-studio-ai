@@ -74,8 +74,16 @@ def _persist(video: dict[str, Any], segments: list) -> str:
         known_friends=list_known_voice_names(exclude_host=False),
         extra_context=video.get("session_context", ""),
     )
-    yt_desc = build_youtube_description(ai_data)
-    ai_data["youtube_description"] = yt_desc
+    edited_fields = ai_data.get("publish_edited_fields")
+    has_manual_desc = isinstance(edited_fields, list) and "youtube_description" in edited_fields
+    rebuilt_desc = build_youtube_description(ai_data)
+    if isinstance(ai_data.get("publish_original"), dict):
+        ai_data["publish_original"]["youtube_description"] = rebuilt_desc
+    if has_manual_desc:
+        yt_desc = str(ai_data.get("youtube_description") or "")
+    else:
+        yt_desc = rebuilt_desc
+        ai_data["youtube_description"] = yt_desc
     save_video_result(
         video_id=video["id"],
         game_name=video.get("game_name", ""),
