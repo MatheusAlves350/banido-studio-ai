@@ -459,13 +459,59 @@ function scrollIntoViewRespectingMotion(el, options = {}) {
     el.scrollIntoView(opts);
 }
 
+const _LIVE_ROLES = new Set(["status", "alert", "log", "marquee", "timer"]);
+const _inlineFeedbackSeq = new WeakMap();
+
 function showInlineFeedback(target, message = "", kind = "info") {
     const el = typeof target === "string" ? document.getElementById(target) : target;
     if (!el) return;
-    el.hidden = !message;
-    el.textContent = message || "";
-    const base = el.classList.contains("setup-feedback") ? "setup-feedback" : "inline-feedback";
+    const existingRole = typeof el.getAttribute === "function"
+        ? String(el.getAttribute("role") || "").trim().toLowerCase()
+        : "";
+    const existingLive = typeof el.getAttribute === "function"
+        ? String(el.getAttribute("aria-live") || "").trim().toLowerCase()
+        : "";
+    const hasLiveSemantics = _LIVE_ROLES.has(existingRole) || (existingLive !== "" && existingLive !== "off");
+    if (!hasLiveSemantics && typeof el.setAttribute === "function") {
+        if (existingLive === "off" && typeof el.removeAttribute === "function") {
+            el.removeAttribute("aria-live");
+        }
+        el.setAttribute("role", "status");
+    }
+    if (typeof el.getAttribute === "function" && typeof el.setAttribute === "function" && !el.getAttribute("aria-atomic")) {
+        el.setAttribute("aria-atomic", "true");
+    }
+
+    const base = el.classList && typeof el.classList.contains === "function" && el.classList.contains("setup-feedback")
+        ? "setup-feedback"
+        : "inline-feedback";
     el.className = `${base}${kind ? " is-" + kind : ""}`;
+
+    const seq = (_inlineFeedbackSeq.get(el) || 0) + 1;
+    _inlineFeedbackSeq.set(el, seq);
+
+    const text = message || "";
+    if (!text) {
+        el.hidden = true;
+        el.textContent = "";
+        return;
+    }
+
+    const wasHidden = Boolean(el.hidden) || el.style?.display === "none";
+    el.hidden = false;
+    if (el.style?.display === "none") {
+        el.style.display = "";
+    }
+
+    if (wasHidden && typeof requestAnimationFrame === "function") {
+        el.textContent = "";
+        requestAnimationFrame(() => {
+            if (_inlineFeedbackSeq.get(el) !== seq || el.hidden) return;
+            el.textContent = text;
+        });
+    } else {
+        el.textContent = text;
+    }
 }
 
 function supportsPopover() {

@@ -98,6 +98,8 @@ function _buildClipMetaRow(ctx) {
     const metaRow = _clipEl("div", "clip-preview-meta-row");
     const metaLeft = _clipEl("div", "clip-preview-meta-left");
     ctx.rangeLabel = _clipEl("span", "clip-preview-range");
+    ctx.rangeLabel.setAttribute("role", "status");
+    ctx.rangeLabel.setAttribute("aria-atomic", "true");
     ctx.fpsBadge = _clipEl("span", "clip-preview-fps-badge", `${_formatPreviewFps(ctx.fps)} fps`);
     metaLeft.append(ctx.rangeLabel, ctx.fpsBadge);
     ctx.playheadReadout = _clipEl("span", "clip-preview-playhead-time", _formatPreviewTimecode(ctx.startSec));
@@ -291,9 +293,26 @@ function _createClipDrag(ctx) {
     };
     const stop = () => {
         if (ctx.dragMode === null) return;
+        const wasHandleDrag = ctx.dragMode === "start" || ctx.dragMode === "end";
         ctx.dragMode = null;
         ctx.dragPointerId = null;
         toggleWindowListeners("removeEventListener");
+        if (wasHandleDrag) {
+            ctx.rangeLabel.removeAttribute("aria-live");
+            if (!ctx.closed) {
+                const finalText = _formatClipRangeLabel(ctx);
+                if (typeof requestAnimationFrame === "function") {
+                    ctx.rangeLabel.textContent = "";
+                    requestAnimationFrame(() => {
+                        if (!ctx.closed && ctx.dragMode === null) {
+                            ctx.rangeLabel.textContent = finalText;
+                        }
+                    });
+                } else {
+                    ctx.rangeLabel.textContent = finalText;
+                }
+            }
+        }
     };
     function onUp(e) {
         if (ctx.dragMode === null || isOtherPointer(e)) return;
@@ -305,6 +324,9 @@ function _createClipDrag(ctx) {
         e.stopPropagation();
         ctx.dragMode = mode;
         ctx.dragPointerId = e.pointerId ?? null;
+        if (mode === "start" || mode === "end") {
+            ctx.rangeLabel.setAttribute("aria-live", "off");
+        }
         _applyClipDrag(ctx, e.clientX);
         toggleWindowListeners("addEventListener");
     };
@@ -376,10 +398,16 @@ function _drawClipTimeline(ctx, w0, w1) {
     _updateClipPlayhead(ctx);
 }
 
-function _refreshClip(ctx) {
+function _formatClipRangeLabel(ctx) {
     const durSec = Math.max(CLIP_PREVIEW_MIN_DURATION_SEC, Math.round(ctx.endSec - ctx.startSec));
-    ctx.rangeLabel.textContent =
-        `${formatSecondsToHHMMSS(ctx.startSec)} até ${formatSecondsToHHMMSS(ctx.endSec)} (${durSec} s)`;
+    return `${formatSecondsToHHMMSS(ctx.startSec)} até ${formatSecondsToHHMMSS(ctx.endSec)} (${durSec} s)`;
+}
+
+function _refreshClip(ctx) {
+    const nextRangeText = _formatClipRangeLabel(ctx);
+    if (ctx.rangeLabel.textContent !== nextRangeText) {
+        ctx.rangeLabel.textContent = nextRangeText;
+    }
     const [w0, w1] = _getClipWindow(ctx);
     _drawClipTimeline(ctx, w0, w1);
 }
@@ -589,6 +617,8 @@ function _buildClipBody(ctx) {
     const loadRow = _buildClipLoadRow(ctx);
     ctx.status = _clipEl("p", "field-hint clip-preview-status",
         "Escolha uma das prévias abaixo. A prévia é uma cópia leve e fica só no disco temporário.");
+    ctx.status.setAttribute("role", "status");
+    ctx.status.setAttribute("aria-atomic", "true");
     const notice = _clipEl("p", "field-hint clip-preview-notice", ctx.isVertical
         ? "Prévia no enquadramento vertical 9:16 escolhido. Na exportação final 1080x1920 o corte já começa exatamente no quadro pedido."
         : "Aviso: sem a opção de corte exato, o corte real começa no quadro-chave anterior e pode ter 1 ou 2 segundos a mais no início. A prévia mostra o ponto pedido.");
