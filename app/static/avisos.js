@@ -79,7 +79,7 @@
 
     async function clearWebhook() {
         const ok = await confirmDialog({
-            title: "Remover webhook do Discord",
+            title: "Remover link do Discord",
             message: "Remover o link do Discord? Os avisos do Windows continuam.",
             confirmLabel: "Remover",
             danger: true,

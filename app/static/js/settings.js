@@ -274,6 +274,18 @@ async function loadSettings(applyToActionBar = false) {
     }
 }
 
+function _formatKeyTestError(data) {
+    const info = data && data.error_info && typeof data.error_info === "object" ? data.error_info : null;
+    if (info) {
+        const parts = [info.what, info.todo].filter(p => typeof p === "string" && p.trim());
+        if (parts.length) return parts.join(" ");
+    }
+    if (data && typeof data.error === "string" && data.error.trim()) {
+        return data.error.trim();
+    }
+    return "Não foi possível validar a chave agora. Tente novamente.";
+}
+
 async function testGoogleKey(_showAlert = true) {
     const key = document.getElementById("input-google-key").value.trim();
     const model = document.getElementById("select-google-default-model").value;
@@ -288,7 +300,9 @@ async function testGoogleKey(_showAlert = true) {
         if (data.success) {
             feedback.innerHTML = `<span class="text-ok">A chave funciona (modelo ${escapeHtml(data.model)}).</span>`;
         } else {
-            feedback.innerHTML = `<span class="text-error">A chave não funcionou no modelo ${escapeHtml(data.model)}: ${escapeHtml(data.error)}</span>`;
+            const errorMsg = _formatKeyTestError(data);
+            const modelLabel = data.model || model;
+            feedback.innerHTML = `<span class="text-error">A chave não funcionou no modelo ${escapeHtml(modelLabel)}: ${escapeHtml(errorMsg)}</span>`;
         }
     } catch (e) {
         feedback.innerHTML = `<span class="text-error">Erro ao testar: ${escapeHtml(formatApiError(e))}</span>`;
@@ -309,7 +323,9 @@ async function testNvidiaKey(_showAlert = true) {
         if (data.success) {
             feedback.innerHTML = `<span class="text-ok">A chave funciona (modelo ${escapeHtml(data.model)}).</span>`;
         } else {
-            feedback.innerHTML = `<span class="text-error">A chave não funcionou no modelo ${escapeHtml(data.model)}: ${escapeHtml(data.error)}</span>`;
+            const errorMsg = _formatKeyTestError(data);
+            const modelLabel = data.model || model;
+            feedback.innerHTML = `<span class="text-error">A chave não funcionou no modelo ${escapeHtml(modelLabel)}: ${escapeHtml(errorMsg)}</span>`;
         }
     } catch (e) {
         feedback.innerHTML = `<span class="text-error">Erro ao testar: ${escapeHtml(formatApiError(e))}</span>`;
