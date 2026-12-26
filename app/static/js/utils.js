@@ -1313,5 +1313,72 @@ function updateStatusBadge(el, { status = "", text = "", statusLabel = "" } = {}
     el.replaceChildren(...nodes);
 }
 
+// Tokens HTML permitidos para o atributo autocomplete conforme WCAG 2.2 SC 1.3.5 / técnica H98.
+const ALLOWED_AUTOCOMPLETE_TOKENS = new Set([
+    "off",
+    "on",
+    "name",
+    "honorific-prefix",
+    "given-name",
+    "additional-name",
+    "family-name",
+    "honorific-suffix",
+    "nickname",
+    "organization-title",
+    "username",
+    "new-password",
+    "current-password",
+    "one-time-code",
+    "organization",
+    "street-address",
+    "address-line1",
+    "address-line2",
+    "address-line3",
+    "address-level4",
+    "address-level3",
+    "address-level2",
+    "address-level1",
+    "country",
+    "country-name",
+    "postal-code",
+    "cc-name",
+    "cc-given-name",
+    "cc-additional-name",
+    "cc-family-name",
+    "cc-number",
+    "cc-exp",
+    "cc-exp-month",
+    "cc-exp-year",
+    "cc-csc",
+    "cc-type",
+    "transaction-currency",
+    "transaction-amount",
+    "language",
+    "bday",
+    "bday-day",
+    "bday-month",
+    "bday-year",
+    "sex",
+    "url",
+    "photo",
+    "tel",
+    "tel-country-code",
+    "tel-national",
+    "tel-area-code",
+    "tel-local",
+    "tel-local-prefix",
+    "tel-local-suffix",
+    "tel-extension",
+    "email",
+    "impp",
+]);
+
+function resolveAutocompleteToken(value) {
+    if (typeof value !== "string") return "off";
+    const normalized = value.trim().toLowerCase();
+    return ALLOWED_AUTOCOMPLETE_TOKENS.has(normalized) ? normalized : "off";
+}
+
+
 
 

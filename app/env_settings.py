@@ -45,6 +45,7 @@ def _field(
     minimum=None,
     maximum=None,
     integer=False,
+    autocomplete="off",
 ):
     return {
         "key": key,
@@ -59,6 +60,7 @@ def _field(
         "minimum": minimum,
         "maximum": maximum,
         "integer": integer,
+        "autocomplete": autocomplete,
     }
 
 
@@ -70,6 +72,7 @@ FIELDS: list[dict[str, Any]] = [
         "Identidade",
         "Nome do dono do microfone (Faixa 2). Aparece nas transcrições e nos títulos.",
         "Host",
+        autocomplete="name",
     ),
     _field("BANIDO_GROUP_NAME", "Nome do canal ou do grupo", TEXT, "Identidade", "", "Banido Studio"),
     _field(

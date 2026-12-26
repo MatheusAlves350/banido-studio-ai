@@ -10,6 +10,32 @@ def test_catalogo_nao_expoe_chaves_nem_senha():
     assert "BANIDO_HOST" not in chaves and "BANIDO_PORT" not in chaves
 
 
+def test_catalogo_autocomplete_metadados():
+    campos = {f["key"]: f for f in env_settings.FIELDS}
+    assert campos["BANIDO_HOST_NAME"]["autocomplete"] == "name"
+    for chave, campo in campos.items():
+        if chave == "BANIDO_HOST_NAME":
+            continue
+        assert campo["autocomplete"] == "off", f"{chave} deveria manter autocomplete='off'"
+
+
+def test_api_env_settings_expoe_metadado_autocomplete(tmp_path, monkeypatch):
+    env = tmp_path / ".env"
+    env.write_text("BANIDO_PORT=8765\n", encoding="utf-8")
+    monkeypatch.setattr(first_run, "ENV_PATH", env)
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+
+    resp = client.get("/api/env-settings")
+    assert resp.status_code == 200
+    campos = {f["key"]: f for f in resp.json()["fields"]}
+    assert campos["BANIDO_HOST_NAME"]["autocomplete"] == "name"
+    for chave, campo in campos.items():
+        if chave == "BANIDO_HOST_NAME":
+            continue
+        if campo["kind"] in (env_settings.TEXT, env_settings.FOLDER, env_settings.NUMBER):
+            assert campo["autocomplete"] == "off", f"{chave} deveria retornar autocomplete='off'"
+
+
 def test_valores_atuais_usam_padrao_e_leem_o_env(tmp_path):
     env = tmp_path / ".env"
     env.write_text('BANIDO_WHISPER_MODEL=medium\nBANIDO_SEPARATE_TRACKS=0\nBANIDO_HOST_NAME="Zé"\n', encoding="utf-8")
