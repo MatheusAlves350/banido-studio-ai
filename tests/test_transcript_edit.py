@@ -401,8 +401,8 @@ def test_download_srt_le_disco_direto_e_faz_fallback_quando_ausente(tmp_path, mo
     url = f"/api/video/{vid}/transcript"
 
     # Sentinel no arquivo .srt prova que o download leu o arquivo diretamente sem reformatar
-    disk_content = "1\n00:00:00,000 --> 00:00:02,000\n[Ana]: SENTINELA_DO_DISCO_UTF8_AÇÃO\n\n"
-    srt_path.write_text(disk_content, encoding="utf-8")
+    disk_bytes = "1\n00:00:00,000 --> 00:00:02,000\n[Ana]: SENTINELA_DO_DISCO_UTF8_AÇÃO\n\n".encode("utf-8")
+    srt_path.write_bytes(disk_bytes)
 
     monkeypatch.setattr(
         rt,
@@ -411,7 +411,7 @@ def test_download_srt_le_disco_direto_e_faz_fallback_quando_ausente(tmp_path, mo
     )
     r_disk = client.get(f"{url}/download?format=srt", headers=h)
     assert r_disk.status_code == 200, r_disk.text
-    assert r_disk.content == disk_content.encode("utf-8")
+    assert r_disk.content == disk_bytes
     assert "sessao_longa.srt" in r_disk.headers["content-disposition"]
 
     # Quando o .srt não existe em disco, cai no fallback com get_video_data_fields + format_srt_content
