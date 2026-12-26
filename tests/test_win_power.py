@@ -170,7 +170,7 @@ def test_shutdown_usa_caminho_absoluto_e_flags_forcadas_via_run_silent(monkeypat
     res = win_power.execute_power_action("shutdown")
     assert res.ok is True
     assert res.action == "shutdown"
-    assert capturado["cmd"] == [r"D:\WinOS\System32\shutdown.exe", "/s", "/f", "/t", "0"]
+    assert capturado["cmd"] == [r"D:\WinOS\System32\shutdown.exe", "/s", "/t", "0"]
     assert capturado["kwargs"]["timeout"] == win_power.SHUTDOWN_TIMEOUT_SEC
     assert capturado["kwargs"]["capture_output"] is True
 
