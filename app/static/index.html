@@ -548,10 +548,9 @@
                                     </div>
                                 </div>
                                 <p class="section-desc">Ache aquela frase ou piada, ouça o trecho na hora e corrija texto ou quem falou: o arquivo .srt ao lado do vídeo é refeito e dá para desfazer.</p>
-                                <div id="glossary-suggestions" class="field-hint" style="display: none;"></div>
                                 <div id="transcript-explorer-body" class="transcript-explorer-body">
                                     <div class="transcript-search-bar">
-                                        <label class="sr-only" for="transcript-search-input">Buscar na legenda</label>
+                                        <label class="sr-only" for="transcript-search-input">Buscar ou localizar na legenda</label>
                                         <input type="search" id="transcript-search-input" placeholder="Digite uma palavra ou frase">
                                         <label class="sr-only" for="transcript-speaker-filter">Filtrar por pessoa</label>
                                         <select id="transcript-speaker-filter">
@@ -561,7 +560,28 @@
                                             <input type="checkbox" id="transcript-overlap-only">
                                             <span>Só sobrepostas</span>
                                         </label>
-                                        <span id="transcript-match-count" class="field-hint"></span>
+                                        <button type="button" id="btn-toggle-transcript-replace" class="btn-secondary btn-sm" aria-pressed="false" aria-expanded="false" aria-controls="transcript-replace-row">Substituir</button>
+                                        <span id="transcript-match-count" class="field-hint transcript-match-count"></span>
+                                    </div>
+                                    <div id="transcript-replace-row" class="transcript-replace-bar" hidden>
+                                        <label class="sr-only" for="transcript-replace-input">Substituir por</label>
+                                        <input type="text" id="transcript-replace-input" placeholder="Substituir por" maxlength="1000">
+                                        <label class="check-row transcript-replace-option" for="transcript-replace-whole-word">
+                                            <input type="checkbox" id="transcript-replace-whole-word">
+                                            <span>Palavra inteira</span>
+                                        </label>
+                                        <label class="check-row transcript-replace-option" for="transcript-replace-case">
+                                            <input type="checkbox" id="transcript-replace-case">
+                                            <span>Diferenciar maiúsculas</span>
+                                        </label>
+                                        <div class="transcript-replace-actions">
+                                            <button type="button" id="btn-transcript-replace-all" class="btn-primary btn-sm" disabled>Substituir tudo</button>
+                                            <button type="button" id="btn-transcript-replace-close" class="btn-secondary btn-sm">Fechar</button>
+                                        </div>
+                                    </div>
+                                    <div id="transcript-feedback-strip" class="transcript-feedback-strip" hidden>
+                                        <div id="glossary-suggestions" class="transcript-glossary-suggestions" style="display: none;"></div>
+                                        <button type="button" id="btn-transcript-undo-batch" class="btn-secondary btn-sm" hidden>Desfazer último lote</button>
                                     </div>
                                     <div id="transcript-audio-bar" class="transcript-audio-bar" hidden>
                                         <span id="transcript-audio-label" class="transcript-audio-label"></span>

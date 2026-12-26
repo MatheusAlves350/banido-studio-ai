@@ -8,6 +8,7 @@ vídeo for processado de novo.
 import difflib
 import json
 import re
+import uuid
 from pathlib import Path
 from typing import Any
 from collections.abc import Iterable
@@ -18,6 +19,7 @@ from app.win_fs import safe_replace_windows
 EDITS_DIR = DATABASE_DIR / "transcript_edits"
 MAX_TEXT_LEN = 1000
 MAX_SPEAKER_LEN = 80
+MAX_BATCH_HISTORY = 20
 START_TOLERANCE_SEC = 0.5
 _WORD_RE = re.compile(r"[\wÀ-ÿ'-]+", re.UNICODE)
 
@@ -30,28 +32,71 @@ def clean_speaker(speaker: str | None) -> str:
     return " ".join(str(speaker or "").split())[:MAX_SPEAKER_LEN]
 
 
+def new_batch_id() -> str:
+    return f"batch_{uuid.uuid4().hex[:12]}"
+
+
+def compile_replace_pattern(
+    find_text: str,
+    *,
+    whole_word: bool = False,
+    case_sensitive: bool = False,
+) -> re.Pattern[str]:
+    escaped = re.escape(find_text)
+    pattern = rf"(?<!\w){escaped}(?!\w)" if whole_word else escaped
+    flags = 0 if case_sensitive else re.IGNORECASE
+    return re.compile(pattern, flags)
+
+
 def _edits_path(video_id: int, directory: Path | None = None) -> Path:
     return (directory or EDITS_DIR) / f"{int(video_id)}.json"
 
 
-def load_edits(video_id: int, directory: Path | None = None) -> dict[str, dict[str, Any]]:
+def load_edits_state(
+    video_id: int, directory: Path | None = None
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
     try:
         data = json.loads(_edits_path(video_id, directory).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
-    edits = data.get("edits") if isinstance(data, dict) else None
-    return edits if isinstance(edits, dict) else {}
+        return {}, {}
+    if not isinstance(data, dict):
+        return {}, {}
+    edits = data.get("edits")
+    batches = data.get("batches")
+    return (
+        edits if isinstance(edits, dict) else {},
+        batches if isinstance(batches, dict) else {},
+    )
+
+
+def save_edits_state(
+    video_id: int,
+    edits: dict[str, dict[str, Any]],
+    batches: dict[str, dict[str, Any]],
+    directory: Path | None = None,
+) -> None:
+    path = _edits_path(video_id, directory)
+    if not edits and not batches:
+        path.unlink(missing_ok=True)
+        return
+    trimmed_batches = dict(list(batches.items())[-MAX_BATCH_HISTORY:]) if len(batches) > MAX_BATCH_HISTORY else batches
+    payload: dict[str, Any] = {"edits": edits}
+    if trimmed_batches:
+        payload["batches"] = trimmed_batches
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+    safe_replace_windows(tmp, path)
+
+
+def load_edits(video_id: int, directory: Path | None = None) -> dict[str, dict[str, Any]]:
+    edits, _ = load_edits_state(video_id, directory)
+    return edits
 
 
 def save_edits(video_id: int, edits: dict[str, dict[str, Any]], directory: Path | None = None) -> None:
-    path = _edits_path(video_id, directory)
-    if not edits:
-        path.unlink(missing_ok=True)
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"edits": edits}, ensure_ascii=False, indent=1), encoding="utf-8")
-    safe_replace_windows(tmp, path)
+    _, existing_batches = load_edits_state(video_id, directory)
+    save_edits_state(video_id, edits, existing_batches if edits else {}, directory)
 
 
 def segment_matches(seg: dict[str, Any], start: float) -> bool:

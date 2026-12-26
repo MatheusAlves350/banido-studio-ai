@@ -89,6 +89,8 @@ ROTAS_ESPERADAS = [
     ("GET", "/api/video/{video_id}/transcript/download", "download_transcript"),
     ("POST", "/api/video/{video_id}/transcript/edit", "edit_transcript_segment"),
     ("POST", "/api/video/{video_id}/transcript/undo", "undo_transcript_edit"),
+    ("POST", "/api/video/{video_id}/transcript/replace-all", "replace_all_transcript"),
+    ("POST", "/api/video/{video_id}/transcript/undo-batch", "undo_transcript_batch"),
     ("GET", "/api/backup/status", "backup_status"),
     ("POST", "/api/backup/create", "backup_create"),
     ("POST", "/api/backup/download", "backup_download"),
