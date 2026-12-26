@@ -134,6 +134,7 @@ def init_db():
         log_file TEXT DEFAULT ''
     )
     """)
+    c.execute("CREATE INDEX IF NOT EXISTS idx_job_history_video_id_id ON job_history (video_id, id DESC)")
 
     # Popular histórico de jogos com padrões + jogos já presentes na tabela videos
     now = now_str()
