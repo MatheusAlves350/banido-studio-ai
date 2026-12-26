@@ -1,7 +1,8 @@
 """Rotas do fluxo manual com o Claude Web (prompt e importação da resposta)."""
 
-from fastapi import APIRouter
-from fastapi import HTTPException
+from typing import Any
+
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app.database import (
@@ -13,7 +14,7 @@ from app.database import (
 )
 from app.ai.prompt import generate_claude_web_prompt
 from app.ai.parsing import parse_claude_web_response
-from app.ai.youtube import ALLOWED_AI_KEYS, build_youtube_description
+from app.ai.youtube import ALLOWED_AI_KEYS, apply_youtube_overrides, build_youtube_description
 from app.thumbnails import sanitize_thumbnails
 from app.worker_control import (
     _ensure_not_busy,
@@ -36,11 +37,9 @@ def estimate_ai_tokens(video_id: int, engine: str = "gemini", model: str = ""):
     return estimate_request(transcript, engine, model, mosaic_count=len(mosaics))
 
 
-@router.get("/api/validate-metadata/{video_id}")
-def validate_metadata(video_id: int, title: str = ""):
-    """Avisos sobre título, descrição, tags e capítulos antes de publicar (B4)."""
+def _load_validation_ai_data(video_id: int) -> dict[str, Any]:
     from pathlib import Path
-    from app.ai.validator import validate_youtube_metadata, probe_video_format
+    from app.ai.validator import probe_video_format
 
     video = get_video_validation_metadata(video_id)
     if not video or not video.get("has_data"):
@@ -51,7 +50,41 @@ def validate_metadata(video_id: int, title: str = ""):
         ai_data["video_info"] = probed
         if probed and video.get("has_video_data"):
             update_video_info(video_id, probed)
+    apply_youtube_overrides(ai_data)
+    return ai_data
+
+
+@router.get("/api/validate-metadata/{video_id}")
+def validate_metadata(video_id: int, title: str = ""):
+    """Avisos sobre título, descrição, tags e capítulos antes de publicar (B4)."""
+    from app.ai.validator import validate_youtube_metadata
+
+    ai_data = _load_validation_ai_data(video_id)
     return validate_youtube_metadata(ai_data, title=title)
+
+
+class ValidateMetadataRequest(BaseModel):
+    title: str = ""
+    description: str | None = None
+    tags_csv: str | None = None
+    chapters: list[dict[str, Any]] | None = None
+    chapters_text: str | None = None
+
+
+@router.post("/api/validate-metadata/{video_id}")
+def validate_metadata_post(video_id: int, req: ValidateMetadataRequest):
+    """Valida edições não salvas de título, descrição, tags e capítulos em tempo real."""
+    from app.ai.validator import validate_youtube_metadata
+
+    ai_data = _load_validation_ai_data(video_id)
+    return validate_youtube_metadata(
+        ai_data,
+        title=req.title,
+        description=req.description,
+        tags_csv=req.tags_csv,
+        chapters=req.chapters,
+        chapters_text=req.chapters_text,
+    )
 
 
 class RegenerateTitleRequest(BaseModel):

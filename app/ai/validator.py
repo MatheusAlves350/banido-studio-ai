@@ -12,7 +12,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
-from app.ai.youtube import YT_MAX_DESC_CHARS, YT_MAX_TAGS_CHARS
+from app.ai.youtube import YT_MAX_DESC_CHARS, YT_MAX_TAGS_CHARS, parse_chapters_text
 from app.timecode import parse_timestamp_to_seconds
 from app.win_subproc import run_silent
 
@@ -130,6 +130,8 @@ def validate_youtube_metadata(
     title: str = "",
     description: str | None = None,
     tags_csv: str | None = None,
+    chapters: list[dict[str, Any]] | None = None,
+    chapters_text: str | None = None,
 ) -> dict[str, Any]:
     """Devolve {"ok": bool, "issues": [{level: 'erro'|'aviso', field, message}]}. 'ok' é falso se houver erro."""
     issues: list[dict[str, str]] = []
@@ -200,8 +202,24 @@ def validate_youtube_metadata(
             _issue("aviso", "tags", f"As tags somam {len(csv)} caracteres; o recomendado é até {YT_MAX_TAGS_CHARS}.")
         )
 
-    chapters = ai_data.get("chapters") or []
-    secs = [parse_timestamp_to_seconds(c.get("timestamp")) for c in chapters if isinstance(c, dict)]
+    invalid_chapter_lines: list[str] = []
+    if chapters_text is not None:
+        effective_chapters, invalid_chapter_lines = parse_chapters_text(chapters_text)
+    elif chapters is not None:
+        effective_chapters = list(chapters)
+    else:
+        effective_chapters = list(ai_data.get("chapters") or [])
+
+    for bad_line in invalid_chapter_lines:
+        issues.append(
+            _issue(
+                "erro",
+                "capitulos",
+                f'Linha de capítulo inválida: "{bad_line}". Use o formato 00:00:00 - Título ou 00:00 - Título.',
+            )
+        )
+
+    secs = [parse_timestamp_to_seconds(c.get("timestamp")) for c in effective_chapters if isinstance(c, dict)]
     if not secs or secs[0] is None or secs[0] != 0:
         issues.append(
             _issue(

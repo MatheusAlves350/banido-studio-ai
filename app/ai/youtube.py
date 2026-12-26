@@ -227,6 +227,77 @@ def build_chapters_text(raw_chapters: Any, duration_sec: float | None = None) ->
     return "\n".join(f"{c['timestamp']} - {c['title']}" for c in chapters)
 
 
+_CHAPTER_LINE_RE = re.compile(r"^\s*(\d{1,2}:\d{2}(?::\d{2})?)\s*(?:[-–—:]\s*|\s+)(.+?)\s*$")
+
+
+def parse_chapters_text(chapters_text: str) -> tuple[list[dict[str, str]], list[str]]:
+    """Interpreta linhas de capítulos nos formatos `HH:MM:SS - Título` ou `MM:SS - Título`.
+
+    Nunca lança exceção: devolve `(capitulos_validos, linhas_invalidas)` para uso na
+    validação ao vivo e na persistência de sobrescritas manuais.
+    """
+    parsed: list[dict[str, str]] = []
+    invalid_lines: list[str] = []
+    for raw_line in str(chapters_text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        match = _CHAPTER_LINE_RE.match(line)
+        if not match:
+            invalid_lines.append(line)
+            continue
+        ts_raw, title_raw = match.group(1), match.group(2).strip()
+        parts = ts_raw.split(":")
+        try:
+            nums = [int(p) for p in parts]
+        except ValueError:
+            invalid_lines.append(line)
+            continue
+        if len(nums) == 3:
+            hrs, mins, secs = nums
+            if mins >= 60 or secs >= 60:
+                invalid_lines.append(line)
+                continue
+            total_sec = hrs * 3600 + mins * 60 + secs
+        elif len(nums) == 2:
+            mins, secs = nums
+            if secs >= 60:
+                invalid_lines.append(line)
+                continue
+            total_sec = mins * 60 + secs
+        else:
+            invalid_lines.append(line)
+            continue
+        title = title_raw.lstrip("-–—:").strip()
+        if not title:
+            invalid_lines.append(line)
+            continue
+        parsed.append({"timestamp": format_seconds_to_hhmmss(float(total_sec), mode="round"), "title": title})
+    return parsed, invalid_lines
+
+
+def apply_youtube_overrides(data: dict[str, Any]) -> dict[str, bool]:
+    """Aplica `youtube_overrides` (se presente) sobre `data` e retorna mapa de campos ativos."""
+    active = {
+        "youtube_description": False,
+        "youtube_tags_csv": False,
+        "chapters": False,
+    }
+    overrides = data.get("youtube_overrides")
+    if not isinstance(overrides, dict):
+        return active
+    if "chapters" in overrides and isinstance(overrides["chapters"], list):
+        data["chapters"] = list(overrides["chapters"])
+        active["chapters"] = True
+    if "youtube_tags_csv" in overrides and isinstance(overrides["youtube_tags_csv"], str):
+        data["youtube_tags_csv"] = overrides["youtube_tags_csv"]
+        active["youtube_tags_csv"] = True
+    if "youtube_description" in overrides and isinstance(overrides["youtube_description"], str):
+        data["youtube_description"] = overrides["youtube_description"]
+        active["youtube_description"] = True
+    return active
+
+
 ALLOWED_AI_KEYS = (
     "main_game",
     "other_games",

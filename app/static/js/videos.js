@@ -1400,10 +1400,10 @@ function renderCompletedVideo(v) {
     showGlossarySuggestions([]);
     setupTranscriptExplorer(data.segments || []);
 
+    if (typeof renderPublishPack === "function") renderPublishPack(data);
     if (typeof refreshMetadataValidation === "function") refreshMetadataValidation(v.id);
     if (typeof refreshMosaicFiles === "function") refreshMosaicFiles(v.id);
     if (typeof renderThumbnails === "function") renderThumbnails(data.thumbnails || { frames: [], texts: [] });
-    if (typeof renderPublishPack === "function") renderPublishPack(data);
 }
 
 // Mostra o erro em linguagem simples (o que houve + o que fazer) e guarda o texto original em "Detalhes técnicos".
