@@ -279,6 +279,7 @@ def export_lossless_highlight(
     container: str = "mkv",
     vertical_layout: str = "center_crop",
     cam_corner: str = "top_left",
+    source_info: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     orientation = orientation if orientation in VALID_ORIENTATIONS else "16_9"
     container = container if container in VALID_CONTAINERS else "mkv"
@@ -302,7 +303,7 @@ def export_lossless_highlight(
     primary_audio_codec = ""
     primary_audio_channels = 0
     try:
-        info = inspect_mkv_audio_norm(mkv_path)
+        info = source_info if source_info is not None else inspect_mkv_audio_norm(mkv_path)
         stream_count = info["audio_streams"]
         already_normalized = info["is_normalized"]
         source_duration = float(info.get("duration") or 0.0)
@@ -917,7 +918,10 @@ def finalize_normalized_mkv(
 
 
 def normalize_mkv_audio_lossless(
-    mkv_path: Path, progress_callback: Callable[[str, float], None] | None = None, force: bool = False
+    mkv_path: Path,
+    progress_callback: Callable[[str, float], None] | None = None,
+    force: bool = False,
+    orig_info: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Normaliza a Faixa 1 (Mix Geral — utilizada pelo YouTube e players) no padrão
@@ -943,7 +947,7 @@ def normalize_mkv_audio_lossless(
         orig_size = orig_stat.st_size
         orig_atime = orig_stat.st_atime
         orig_mtime = orig_stat.st_mtime
-        info = inspect_mkv_audio_norm(mkv_path)
+        info = orig_info if orig_info is not None else inspect_mkv_audio_norm(mkv_path)
     except Exception as e:
         return {"success": False, "error": f"Falha ao inspecionar MKV com ffprobe: {e}"}
 
