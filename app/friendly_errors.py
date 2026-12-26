@@ -252,6 +252,13 @@ REGRAS: list[tuple[str, list[str], str, str, bool]] = [
         True,
     ),
     (
+        "interrompido",
+        [r"Processamento anterior interrompido"],
+        "O programa foi fechado antes de terminar a tarefa.",
+        "Clique em “Tentar de novo”. Se você fechou a janela ou o computador desligou, isso é esperado.",
+        False,
+    ),
+    (
         "cancelado",
         [r"Cancelado pelo usuário", r"cancelado pelo usuário"],
         "O processamento foi cancelado por você.",

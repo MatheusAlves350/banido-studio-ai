@@ -1423,7 +1423,7 @@ function showFriendlyError(title, v) {
         return;
     }
     document.getElementById("error-msg").innerText = info.what;
-    todo.innerText = "O que fazer agora: " + info.todo + (info.report ? " Se não resolver, clique em “Relatar um problema”." : "");
+    todo.innerText = "O que fazer agora: " + info.todo + (info.report && !info.todo.includes("Relatar um problema") ? " Se não resolver, clique em “Relatar um problema”." : "");
     todo.hidden = false;
     document.getElementById("error-tech-text").innerText = info.technical || v.progress_msg || "";
     tech.hidden = !(info.technical || v.progress_msg);

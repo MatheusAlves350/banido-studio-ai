@@ -33,6 +33,7 @@ EXEMPLOS = {
     "erro_banco_vozes": "Erro ao recalcular banco de vozes: subprocess exited with code 1",
     "falha_ffmpeg": "FFmpeg falhou ao extrair faixas (código 1): Invalid data",
     "worker_caiu": "Processo worker encerrou abruptamente (código 3221226505). Verifique o log.",
+    "interrompido": "Processamento anterior interrompido (checkpoint em disco preservado). Clique em Processar para retomar.",
     "cancelado": "Cancelado pelo usuário",
 }
 
