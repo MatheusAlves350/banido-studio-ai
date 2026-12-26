@@ -33,6 +33,7 @@ from typing import Any
 from app.system_memory import get_system_memory
 from app.win_fs import safe_replace_windows
 from app.win_subproc import run_silent
+from app.windows_probe import find_nvidia_smi
 
 SAMPLE_INTERVAL_SEC = 5
 KEEP_SAMPLES = 24  # 24 x 5 s = 2 minutos
@@ -92,7 +93,10 @@ def _run_quiet(cmd: list[str], timeout: int = 5) -> str:
 
 def gpu_memory_mb() -> dict[str, int] | None:
     """VRAM usada/total em MB via nvidia-smi; None se não houver GPU NVIDIA."""
-    out = _run_quiet(["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"], timeout=4)
+    smi_exe = find_nvidia_smi()
+    if not smi_exe:
+        return None
+    out = _run_quiet([smi_exe, "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"], timeout=4)
     if not out:
         return None
     try:
@@ -148,7 +152,12 @@ def ram_mb() -> dict[str, int | None]:
 def build_header() -> str:
     """Versões e ambiente, gravados no início de cada job."""
     ffmpeg = _run_quiet(["ffmpeg", "-version"], timeout=5).splitlines()
-    smi = _run_quiet(["nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader"], timeout=4)
+    smi_exe = find_nvidia_smi()
+    smi = (
+        _run_quiet([smi_exe, "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader"], timeout=4)
+        if smi_exe
+        else ""
+    )
     lines = [
         f"Gerado em: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
         f"Sistema: {platform.system()} {platform.release()} ({platform.machine()})",

@@ -6,11 +6,13 @@ Não importa PyTorch, ctranslate2 nem faster_whisper (usa apenas stdlib e
 importlib.metadata para manter a inicialização rápida e segura no painel web).
 """
 
+import ctypes
 import importlib
 import os
 import platform
 import re
 import shutil
+from collections.abc import Iterable
 from importlib import metadata
 from typing import Any
 
@@ -18,6 +20,41 @@ from app.win_subproc import run_silent
 
 # Bibliotecas que carregam CUDA/cuDNN no processo de transcrição (issue #127).
 GPU_PACKAGES = ("ctranslate2", "faster-whisper", "torch", "torchaudio", "speechbrain")
+
+TH32CS_SNAPPROCESS = 0x00000002
+MAX_PATH = 260
+INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+
+class _PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", ctypes.c_uint32),
+        ("cntUsage", ctypes.c_uint32),
+        ("th32ProcessID", ctypes.c_uint32),
+        ("th32DefaultHeapID", ctypes.c_size_t),
+        ("th32ModuleID", ctypes.c_uint32),
+        ("cntThreads", ctypes.c_uint32),
+        ("th32ParentProcessID", ctypes.c_uint32),
+        ("pcPriClassBase", ctypes.c_int32),
+        ("dwFlags", ctypes.c_uint32),
+        ("szExeFile", ctypes.c_wchar * MAX_PATH),
+    ]
+
+
+def _configure_win32_fn(
+    fn: Any,
+    argtypes: list[Any] | None = None,
+    restype: Any = None,
+) -> Any:
+    """Configura argtypes/restype de funções Win32 sem quebrar mocks em testes."""
+    try:
+        if argtypes is not None:
+            fn.argtypes = argtypes
+        if restype is not None:
+            fn.restype = restype
+    except Exception:
+        pass
+    return fn
 
 
 def find_nvidia_smi() -> str | None:
@@ -280,3 +317,84 @@ def probe_gpu_readiness() -> dict[str, Any]:
         "issue": "",
         "fix": "",
     }
+
+
+def enumerate_windows_processes() -> dict[int, str]:
+    """Enumera processos ativos no Windows (pid -> nome em minúsculas) via Toolhelp32."""
+    try:
+        windll: Any = getattr(ctypes, "windll", None)
+        if windll is None:
+            return {}
+        kernel32 = windll.kernel32
+        create_snapshot = _configure_win32_fn(
+            kernel32.CreateToolhelp32Snapshot,
+            argtypes=[ctypes.c_uint32, ctypes.c_uint32],
+            restype=ctypes.c_void_p,
+        )
+        process_first = _configure_win32_fn(
+            kernel32.Process32FirstW,
+            argtypes=[ctypes.c_void_p, ctypes.c_void_p],
+            restype=ctypes.c_int,
+        )
+        process_next = _configure_win32_fn(
+            kernel32.Process32NextW,
+            argtypes=[ctypes.c_void_p, ctypes.c_void_p],
+            restype=ctypes.c_int,
+        )
+        close_handle = _configure_win32_fn(
+            kernel32.CloseHandle,
+            argtypes=[ctypes.c_void_p],
+            restype=ctypes.c_int,
+        )
+
+        snapshot = create_snapshot(TH32CS_SNAPPROCESS, 0)
+        if not snapshot or snapshot in (-1, INVALID_HANDLE_VALUE):
+            return {}
+
+        processes: dict[int, str] = {}
+        try:
+            entry = _PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+            if process_first(snapshot, ctypes.byref(entry)):
+                while True:
+                    exe = (entry.szExeFile or "").strip().lower()
+                    if exe:
+                        processes[int(entry.th32ProcessID)] = exe
+                    if not process_next(snapshot, ctypes.byref(entry)):
+                        break
+        finally:
+            try:
+                close_handle(snapshot)
+            except Exception:
+                pass
+        return processes
+    except Exception:
+        return {}
+
+
+def list_running_process_names() -> set[str]:
+    """Retorna o conjunto de nomes de processos ativos no Windows (em minúsculas) via Toolhelp32."""
+    try:
+        if os.name == "nt":
+            return set(enumerate_windows_processes().values())
+        return set()
+    except Exception:
+        return set()
+
+
+def is_any_process_running(names: Iterable[str]) -> bool:
+    """Retorna True se algum dos executáveis informados estiver em execução no Windows."""
+    targets = [str(n or "").strip().lower() for n in names if str(n or "").strip()]
+    if not targets:
+        return False
+    running = list_running_process_names()
+    if not running:
+        return False
+    for target in targets:
+        if (
+            target in running
+            or (target.endswith(".exe") and len(target) > 4 and target[:-4] in running)
+            or (not target.endswith(".exe") and f"{target}.exe" in running)
+        ):
+            return True
+    return False

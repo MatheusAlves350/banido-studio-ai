@@ -7,6 +7,8 @@ import pytest
 
 import app.crash_capture as cc
 
+_REAL_GPU_MEMORY_MB = cc.gpu_memory_mb
+
 
 @pytest.fixture(autouse=True)
 def _sem_faulthandler_real(monkeypatch):
@@ -180,3 +182,75 @@ def test_windows_fault_module_usa_fallback_systemroot_quando_wevtutil_fora_do_pa
     assert fault["module"] == "ucrtbase.dll"
     assert len(chamadas) == 1
     assert chamadas[0][0] == str(wevtutil_exe)
+
+
+def test_gpu_memory_e_build_header_usam_find_nvidia_smi_fora_do_path(tmp_path, monkeypatch):
+    import os
+
+    import app.windows_probe as wp
+
+    class _OsNT:
+        name = "nt"
+
+        def __getattr__(self, attr):
+            return getattr(os, attr)
+
+    system32 = tmp_path / "System32"
+    system32.mkdir()
+    nvsmi_exe = system32 / "nvidia-smi.exe"
+    nvsmi_exe.write_text("", encoding="utf-8")
+
+    chamadas: list[list[str]] = []
+
+    def _fake_run_quiet(cmd: list[str], timeout: int = 5) -> str:
+        chamadas.append(cmd)
+        if cmd[0] == "ffmpeg":
+            return "ffmpeg version 7.0"
+        if "--query-gpu=memory.used,memory.total" in cmd:
+            return "4096, 8192"
+        if "--query-gpu=name,driver_version,memory.total" in cmd:
+            return "NVIDIA GeForce RTX 4060, 560.94, 8188 MiB"
+        return ""
+
+    monkeypatch.setattr(cc, "gpu_memory_mb", _REAL_GPU_MEMORY_MB)
+    monkeypatch.setattr(wp, "os", _OsNT())
+    monkeypatch.setattr(wp.shutil, "which", lambda _name: None)
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    monkeypatch.delenv("WINDIR", raising=False)
+    monkeypatch.delenv("ProgramW6432", raising=False)
+    monkeypatch.delenv("ProgramFiles", raising=False)
+    monkeypatch.delenv("ProgramFiles(x86)", raising=False)
+    monkeypatch.setattr(cc, "_run_quiet", _fake_run_quiet)
+
+    mem = cc.gpu_memory_mb()
+    assert mem == {"used": 4096, "total": 8192}
+    assert chamadas[0][0] == str(nvsmi_exe)
+
+    chamadas.clear()
+    header = cc.build_header()
+    assert "NVIDIA GeForce RTX 4060, 560.94, 8188 MiB" in header
+    smi_calls = [cmd for cmd in chamadas if cmd[0] != "ffmpeg"]
+    assert len(smi_calls) == 1
+    assert smi_calls[0][0] == str(nvsmi_exe)
+
+
+def test_gpu_memory_e_build_header_sem_nvidia_smi_nao_disparam_subprocesso(monkeypatch):
+    chamadas: list[list[str]] = []
+
+    def _fake_run_quiet(cmd: list[str], timeout: int = 5) -> str:
+        chamadas.append(cmd)
+        if cmd[0] == "ffmpeg":
+            return "ffmpeg version 7.0"
+        raise AssertionError(f"subprocesso indevido sem nvidia-smi: {cmd}")
+
+    monkeypatch.setattr(cc, "gpu_memory_mb", _REAL_GPU_MEMORY_MB)
+    monkeypatch.setattr(cc, "find_nvidia_smi", lambda: None)
+    monkeypatch.setattr(cc, "_run_quiet", _fake_run_quiet)
+
+    assert cc.gpu_memory_mb() is None
+    assert chamadas == []
+
+    header = cc.build_header()
+    assert "nenhuma GPU NVIDIA detectada" in header
+    assert len(chamadas) == 1
+    assert chamadas[0][0] == "ffmpeg"
