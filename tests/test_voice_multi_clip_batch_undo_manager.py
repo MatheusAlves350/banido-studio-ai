@@ -2,11 +2,15 @@
 
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pytest
 import soundfile as sf
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 import app.config as app_config
@@ -476,3 +480,156 @@ def test_static_ui_exposes_multi_clip_batch_undo_and_manager_controls():
     assert "mergeSelectedVoiceProfile" in events_js
     assert "deleteSelectedVoiceProfile" in events_js
     assert os.linesep in ("\n", "\r\n")
+
+
+def test_persist_video_speaker_changes_updates_srt_prompt_description_and_saves(tmp_path, monkeypatch):
+    srt_path = tmp_path / "sessao.srt"
+    call_order: list[str] = []
+    saved_payload: dict[str, Any] = {}
+
+    monkeypatch.setattr(
+        voices_router,
+        "export_srt_file",
+        lambda segs, path: call_order.append(f"srt:{len(segs)}:{path}"),
+    )
+    monkeypatch.setattr(
+        voices_router,
+        "list_known_voice_names",
+        lambda exclude_host=False: ["Kaio", "Rafa"],
+    )
+    monkeypatch.setattr(
+        voices_router,
+        "format_transcript_for_ai",
+        lambda segs, hypes, manual_game, known_friends, extra_context: (
+            call_order.append(f"prompt:{manual_game}:{','.join(known_friends)}:{extra_context}") or "PROMPT_GERADO"
+        ),
+    )
+    monkeypatch.setattr(
+        voices_router,
+        "build_youtube_description",
+        lambda ai_data: call_order.append("desc") or "DESC_GERADA",
+    )
+    monkeypatch.setattr(
+        voices_router,
+        "_ensure_not_busy",
+        lambda vid, desc: call_order.append(f"busy:{vid}:{desc}"),
+    )
+    monkeypatch.setattr(
+        voices_router,
+        "save_video_result",
+        lambda **kwargs: call_order.append("save") or saved_payload.update(kwargs),
+    )
+
+    video: dict[str, Any] = {
+        "game_name": "Valorant",
+        "duration_sec": 321.5,
+        "mosaic_path": str(tmp_path / "mosaico.jpg"),
+        "session_context": "partida ranqueada",
+        "data": {
+            "segments": [{"start": 0.0, "end": 2.0, "speaker": "Kaio", "text": "Bora"}],
+            "hype_scores": [0.8],
+            "main_game": "Valorant",
+        },
+    }
+
+    voices_router._persist_video_speaker_changes(
+        video_id=15,
+        video=video,
+        srt_path=srt_path,
+        busy_action_desc="confirmar vozes neste vídeo",
+    )
+
+    assert video["data"]["raw_transcript_prompt"] == "PROMPT_GERADO"
+    assert video["data"]["youtube_description"] == "DESC_GERADA"
+    assert saved_payload["video_id"] == 15
+    assert saved_payload["srt_path"] == str(srt_path)
+    assert saved_payload["ai_data"] is video["data"]
+    assert call_order == [
+        f"srt:1:{srt_path}",
+        "prompt:Valorant:Kaio,Rafa:partida ranqueada",
+        "desc",
+        "busy:15:confirmar vozes neste vídeo",
+        "save",
+    ]
+
+    call_order.clear()
+    voices_router._persist_video_speaker_changes(video_id=15, video=video, srt_path=srt_path)
+    assert all(not item.startswith("busy:") for item in call_order)
+    assert call_order[-1] == "save"
+
+
+def test_pop_and_restore_confirm_receipt_handles_missing_sentinel_and_errors():
+    missing = voices_router._MISSING_SENTINEL
+    ai_data: dict[str, Any] = {
+        "segments": [
+            {"start": 0.0, "end": 3.0, "speaker": "Kaio", "cluster_tag": "Voz_1", "text": "Oi"},
+            {"start": 4.0, "end": 6.0, "speaker": "Rafa", "cluster_tag": "Voz_2", "text": "Tudo bem"},
+        ],
+        "speaker_samples": {
+            "Voz_1": {"known": True, "confirmed_name": "Kaio"},
+            "Voz_2": {"known": True, "confirmed_name": "Rafa"},
+        },
+        "speaker_mapping": {
+            "Voz_1": "Kaio (Confirmado manualmente)",
+            "Voz_2": "Rafa (Confirmado manualmente)",
+        },
+        "speaker_confirm_history": [
+            {
+                "id": "rec_antigo",
+                "previous_segments": [],
+                "previous_speaker_samples": {},
+                "previous_speaker_mapping": {},
+            },
+            {
+                "id": "rec_target",
+                "previous_segments": [
+                    {"index": 0, "speaker": "Voz_1", "cluster_tag": None},
+                    {"index": 1, "speaker": None, "cluster_tag": "Voz_2"},
+                ],
+                "previous_speaker_samples": {
+                    "Voz_1": {"known": False, "avg_confidence": 0.5},
+                    "Voz_2": missing,
+                },
+                "previous_speaker_mapping": {
+                    "Voz_1": "Voz_1 (anterior)",
+                    "Voz_2": missing,
+                },
+            },
+        ],
+    }
+
+    receipt, restored = voices_router._pop_and_restore_confirm_receipt(ai_data, "rec_target")
+    assert receipt["id"] == "rec_target"
+    assert restored == 2
+    assert ai_data["segments"][0]["speaker"] == "Voz_1"
+    assert "cluster_tag" not in ai_data["segments"][0]
+    assert "speaker" not in ai_data["segments"][1]
+    assert ai_data["segments"][1]["cluster_tag"] == "Voz_2"
+    assert ai_data["speaker_samples"]["Voz_1"] == {"known": False, "avg_confidence": 0.5}
+    assert "Voz_2" not in ai_data["speaker_samples"]
+    assert ai_data["speaker_mapping"]["Voz_1"] == "Voz_1 (anterior)"
+    assert "Voz_2" not in ai_data["speaker_mapping"]
+    assert [r["id"] for r in ai_data["speaker_confirm_history"]] == ["rec_antigo"]
+
+    with pytest.raises(HTTPException) as not_found_exc:
+        voices_router._pop_and_restore_confirm_receipt(ai_data, "inexistente")
+    assert not_found_exc.value.status_code == 404
+
+    receipt_latest, restored_latest = voices_router._pop_and_restore_confirm_receipt(ai_data, None)
+    assert receipt_latest["id"] == "rec_antigo"
+    assert restored_latest == 0
+
+    with pytest.raises(HTTPException) as empty_exc:
+        voices_router._pop_and_restore_confirm_receipt(ai_data, None)
+    assert empty_exc.value.status_code == 404
+
+
+def test_voices_router_confirm_and_undo_stay_within_mccabe_limit():
+    voices_path = Path(__file__).resolve().parent.parent / "app" / "routers" / "voices.py"
+    proc = subprocess.run(
+        [sys.executable, "-m", "ruff", "check", "--select", "C901", str(voices_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Complexidade McCabe acima de 10 em voices.py:\n{proc.stdout}{proc.stderr}"
