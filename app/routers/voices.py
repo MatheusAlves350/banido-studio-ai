@@ -746,7 +746,7 @@ def delete_voice_bank_samples_route(req: VoiceBankDeleteSamplesRequest):
                 rebuild_res = _run_voice_rebuild_subprocess(friend_name=del_res["friend"])
             except Exception as e:
                 raise HTTPException(
-                    status_code=500, detail=f"Amostras excluídas, mas erro ao recalcular embeddings: {e}"
+                    status_code=500, detail=f"Amostras excluídas, mas erro ao atualizar o banco de vozes: {e}"
                 )
 
     return {
@@ -801,7 +801,9 @@ def merge_voice_profiles_route(req: VoiceProfileMergeRequest):
             try:
                 rebuild_res = _run_voice_rebuild_subprocess(friend_name=res["target_name"])
             except Exception as e:
-                raise HTTPException(status_code=500, detail=f"Perfis mesclados, mas erro ao recalcular embeddings: {e}")
+                raise HTTPException(
+                    status_code=500, detail=f"Perfis mesclados, mas erro ao atualizar o banco de vozes: {e}"
+                )
 
     return {
         "success": True,

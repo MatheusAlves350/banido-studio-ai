@@ -244,6 +244,13 @@ def test_reset_video_com_erro_sem_video_data_volta_para_unprocessed(tmp_path):
     assert has_video_data(vid) is False
 
 
+def test_erro_resposta_claude_usa_linguagem_simples():
+    info = explain("Erro ao interpretar resposta do Claude: Expecting value")
+    assert info["code"] == "erro_resposta_claude"
+    assert "bloco JSON inteiro" not in info["todo"]
+    assert "resposta completa do Claude" in info["todo"]
+
+
 def test_explain_nao_falha_quando_os_name_simulado_como_nt(monkeypatch, tmp_path):
     import os
 

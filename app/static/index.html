@@ -606,7 +606,7 @@
                                     </div>
                                     <div class="claude-import-area">
                                         <label class="sr-only" for="claude-response-input">Resposta do Claude</label>
-                                        <textarea id="claude-response-input" rows="4" placeholder="Cole aqui a resposta do Claude (o bloco JSON inteiro)"></textarea>
+                                        <textarea id="claude-response-input" rows="4" placeholder="Cole aqui a resposta completa do Claude"></textarea>
                                         <button type="button" id="btn-import-claude-response" class="btn-primary">2. Aplicar resposta</button>
                                         <p id="claude-import-feedback" class="inline-feedback" role="status" hidden></p>
                                     </div>
@@ -762,7 +762,7 @@
                         <span class="form-label">Avisos ao terminar</span>
                         <small>O Windows mostra um aviso quando o processamento termina ou falha, e o PC não entra em suspensão enquanto processa. Se quiser, o aviso também chega em um canal do Discord.</small>
                         <div class="form-sub">
-                            <label for="input-discord-webhook">Link do webhook do Discord <span class="optional">(opcional)</span></label>
+                            <label for="input-discord-webhook">Link de avisos do Discord <span class="optional">(opcional)</span></label>
                             <div class="key-row">
                                 <input type="password" id="input-discord-webhook" placeholder="https://discord.com/api/webhooks/..." autocomplete="off">
                                 <button type="button" id="btn-clear-discord-webhook" class="btn-secondary" style="display: none;" title="Remover o link salvo">Remover</button>
@@ -778,13 +778,13 @@
                     <div class="form-group form-group-sep">
                         <label for="input-glossary">Glossário do grupo <span class="optional">(opcional)</span></label>
                         <textarea id="input-glossary" rows="6" placeholder="Um termo por linha, com a grafia certa. Ex.: nome de personagem, apelido, gíria do grupo"></textarea>
-                        <small id="glossary-feedback" role="status">Ajuda o Whisper a escrever esses nomes certo na próxima transcrição.</small>
+                        <small id="glossary-feedback" role="status">Ajuda o programa a escrever esses nomes certo na próxima transcrição.</small>
                     </div>
                 </div>
 
                 <!-- ABA 3: PASTAS E TRANSCRIÇÃO (.env) -->
                 <div class="settings-tab-panel" role="tabpanel" id="settings-panel-env" aria-labelledby="settings-tab-btn-env" hidden>
-                    <p class="setup-intro">Aqui você muda pastas, identidade, modelo de transcrição e opções do arquivo <code>.env</code>. Alterações nesta aba exigem reiniciar o programa para entrar em vigor.</p>
+                    <p class="setup-intro">Aqui você muda pastas, identidade, modelo de transcrição e opções avançadas do programa. Alterações nesta aba exigem reiniciar o programa para entrar em vigor.</p>
                     <div class="form-group">
                         <span class="form-label">Pastas em uso</span>
                         <div id="instance-paths-info" class="paths-info">Carregando...</div>

@@ -899,7 +899,7 @@ async function executeFriendVoiceCleanup() {
             body: { friend_name: friend, filenames: selectedFiles },
         });
         const summaryObj = includesKept ? (data.deleted || {}) : (data.cleanup || {});
-        const suffix = includesKept ? " Embeddings recalculados." : "";
+        const suffix = includesKept ? " Perfis de voz atualizados." : "";
         showInlineFeedback(
             "voice-cleanup-feedback",
             `${summaryObj.deleted_count || 0} arquivo(s) removido(s) de "${summaryObj.friend || friend}" (${_formatCleanupSize(summaryObj.deleted_bytes || 0)} liberados).${suffix}`,

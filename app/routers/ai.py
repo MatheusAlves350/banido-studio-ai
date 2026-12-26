@@ -1,8 +1,12 @@
 """Rotas do fluxo manual com o Claude Web (prompt e importação da resposta)."""
 
+from typing import Any
+
 from fastapi import APIRouter
 from fastapi import HTTPException
 from pydantic import BaseModel
+
+from app import friendly_errors
 
 from app.database import (
     get_video_by_id,
@@ -171,7 +175,9 @@ def suggest_thumbnails(video_id: int, req: ThumbnailRequest):
     if not frames:
         raise HTTPException(status_code=500, detail="Não foi possível extrair quadros deste vídeo.")
 
-    texts, note = [], ""
+    texts: list[str] = []
+    note = ""
+    note_error_info: dict[str, Any] | None = None
     if req.engine in ("gemini", "nvidia"):
         key = get_setting("google_api_key" if req.engine == "gemini" else "nvidia_api_key", "")
         model = req.model or get_setting(
@@ -182,7 +188,10 @@ def suggest_thumbnails(video_id: int, req: ThumbnailRequest):
             try:
                 texts = suggest_thumbnail_texts(ai_data, make_generator(req.engine, key, model))
             except Exception as e:
-                note = f"Quadros prontos, mas a IA não sugeriu textos: {e}"
+                note_error_info = friendly_errors.explain(str(e))
+                note = (
+                    f"Quadros prontos, mas a IA não sugeriu textos. {note_error_info['what']} {note_error_info['todo']}"
+                ).strip()
         else:
             note = "Quadros prontos. Configure a chave da IA para receber sugestões de texto."
 
@@ -195,7 +204,7 @@ def suggest_thumbnails(video_id: int, req: ThumbnailRequest):
         srt_path=video.get("srt_path", ""),
         ai_data=ai_data,
     )
-    return {"frames": frames, "texts": texts, "note": note}
+    return {"frames": frames, "texts": texts, "note": note, "note_error_info": note_error_info}
 
 
 @router.get("/api/ollama/status")

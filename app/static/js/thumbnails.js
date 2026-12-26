@@ -76,7 +76,14 @@ async function suggestThumbnails() {
             body: { engine: engine === "manual_claude" ? "" : engine, model: modelSel ? modelSel.value : "" }
         });
         renderThumbnails(d);
-        status.textContent = d.note || "Pronto.";
+        let noteText = typeof d.note === "string" ? d.note.trim() : "";
+        if (!noteText && d.note_error_info && typeof d.note_error_info === "object") {
+            const parts = [d.note_error_info.what, d.note_error_info.todo].filter(p => typeof p === "string" && p.trim());
+            if (parts.length) {
+                noteText = `Quadros prontos, mas a IA não sugeriu textos. ${parts.join(" ")}`;
+            }
+        }
+        status.textContent = noteText || "Pronto.";
     } catch (e) {
         const msg = formatApiError(e, "Não foi possível gerar as miniaturas agora.");
         status.textContent = msg;
