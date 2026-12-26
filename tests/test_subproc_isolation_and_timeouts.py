@@ -2,6 +2,7 @@
 cancelamento sincronizado e timeouts em ffmpeg/ffprobe.
 """
 
+import ast
 import ctypes
 import os
 import subprocess
@@ -679,3 +680,218 @@ def test_timeouts_mosaic_generator_em_ffprobe_single_e_lotes_cuda_cpu(tmp_path, 
     # Deve ter tentado lote CUDA (True) e lote CPU (False) com timeout explícito
     assert any(is_cuda for is_cuda, _ in seen_timeouts)
     assert any(not is_cuda for is_cuda, _ in seen_timeouts)
+
+
+# ------------------------------------------------------------------ 7. Limite AST e auxiliares de início do worker
+
+
+def _cyclomatic_complexity(node: ast.AST) -> int:
+    complexity = 1
+    for child in ast.walk(node):
+        if isinstance(
+            child,
+            (
+                ast.If,
+                ast.For,
+                ast.AsyncFor,
+                ast.While,
+                ast.ExceptHandler,
+                ast.IfExp,
+                ast.With,
+                ast.AsyncWith,
+                ast.Assert,
+            ),
+        ):
+            complexity += 1
+        elif isinstance(child, ast.BoolOp):
+            complexity += len(child.values) - 1
+        elif isinstance(child, ast.comprehension):
+            complexity += len(child.ifs)
+    return complexity
+
+
+def test_launch_worker_locked_respeita_limites_ast_de_linhas_e_complexidade():
+    source_path = Path(__file__).resolve().parents[1] / "app" / "worker_control.py"
+    tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
+    funcs = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+
+    for helper_name in (
+        "_validate_worker_launch",
+        "_resolve_effective_model",
+        "_build_worker_command",
+        "_rollback_failed_spawn",
+        "_launch_worker_locked",
+    ):
+        assert helper_name in funcs, f"Função esperada ausente em worker_control.py: {helper_name}"
+
+    launch_fn = funcs["_launch_worker_locked"]
+    assert launch_fn.end_lineno is not None
+    line_count = launch_fn.end_lineno - launch_fn.lineno + 1
+    cc = _cyclomatic_complexity(launch_fn)
+
+    assert line_count < 70, f"_launch_worker_locked excedeu o limite de linhas: {line_count}"
+    assert cc < 15, f"_launch_worker_locked excedeu o limite de complexidade ciclomática: {cc}"
+
+
+def test_validate_worker_launch_cobre_guardas_http_already_running_e_aviso_disco(monkeypatch):
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(wc, "reconcile_worker_processes", lambda: None)
+    monkeypatch.setattr(wc, "ACTIVE_PROCESSES", {0: {"proc": types.SimpleNamespace(pid=1), "job_id": 1}})
+    with pytest.raises(HTTPException) as exc_batch:
+        wc._validate_worker_launch(10, "full", False)
+    assert exc_batch.value.status_code == 409
+
+    monkeypatch.setattr(wc, "ACTIVE_PROCESSES", {})
+    monkeypatch.setattr(wc, "get_video_by_id", lambda vid, include_data=False: None)
+    with pytest.raises(HTTPException) as exc_missing:
+        wc._validate_worker_launch(10, "full", False)
+    assert exc_missing.value.status_code == 404
+
+    sample_video = {"id": 10, "filename": "v.mkv", "audio_normalized": 0}
+    monkeypatch.setattr(wc, "get_video_by_id", lambda vid, include_data=False: sample_video)
+    monkeypatch.setattr(
+        wc,
+        "ACTIVE_PROCESSES",
+        {10: {"proc": types.SimpleNamespace(pid=321), "job_id": 44, "mode": "full"}},
+    )
+    vid, warning, already = wc._validate_worker_launch(10, "full", False)
+    assert vid is sample_video
+    assert warning == ""
+    assert (
+        already is not None and already["already_running"] is True and already["job_id"] == 44 and already["pid"] == 321
+    )
+
+    monkeypatch.setattr(
+        wc,
+        "ACTIVE_PROCESSES",
+        {99: {"proc": types.SimpleNamespace(pid=654), "job_id": 45, "mode": "full"}},
+    )
+    with pytest.raises(HTTPException) as exc_gpu:
+        wc._validate_worker_launch(10, "full", False)
+    assert exc_gpu.value.status_code == 409
+
+    monkeypatch.setattr(wc, "ACTIVE_PROCESSES", {})
+    monkeypatch.setattr(
+        wc,
+        "check_process_space",
+        lambda *a: {"level": wc.SPACE_BLOCKED, "message": "Sem espaço"},
+    )
+    with pytest.raises(HTTPException) as exc_space:
+        wc._validate_worker_launch(10, "full", True)
+    assert exc_space.value.status_code == 507
+
+    monkeypatch.setattr(
+        wc,
+        "check_process_space",
+        lambda *a: {"level": wc.SPACE_WARNING, "message": "Espaço baixo"},
+    )
+    vid_ok, warning_ok, already_ok = wc._validate_worker_launch(10, "full", False)
+    assert vid_ok is sample_video
+    assert warning_ok == "Espaço baixo"
+    assert already_ok is None
+
+
+def test_resolve_effective_model_por_provedor_e_custom(monkeypatch):
+    settings = {
+        "google_model": "gemini-custom",
+        "nvidia_model": "nvidia-custom",
+        "ollama_model": "qwen3:8b",
+    }
+    monkeypatch.setattr(wc, "get_setting", lambda key, default="": settings.get(key, default))
+
+    assert wc._resolve_effective_model("gemini", "modelo-manual") == "modelo-manual"
+    assert wc._resolve_effective_model("gemini", "") == "gemini-custom"
+    assert wc._resolve_effective_model("nvidia", "") == "nvidia-custom"
+    assert wc._resolve_effective_model("ollama", "") == "qwen3:8b"
+
+    settings["ollama_model"] = ""
+    assert wc._resolve_effective_model("ollama", "") == "ollama-local"
+    assert wc._resolve_effective_model("claude-web", "") == "claude-web-manual"
+
+
+def test_build_worker_command_monta_flags_context_file_e_python(tmp_path, monkeypatch):
+    monkeypatch.setattr(wc, "TEMP_DIR", tmp_path / "temp")
+    monkeypatch.setattr(wc, "VENV_PYTHON", tmp_path / "nao_existe_python")
+
+    cmd, ctx_file = wc._build_worker_command(
+        job_id=77,
+        video_id=5,
+        mode="full",
+        manual_game="CS2",
+        engine="gemini",
+        effective_model="gemini-2.5",
+        extra_context="ação com acentuação",
+        normalize_audio=True,
+        separate_tracks=False,
+        notify_end=False,
+    )
+
+    assert cmd[0] == sys.executable
+    assert "--normalize-audio" in cmd
+    assert "--no-separate-tracks" in cmd
+    assert "--no-notify" in cmd
+    assert ctx_file is not None and ctx_file.is_file()
+    assert ctx_file.read_text(encoding="utf-8") == "ação com acentuação"
+    assert cmd[cmd.index("--context-file") + 1] == str(ctx_file)
+
+    fake_venv_py = tmp_path / "venv_python"
+    fake_venv_py.write_text("", encoding="utf-8")
+    monkeypatch.setattr(wc, "VENV_PYTHON", fake_venv_py)
+
+    cmd_ai, ctx_none = wc._build_worker_command(
+        job_id=78,
+        video_id=5,
+        mode="ai_only",
+        manual_game="",
+        engine="",
+        effective_model="",
+        extra_context="",
+        normalize_audio=True,
+        separate_tracks=True,
+        notify_end=True,
+    )
+    assert cmd_ai[0] == str(fake_venv_py)
+    assert ctx_none is None
+    assert "--context-file" not in cmd_ai
+    assert "--normalize-audio" not in cmd_ai
+    assert "--separate-tracks" not in cmd_ai
+    assert "--no-notify" not in cmd_ai
+
+
+def test_rollback_failed_spawn_limpa_temporarios_e_restaura_status_processing(tmp_path, monkeypatch):
+    ctx_file = tmp_path / "job_10_context.txt"
+    boot_log = tmp_path / "job_10_boot.log"
+    ctx_file.write_text("ctx", encoding="utf-8")
+    boot_log.write_text("err", encoding="utf-8")
+
+    progress_calls: list[tuple[Any, ...]] = []
+    finish_calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(wc, "update_video_progress", lambda *a: progress_calls.append(a))
+    monkeypatch.setattr(wc, "finish_job_record", lambda jid, **kw: finish_calls.append({"job_id": jid, **kw}))
+    monkeypatch.setattr(wc, "has_video_data", lambda vid: True)
+
+    wc._rollback_failed_spawn(
+        video_id=30,
+        job_id=10,
+        video={"status": "processing", "progress_pct": 0.4},
+        context_file=ctx_file,
+        boot_log=boot_log,
+        spawn_err=OSError("boom"),
+    )
+
+    assert not ctx_file.exists()
+    assert not boot_log.exists()
+    assert progress_calls[-1][2:] == (1.0, "completed")
+    assert finish_calls[-1]["job_id"] == 10 and finish_calls[-1]["status"] == "error"
+
+    monkeypatch.setattr(wc, "has_video_data", lambda vid: False)
+    wc._rollback_failed_spawn(
+        video_id=31,
+        job_id=11,
+        video={"status": "processing", "progress_pct": 0.4},
+        context_file=None,
+        boot_log=tmp_path / "missing_boot.log",
+        spawn_err=RuntimeError("sem dados"),
+    )
+    assert progress_calls[-1][2:] == (0.0, "error")
