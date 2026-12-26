@@ -1589,12 +1589,13 @@ dialog.modal-card[open] {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
     gap: 12px;
     padding: 14px 20px;
     border-bottom: 1px solid var(--line-soft);
 }
-.modal-header h3 { margin: 0; font-size: 1.0625rem; }
-.modal-header-actions { display: flex; gap: 8px; align-items: center; }
+.modal-header h3 { margin: 0; font-size: 1.0625rem; min-width: 0; overflow-wrap: anywhere; }
+.modal-header-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .modal-body { padding: 18px 20px; overflow-y: auto; }
 .modal-footer { padding: 14px 20px; border-top: 1px solid var(--line-soft); display: flex; justify-content: flex-end; }
 
@@ -1800,7 +1801,7 @@ dialog.modal-card[open] {
 .history-item-file { display: block; font-weight: 600; font-size: 0.8125rem; margin: 3px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .history-item-sub { display: block; font-size: 0.75rem; color: var(--faint); line-height: 1.55; }
 .history-log-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; padding: 12px; }
-.history-log-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 0.8125rem; color: var(--muted); flex-shrink: 0; }
+.history-log-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 8px; font-size: 0.8125rem; color: var(--muted); flex-shrink: 0; }
 .history-console { flex: 1; min-height: 0; max-height: none; overflow: auto; }
 
 /* ---------- Telas menores ---------- */
@@ -2343,6 +2344,8 @@ dialog.tour-card:is(:popover-open, .\:popover-open, [open]) { display: block; }
 .ui-empty-note { color: var(--muted); font-size: 0.8125rem; padding: 8px; }
 .ui-empty-center { padding: 20px; text-align: center; }
 .ui-error-note { padding: 16px; color: var(--err); }
+.ui-table-wrap { width: 100%; max-width: 100%; overflow-x: auto; }
+.ui-table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-ctrl); }
 .ui-table { width: 100%; font-size: 0.8125rem; border-collapse: collapse; }
 .ui-table th { text-align: start; font-weight: 600; padding: 4px 6px; }
 .ui-table td { padding: 4px 6px; border-top: 1px solid var(--line-soft); }
