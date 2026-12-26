@@ -1,12 +1,14 @@
 """F4: rotas de backup e restauração do banco de vozes e do banco de dados."""
 
+import os
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from app import backup
+from app import backup, security, updater
+from app.config import SERVER_HOST
 from app.win_fs import safe_replace_windows
 from app.worker_control import (
     ACTIVE_PROCESSES,
@@ -36,6 +38,10 @@ def _run(fn, *args):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+def _can_pick_folder() -> bool:
+    return os.name == "nt" and not security.is_network_mode(SERVER_HOST)
+
+
 @router.get("/api/backup/status")
 def backup_status():
     folder = backup.get_backup_dir()
@@ -45,6 +51,8 @@ def backup_status():
         "auto_every_days": backup.AUTO_EVERY.days,
         "auto_keep": backup.AUTO_KEEP,
         "privacy_notice": backup.PRIVACY_NOTICE,
+        "can_pick_folder": _can_pick_folder(),
+        "restart_supported": updater.launched_by_launcher(),
     }
 
 
@@ -106,6 +114,7 @@ def backup_restore(req: BackupName):
         result = _run(backup.restore_backup, path)
         AUDIO_NORM_CHECK_CACHE.clear()
     result["success"] = True
+    result["restart_supported"] = updater.launched_by_launcher()
     return result
 
 
