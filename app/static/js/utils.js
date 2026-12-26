@@ -188,6 +188,121 @@ function openDialogModal(dialog) {
     if (!dialog.open) dialog.showModal();
 }
 
+function _openManagedDialog({
+    id,
+    className,
+    labelledBy,
+    buildContent,
+    populate,
+    onResolve,
+    afterOpen,
+}) {
+    return new Promise((resolve) => {
+        let dialog = document.getElementById(id);
+        if (!dialog) {
+            dialog = document.createElement("dialog");
+            dialog.id = id;
+            dialog.className = className;
+            dialog.setAttribute("closedby", "any");
+            dialog.setAttribute("aria-labelledby", labelledBy);
+            buildContent(dialog);
+            document.body.appendChild(dialog);
+        }
+
+        populate(dialog);
+
+        const onClose = () => {
+            dialog.removeEventListener("close", onClose);
+            resolve(onResolve ? onResolve(dialog) : undefined);
+        };
+        dialog.addEventListener("close", onClose);
+        openDialogModal(dialog);
+        if (afterOpen) afterOpen(dialog);
+    });
+}
+
+function _openFormDialog({
+    prefix,
+    title,
+    message,
+    hideEmptyMessage = false,
+    confirmLabel,
+    cancelLabel,
+    danger = false,
+    autofocusCancel = false,
+    buildBody,
+    populate,
+    readValue,
+    afterOpen,
+}) {
+    return _openManagedDialog({
+        id: `${prefix}-dialog`,
+        className: "app-dialog modal-card confirm-dialog",
+        labelledBy: `${prefix}-title`,
+        buildContent: (dialog) => {
+            const form = document.createElement("form");
+            form.setAttribute("method", "dialog");
+
+            const header = document.createElement("div");
+            header.className = "modal-header";
+            const heading = document.createElement("h3");
+            heading.id = `${prefix}-title`;
+            header.appendChild(heading);
+
+            const body = document.createElement("div");
+            body.className = "modal-body";
+            const msgEl = document.createElement("p");
+            msgEl.id = `${prefix}-msg`;
+            msgEl.className = "confirm-dialog-msg";
+            body.appendChild(msgEl);
+            if (buildBody) buildBody(body);
+
+            const footer = document.createElement("div");
+            footer.className = "modal-footer confirm-dialog-footer";
+
+            const cancelBtn = document.createElement("button");
+            cancelBtn.type = "submit";
+            cancelBtn.value = "cancel";
+            cancelBtn.id = `${prefix}-cancel`;
+            cancelBtn.className = "btn-secondary";
+            if (autofocusCancel) cancelBtn.setAttribute("autofocus", "");
+
+            const okBtn = document.createElement("button");
+            okBtn.type = "submit";
+            okBtn.value = "confirm";
+            okBtn.id = `${prefix}-ok`;
+            okBtn.className = "btn-primary";
+
+            footer.appendChild(cancelBtn);
+            footer.appendChild(okBtn);
+            form.appendChild(header);
+            form.appendChild(body);
+            form.appendChild(footer);
+            dialog.appendChild(form);
+        },
+        populate: (dialog) => {
+            const titleEl = document.getElementById(`${prefix}-title`);
+            const msgEl = document.getElementById(`${prefix}-msg`);
+            const cancelBtn = document.getElementById(`${prefix}-cancel`);
+            const okBtn = document.getElementById(`${prefix}-ok`);
+
+            titleEl.textContent = title;
+            msgEl.textContent = message;
+            if (hideEmptyMessage) msgEl.hidden = !message;
+            cancelBtn.textContent = cancelLabel;
+            okBtn.textContent = confirmLabel;
+            okBtn.className = danger ? "btn-danger" : "btn-primary";
+            if (populate) populate(dialog);
+        },
+        onResolve: (dialog) => {
+            const confirmed = dialog.returnValue === "confirm";
+            dialog.returnValue = "";
+            return readValue(confirmed, dialog);
+        },
+        afterOpen,
+    });
+}
+
 function confirmDialog({
     title = "Confirmar ação",
     message = "",
@@ -195,51 +310,15 @@ function confirmDialog({
     cancelLabel = "Cancelar",
     danger = false,
 } = {}) {
-    return new Promise((resolve) => {
-        let dialog = document.getElementById("app-confirm-dialog");
-        if (!dialog) {
-            dialog = document.createElement("dialog");
-            dialog.id = "app-confirm-dialog";
-            dialog.className = "app-dialog modal-card confirm-dialog";
-            dialog.setAttribute("closedby", "any");
-            dialog.setAttribute("aria-labelledby", "app-confirm-title");
-            dialog.innerHTML = `
-                <form method="dialog">
-                    <div class="modal-header">
-                        <h3 id="app-confirm-title"></h3>
-                    </div>
-                    <div class="modal-body">
-                        <p id="app-confirm-msg" class="confirm-dialog-msg"></p>
-                    </div>
-                    <div class="modal-footer confirm-dialog-footer">
-                        <button type="submit" value="cancel" id="app-confirm-cancel" class="btn-secondary" autofocus></button>
-                        <button type="submit" value="confirm" id="app-confirm-ok" class="btn-primary"></button>
-                    </div>
-                </form>
-            `;
-            document.body.appendChild(dialog);
-            setupDialogLightDismiss(dialog);
-        }
-
-        const titleEl = document.getElementById("app-confirm-title");
-        const msgEl = document.getElementById("app-confirm-msg");
-        const cancelBtn = document.getElementById("app-confirm-cancel");
-        const okBtn = document.getElementById("app-confirm-ok");
-
-        titleEl.textContent = title;
-        msgEl.textContent = message;
-        cancelBtn.textContent = cancelLabel;
-        okBtn.textContent = confirmLabel;
-        okBtn.className = danger ? "btn-danger" : "btn-primary";
-
-        const onClose = () => {
-            dialog.removeEventListener("close", onClose);
-            const confirmed = dialog.returnValue === "confirm";
-            dialog.returnValue = "";
-            resolve(confirmed);
-        };
-        dialog.addEventListener("close", onClose);
-        openDialogModal(dialog);
+    return _openFormDialog({
+        prefix: "app-confirm",
+        title,
+        message,
+        confirmLabel,
+        cancelLabel,
+        danger,
+        autofocusCancel: true,
+        readValue: (confirmed) => confirmed,
     });
 }
 
@@ -252,63 +331,45 @@ function promptDialog({
     confirmLabel = "Salvar",
     cancelLabel = "Cancelar",
 } = {}) {
-    return new Promise((resolve) => {
-        let dialog = document.getElementById("app-prompt-dialog");
-        if (!dialog) {
-            dialog = document.createElement("dialog");
-            dialog.id = "app-prompt-dialog";
-            dialog.className = "app-dialog modal-card confirm-dialog";
-            dialog.setAttribute("closedby", "any");
-            dialog.setAttribute("aria-labelledby", "app-prompt-title");
-            dialog.innerHTML = `
-                <form method="dialog">
-                    <div class="modal-header">
-                        <h3 id="app-prompt-title"></h3>
-                    </div>
-                    <div class="modal-body">
-                        <p id="app-prompt-msg" class="confirm-dialog-msg"></p>
-                        <div class="field">
-                            <label id="app-prompt-label" class="field-label" for="app-prompt-input"></label>
-                            <input type="text" id="app-prompt-input" class="prompt-dialog-input" autocomplete="off">
-                        </div>
-                    </div>
-                    <div class="modal-footer confirm-dialog-footer">
-                        <button type="submit" value="cancel" id="app-prompt-cancel" class="btn-secondary"></button>
-                        <button type="submit" value="confirm" id="app-prompt-ok" class="btn-primary"></button>
-                    </div>
-                </form>
-            `;
-            document.body.appendChild(dialog);
-            setupDialogLightDismiss(dialog);
-        }
-
-        const titleEl = document.getElementById("app-prompt-title");
-        const msgEl = document.getElementById("app-prompt-msg");
-        const labelEl = document.getElementById("app-prompt-label");
-        const inputEl = document.getElementById("app-prompt-input");
-        const cancelBtn = document.getElementById("app-prompt-cancel");
-        const okBtn = document.getElementById("app-prompt-ok");
-
-        titleEl.textContent = title;
-        msgEl.textContent = message;
-        msgEl.hidden = !message;
-        labelEl.textContent = label;
-        inputEl.value = defaultValue;
-        inputEl.placeholder = placeholder;
-        cancelBtn.textContent = cancelLabel;
-        okBtn.textContent = confirmLabel;
-
-        const onClose = () => {
-            dialog.removeEventListener("close", onClose);
-            const confirmed = dialog.returnValue === "confirm";
-            const value = inputEl.value.trim();
-            dialog.returnValue = "";
-            resolve(confirmed ? value : null);
-        };
-        dialog.addEventListener("close", onClose);
-        openDialogModal(dialog);
-        inputEl.focus();
-        inputEl.select();
+    return _openFormDialog({
+        prefix: "app-prompt",
+        title,
+        message,
+        hideEmptyMessage: true,
+        confirmLabel,
+        cancelLabel,
+        buildBody: (body) => {
+            const field = document.createElement("div");
+            field.className = "field";
+            const labelEl = document.createElement("label");
+            labelEl.id = "app-prompt-label";
+            labelEl.className = "field-label";
+            labelEl.setAttribute("for", "app-prompt-input");
+            const inputEl = document.createElement("input");
+            inputEl.type = "text";
+            inputEl.id = "app-prompt-input";
+            inputEl.className = "prompt-dialog-input";
+            inputEl.setAttribute("autocomplete", "off");
+            field.appendChild(labelEl);
+            field.appendChild(inputEl);
+            body.appendChild(field);
+        },
+        populate: () => {
+            const labelEl = document.getElementById("app-prompt-label");
+            const inputEl = document.getElementById("app-prompt-input");
+            labelEl.textContent = label;
+            inputEl.value = defaultValue;
+            inputEl.placeholder = placeholder;
+        },
+        readValue: (confirmed) => {
+            const value = document.getElementById("app-prompt-input").value.trim();
+            return confirmed ? value : null;
+        },
+        afterOpen: () => {
+            const inputEl = document.getElementById("app-prompt-input");
+            inputEl.focus();
+            inputEl.select();
+        },
     });
 }
 
@@ -320,72 +381,51 @@ function selectDialog({
     confirmLabel = "Continuar",
     cancelLabel = "Cancelar",
 } = {}) {
-    return new Promise((resolve) => {
-        let dialog = document.getElementById("app-select-dialog");
-        if (!dialog) {
-            dialog = document.createElement("dialog");
-            dialog.id = "app-select-dialog";
-            dialog.className = "app-dialog modal-card confirm-dialog";
-            dialog.setAttribute("closedby", "any");
-            dialog.setAttribute("aria-labelledby", "app-select-title");
-            dialog.innerHTML = `
-                <form method="dialog">
-                    <div class="modal-header">
-                        <h3 id="app-select-title"></h3>
-                    </div>
-                    <div class="modal-body">
-                        <p id="app-select-msg" class="confirm-dialog-msg"></p>
-                        <div class="field">
-                            <label id="app-select-label" class="field-label" for="app-select-control"></label>
-                            <select id="app-select-control" class="prompt-dialog-select"></select>
-                        </div>
-                    </div>
-                    <div class="modal-footer confirm-dialog-footer">
-                        <button type="submit" value="cancel" id="app-select-cancel" class="btn-secondary"></button>
-                        <button type="submit" value="confirm" id="app-select-ok" class="btn-primary"></button>
-                    </div>
-                </form>
-            `;
-            document.body.appendChild(dialog);
-            setupDialogLightDismiss(dialog);
-        }
-
-        const titleEl = document.getElementById("app-select-title");
-        const msgEl = document.getElementById("app-select-msg");
-        const labelEl = document.getElementById("app-select-label");
-        const selectEl = document.getElementById("app-select-control");
-        const cancelBtn = document.getElementById("app-select-cancel");
-        const okBtn = document.getElementById("app-select-ok");
-
-        titleEl.textContent = title;
-        msgEl.textContent = message;
-        msgEl.hidden = !message;
-        labelEl.textContent = label;
-        selectEl.replaceChildren();
-        (options || []).forEach(opt => {
-            const o = document.createElement("option");
-            if (typeof opt === "string") {
-                o.value = opt;
-                o.textContent = opt;
-            } else {
-                o.value = String(opt.value ?? "");
-                o.textContent = String(opt.label ?? opt.value ?? "");
-            }
-            selectEl.appendChild(o);
-        });
-        cancelBtn.textContent = cancelLabel;
-        okBtn.textContent = confirmLabel;
-
-        const onClose = () => {
-            dialog.removeEventListener("close", onClose);
-            const confirmed = dialog.returnValue === "confirm";
-            const value = selectEl.value;
-            dialog.returnValue = "";
-            resolve(confirmed ? value : null);
-        };
-        dialog.addEventListener("close", onClose);
-        openDialogModal(dialog);
-        selectEl.focus();
+    return _openFormDialog({
+        prefix: "app-select",
+        title,
+        message,
+        hideEmptyMessage: true,
+        confirmLabel,
+        cancelLabel,
+        buildBody: (body) => {
+            const field = document.createElement("div");
+            field.className = "field";
+            const labelEl = document.createElement("label");
+            labelEl.id = "app-select-label";
+            labelEl.className = "field-label";
+            labelEl.setAttribute("for", "app-select-control");
+            const selectEl = document.createElement("select");
+            selectEl.id = "app-select-control";
+            selectEl.className = "prompt-dialog-select";
+            field.appendChild(labelEl);
+            field.appendChild(selectEl);
+            body.appendChild(field);
+        },
+        populate: () => {
+            const labelEl = document.getElementById("app-select-label");
+            const selectEl = document.getElementById("app-select-control");
+            labelEl.textContent = label;
+            selectEl.replaceChildren();
+            (options || []).forEach((opt) => {
+                const o = document.createElement("option");
+                if (typeof opt === "string") {
+                    o.value = opt;
+                    o.textContent = opt;
+                } else {
+                    o.value = String(opt.value ?? "");
+                    o.textContent = String(opt.label ?? opt.value ?? "");
+                }
+                selectEl.appendChild(o);
+            });
+        },
+        readValue: (confirmed) => {
+            const value = document.getElementById("app-select-control").value;
+            return confirmed ? value : null;
+        },
+        afterOpen: () => {
+            document.getElementById("app-select-control").focus();
+        },
     });
 }
 
@@ -396,58 +436,74 @@ function showSummaryDialog({
     footerNote = "",
     closeLabel = "Fechar",
 } = {}) {
-    return new Promise((resolve) => {
-        let dialog = document.getElementById("app-summary-dialog");
-        if (!dialog) {
-            dialog = document.createElement("dialog");
-            dialog.id = "app-summary-dialog";
-            dialog.className = "app-dialog modal-card summary-dialog";
-            dialog.setAttribute("closedby", "any");
-            dialog.setAttribute("aria-labelledby", "app-summary-title");
-            dialog.innerHTML = `
-                <div class="modal-header">
-                    <h3 id="app-summary-title"></h3>
-                    <button type="button" id="app-summary-close-x" class="btn-close" aria-label="Fechar">Fechar</button>
-                </div>
-                <div class="modal-body">
-                    <p id="app-summary-lead" class="summary-dialog-lead"></p>
-                    <ul id="app-summary-list" class="summary-dialog-list"></ul>
-                    <p id="app-summary-note" class="summary-dialog-note" hidden></p>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" id="app-summary-ok" class="btn-primary" autofocus></button>
-                </div>
-            `;
-            document.body.appendChild(dialog);
-            setupDialogLightDismiss(dialog);
-            document.getElementById("app-summary-close-x").addEventListener("click", () => closeDialog(dialog));
-            document.getElementById("app-summary-ok").addEventListener("click", () => closeDialog(dialog));
-        }
+    return _openManagedDialog({
+        id: "app-summary-dialog",
+        className: "app-dialog modal-card summary-dialog",
+        labelledBy: "app-summary-title",
+        buildContent: (dialog) => {
+            const header = document.createElement("div");
+            header.className = "modal-header";
+            const heading = document.createElement("h3");
+            heading.id = "app-summary-title";
+            const closeX = document.createElement("button");
+            closeX.type = "button";
+            closeX.id = "app-summary-close-x";
+            closeX.className = "btn-close";
+            closeX.setAttribute("aria-label", "Fechar");
+            closeX.textContent = "Fechar";
+            closeX.addEventListener("click", () => closeDialog(dialog));
+            header.appendChild(heading);
+            header.appendChild(closeX);
 
-        document.getElementById("app-summary-title").textContent = title;
-        document.getElementById("app-summary-lead").textContent = summary;
+            const body = document.createElement("div");
+            body.className = "modal-body";
+            const lead = document.createElement("p");
+            lead.id = "app-summary-lead";
+            lead.className = "summary-dialog-lead";
+            const list = document.createElement("ul");
+            list.id = "app-summary-list";
+            list.className = "summary-dialog-list";
+            const note = document.createElement("p");
+            note.id = "app-summary-note";
+            note.className = "summary-dialog-note";
+            note.hidden = true;
+            body.appendChild(lead);
+            body.appendChild(list);
+            body.appendChild(note);
 
-        const listEl = document.getElementById("app-summary-list");
-        const cleanItems = Array.isArray(items) ? items : [];
-        listEl.hidden = cleanItems.length === 0;
-        listEl.replaceChildren(...cleanItems.map((line) => {
-            const li = document.createElement("li");
-            li.textContent = line;
-            return li;
-        }));
+            const footer = document.createElement("div");
+            footer.className = "modal-footer";
+            const okBtn = document.createElement("button");
+            okBtn.type = "button";
+            okBtn.id = "app-summary-ok";
+            okBtn.className = "btn-primary";
+            okBtn.setAttribute("autofocus", "");
+            okBtn.addEventListener("click", () => closeDialog(dialog));
+            footer.appendChild(okBtn);
 
-        const noteEl = document.getElementById("app-summary-note");
-        noteEl.hidden = !footerNote;
-        noteEl.textContent = footerNote || "";
+            dialog.appendChild(header);
+            dialog.appendChild(body);
+            dialog.appendChild(footer);
+        },
+        populate: () => {
+            document.getElementById("app-summary-title").textContent = title;
+            document.getElementById("app-summary-lead").textContent = summary;
 
-        document.getElementById("app-summary-ok").textContent = closeLabel;
+            const listEl = document.getElementById("app-summary-list");
+            const cleanItems = Array.isArray(items) ? items : [];
+            listEl.hidden = cleanItems.length === 0;
+            listEl.replaceChildren(...cleanItems.map((line) => {
+                const li = document.createElement("li");
+                li.textContent = line;
+                return li;
+            }));
 
-        const onClose = () => {
-            dialog.removeEventListener("close", onClose);
-            resolve();
-        };
-        dialog.addEventListener("close", onClose);
-        openDialogModal(dialog);
+            const noteEl = document.getElementById("app-summary-note");
+            noteEl.hidden = !footerNote;
+            noteEl.textContent = footerNote || "";
+
+            document.getElementById("app-summary-ok").textContent = closeLabel;
+        },
     });
 }
 
