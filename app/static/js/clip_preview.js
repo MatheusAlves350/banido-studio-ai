@@ -348,6 +348,11 @@ function _drawClipSpeech(ctx, w0, w1) {
     });
 }
 
+function _formatClipPrecise(sec) {
+    if (typeof formatSecondsPrecise === "function") return formatSecondsPrecise(sec);
+    return formatSecondsToHHMMSS(sec);
+}
+
 function _drawClipHandle(handle, value, [w0, w1], [min, max]) {
     const inWindow = value >= w0 && value <= w1;
     handle.hidden = !inWindow;
@@ -356,7 +361,7 @@ function _drawClipHandle(handle, value, [w0, w1], [min, max]) {
     handle.setAttribute("aria-valuemin", String(Math.round(min)));
     handle.setAttribute("aria-valuemax", String(Math.round(max)));
     handle.setAttribute("aria-valuenow", String(Math.round(value)));
-    handle.setAttribute("aria-valuetext", formatSecondsToHHMMSS(value));
+    handle.setAttribute("aria-valuetext", _formatClipPrecise(value));
 }
 
 function _drawClipTimeline(ctx, w0, w1) {
@@ -377,9 +382,13 @@ function _drawClipTimeline(ctx, w0, w1) {
 }
 
 function _refreshClip(ctx) {
-    const durSec = Math.max(CLIP_PREVIEW_MIN_DURATION_SEC, Math.round(ctx.endSec - ctx.startSec));
+    const rawDur = Math.max(CLIP_PREVIEW_MIN_DURATION_SEC, ctx.endSec - ctx.startSec);
+    const roundedTenth = Math.round(rawDur * 10) / 10;
+    const durText = Number.isInteger(roundedTenth)
+        ? `${roundedTenth}s`
+        : `${roundedTenth.toFixed(1).replace(".", ",")}s`;
     ctx.rangeLabel.textContent =
-        `${formatSecondsToHHMMSS(ctx.startSec)} até ${formatSecondsToHHMMSS(ctx.endSec)} (${durSec} s)`;
+        `${_formatClipPrecise(ctx.startSec)} até ${_formatClipPrecise(ctx.endSec)} (${durText})`;
     const [w0, w1] = _getClipWindow(ctx);
     _drawClipTimeline(ctx, w0, w1);
 }
@@ -525,7 +534,7 @@ function _showClipStream(ctx, streamUrl, a, b) {
     ctx.video.playbackRate = 1;
     ctx.video.src = streamUrl;
     _refreshClip(ctx);
-    ctx.status.textContent = `Prévia de ${formatSecondsToHHMMSS(a)} a ${formatSecondsToHHMMSS(b)}.`;
+    ctx.status.textContent = `Prévia de ${_formatClipPrecise(a)} a ${_formatClipPrecise(b)}.`;
     ctx.video.play().catch(() => { /* autoplay bloqueado pelo navegador */ });
 }
 

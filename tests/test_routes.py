@@ -38,6 +38,7 @@ ROTAS_ESPERADAS = [
     ("GET", "/api/video/preview/{video_id}", "preview_clip_video"),
     ("POST", "/api/cut", "cut_highlight"),
     ("POST", "/api/cut/batch", "start_cut_batch"),
+    ("GET", "/api/cut/batch/active", "get_active_cut_batch"),
     ("GET", "/api/cut/batch/{job_id}", "get_cut_batch"),
     ("POST", "/api/cut/batch/{job_id}/cancel", "cancel_cut_batch"),
     ("POST", "/api/embed-chapters/{video_id}", "embed_chapters"),

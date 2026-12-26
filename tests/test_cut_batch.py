@@ -115,3 +115,84 @@ def test_estimativa_e_espaco():
         10 * 10 * cut_batch.SIZE_SAFETY
     )
     assert cut_batch.estimate_batch_bytes([{"start_sec": 0, "end_sec": 10}], 0, 0) == 0
+
+
+def test_running_job_id_e_endpoint_batch_active(monkeypatch, tmp_path):
+    import threading
+    from fastapi.testclient import TestClient
+    from app.main import API_AUTH_TOKEN, app
+    from app.routers import media as media_router
+
+    client = TestClient(app)
+    headers = {"X-Banido-Token": API_AUTH_TOKEN}
+
+    assert cut_batch.running_job_id() is None
+    res_idle = client.get("/api/cut/batch/active", headers=headers)
+    assert res_idle.status_code == 200
+    assert res_idle.json() == {"active": None}
+
+    mkv = tmp_path / "2026-11-20 21-00-00 - Overwatch 2.mkv"
+    mkv.write_bytes(b"fake-mkv" * 64)
+    started = threading.Event()
+    release = threading.Event()
+
+    def lento(path, start, end, title, **kw):
+        started.set()
+        release.wait(timeout=5)
+        return {"success": True, "filename": f"{title}.mkv", "duration": end - start}
+
+    monkeypatch.setattr(cut_batch, "export_lossless_highlight", lento)
+    monkeypatch.setattr(
+        media_router,
+        "get_video_by_id",
+        lambda video_id, include_data=False: {
+            "id": video_id,
+            "filename": mkv.name,
+            "game_name": "Overwatch 2",
+            "file_path": str(mkv),
+            "file_size_bytes": 1024,
+            "duration_sec": 300.0,
+        },
+    )
+    monkeypatch.setattr(media_router, "_ensure_not_busy", lambda *a, **k: None)
+
+    try:
+        res_start = client.post(
+            "/api/cut/batch",
+            headers=headers,
+            json={
+                "video_id": 7,
+                "items": [{"start_sec": 10.33, "end_sec": 25.67, "title": "Combo"}],
+            },
+        )
+        assert res_start.status_code == 200
+        job_id = res_start.json()["job_id"]
+        assert started.wait(timeout=3)
+        assert cut_batch.running_job_id() == job_id
+
+        res_active = client.get("/api/cut/batch/active", headers=headers)
+        assert res_active.status_code == 200
+        active_payload = res_active.json()
+        assert active_payload["job_id"] == job_id
+        assert active_payload["video_id"] == 7
+        assert active_payload["state"] == "running"
+        assert active_payload["video_filename"] == mkv.name
+
+        # Segunda fila enquanto a primeira está rodando retorna 409
+        res_conflict = client.post(
+            "/api/cut/batch",
+            headers=headers,
+            json={
+                "video_id": 8,
+                "items": [{"start_sec": 5.0, "end_sec": 15.0, "title": "Outro"}],
+            },
+        )
+        assert res_conflict.status_code == 409
+    finally:
+        release.set()
+
+    _espera(job_id)
+    assert cut_batch.running_job_id() is None
+    res_after = client.get("/api/cut/batch/active", headers=headers)
+    assert res_after.status_code == 200
+    assert res_after.json() == {"active": None}

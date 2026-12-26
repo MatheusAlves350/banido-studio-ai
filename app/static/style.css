@@ -1342,11 +1342,24 @@ progress.progress-bar::-moz-progress-bar {
     .highlight-tweak-row { flex-direction: column; align-items: flex-start; }
 }
 .highlight-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-family: var(--font-data); font-size: 0.78125rem; color: var(--accent); }
+.highlight-header-badges { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.hl-edited-badge {
+    font-family: var(--font-ui);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    color: var(--muted);
+    background: var(--panel-2);
+    padding: 1px 6px;
+    border: 1px solid var(--line-control);
+    border-radius: var(--r-tag);
+}
+.hl-edited-badge[hidden] { display: none; }
 .score-badge { font-family: var(--font-ui); font-size: 0.75rem; font-weight: 600; color: var(--text); padding: 1px 7px; border: 1px solid var(--line); border-radius: var(--r-tag); }
 .highlight-title { font-weight: 600; font-size: 0.9375rem; }
 .highlight-reason { font-size: 0.8125rem; color: var(--muted); }
-.highlight-tweak-row { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 0.75rem; color: var(--muted); }
+.highlight-tweak-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 0.75rem; color: var(--muted); }
 .tweak-group { display: inline-flex; align-items: center; gap: 4px; }
+.tweak-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
 .btn-tweak {
     padding: 2px 7px;
     background: var(--panel-2);
@@ -1357,6 +1370,14 @@ progress.progress-bar::-moz-progress-bar {
     font-size: 0.75rem;
 }
 .btn-tweak:hover { border-color: var(--muted); }
+.btn-tweak-restore {
+    background: transparent;
+    border-color: transparent;
+    color: var(--muted);
+    font-family: var(--font-ui);
+}
+.btn-tweak-restore:hover { color: var(--text); border-color: var(--line-control); }
+.btn-tweak-restore[hidden] { display: none; }
 .btn-cut { width: 100%; }
 
 /* YouTube */
@@ -1837,6 +1858,22 @@ dialog.modal-card[open] {
 .transcript-edit-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 
 /* ---------- C3: lote de cortes ---------- */
+.batch-active-notice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin: 8px 0;
+    padding: 8px 12px;
+    border-radius: var(--r-ctrl);
+    border: 1px solid var(--warn);
+    border-color: color-mix(in oklab, var(--warn) 45%, var(--line));
+    background: color-mix(in oklab, var(--warn) 10%, var(--panel));
+    font-size: 0.8125rem;
+}
+.batch-active-notice[hidden] { display: none; }
+.batch-active-notice-text { color: var(--text); }
 .batch-cut-list { margin: 6px 0 12px; padding-left: 18px; font-size: 0.8125rem; }
 .batch-cut-list li { margin-bottom: 3px; }
 

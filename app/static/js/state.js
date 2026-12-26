@@ -109,6 +109,9 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
         loadSettings(true);
         loadGameHistory();
         loadVideos(true);
+        if (typeof syncActiveBatchCut === "function") {
+            syncActiveBatchCut();
+        }
         statusHeartbeatActive = true;
         if (!document.hidden) {
             runStatusHeartbeat();
