@@ -272,6 +272,15 @@
         }
     }
 
+    function selectNextActionableTab() {
+        const { current, done } = computeSteps();
+        if (!done) return null;
+        const targetTab = current === 3 ? "tab-vozes" : "tab-publicar";
+        renderSteps();
+        selectTab(targetTab);
+        return targetTab;
+    }
+
     function setupSteps() {
         const nav = $("flow-steps");
         if (!nav) return;
@@ -321,14 +330,6 @@
 
         $("custom-game-input")?.addEventListener("input", schedule);
         renderSteps();
-    }
-
-    // Ao trocar de vídeo, volta para a primeira aba
-    function setupVideoChangeReset() {
-        const list = $("video-list");
-        list?.addEventListener("click", (e) => {
-            if (e.target.closest(".video-item")) selectTab("tab-titulo");
-        });
     }
 
     // ------------------------------------------------------------------
@@ -456,12 +457,11 @@
         });
     }
 
-    window.BanidoGuide = { loadSetupCheck, setSetupCheckVisible };
+    window.BanidoGuide = { loadSetupCheck, setSetupCheckVisible, selectNextActionableTab };
 
     document.addEventListener("DOMContentLoaded", () => {
         setupTabs();
         setupSteps();
-        setupVideoChangeReset();
         setupHelp();
         $("btn-setup-recheck")?.addEventListener("click", loadSetupCheck);
     });

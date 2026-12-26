@@ -3,6 +3,7 @@ let activeVideoLatestJob = undefined;
 let isSetupExpandedForCompleted = false;
 let isConsoleExpanded = false;
 let logsLoadedForVideoId = null;
+let shouldAutoSelectResultTab = false;
 
 const SIDEBAR_STORAGE_KEYS = {
     status: "banido_sidebar_status_filter",
@@ -983,12 +984,16 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
 
 async function selectVideo(videoId) {
     const prevVideoId = activeVideoId;
+    const isVideoChange = String(prevVideoId ?? "") !== String(videoId ?? "");
     activeVideoId = videoId;
     activeVideoStatus = null;
     activeVideoLatestJob = undefined;
     isSetupExpandedForCompleted = false;
     isConsoleExpanded = false;
     logsLoadedForVideoId = null;
+    if (isVideoChange) {
+        shouldAutoSelectResultTab = true;
+    }
     revokeAllPreviewUrls();
     syncActiveVideoListSelection(prevVideoId, videoId);
 
@@ -1101,6 +1106,7 @@ function _syncFetchedVideo(v, includeData) {
     if (prevStatus === "processing" && v.status === "completed") {
         isSetupExpandedForCompleted = false;
         isConsoleExpanded = false;
+        shouldAutoSelectResultTab = true;
     }
 
     // Sincronizar item na barra lateral sem recarregar tudo
@@ -1193,6 +1199,7 @@ function _renderProcessingState(v) {
     _renderProgressDetails(v);
 
     // Expandir console automaticamente durante execução
+    shouldAutoSelectResultTab = false;
     setConsoleExpanded(true);
 }
 
@@ -1235,6 +1242,7 @@ function _renderIdleState(v) {
         applyWorkspaceLayoutForStatus(v);
         renderCompletedVideo(v);
     } else if (v.status === "error") {
+        shouldAutoSelectResultTab = false;
         progressContainer.style.display = "none";
         resultsContainer.style.display = "none";
         errorContainer.style.display = "block";
@@ -1245,6 +1253,7 @@ function _renderIdleState(v) {
         applyWorkspaceLayoutForStatus(v);
     } else {
         // unprocessed
+        shouldAutoSelectResultTab = false;
         progressContainer.style.display = "none";
         resultsContainer.style.display = "none";
         btnReanalyze.style.display = "none";
@@ -1404,6 +1413,12 @@ function renderCompletedVideo(v) {
     if (typeof refreshMosaicFiles === "function") refreshMosaicFiles(v.id);
     if (typeof renderThumbnails === "function") renderThumbnails(data.thumbnails || { frames: [], texts: [] });
     if (typeof renderPublishPack === "function") renderPublishPack(data);
+    if (shouldAutoSelectResultTab) {
+        shouldAutoSelectResultTab = false;
+        if (typeof window !== "undefined" && typeof window.BanidoGuide?.selectNextActionableTab === "function") {
+            window.BanidoGuide.selectNextActionableTab();
+        }
+    }
 }
 
 // Mostra o erro em linguagem simples (o que houve + o que fazer) e guarda o texto original em "Detalhes técnicos".
