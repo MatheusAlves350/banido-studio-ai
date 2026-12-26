@@ -155,7 +155,7 @@ def test_sleep_retorna_diagnostico_quando_windows_recusa_suspender(monkeypatch):
     assert "recusou suspender" in res.reason.lower()
 
 
-def test_shutdown_usa_caminho_absoluto_e_flags_forcadas_via_run_silent(monkeypatch):
+def test_shutdown_usa_caminho_absoluto_sem_forcar_via_run_silent(monkeypatch):
     capturado = {}
 
     def fake_run_silent(cmd, **kwargs):
