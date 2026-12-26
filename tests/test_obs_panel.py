@@ -550,3 +550,423 @@ def test_colecao_com_colchetes_mantem_can_undo_e_restaura_cena_e_perfil(tmp_path
     obs_panel.undo(confirm=True)
     assert scene_file.read_text(encoding="utf-8") == cena_original
     assert basic_ini.read_text(encoding="utf-8") == ini_original
+
+
+def test_infer_current_layout_e_read_state_preservam_layout_aplicado(tmp_path, monkeypatch):
+    ini_original = "[Output]\nMode=Advanced\n\n[AdvOut]\nRecTracks=1\n"
+    _base, scene_file, basic_ini = _setup_obs_completo(tmp_path, monkeypatch, basic_ini_text=ini_original)
+
+    # Cena crua com mixers: 255 continua com default_layout == "6"
+    estado_cru = obs_panel.read_state()
+    assert estado_cru["default_layout"] == "6"
+    assert estado_cru["diff"]
+
+    # Aplicar 2 faixas -> read_state retorna default_layout == "2" e diff vazio
+    obs_panel.apply("2", None, True, estado_cru["base_hash"], confirm=True)
+    estado_2 = obs_panel.read_state()
+    assert estado_2["default_layout"] == "2"
+    assert estado_2["diff"] == []
+    assert estado_2["rec_tracks_now"] == 3 and estado_2["rec_tracks_new"] == 3
+
+    # Aplicar 1 faixa -> read_state retorna default_layout == "1" e diff vazio
+    obs_panel.apply("1", None, True, estado_2["base_hash"], confirm=True)
+    estado_1 = obs_panel.read_state()
+    assert estado_1["default_layout"] == "1"
+    assert estado_1["diff"] == []
+    assert estado_1["rec_tracks_now"] == 1 and estado_1["rec_tracks_new"] == 1
+
+    # Aplicar 6 faixas -> read_state retorna default_layout == "6" e diff vazio
+    obs_panel.apply("6", None, True, estado_1["base_hash"], confirm=True)
+    estado_6 = obs_panel.read_state()
+    assert estado_6["default_layout"] == "6"
+    assert estado_6["diff"] == []
+    assert estado_6["rec_tracks_now"] == 63 and estado_6["rec_tracks_new"] == 63
+
+    # Configuração mista (cena em 6, basic.ini em 3) volta ao padrão "6"
+    basic_ini.write_text("[Output]\nMode=Advanced\n\n[AdvOut]\nRecTracks=3\n", encoding="utf-8")
+    data = json.loads(scene_file.read_text(encoding="utf-8"))
+    assert obs_panel.infer_current_layout(data, basic_ini) == "6"
+
+    # Sem fontes gerenciadas também usa padrão "6"
+    assert (
+        obs_panel.infer_current_layout(
+            {"sources": [{"name": "Música", "id": "ffmpeg_source", "mixers": 1}]},
+            None,
+        )
+        == "6"
+    )
+
+
+def test_read_state_sem_profile_ini_infere_layout_2_e_1(obs_dir):
+    assert obs_panel.read_state()["default_layout"] == "6"
+
+    obs_panel.apply("2", None, True, "", confirm=True)
+    estado_2 = obs_panel.read_state()
+    assert estado_2["default_layout"] == "2"
+    assert estado_2["diff"] == []
+
+    obs_panel.apply("1", None, True, "", confirm=True)
+    estado_1 = obs_panel.read_state()
+    assert estado_1["default_layout"] == "1"
+    assert estado_1["diff"] == []
+
+
+def test_preview_api_retorna_obs_running(obs_dir, monkeypatch):
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+
+    monkeypatch.setattr(obs_fixer, "_is_obs_running", lambda: False)
+    res_false = client.post("/api/obs/preview", json={"layout": "6", "roles": {}, "add_filters": True})
+    assert res_false.status_code == 200
+    assert res_false.json()["obs_running"] is False
+
+    monkeypatch.setattr(obs_fixer, "_is_obs_running", lambda: True)
+    res_true = client.post("/api/obs/preview", json={"layout": "2", "roles": {}, "add_filters": True})
+    assert res_true.status_code == 200
+    assert res_true.json()["obs_running"] is True
+
+
+def test_obs_js_preserva_feedback_ok_e_destrava_apply_em_node():
+    import subprocess
+    from pathlib import Path
+
+    obs_js_path = Path(__file__).resolve().parent.parent / "app" / "static" / "obs.js"
+    node_script = f"""
+const fs = require("fs");
+const assert = require("assert");
+const vm = require("vm");
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+class El {{
+    constructor(tag, id = "") {{
+        this.tagName = tag.toUpperCase();
+        this.id = id;
+        this.className = "";
+        this.hidden = false;
+        this.disabled = false;
+        this.checked = false;
+        this.value = "";
+        this.textContent = "";
+        this.dataset = {{}};
+        this.attrs = {{}};
+        this.listeners = {{}};
+        this.children = [];
+        this.parentNode = null;
+        this._innerHTML = "";
+    }}
+    setAttribute(k, v) {{ this.attrs[k] = String(v); }}
+    addEventListener(ev, fn) {{
+        this.listeners[ev] = this.listeners[ev] || [];
+        this.listeners[ev].push(fn);
+    }}
+    dispatch(ev) {{
+        for (const fn of this.listeners[ev] || []) fn({{ target: this }});
+    }}
+    appendChild(child) {{
+        child.parentNode = this;
+        this.children.push(child);
+        return child;
+    }}
+    insertBefore(node, ref) {{
+        node.parentNode = this;
+        const idx = this.children.indexOf(ref);
+        if (idx >= 0) this.children.splice(idx, 0, node);
+        else this.children.push(node);
+        return node;
+    }}
+    get nextSibling() {{
+        if (!this.parentNode) return null;
+        const idx = this.parentNode.children.indexOf(this);
+        return idx >= 0 ? this.parentNode.children[idx + 1] || null : null;
+    }}
+    get innerHTML() {{ return this._innerHTML; }}
+    set innerHTML(val) {{
+        this._innerHTML = String(val);
+        if (this.id === "obs-modal") registerModalElements();
+        if (this.id === "obs-body") parseBodyHtml(this._innerHTML);
+    }}
+}}
+
+const byId = new Map();
+let bodyRadios = [];
+let bodySelects = [];
+let bodyNewCells = new Map();
+
+function reg(el) {{
+    if (el.id) byId.set(el.id, el);
+    return el;
+}}
+
+function registerModalElements() {{
+    for (const id of ["obs-close", "obs-cancel", "obs-apply", "obs-undo", "obs-body", "obs-feedback"]) {{
+        if (!byId.has(id)) reg(new El("div", id));
+    }}
+    byId.get("obs-feedback").hidden = true;
+    byId.get("obs-undo").hidden = true;
+}}
+
+function parseBodyHtml(html) {{
+    bodyRadios = [];
+    bodySelects = [];
+    bodyNewCells = new Map();
+    for (const id of ["obs-running-warn", "obs-recheck", "obs-mode-warn", "obs-filters", "obs-diff"]) {{
+        byId.delete(id);
+    }}
+    const warnMatch = html.match(/<div id="obs-running-warn"([^>]*)>/);
+    if (warnMatch) {{
+        const w = reg(new El("div", "obs-running-warn"));
+        w.hidden = /\\bhidden\\b/.test(warnMatch[1]);
+    }}
+    if (html.includes('id="obs-recheck"')) reg(new El("button", "obs-recheck"));
+    const modeMatch = html.match(/<p id="obs-mode-warn"([^>]*)>/);
+    if (modeMatch) {{
+        const mw = reg(new El("p", "obs-mode-warn"));
+        mw.hidden = /\\bhidden\\b/.test(modeMatch[1]);
+    }}
+    const filtMatch = html.match(/<input type="checkbox" id="obs-filters"([^>]*)>/);
+    if (filtMatch) {{
+        const f = reg(new El("input", "obs-filters"));
+        f.checked = /\\bchecked\\b/.test(filtMatch[1]);
+    }}
+    if (html.includes('id="obs-diff"')) reg(new El("div", "obs-diff"));
+
+    for (const m of html.matchAll(/<input type="radio" name="obs-layout" value="([^"]+)"([^>]*)>/g)) {{
+        const r = new El("input");
+        r.value = m[1];
+        r.checked = /\\bchecked\\b/.test(m[2]);
+        bodyRadios.push(r);
+    }}
+    for (const m of html.matchAll(/<select data-key="([^"]+)"[^>]*>([\\s\\S]*?)<\\/select>/g)) {{
+        const s = new El("select");
+        s.dataset.key = m[1];
+        const opt = m[2].match(/<option value="([^"]+)"[^>]*\\bselected\\b/);
+        s.value = opt ? opt[1] : "";
+        bodySelects.push(s);
+    }}
+    for (const m of html.matchAll(/data-new-for="([^"]+)"/g)) {{
+        bodyNewCells.set(m[1], new El("td"));
+    }}
+}}
+
+const rootContainer = new El("div", "root");
+const openHost = reg(new El("button", "btn-open-fila"));
+openHost.className = "btn-secondary";
+rootContainer.appendChild(openHost);
+
+const docListeners = {{}};
+const document = {{
+    body: new El("body"),
+    getElementById: (id) => byId.get(id) || null,
+    createElement: (tag) => new El(tag),
+    addEventListener: (ev, fn) => {{
+        docListeners[ev] = docListeners[ev] || [];
+        docListeners[ev].push(fn);
+    }},
+    querySelector: (sel) => {{
+        if (sel === '#obs-body input[name="obs-layout"]:checked') {{
+            return bodyRadios.find((r) => r.checked) || null;
+        }}
+        const m = sel.match(/^#obs-body \\[data-new-for="(.+)"\\]$/);
+        if (m) return bodyNewCells.get(m[1]) || null;
+        return null;
+    }},
+    querySelectorAll: (sel) => {{
+        if (sel === "#obs-body select[data-key]") return bodySelects;
+        if (sel === "#obs-body [data-new-for]") return Array.from(bodyNewCells.values());
+        return [];
+    }},
+}};
+const origBodyAppend = document.body.appendChild.bind(document.body);
+document.body.appendChild = (el) => {{
+    reg(el);
+    return origBodyAppend(el);
+}};
+const origRootInsert = rootContainer.insertBefore.bind(rootContainer);
+rootContainer.insertBefore = (node, ref) => {{
+    reg(node);
+    return origRootInsert(node, ref);
+}};
+
+let feedbackState = {{ msg: "", kind: "" }};
+let serverObsRunning = true;
+let serverLayout = "6";
+let serverHash = "hash-1";
+let serverDiff = [{{ name: "Mic/Aux", role_label: "Meu microfone", changes: ["vai de faixas 1 a 6 para faixas 1 e 2"] }}];
+let failNextPreview = false;
+let stateCalls = 0;
+let lastApplyPayload = null;
+
+function makeState() {{
+    return {{
+        found: true,
+        scene_name: "Cenas_Teste.json",
+        profile_name: "Meu Perfil",
+        base_hash: serverHash,
+        obs_running: serverObsRunning,
+        can_undo: true,
+        default_layout: serverLayout,
+        simple_mode_warning: null,
+        layouts: [
+            {{ id: "6", label: "6 faixas", help: "6" }},
+            {{ id: "2", label: "2 faixas", help: "2" }},
+            {{ id: "1", label: "1 faixa", help: "1" }},
+        ],
+        roles: [
+            {{ id: "mic", label: "Meu microfone" }},
+            {{ id: "discord", label: "Discord" }},
+            {{ id: "keep", label: "Não mexer" }},
+        ],
+        sources: [
+            {{ key: "AuxAudioDevice1", name: "Mic/Aux", role: "mic", tracks_now: [1, 2, 3, 4, 5, 6] }},
+            {{ key: "s0", name: "Discord", role: "discord", tracks_now: [1, 2, 3, 4, 5, 6] }},
+        ],
+        diff: serverDiff,
+    }};
+}}
+
+const sandbox = {{
+    document,
+    setTimeout,
+    clearTimeout,
+    console,
+    escapeHtml: (s) => String(s ?? ""),
+    formatApiError: (e) => e.message || String(e),
+    openDialogModal: () => {{}},
+    closeDialog: () => {{}},
+    confirmDialog: async () => true,
+    showInlineFeedback: (id, msg, kind = "info") => {{
+        const el = byId.get(id);
+        if (el) {{
+            el.hidden = !msg;
+            el.textContent = msg || "";
+        }}
+        feedbackState = {{ msg: msg || "", kind: msg ? kind : "" }};
+    }},
+    apiJson: async (url, method = "GET", payload = null) => {{
+        if (url === "/api/obs/state") {{
+            stateCalls += 1;
+            return makeState();
+        }}
+        if (url === "/api/obs/preview") {{
+            if (failNextPreview) {{
+                failNextPreview = false;
+                throw new Error("Falha temporária na prévia");
+            }}
+            return {{
+                plan: [{{ key: "AuxAudioDevice1", tracks_new: payload.layout === "1" ? [1] : [1, 2] }}],
+                diff: serverDiff,
+                base_hash: "hash-preview-nao-deve-sobrescrever",
+                obs_running: serverObsRunning,
+                simple_mode_warning: null,
+            }};
+        }}
+        if (url === "/api/obs/apply") {{
+            lastApplyPayload = payload;
+            serverLayout = payload.layout;
+            serverDiff = [];
+            serverHash = "hash-pos-apply";
+            return {{ success: true, changed: true, message: "Pronto. Cópia salva." }};
+        }}
+        if (url === "/api/obs/undo") {{
+            serverLayout = "6";
+            serverDiff = [{{ name: "Mic/Aux", role_label: "Meu microfone", changes: ["vai mudar"] }}];
+            serverHash = "hash-pos-undo";
+            return {{ success: true, message: "A configuração anterior do OBS foi restaurada." }};
+        }}
+        throw new Error("Rota inesperada: " + url);
+    }},
+}};
+
+vm.runInNewContext(fs.readFileSync({json.dumps(str(obs_js_path))}, "utf8"), sandbox);
+
+(async () => {{
+    // 1. Inicializa botão e abre modal com OBS rodando
+    for (const fn of docListeners["DOMContentLoaded"] || []) fn();
+    const openBtn = byId.get("btn-open-obs");
+    assert(openBtn, "btn-open-obs deveria existir");
+    openBtn.dispatch("click");
+    await sleep(220);
+
+    assert.strictEqual(byId.get("obs-running-warn").hidden, false, "aviso de OBS aberto deveria estar visível");
+    assert.strictEqual(byId.get("obs-apply").disabled, true, "obs-apply deveria estar travado com OBS aberto");
+
+    // 2. Usuário altera escolhas (layout 2, Discord -> keep, filtros desligados) com OBS ainda aberto
+    for (const r of bodyRadios) r.checked = r.value === "2";
+    bodySelects.find((s) => s.dataset.key === "s0").value = "keep";
+    byId.get("obs-filters").checked = false;
+    byId.get("obs-body").dispatch("change");
+    await sleep(220);
+
+    // 3. Usuário fecha o OBS e clica em "Verificar de novo"
+    serverObsRunning = false;
+    serverHash = "hash-2-apos-fechar-obs";
+    const callsBefore = stateCalls;
+    byId.get("obs-recheck").dispatch("click");
+    await sleep(80);
+
+    assert.strictEqual(stateCalls, callsBefore + 1, "Verificar de novo deveria chamar GET /api/obs/state");
+    assert.strictEqual(byId.get("obs-running-warn").hidden, true, "aviso de OBS aberto deveria sumir");
+    assert.strictEqual(byId.get("obs-apply").disabled, false, "obs-apply deveria destravar");
+    // Escolhas preservadas
+    assert.strictEqual(bodyRadios.find((r) => r.checked).value, "2", "layout escolhido deveria ser preservado");
+    assert.strictEqual(bodySelects.find((s) => s.dataset.key === "s0").value, "keep", "função editada deveria ser preservada");
+    assert.strictEqual(byId.get("obs-filters").checked, false, "checkbox de filtros deveria ser preservado");
+
+    // 4. Aplicar layout 2: envia base_hash atualizado pelo recheck e mantém feedback ok após 150 ms
+    byId.get("obs-apply").dispatch("click");
+    await sleep(250);
+    assert.strictEqual(lastApplyPayload.base_hash, "hash-2-apos-fechar-obs", "apply deveria usar base_hash atualizado no recheck");
+    assert.strictEqual(feedbackState.kind, "ok", "aviso ok após apply deveria permanecer após debounce de 150 ms");
+    assert(feedbackState.msg.includes("Pronto. Cópia salva."), "mensagem ok deveria continuar visível");
+    assert.strictEqual(bodyRadios.find((r) => r.checked).value, "2", "rádio deveria continuar em 2 faixas");
+    assert.strictEqual(byId.get("obs-diff").textContent, "Nada a mudar: o OBS já está assim.");
+
+    // 5. Desfazer: mantém feedback ok após debounce de 150 ms
+    byId.get("obs-undo").dispatch("click");
+    await sleep(250);
+    assert.strictEqual(feedbackState.kind, "ok", "aviso ok após undo deveria permanecer após debounce de 150 ms");
+    assert(feedbackState.msg.includes("restaurada"), "mensagem de restauração deveria continuar visível");
+
+    // 6. Editar um campo depois de undo limpa o aviso ok
+    for (const r of bodyRadios) r.checked = r.value === "1";
+    byId.get("obs-body").dispatch("change");
+    await sleep(220);
+    assert.strictEqual(feedbackState.msg, "", "editar um campo deveria limpar o aviso ok anterior");
+
+    // 7. Erro de prévia é limpo quando uma prévia seguinte tem sucesso
+    failNextPreview = true;
+    byId.get("obs-body").dispatch("change");
+    await sleep(220);
+    assert.strictEqual(feedbackState.kind, "error", "erro de prévia deveria aparecer");
+    byId.get("obs-body").dispatch("change");
+    await sleep(220);
+    assert.strictEqual(feedbackState.msg, "", "erro de prévia superado deveria ser limpo");
+
+    // 8. runPreview() atualiza obs_running sem sobrescrever base_hash
+    serverObsRunning = true;
+    byId.get("obs-body").dispatch("change");
+    await sleep(220);
+    assert.strictEqual(byId.get("obs-running-warn").hidden, false, "runPreview deveria reexibir aviso quando OBS abre");
+    assert.strictEqual(byId.get("obs-apply").disabled, true, "runPreview deveria travar apply quando OBS abre");
+    serverObsRunning = false;
+    byId.get("obs-body").dispatch("change");
+    await sleep(220);
+    assert.strictEqual(byId.get("obs-running-warn").hidden, true, "runPreview deveria ocultar aviso quando OBS fecha");
+    assert.strictEqual(byId.get("obs-apply").disabled, false, "runPreview deveria destravar apply quando OBS fecha");
+    byId.get("obs-apply").dispatch("click");
+    await sleep(220);
+    assert.strictEqual(lastApplyPayload.base_hash, "hash-pos-undo", "runPreview não deveria sobrescrever state.base_hash");
+}})().catch((err) => {{
+    console.error(err);
+    process.exit(1);
+}});
+"""
+    res = subprocess.run(
+        ["node"],
+        input=node_script,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert res.returncode == 0, f"Falha no teste Node.js de obs.js:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"

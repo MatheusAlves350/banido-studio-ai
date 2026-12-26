@@ -5,8 +5,21 @@
 
     let state = null;
     let previewTimer = null;
+    let feedbackKind = "";
+    let clearFeedbackOnPreview = false;
+    let previewHadError = false;
 
     function $(id) { return document.getElementById(id); }
+
+    function setFeedback(message, kind = "info") {
+        feedbackKind = message ? kind : "";
+        showInlineFeedback("obs-feedback", message, kind);
+    }
+
+    function updateRunningWarn() {
+        const warn = $("obs-running-warn");
+        if (warn) warn.hidden = !state?.obs_running;
+    }
 
     function tracksText(t) {
         if (!t || !t.length) return "nenhuma";
@@ -42,7 +55,7 @@
         $("obs-cancel").addEventListener("click", close);
         $("obs-apply").addEventListener("click", apply);
         $("obs-undo").addEventListener("click", undo);
-        $("obs-body").addEventListener("change", schedulePreview);
+        $("obs-body").addEventListener("change", () => schedulePreview(true));
     }
 
     function choice() {
@@ -76,12 +89,12 @@
                 </select></td>
                 <td class="obs-new" data-new-for="${escapeHtml(s.key)}">-</td>
             </tr>`).join("");
-        const aviso = state.obs_running
-            ? `<p class="obs-warn">O OBS está aberto. Você pode escolher e ver o que mudaria, mas para aplicar é preciso fechar o OBS. O que aparece aqui é o último estado que o OBS salvou.</p>`
-            : "";
         body.innerHTML = `
             <p class="obs-scene">Configuração lida: <code>${escapeHtml(state.scene_name)}</code>${state.profile_name ? ` · Perfil ativo: <code>${escapeHtml(state.profile_name)}</code>` : ""}</p>
-            ${aviso}
+            <div id="obs-running-warn" class="obs-warn"${state.obs_running ? "" : " hidden"}>
+                <p>O OBS está aberto. Você pode escolher e ver o que mudaria, mas para aplicar é preciso fechar o OBS. O que aparece aqui é o último estado que o OBS salvou.</p>
+                <button type="button" id="obs-recheck" class="btn-secondary btn-sm">Verificar de novo</button>
+            </div>
             <p id="obs-mode-warn" class="obs-warn"${state.simple_mode_warning ? "" : " hidden"}>${escapeHtml(state.simple_mode_warning || "")}</p>
             <h4>1. Quantas faixas de áudio gravar</h4>
             <div class="obs-layouts">${layouts}</div>
@@ -95,11 +108,14 @@
                 <span>Acrescentar compressor e limitador no seu microfone e no Discord (recomendado). Filtros que você já tem são mantidos.</span></label>
             <h4>O que vai mudar</h4>
             <div id="obs-diff" class="obs-diff">Calculando...</div>`;
-        schedulePreview();
+        const recheckBtn = $("obs-recheck");
+        if (recheckBtn) recheckBtn.addEventListener("click", recheckObs);
+        schedulePreview(false);
     }
 
-    function schedulePreview() {
+    function schedulePreview(clearFeedback = false) {
         clearTimeout(previewTimer);
+        if (clearFeedback) clearFeedbackOnPreview = true;
         previewSeq += 1;
         const applyBtn = $("obs-apply");
         if (applyBtn) applyBtn.disabled = true;
@@ -114,6 +130,10 @@
         try {
             const res = await apiJson("/api/obs/preview", "POST", choice());
             if (seq !== previewSeq || !state?.found) return;
+            if (typeof res.obs_running === "boolean") {
+                state.obs_running = res.obs_running;
+                updateRunningWarn();
+            }
             document.querySelectorAll("#obs-body [data-new-for]").forEach(td => { td.textContent = "não muda"; });
             res.plan.forEach(p => {
                 const td = document.querySelector(`#obs-body [data-new-for="${escSel(p.key)}"]`);
@@ -131,12 +151,46 @@
                 box.innerHTML = "<ul>" + res.diff.map(d =>
                     `<li><strong>${escapeHtml(d.name)}</strong> (${escapeHtml(d.role_label)}): ${d.changes.map(escapeHtml).join("; ")}.</li>`).join("") + "</ul>";
             }
-            if (applyBtn) applyBtn.disabled = !res.diff.length || state.obs_running;
-            showInlineFeedback("obs-feedback", "");
+            if (applyBtn) applyBtn.disabled = !res.diff.length || Boolean(state.obs_running);
+            if (clearFeedbackOnPreview || previewHadError) {
+                clearFeedbackOnPreview = false;
+                previewHadError = false;
+                setFeedback("");
+            }
         } catch (e) {
             if (seq !== previewSeq) return;
             if (applyBtn) applyBtn.disabled = true;
-            showInlineFeedback("obs-feedback", formatApiError(e), "error");
+            previewHadError = true;
+            setFeedback(formatApiError(e), "error");
+        }
+    }
+
+    async function recheckObs() {
+        const recheckBtn = $("obs-recheck");
+        if (recheckBtn) recheckBtn.disabled = true;
+        try {
+            const fresh = await apiJson("/api/obs/state");
+            if (!fresh.found) {
+                state = fresh;
+                renderBody();
+                $("obs-undo").hidden = !state.can_undo;
+                $("obs-apply").hidden = !state.found;
+                return;
+            }
+            if (!state) state = fresh;
+            state.obs_running = Boolean(fresh.obs_running);
+            state.base_hash = fresh.base_hash;
+            state.can_undo = Boolean(fresh.can_undo);
+            $("obs-undo").hidden = !state.can_undo;
+            updateRunningWarn();
+            if (feedbackKind === "error") clearFeedbackOnPreview = true;
+            clearTimeout(previewTimer);
+            await runPreview();
+        } catch (e) {
+            previewHadError = true;
+            setFeedback(formatApiError(e), "error");
+        } finally {
+            if (recheckBtn) recheckBtn.disabled = false;
         }
     }
 
@@ -147,13 +201,14 @@
             confirmLabel: "Aplicar",
         }))) return;
         $("obs-apply").disabled = true;
-        showInlineFeedback("obs-feedback", "Aplicando...", "info");
+        previewHadError = false;
+        setFeedback("Aplicando...", "info");
         try {
             const res = await apiJson("/api/obs/apply", "POST", { ...choice(), base_hash: state.base_hash, confirm: true });
-            showInlineFeedback("obs-feedback", res.message + (res.changed ? " Abra o OBS para conferir." : ""), "ok");
+            setFeedback(res.message + (res.changed ? " Abra o OBS para conferir." : ""), "ok");
             await load();
         } catch (e) {
-            showInlineFeedback("obs-feedback", formatApiError(e), "error");
+            setFeedback(formatApiError(e), "error");
             $("obs-apply").disabled = false;
         }
     }
@@ -167,16 +222,18 @@
         }))) return;
         try {
             const res = await apiJson("/api/obs/undo", "POST", { confirm: true });
+            previewHadError = false;
             await load();
-            showInlineFeedback("obs-feedback", res.message, "ok");
+            setFeedback(res.message, "ok");
         } catch (e) {
-            showInlineFeedback("obs-feedback", formatApiError(e), "error");
+            setFeedback(formatApiError(e), "error");
         }
     }
 
     async function load() {
         previewSeq += 1;
         clearTimeout(previewTimer);
+        clearFeedbackOnPreview = false;
         $("obs-apply").disabled = true;
         try {
             state = await apiJson("/api/obs/state");
@@ -190,7 +247,9 @@
 
     async function open() {
         buildModal();
-        showInlineFeedback("obs-feedback", "");
+        previewHadError = false;
+        clearFeedbackOnPreview = false;
+        setFeedback("");
         openDialogModal($("obs-modal"));
         $("obs-body").textContent = "Lendo a configuração do OBS...";
         await load();
