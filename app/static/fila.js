@@ -55,7 +55,7 @@
             <div class="modal-body">
                 <p class="setup-intro">Marque as gravações, escolha quando começar e deixe o programa trabalhar. Ele processa um vídeo por vez. Se um falhar, ele segue para o próximo e anota o motivo.</p>
 
-                <div id="fila-power-banner" class="fila-power" hidden></div>
+                <div id="fila-power-banner" class="fila-power" role="status" aria-atomic="true" hidden></div>
 
                 <h4>1. Escolha as gravações</h4>
                 <div class="fila-tools">
@@ -77,7 +77,7 @@
                 <div id="fila-after-slot"></div>
 
                 <p class="setup-intro ui-mt">A fila usa a mesma IA, o mesmo modelo e as mesmas opções de volume e falas que estão na tela principal.</p>
-                <p id="fila-feedback" class="setup-feedback" hidden></p>
+                <p id="fila-feedback" class="setup-feedback" role="status" aria-atomic="true" hidden></p>
 
                 <h4>Fila atual</h4>
                 <div id="fila-start-info" class="fila-start-info" hidden></div>
@@ -166,7 +166,19 @@
 
     let lastVideosSig = null;
     let lastQueueHtml = null;
-    let lastPowerText = null;
+    let lastPowerMilestoneKey = "";
+    let powerRenderSeq = 0;
+
+    function powerMilestoneKey(pend) {
+        if (!pend) return "";
+        const secs = Math.max(0, Number(pend.seconds_left) || 0);
+        let bucket = "start";
+        if (secs <= 5) bucket = "5";
+        else if (secs <= 10) bucket = "10";
+        else if (secs <= 15) bucket = "15";
+        else if (secs <= 30) bucket = "30";
+        return `${pend.action}:${bucket}`;
+    }
 
     function renderVideos() {
         const queued = new Set((snap?.items || []).filter(i => i.status === "waiting" || i.status === "running").map(i => i.video_id));
@@ -237,13 +249,27 @@
         const inModalEl = $("fila-power-banner");
         if (inModalEl) {
             if (!pend) {
+                powerRenderSeq += 1;
                 inModalEl.hidden = true;
-                lastPowerText = "";
+                inModalEl.innerHTML = "";
+                lastPowerMilestoneKey = "";
             } else {
+                const milestoneKey = powerMilestoneKey(pend);
+                const wasHidden = inModalEl.hidden;
                 inModalEl.hidden = false;
-                if (text !== lastPowerText) {
-                    lastPowerText = text;
-                    inModalEl.innerHTML = `<span>${escapeHtml(text)}</span><button type="button" class="btn-secondary btn-sm">Cancelar</button>`;
+                if (wasHidden || milestoneKey !== lastPowerMilestoneKey) {
+                    lastPowerMilestoneKey = milestoneKey;
+                    const seq = ++powerRenderSeq;
+                    const writeBanner = () => {
+                        if (seq !== powerRenderSeq || inModalEl.hidden) return;
+                        inModalEl.innerHTML = `<span>${escapeHtml(text)}</span><button type="button" class="btn-secondary btn-sm">Cancelar</button>`;
+                    };
+                    if (wasHidden && typeof requestAnimationFrame === "function") {
+                        inModalEl.innerHTML = "";
+                        requestAnimationFrame(writeBanner);
+                    } else {
+                        writeBanner();
+                    }
                 }
             }
         }

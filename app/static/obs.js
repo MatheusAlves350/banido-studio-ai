@@ -28,7 +28,7 @@
             <div class="modal-body">
                 <p class="setup-intro">Aqui você vê como o áudio do OBS está configurado e escolhe o que mudar. <strong>Nada muda no OBS até você clicar em Aplicar</strong>, e antes disso o programa guarda uma cópia de segurança. Dá para desfazer depois.</p>
                 <div id="obs-body"></div>
-                <p id="obs-feedback" class="setup-feedback" hidden></p>
+                <p id="obs-feedback" class="setup-feedback" role="status" aria-atomic="true" hidden></p>
             </div>
             <div class="modal-footer setup-footer">
                 <button type="button" id="obs-undo" class="btn-secondary" hidden>Desfazer a última alteração</button>

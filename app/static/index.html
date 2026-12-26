@@ -86,7 +86,7 @@
                         <button type="button" class="help" popovertarget="help-voice-cleanup-sidebar" popovertargetaction="toggle" interestfor="help-voice-cleanup-sidebar" aria-label="Mais sobre limpar amostras antigas" aria-expanded="false">?</button>
                         <div id="help-voice-cleanup-sidebar" class="help-popover" popover="hint" role="tooltip">Mostra e permite remover amostras de áudio antigas ou curtas de cada amigo, liberando espaço sem perder o reconhecimento.</div>
                     </div>
-                    <div id="batch-audio-status" class="batch-status" style="display: none;"></div>
+                    <div id="batch-audio-status" class="batch-status" role="status" aria-atomic="true" style="display: none;"></div>
                 </details>
             </div>
         </aside>
@@ -561,7 +561,7 @@
                                             <input type="checkbox" id="transcript-overlap-only">
                                             <span>Só sobrepostas</span>
                                         </label>
-                                        <span id="transcript-match-count" class="field-hint"></span>
+                                        <span id="transcript-match-count" class="field-hint" role="status" aria-atomic="true"></span>
                                     </div>
                                     <div id="transcript-audio-bar" class="transcript-audio-bar" hidden>
                                         <span id="transcript-audio-label" class="transcript-audio-label"></span>
