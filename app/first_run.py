@@ -6,7 +6,6 @@ apresentador e do canal, chave do Gemini) sem editar o arquivo .env à mão. Est
 respostas e grava os valores no .env (preservando comentários e as demais linhas).
 """
 
-import ntpath
 import os
 import re
 import subprocess  # noqa: F401 - mantido para compatibilidade com monkeypatch em testes
@@ -14,7 +13,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-from app.win_subproc import run_silent
+from app.win_subproc import resolve_powershell_exe, run_silent
 
 from app.config import PROJECT_ROOT
 from app.win_fs import safe_replace_windows, safe_unlink_windows
@@ -115,13 +114,6 @@ def upsert_env(updates: dict[str, str], path: Path | None = None) -> None:
         except OSError:
             pass
         raise
-
-
-def _resolve_powershell_exe() -> str:
-    system_root = (
-        os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT") or r"C:\Windows"
-    ).strip() or r"C:\Windows"
-    return ntpath.join(system_root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 
 
 def pick_folder_windows(title: str = "Escolha a pasta") -> str:
@@ -233,7 +225,7 @@ def pick_folder_windows(title: str = "Escolha a pasta") -> str:
             "}\n"
         )
         res = run_silent(
-            [_resolve_powershell_exe(), "-NoProfile", "-STA", "-Command", script],
+            [resolve_powershell_exe(), "-NoProfile", "-STA", "-Command", script],
             env=env,
             capture_output=True,
             timeout=600,

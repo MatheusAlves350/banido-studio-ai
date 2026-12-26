@@ -1,9 +1,14 @@
 """Item E4: PC acordado durante o job e avisos ao terminar."""
 
+import json
+import pathlib
+import subprocess
+import threading
+
 import pytest
 from fastapi.testclient import TestClient
 
-from app import keep_awake, notifications
+from app import keep_awake, notifications, win_subproc
 from app.database import create_job_record, finish_job_record, get_setting, save_setting
 from app.main import app, API_AUTH_TOKEN
 
@@ -99,7 +104,219 @@ def test_api_do_webhook_mascara_valida_e_remove():
 
 
 def test_aviso_de_teste(monkeypatch):
-    monkeypatch.setattr(notifications, "send_windows_toast", lambda t, x: False)
+    monkeypatch.setattr(notifications, "send_windows_toast_result", lambda t, x: {"status": "unsupported", "error": ""})
     client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
     r = client.post("/api/notify/test").json()
     assert r["success"] is True and r["discord_configured"] is False
+    assert r["windows"] is False and r["windows_status"] == "unsupported" and r["windows_error"] == ""
+
+
+def test_resolve_powershell_exe_usa_system_root_e_fallback(monkeypatch):
+    monkeypatch.setenv("SystemRoot", r"D:\WinSys")
+    monkeypatch.delenv("SYSTEMROOT", raising=False)
+    assert win_subproc.resolve_powershell_exe() == r"D:\WinSys\System32\WindowsPowerShell\v1.0\powershell.exe"
+
+    monkeypatch.delenv("SystemRoot", raising=False)
+    monkeypatch.delenv("SYSTEMROOT", raising=False)
+    assert win_subproc.resolve_powershell_exe() == r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+
+
+def test_toast_script_usa_winrt_com_escape_e_fallback_seguro():
+    script = notifications._TOAST_SCRIPT
+    assert "Windows.UI.Notifications.ToastNotificationManager" in script
+    assert "Windows.Data.Xml.Dom.XmlDocument" in script
+    assert "[System.Security.SecurityElement]::Escape" in script
+    assert "$env:BANIDO_TOAST_TITLE" in script
+    assert "$env:BANIDO_TOAST_TEXT" in script
+    assert "NotifyIcon" in script
+    assert "finally" in script
+    assert "$n.Visible = $false" in script
+    assert "$n.Dispose()" in script
+
+
+def test_send_windows_toast_sucesso_usa_powershell_absoluto_e_run_silent(monkeypatch):
+    chamadas = []
+    monkeypatch.setenv("SystemRoot", r"C:\Windows")
+
+    def fake_run_silent(cmd, **kwargs):
+        chamadas.append((cmd, kwargs))
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(notifications, "run_silent", fake_run_silent)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(notifications.os, "name", "nt")
+        res = notifications.send_windows_toast_result("Título <A & B>", "Texto com acentuação & símbolos")
+        ok = notifications.send_windows_toast("Título", "Texto")
+
+    assert res == {"status": "sent", "error": ""}
+    assert ok is True
+
+    cmd, kwargs = chamadas[0]
+    assert cmd[0] == r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+    assert "-NoProfile" in cmd and "-NonInteractive" in cmd and "-Command" in cmd
+    assert kwargs["capture_output"] is True
+    assert kwargs["text"] is True
+    assert kwargs["encoding"] == "utf-8"
+    assert kwargs["errors"] == "replace"
+    assert kwargs["timeout"] == 15
+    assert kwargs["env"]["BANIDO_TOAST_TITLE"] == "Título <A & B>"
+    assert kwargs["env"]["BANIDO_TOAST_TEXT"] == "Texto com acentuação & símbolos"
+
+
+def test_send_windows_toast_e_api_reportam_erro_quando_powershell_falha(monkeypatch):
+    """Sem mock de send_windows_toast: simula Windows + run_silent com returncode=1 e stderr."""
+    from app.routers import notify as notify_router
+
+    monkeypatch.setenv("SystemRoot", r"C:\Windows")
+
+    def fake_run_silent(cmd, **kwargs):
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="Erro ao inicializar ToastNotificationManager\n")
+
+    monkeypatch.setattr(notifications, "run_silent", fake_run_silent)
+    monkeypatch.setattr(notify_router, "get_setting", lambda _k, default="": "")
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+
+    with monkeypatch.context() as mp:
+        mp.setattr(notifications.os, "name", "nt")
+        ok = notifications.send_windows_toast("Teste", "Corpo")
+        res = notifications.send_windows_toast_result("Teste", "Corpo")
+        api_res = client.post("/api/notify/test").json()
+
+    assert ok is False
+    assert res["status"] == "error"
+    assert "ToastNotificationManager" in res["error"]
+    assert api_res["success"] is True
+    assert api_res["windows"] is False
+    assert api_res["windows_status"] == "error"
+    assert "ToastNotificationManager" in api_res["windows_error"]
+
+
+def test_send_windows_toast_timeout_retorna_erro_e_false(monkeypatch):
+    def fake_timeout(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=15)
+
+    monkeypatch.setattr(notifications, "run_silent", fake_timeout)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(notifications.os, "name", "nt")
+        res = notifications.send_windows_toast_result("Teste", "Corpo")
+        ok = notifications.send_windows_toast("Teste", "Corpo")
+
+    assert res["status"] == "error"
+    assert "demorou demais" in res["error"].lower()
+    assert ok is False
+
+
+def test_api_notify_test_distingue_sent_e_unsupported(monkeypatch):
+    from app.routers import notify as notify_router
+
+    monkeypatch.setattr(notify_router, "get_setting", lambda _k, default="": "")
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+
+    with monkeypatch.context() as mp:
+        mp.setattr(notifications.os, "name", "posix")
+        r_posix = client.post("/api/notify/test").json()
+    assert r_posix["windows"] is False
+    assert r_posix["windows_status"] == "unsupported"
+    assert r_posix["windows_error"] == ""
+
+    monkeypatch.setattr(
+        notifications,
+        "run_silent",
+        lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, stdout="", stderr=""),
+    )
+    with monkeypatch.context() as mp:
+        mp.setattr(notifications.os, "name", "nt")
+        r_win = client.post("/api/notify/test").json()
+    assert r_win["windows"] is True
+    assert r_win["windows_status"] == "sent"
+    assert r_win["windows_error"] == ""
+
+
+def test_notify_async_executa_em_segundo_plano_sem_bloquear(monkeypatch):
+    iniciado = threading.Event()
+    liberar = threading.Event()
+    chamados = []
+
+    def fake_notify(title, text):
+        iniciado.set()
+        liberar.wait(timeout=2.0)
+        chamados.append((title, text))
+        return {"windows": True, "discord": False}
+
+    monkeypatch.setattr(notifications, "notify", fake_notify)
+    notifications.notify_async("Fila", "Concluída")
+    assert iniciado.wait(timeout=2.0)
+    assert chamados == []
+    liberar.set()
+    for _ in range(50):
+        if chamados:
+            break
+        threading.Event().wait(0.02)
+    assert chamados == [("Fila", "Concluída")]
+
+
+def test_avisos_js_send_test_distingue_sent_unsupported_e_error():
+    avisos_js = (pathlib.Path(__file__).resolve().parents[1] / "app" / "static" / "avisos.js").read_text(
+        encoding="utf-8"
+    )
+    node_script = """
+const fs = require("fs");
+const vm = require("vm");
+const code = fs.readFileSync(0, "utf8");
+const fb = { textContent: "", innerHTML: "" };
+const listeners = {};
+const ctx = {
+  window: { addEventListener: () => {} },
+  document: {
+    getElementById: (id) => {
+      if (id === "notify-test-feedback") return fb;
+      if (id === "btn-test-notify") {
+        return { addEventListener: (ev, fn) => { listeners[ev] = fn; } };
+      }
+      return null;
+    },
+    addEventListener: (ev, fn) => { if (ev === "DOMContentLoaded") fn(); },
+  },
+  escapeHtml: (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+  formatApiError: (e) => String(e && e.message || e),
+  apiJson: async () => ctx.__resp,
+  __resp: null,
+};
+vm.runInNewContext(code, ctx);
+(async () => {
+  const out = {};
+  ctx.__resp = { success: true, windows: true, windows_status: "sent", windows_error: "", discord: false, discord_configured: false };
+  await listeners.click();
+  out.sent = { text: fb.textContent, html: fb.innerHTML };
+
+  fb.textContent = ""; fb.innerHTML = "";
+  ctx.__resp = { success: true, windows: false, windows_status: "unsupported", windows_error: "", discord: false, discord_configured: false };
+  await listeners.click();
+  out.unsupported = { text: fb.textContent, html: fb.innerHTML };
+
+  fb.textContent = ""; fb.innerHTML = "";
+  ctx.__resp = { success: true, windows: false, windows_status: "error", windows_error: "<script>alert(1)</script> bloqueado.", discord: true, discord_configured: true };
+  await listeners.click();
+  out.error = { text: fb.textContent, html: fb.innerHTML };
+
+  process.stdout.write(JSON.stringify(out));
+})();
+"""
+    res = subprocess.run(
+        ["node", "-e", node_script],
+        input=avisos_js,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=15,
+    )
+    out = json.loads(res.stdout)
+    assert out["sent"]["text"] == "aviso do Windows enviado."
+    assert out["unsupported"]["text"] == "o aviso do Windows só funciona no Windows."
+    assert "<script>" not in out["error"]["html"]
+    assert "&lt;script&gt;alert(1)&lt;/script&gt; bloqueado" in out["error"]["html"]
+    assert "Discord enviado" in out["error"]["html"]
+    assert 'class="text-error"' in out["error"]["html"]
