@@ -9,11 +9,14 @@ import soundfile as sf
 
 from app.transcription import pipeline
 from app.transcription.checkpoint import (
+    FINAL_TRANSCRIPTION_CHECKPOINT,
     WHISPER_CHECKPOINT_JSONL,
     WHISPER_CHECKPOINT_LEGACY_JSON,
     append_whisper_chunk,
     cleanup_whisper_checkpoints,
+    load_final_transcription_checkpoint,
     load_whisper_checkpoint,
+    save_final_transcription_checkpoint,
 )
 
 
@@ -551,3 +554,248 @@ def test_linha_corrompida_no_meio_preserva_os_blocos_anteriores(tmp_path: Path):
     assert lido is not None
     assert lido["completed_chunks"] == 2
     assert lido["raw_segments"] == [_sample_seg(1), _sample_seg(2)]
+
+
+def test_final_transcription_checkpoint_roundtrip_and_cleanup(tmp_path: Path):
+    sig = "final.mkv|2048|1700000100"
+    segs = [_sample_seg(1, "Anfitrião"), _sample_seg(2, "Discord")]
+    hype = [{"start": 0.0, "score": 77}]
+    samples = {"Amigo 1": {"known": False, "segment_count": 1}}
+
+    append_whisper_chunk(
+        tmp_path,
+        mkv_sig=sig,
+        mode="segmented",
+        chunk_index=1,
+        segments=segs,
+        host_count=1,
+        discord_count=1,
+    )
+    assert (tmp_path / WHISPER_CHECKPOINT_JSONL).exists()
+
+    saved_path = save_final_transcription_checkpoint(
+        tmp_path,
+        mkv_sig=sig,
+        duration=12.5,
+        segments=segs,
+        hype_scores=hype,
+        speaker_samples=samples,
+        has_isolated_mic=True,
+    )
+    assert saved_path == tmp_path / FINAL_TRANSCRIPTION_CHECKPOINT
+    assert saved_path.exists()
+    assert not (tmp_path / WHISPER_CHECKPOINT_JSONL).exists()
+    assert not saved_path.with_suffix(".tmp").exists()
+
+    loaded = load_final_transcription_checkpoint(tmp_path, mkv_sig=sig)
+    assert loaded == {
+        "mkv_sig": sig,
+        "duration": 12.5,
+        "segments": segs,
+        "hype_scores": hype,
+        "speaker_samples": samples,
+        "has_isolated_mic": True,
+    }
+    assert load_final_transcription_checkpoint(tmp_path, mkv_sig="outro.mkv|1|1") is None
+
+
+def test_pipeline_legacy_and_segmented_parity(tmp_path: Path, monkeypatch, capsys):
+    """Garante que os fluxos legado e segmentado usam os mesmos parâmetros do Whisper,
+    o mesmo esquema de checkpoint final e os mesmos passos de finalização."""
+    mkv = tmp_path / "paridade.mkv"
+    mkv.write_bytes(b"fake-mkv-parity")
+    stat = mkv.stat()
+    mkv_sig = f"{mkv.name}|{stat.st_size}|{int(stat.st_mtime)}"
+    sr = 16000
+    hype_payload = [{"start": 0.0, "score": 55}]
+    samples_payload = {"Amigo 1": {"known": False, "segment_count": 1}}
+    long_text = "A" * 95
+
+    monkeypatch.setattr(pipeline, "release_whisper_model", lambda: None)
+    monkeypatch.setattr(pipeline, "_log_memory_status", lambda *a, **k: None)
+    monkeypatch.setattr(pipeline, "build_whisper_initial_prompt", lambda **k: "prompt-paridade")
+
+    def _run_both(mode: str) -> dict[str, Any]:
+        work_dir = tmp_path / f"work_{mode}"
+        srt_path = tmp_path / f"{mode}.srt"
+        transcribe_kwargs: list[dict[str, Any]] = []
+        steps: list[str] = []
+        progress_events: list[tuple[str, float]] = []
+
+        class _RecordingWhisper:
+            def transcribe(self, audio, **kwargs):
+                transcribe_kwargs.append(kwargs)
+                return [object(), object(), object()], None
+
+        wall_clock = iter([10.0, 10.2, 10.6, 12.0, 13.0, 15.0])
+        monkeypatch.setattr(pipeline.time, "time", lambda: next(wall_clock, 20.0))
+        monkeypatch.setattr(pipeline, "get_whisper_model", lambda: _RecordingWhisper())
+
+        seg_iter = iter(
+            [
+                [{"start": 0.2, "end": 1.0, "speaker": "Anfitrião", "text": long_text}],
+                [{"start": 1.0, "end": 1.4, "speaker": "Discord", "text": "fala throttled"}],
+                [{"start": 1.5, "end": 1.9, "speaker": "Discord", "text": "fala curta"}],
+            ]
+        )
+        monkeypatch.setattr(pipeline, "_refine_whisper_segment", lambda *a, **k: next(seg_iter))
+
+        def _spy_identify(
+            audio_path, raw_segments, exclude_host, progress_callback=None, chunk_timeline=None, hype_scores=None
+        ):
+            steps.append("identify")
+            return raw_segments, samples_payload
+
+        def _spy_export(segs, path):
+            steps.append("export_srt")
+            Path(path).write_text(f"srt:{len(segs)}", encoding="utf-8")
+
+        monkeypatch.setattr(pipeline, "_identify_discord_speakers", _spy_identify)
+        monkeypatch.setattr(pipeline, "export_srt_file", _spy_export)
+
+        if mode == "legacy":
+            work_dir.mkdir()
+            sf.write(str(work_dir / "track2_mic.wav"), np.zeros(sr * 2, dtype="float32"), sr)
+            sf.write(str(work_dir / "track3_discord.wav"), np.zeros(sr * 2, dtype="float32"), sr)
+            sf.write(str(work_dir / "balanced_mix.wav"), np.zeros(sr * 2, dtype="float32"), sr)
+            (work_dir / "extract_meta.json").write_text(
+                json.dumps({"mkv_sig": mkv_sig, "has_isolated_mic": False, "stream_count": 1}),
+                encoding="utf-8",
+            )
+            monkeypatch.setattr(pipeline, "_find_chunk_boundaries", lambda *a, **k: ([(0, sr * 2)], sr))
+            monkeypatch.setattr(
+                pipeline,
+                "analyze_audio_dynamics",
+                lambda *a, **k: {"duration": 2.0, "has_isolated_mic": False, "hype_scores": hype_payload},
+            )
+        else:
+            seg_dir = work_dir / "seg"
+            seg_dir.mkdir(parents=True)
+            sf.write(str(seg_dir / "disc_0000.wav"), np.zeros(sr * 2, dtype="float32"), sr)
+            (work_dir / "extract_meta.json").write_text(
+                json.dumps(
+                    {
+                        "mkv_sig": mkv_sig,
+                        "mode": "segmented",
+                        "extract_completed": True,
+                        "has_isolated_mic": False,
+                        "has_soundpad": False,
+                        "stream_count": 1,
+                        "num_chunks": 1,
+                        "duration": 2.0,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            monkeypatch.setattr(pipeline, "analyze_segmented_hype", lambda **k: hype_payload)
+
+        capsys.readouterr()
+        res = pipeline.run_transcription_pipeline(
+            mkv,
+            work_dir,
+            srt_path,
+            progress_callback=lambda msg, pct: progress_events.append((msg, pct)),
+        )
+        out = capsys.readouterr().out
+        ckpt_data = json.loads((work_dir / FINAL_TRANSCRIPTION_CHECKPOINT).read_text(encoding="utf-8"))
+        return {
+            "res": res,
+            "kwargs": transcribe_kwargs,
+            "steps": steps,
+            "progress": progress_events,
+            "out": out,
+            "ckpt": ckpt_data,
+            "work_dir": work_dir,
+        }
+
+    legacy = _run_both("legacy")
+    segmented = _run_both("segmented")
+
+    # 1. Mesmos 10 argumentos nomeados para model.transcribe
+    assert len(legacy["kwargs"]) == 1
+    assert len(segmented["kwargs"]) == 1
+    assert legacy["kwargs"][0] == segmented["kwargs"][0]
+
+    # 2. Mesmo esquema e conteúdo de transcription_checkpoint.json + limpeza de intermediários
+    assert legacy["ckpt"] == segmented["ckpt"]
+    assert not (legacy["work_dir"] / WHISPER_CHECKPOINT_JSONL).exists()
+    assert not (segmented["work_dir"] / WHISPER_CHECKPOINT_JSONL).exists()
+
+    # 3. Mesmos passos de finalização, logs [FALA #...], [WHISPER], [VOZES] e callback 0.88
+    assert legacy["steps"] == ["identify", "export_srt"]
+    assert segmented["steps"] == ["identify", "export_srt"]
+    for run in (legacy, segmented):
+        assert f"[FALA #0001] [00:00:00 -> 00:00:01] [Anfitrião]: {'A' * 82}..." in run["out"]
+        assert "[FALA #0002] [00:00:01 -> 00:00:01] [Discord]: fala throttled" in run["out"]
+        assert "[FALA #0003] [00:00:01 -> 00:00:01] [Discord]: fala curta" in run["out"]
+        assert "[WHISPER] Transcrição finalizada em" in run["out"]
+        assert "[VOZES] Vozes detectadas no Discord nesta sessão: ['Amigo 1']" in run["out"]
+        assert ("Exportando arquivo de legenda .SRT...", 0.88) in run["progress"]
+
+    # 4. Intervalo mínimo de 1,5s no callback de progresso + faixas preservadas (0.36/0.42 vs 0.34/0.44)
+    legacy_block_cbs = [(m, p) for m, p in legacy["progress"] if m.startswith("Transcrevendo bloco")]
+    seg_block_cbs = [(m, p) for m, p in segmented["progress"] if m.startswith("Transcrevendo bloco")]
+    assert len(legacy_block_cbs) == 2
+    assert len(seg_block_cbs) == 2
+    assert "(1 falas)" in legacy_block_cbs[0][0] and "(3 falas)" in legacy_block_cbs[1][0]
+    assert "(1 falas)" in seg_block_cbs[0][0] and "(3 falas)" in seg_block_cbs[1][0]
+    assert abs(legacy_block_cbs[0][1] - (0.36 + (1.0 / 2.0) * 0.42)) < 1e-6
+    assert abs(seg_block_cbs[0][1] - (0.34 + (1.0 / 2.0) * 0.44)) < 1e-6
+
+    # 5. single_pass_norm_mkv presente apenas no fluxo segmentado
+    assert "single_pass_norm_mkv" not in legacy["res"]
+    assert segmented["res"]["single_pass_norm_mkv"] is None
+
+
+def test_final_checkpoint_save_error_warns_and_returns_result(tmp_path: Path, monkeypatch, capsys):
+    mkv = tmp_path / "erro_ckpt.mkv"
+    mkv.write_bytes(b"fake")
+    stat = mkv.stat()
+    mkv_sig = f"{mkv.name}|{stat.st_size}|{int(stat.st_mtime)}"
+    sr = 16000
+
+    seg_work = tmp_path / "seg_work"
+    seg_dir = seg_work / "seg"
+    seg_dir.mkdir(parents=True)
+    sf.write(str(seg_dir / "disc_0000.wav"), np.zeros(sr, dtype="float32"), sr)
+    (seg_work / "extract_meta.json").write_text(
+        json.dumps(
+            {
+                "mkv_sig": mkv_sig,
+                "mode": "segmented",
+                "extract_completed": True,
+                "has_isolated_mic": False,
+                "has_soundpad": False,
+                "stream_count": 1,
+                "num_chunks": 1,
+                "duration": 1.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    append_whisper_chunk(
+        seg_work,
+        mkv_sig=mkv_sig,
+        mode="segmented",
+        chunk_index=1,
+        segments=[{"start": 0.0, "end": 0.9, "speaker": "Discord", "text": "ok"}],
+        host_count=0,
+        discord_count=1,
+    )
+
+    monkeypatch.setattr(pipeline, "release_whisper_model", lambda: None)
+    monkeypatch.setattr(pipeline, "_log_memory_status", lambda *a, **k: None)
+    monkeypatch.setattr(pipeline, "analyze_segmented_hype", lambda **k: [])
+    monkeypatch.setattr(
+        pipeline, "_identify_discord_speakers", lambda audio_path, raw_segments, **k: (raw_segments, {})
+    )
+    monkeypatch.setattr(pipeline, "export_srt_file", lambda segs, path: Path(path).write_text("srt", encoding="utf-8"))
+
+    def _boom(*a, **k):
+        raise OSError("disco cheio")
+
+    monkeypatch.setattr(pipeline, "save_final_transcription_checkpoint", _boom)
+
+    res = pipeline.run_transcription_pipeline(mkv, seg_work, tmp_path / "erro.srt")
+    assert res["segments"] == [{"start": 0.0, "end": 0.9, "speaker": "Discord", "text": "ok"}]
+    assert "Aviso ao salvar transcription_checkpoint: disco cheio" in capsys.readouterr().out
