@@ -2095,6 +2095,10 @@ button[hidden] { display: none !important; }
 .fila-card input[type="time"] { background: var(--panel-2); color: var(--text); border: 1px solid var(--line-control); border-radius: var(--r-ctrl); padding: 3px 6px; }
 
 /* ---------- Pacote de publicação (E2) ---------- */
+.pack-header-group { gap: 10px 14px; }
+.pack-header-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; }
+.pack-header-title h3 { margin: 0; }
+.pack-header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .pack-block textarea, .pack-block input[type="text"] { width: 100%; box-sizing: border-box; }
 .pack-title-editor { margin-top: 8px; }
 .pack-actions { margin-top: 10px; margin-bottom: 0; justify-content: flex-end; }

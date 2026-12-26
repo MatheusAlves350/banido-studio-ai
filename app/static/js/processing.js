@@ -200,25 +200,58 @@ async function applyRename() {
         return;
     }
 
-    const currentVideo = allVideos.find(v => v.id === activeVideoId);
-    const gameName = document.getElementById("custom-game-input").value.trim() || (currentVideo ? currentVideo.game_name : "") || "";
+    const reqVideoId = activeVideoId;
+    const btn = document.getElementById("btn-apply-rename");
+    const originalBtnText = btn ? btn.textContent : "";
+    const currentVideo = allVideos.find(v => String(v.id) === String(reqVideoId));
+    const gameInput = document.getElementById("custom-game-input");
+    const gameName = (gameInput ? gameInput.value.trim() : "") || (currentVideo ? currentVideo.game_name : "") || "";
 
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Renomeando...";
+    }
     try {
-        const d = await apiJson(`/api/rename/${activeVideoId}`, {
+        const d = await apiJson(`/api/rename/${reqVideoId}`, {
             method: "POST",
             body: { title: title, game_name: gameName }
         });
-        const obsDir = studioConfig.obs_dir || "pasta OBS configurada";
-        const msg = `Arquivo renomeado em ${obsDir} para: ${d.new_name}`;
-        showInlineFeedback("rename-feedback", msg, "ok");
-        showToast(msg, { kind: "ok", persistent: true });
-        await loadGameHistory();
-        await loadVideos(true);
-        await selectVideo(activeVideoId);
+        if (currentVideo) {
+            if (d.new_name) currentVideo.filename = d.new_name;
+            if (d.new_path) currentVideo.file_path = d.new_path;
+            if (d.srt_path) currentVideo.srt_path = d.srt_path;
+            currentVideo.chosen_title = title;
+            if (gameName) currentVideo.game_name = gameName;
+            if (typeof updateVideoListRowById === "function") {
+                updateVideoListRowById(reqVideoId);
+            }
+            if (String(reqVideoId) === String(activeVideoId) && typeof _renderActiveVideoHeader === "function") {
+                _renderActiveVideoHeader(currentVideo);
+            }
+        }
+        if (String(reqVideoId) === String(activeVideoId)) {
+            const obsDir = studioConfig.obs_dir || "pasta OBS configurada";
+            const msg = `Arquivo renomeado em ${obsDir} para: ${d.new_name}`;
+            showInlineFeedback("rename-feedback", msg, "ok");
+            showToast(msg, { kind: "ok", persistent: true });
+            if (typeof window.syncSavedPublishTitle === "function") {
+                window.syncSavedPublishTitle(title);
+            }
+        }
+        if (typeof loadGameHistory === "function") {
+            await loadGameHistory();
+        }
     } catch (e) {
         const err = "Erro ao renomear: " + formatApiError(e);
-        showInlineFeedback("rename-feedback", err, "error");
+        if (String(reqVideoId) === String(activeVideoId)) {
+            showInlineFeedback("rename-feedback", err, "error");
+        }
         showToast(err, { kind: "error" });
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = originalBtnText || "Renomear arquivo";
+        }
     }
 }
 

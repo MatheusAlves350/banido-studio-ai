@@ -218,6 +218,61 @@ def normalize_youtube_chapters(raw_chapters: Any, duration_sec: float | None = N
     ]
 
 
+_CHAPTER_LINE_RE = re.compile(r"^\s*(\d{1,2}:\d{2}(?::\d{2})?)\s*[-–—:]\s*(.+?)\s*$")
+
+
+def parse_chapters_text(chapters_text: str) -> list[dict[str, str]]:
+    """Valida e converte linhas de capítulos em texto livre (`HH:MM:SS - Título` ou `MM:SS - Título`)."""
+    chapters: list[dict[str, str]] = []
+    for line_no, raw_line in enumerate(str(chapters_text or "").splitlines(), start=1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        match = _CHAPTER_LINE_RE.match(line)
+        if not match:
+            raise ValueError(
+                f"Linha {line_no} dos capítulos inválida: use o formato HH:MM:SS - Título (ou MM:SS - Título)."
+            )
+        ts_raw, title_raw = match.group(1), match.group(2).strip()
+        parts = ts_raw.split(":")
+        if len(parts) == 3:
+            hrs, mins, secs = int(parts[0]), int(parts[1]), int(parts[2])
+            if mins >= 60 or secs >= 60 or hrs < 0:
+                raise ValueError(
+                    f"Linha {line_no} dos capítulos tem horário inválido ({ts_raw}). Use HH:MM:SS - Título."
+                )
+        else:
+            mins, secs = int(parts[0]), int(parts[1])
+            if secs >= 60 or mins < 0:
+                raise ValueError(
+                    f"Linha {line_no} dos capítulos tem horário inválido ({ts_raw}). Use HH:MM:SS - Título."
+                )
+        ts_sec = parse_timestamp_to_seconds(ts_raw)
+        if ts_sec is None or ts_sec < 0:
+            raise ValueError(f"Linha {line_no} dos capítulos tem horário inválido ({ts_raw}). Use HH:MM:SS - Título.")
+        if not title_raw:
+            raise ValueError(f"Linha {line_no} dos capítulos está sem título. Use o formato HH:MM:SS - Título.")
+        chapters.append(
+            {
+                "timestamp": format_seconds_to_hhmmss(ts_sec, mode="round"),
+                "title": title_raw,
+            }
+        )
+    return chapters
+
+
+def format_chapters_list(raw_chapters: Any) -> str:
+    """Formata uma lista de capítulos já estruturada sem descartar timestamps editados manualmente."""
+    lines: list[str] = []
+    for c in raw_chapters or []:
+        if not isinstance(c, dict):
+            continue
+        ts = str(c.get("timestamp") or c.get("time") or "00:00:00").strip()
+        title = str(c.get("title") or c.get("name") or "Capítulo").strip()
+        lines.append(f"{ts} - {title}")
+    return "\n".join(lines)
+
+
 def build_chapters_text(raw_chapters: Any, duration_sec: float | None = None) -> str:
     """C5: só os capítulos, uma linha por capítulo (`00:00:00 - Título`), prontos para colar na descrição.
 
@@ -405,8 +460,13 @@ def build_youtube_description(ai_data: dict[str, Any], max_chars: int = YT_MAX_D
             title = h.get("title", "Melhor Momento")
             highlights_lines.append(f"• {st} a {et} - {title} (Hype: {score}/100)")
 
-    tags_csv = build_youtube_tags_csv(ai_data)
-    ai_data["youtube_tags_csv"] = tags_csv
+    edited_fields = ai_data.get("publish_edited_fields")
+    has_manual_tags = isinstance(edited_fields, list) and "youtube_tags_csv" in edited_fields
+    if has_manual_tags and isinstance(ai_data.get("youtube_tags_csv"), str):
+        tags_csv = ai_data["youtube_tags_csv"]
+    else:
+        tags_csv = build_youtube_tags_csv(ai_data)
+        ai_data["youtube_tags_csv"] = tags_csv
     other_games_line = f"\n• Outros Jogos na Sessão: {', '.join(other_games)}" if other_games else ""
 
     def _assemble(ch_list: list[str], tp_list: list[str], hl_list: list[str]) -> str:
