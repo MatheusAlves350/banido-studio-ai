@@ -422,7 +422,10 @@ def tick(
     before_power: Callable[[], Any] | None = None,
 ) -> str:
     """Um passo do agendador. Devolve o que fez (útil nos testes): idle, waiting_time, busy, started, finished, power."""
-    from app import worker_control
+    from app import updater, worker_control
+
+    if updater.is_update_in_progress():
+        return "busy"
 
     now = now or datetime.now()
     launcher = launcher or worker_control.launch_worker_subprocess

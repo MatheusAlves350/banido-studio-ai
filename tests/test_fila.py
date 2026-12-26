@@ -109,6 +109,19 @@ def test_horario_de_inicio_segura_a_fila(tmp_path):
     assert _tick(lanc, now=datetime(2026, 11, 26, 23, 0)) == "started"
 
 
+def test_atualizacao_em_andamento_pausa_tick_sem_marcar_falha(tmp_path, monkeypatch):
+    from app import updater
+
+    v = _novo_video(tmp_path)
+    qm.add_to_queue([v], start_time="23:00", now=datetime(2026, 11, 26, 21, 0))
+    monkeypatch.setattr(updater, "is_update_in_progress", lambda: True)
+    lanc = Lancador()
+    assert _tick(lanc, now=datetime(2026, 11, 26, 23, 5)) == "busy"
+    assert lanc.chamadas == []
+    itens = qm.list_items()
+    assert len(itens) == 1 and itens[0]["status"] == qm.WAITING
+
+
 def test_nao_duplica_video_na_fila(tmp_path):
     v = _novo_video(tmp_path)
     assert qm.add_to_queue([v])["added"] == [v]

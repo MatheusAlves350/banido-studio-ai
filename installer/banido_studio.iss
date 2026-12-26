@@ -68,6 +68,13 @@ begin
   Result := ExpandConstant('{param:ATUALIZACAO|0}') = '1';
 end;
 
+function ServidorPid: Integer;
+begin
+  Result := StrToIntDef(ExpandConstant('{param:SERVERPID|0}'), 0);
+  if Result < 0 then
+    Result := 0;
+end;
+
 function InstalacaoConcluidaComSucesso: Boolean;
 begin
   Result := InstalacaoPsOk;
@@ -265,6 +272,8 @@ begin
 
   if IsAtualizacao then
     Params := Params + ' -Atualizacao';
+  if ServidorPid > 0 then
+    Params := Params + ' -ServidorPid ' + IntToStr(ServidorPid);
   if EspacoProgramaConfirmado then
     Params := Params + ' -IgnorarEspacoPrograma';
   if EspacoDadosConfirmado then

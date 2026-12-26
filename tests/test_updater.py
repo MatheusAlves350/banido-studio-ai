@@ -1,10 +1,28 @@
+import os
 import shutil
 import subprocess
+import threading
+import uuid
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git não instalado")
+
+
+@pytest.fixture(autouse=True)
+def _reset_updater_state():
+    from app import updater
+
+    with updater._state_lock:
+        snapshot = dict(updater._apply_state)
+        snapshot["log"] = list(updater._apply_state["log"])
+    yield
+    with updater._state_lock:
+        updater._apply_state.clear()
+        updater._apply_state.update(snapshot)
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -181,3 +199,234 @@ def test_run_apply_installer_usa_codigo_de_saida_de_atualizacao(tmp_path, monkey
     assert launched == [fake_exe]
     assert scheduled == [(2.5, updater.UPDATE_EXIT_CODE)]
     assert updater.get_apply_state()["state"] == "done"
+    assert updater.is_update_in_progress() is True
+
+
+def test_is_update_in_progress_reflete_running_e_installer_started():
+    from app import updater
+
+    with updater._state_lock:
+        updater._apply_state.update({"state": "idle", "installer_started": False})
+    assert updater.is_update_in_progress() is False
+
+    with updater._state_lock:
+        updater._apply_state.update({"state": "running", "installer_started": False})
+    assert updater.is_update_in_progress() is True
+
+    with updater._state_lock:
+        updater._apply_state.update({"state": "done", "installer_started": True})
+    assert updater.is_update_in_progress() is True
+
+    with updater._state_lock:
+        updater._apply_state.update({"state": "done", "installer_started": False})
+    assert updater.is_update_in_progress() is False
+
+    with updater._state_lock:
+        updater._apply_state.update({"state": "error", "installer_started": False})
+    assert updater.is_update_in_progress() is False
+
+
+def test_update_em_andamento_bloqueia_worker_e_lote_com_409():
+    from fastapi import HTTPException
+    from app import updater, worker_control
+    from app.routers import processing
+
+    with updater._state_lock:
+        updater._apply_state.update({"state": "running", "installer_started": False})
+
+    with pytest.raises(HTTPException) as exc_worker:
+        worker_control.launch_worker_subprocess(
+            video_id=1,
+            mode="full",
+            manual_game="",
+            engine="gemini",
+            custom_model="",
+        )
+    assert exc_worker.value.status_code == 409
+    assert "atualização" in str(exc_worker.value.detail).lower()
+
+    with pytest.raises(HTTPException) as exc_batch:
+        with worker_control.PROCESS_LOCK:
+            processing._start_normalize_batch_locked()
+    assert exc_batch.value.status_code == 409
+    assert "atualização" in str(exc_batch.value.detail).lower()
+
+
+def test_queue_tick_nao_inicia_nem_falha_item_waiting_durante_atualizacao(tmp_path):
+    from app import queue_manager as qm
+    from app import updater
+    from app.database import get_connection, save_setting
+
+    qm.ensure_table()
+    conn = get_connection()
+    conn.execute("DELETE FROM process_queue")
+    nome = f"upd_fila_{uuid.uuid4().hex[:8]}.mkv"
+    conn.execute(
+        "INSERT INTO videos (filename, file_path, status) VALUES (?, ?, ?)",
+        (nome, str(tmp_path / nome), "unprocessed"),
+    )
+    conn.commit()
+    vid = conn.execute("SELECT id FROM videos WHERE filename=?", (nome,)).fetchone()[0]
+    conn.close()
+
+    try:
+        qm.add_to_queue([vid], start_time="23:00", now=datetime(2026, 11, 26, 21, 0))
+        with updater._state_lock:
+            updater._apply_state.update({"state": "running", "installer_started": False})
+
+        chamadas = []
+
+        def fake_launcher(**kw):
+            chamadas.append(kw)
+            return {"success": True, "already_running": False, "job_id": 999}
+
+        estado = qm.tick(
+            now=datetime(2026, 11, 26, 23, 5),
+            launcher=fake_launcher,
+            active_video_ids=lambda: set(),
+            notifier=lambda t, x: None,
+        )
+        assert estado == "busy"
+        assert chamadas == []
+        itens = qm.list_items()
+        assert len(itens) == 1
+        assert itens[0]["status"] == qm.WAITING
+    finally:
+        conn = get_connection()
+        conn.execute("DELETE FROM process_queue")
+        conn.commit()
+        conn.close()
+        for k in (qm.K_START_AT, qm.K_AFTER, qm.K_ACTIVE, qm.K_ROUND_START):
+            save_setting(k, "")
+
+
+def test_run_apply_installer_recusa_abrir_instalador_se_surgir_worker_ativo(tmp_path, monkeypatch):
+    from app import updater, worker_control
+
+    fake_exe = tmp_path / "BanidoStudio-Setup.exe"
+    fake_exe.write_bytes(b"MZ")
+    launched = []
+    scheduled = []
+
+    class _ProcAtivo:
+        pid = 43210
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(updater, "LOGS_DIR", tmp_path)
+    monkeypatch.setattr(
+        updater,
+        "check_for_updates",
+        lambda force=False, root=None: {
+            "can_apply": True,
+            "latest_version": "0.2.0",
+            "asset_url": "https://github.com/o/r/releases/download/v0.2.0/BanidoStudio-Setup.exe",
+            "asset_size": 2,
+            "sha256_url": "https://github.com/o/r/releases/download/v0.2.0/BanidoStudio-Setup.exe.sha256",
+        },
+    )
+
+    def _download_com_worker_concorrente(*a, **kw):
+        with worker_control.PROCESS_LOCK:
+            worker_control.ACTIVE_PROCESSES[777] = {"proc": _ProcAtivo(), "job_id": 1, "mode": "full"}
+        return fake_exe
+
+    monkeypatch.setattr(updater.release_updater, "download_installer", _download_com_worker_concorrente)
+    monkeypatch.setattr(updater.release_updater, "launch_installer", lambda exe: launched.append(exe))
+    monkeypatch.setattr(updater, "schedule_restart", lambda delay_sec=0.8, code=0: scheduled.append((delay_sec, code)))
+
+    try:
+        updater._run_apply_installer(root=tmp_path)
+    finally:
+        with worker_control.PROCESS_LOCK:
+            worker_control.ACTIVE_PROCESSES.pop(777, None)
+
+    st = updater.get_apply_state()
+    assert launched == []
+    assert scheduled == []
+    assert st["state"] == "error"
+    assert st["installer_started"] is False
+    assert "processamento" in st["error"].lower()
+
+
+def test_launch_installer_passa_serverpid(monkeypatch, tmp_path):
+    from app import release_updater
+
+    chamadas: list[list[str]] = []
+    monkeypatch.setattr(
+        release_updater.subprocess,
+        "Popen",
+        lambda args, **kwargs: chamadas.append(list(args)) or SimpleNamespace(pid=1),
+    )
+    exe = tmp_path / "BanidoStudio-Setup.exe"
+    release_updater.launch_installer(exe)
+
+    assert len(chamadas) == 1
+    assert f"/SERVERPID={os.getpid()}" in chamadas[0]
+
+
+def test_schedule_restart_encerra_workers_antes_de_os_exit(monkeypatch):
+    from app import updater, worker_control
+
+    eventos: list[tuple[str, int | None]] = []
+    concluido = threading.Event()
+
+    monkeypatch.setattr(updater.time, "sleep", lambda _sec: None)
+    monkeypatch.setattr(
+        worker_control,
+        "shutdown_active_workers",
+        lambda wait_timeout=5.0: eventos.append(("shutdown", None)) or 0,
+    )
+
+    def fake_exit(code: int):
+        eventos.append(("exit", code))
+        concluido.set()
+
+    monkeypatch.setattr(updater.os, "_exit", fake_exit)
+
+    updater.schedule_restart(delay_sec=0.0, code=updater.UPDATE_EXIT_CODE)
+    assert concluido.wait(timeout=3.0)
+    assert eventos == [("shutdown", None), ("exit", updater.UPDATE_EXIT_CODE)]
+
+
+def test_shutdown_active_workers_mata_arvore_e_limpa_boot_log(monkeypatch, tmp_path):
+    from app import worker_control
+
+    killed: list[int] = []
+    cleaned: list[int] = []
+
+    class _ProcAtivo:
+        pid = 55123
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(
+        worker_control,
+        "kill_process_tree",
+        lambda pid, **kw: killed.append(pid),
+    )
+    monkeypatch.setattr(
+        worker_control,
+        "_cleanup_boot_log",
+        lambda info, append_to_job_log=False: cleaned.append(info["job_id"]),
+    )
+
+    with worker_control.PROCESS_LOCK:
+        worker_control.ACTIVE_PROCESSES[888] = {
+            "proc": _ProcAtivo(),
+            "job_id": 42,
+            "mode": "full",
+            "boot_log": tmp_path / "boot.log",
+        }
+
+    try:
+        total = worker_control.shutdown_active_workers(wait_timeout=1.0)
+        assert total == 1
+        assert killed == [55123]
+        assert cleaned == [42]
+        assert 888 not in worker_control.ACTIVE_PROCESSES
+    finally:
+        with worker_control.PROCESS_LOCK:
+            worker_control.ACTIVE_PROCESSES.pop(888, None)

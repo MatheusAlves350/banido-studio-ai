@@ -280,6 +280,12 @@ def get_apply_state() -> dict[str, Any]:
         return st
 
 
+def is_update_in_progress() -> bool:
+    """Verdadeiro enquanto há atualização em andamento ou instalador já disparado aguardando saída."""
+    with _state_lock:
+        return _apply_state["state"] == "running" or bool(_apply_state.get("installer_started"))
+
+
 def _log(msg: str, log_fh=None):
     line = f"[{datetime.now().strftime('%H:%M:%S')}] {msg}"
     with _state_lock:
@@ -412,22 +418,32 @@ def _run_apply_installer(root: Path | None = None, python_exe: str | None = None
                 expected_size=int(info.get("asset_size") or 0),
                 sha256_url=info.get("sha256_url") or "",
             )
-            _log(
-                "Abrindo o instalador de atualização. Este painel vai fechar e reabrir sozinho quando terminar (alguns minutos).",
-                log_fh,
-            )
-            release_updater.launch_installer(exe)
+            from app import worker_control
 
-            with _state_lock:
-                _apply_state.update(
-                    {
-                        "state": "done",
-                        "needs_restart": False,
-                        "installer_started": True,
-                        "finished_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                        "log_file": str(log_path),
-                    }
+            with worker_control.PROCESS_LOCK:
+                worker_control.reconcile_worker_processes()
+                active_count = len(worker_control.ACTIVE_PROCESSES)
+                if active_count:
+                    raise RuntimeError(
+                        f"Não é possível abrir o instalador enquanto há {active_count} processamento(s) em andamento. "
+                        "Aguarde terminar ou cancele e tente atualizar novamente."
+                    )
+                _log(
+                    "Abrindo o instalador de atualização. Este painel vai fechar e reabrir sozinho quando terminar (alguns minutos).",
+                    log_fh,
                 )
+                release_updater.launch_installer(exe)
+
+                with _state_lock:
+                    _apply_state.update(
+                        {
+                            "state": "done",
+                            "needs_restart": False,
+                            "installer_started": True,
+                            "finished_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                            "log_file": str(log_path),
+                        }
+                    )
             # O servidor precisa fechar para liberar os arquivos; o instalador reabre o painel ao terminar.
             schedule_restart(delay_sec=2.5, code=UPDATE_EXIT_CODE)
         except Exception as e:
@@ -447,7 +463,7 @@ def _run_apply_installer(root: Path | None = None, python_exe: str | None = None
 
 def start_apply(root: Path | None = None, python_exe: str | None = None, background: bool = True) -> dict[str, Any]:
     with _state_lock:
-        if _apply_state["state"] == "running":
+        if _apply_state["state"] == "running" or _apply_state.get("installer_started"):
             return {"started": False, "message": "Uma atualização já está em andamento."}
         _apply_state.update(
             {
@@ -480,6 +496,12 @@ def schedule_restart(delay_sec: float = 0.8, code: int = RESTART_EXIT_CODE):
 
     def _exit():
         time.sleep(delay_sec)
+        try:
+            from app import worker_control
+
+            worker_control.shutdown_active_workers()
+        except Exception:
+            pass
         for stream in (sys.stdout, sys.stderr):
             try:
                 stream.flush()
