@@ -237,6 +237,60 @@ def test_falha_ao_iniciar_marca_o_item_e_segue(tmp_path):
     assert qm.list_items()[0]["status"] == qm.FAILED
 
 
+def test_http_409_do_launcher_devolve_busy_e_mantem_item_aguardando(tmp_path):
+    v = _novo_video(tmp_path)
+    qm.add_to_queue([v])
+
+    def ocupado(**kw):
+        raise HTTPException(status_code=409, detail="GPU ocupada")
+
+    assert _tick(ocupado) == "busy"
+    item = qm.list_items()[0]
+    assert item["status"] == qm.WAITING
+    assert item["error"] == ""
+    assert item["finished_at"] is None
+
+
+def test_http_diferente_de_409_marca_item_como_falha_com_detalhe(tmp_path):
+    v = _novo_video(tmp_path)
+    qm.add_to_queue([v])
+
+    def erro_http(**kw):
+        raise HTTPException(status_code=500, detail="Falha interna ao iniciar worker")
+
+    assert _tick(erro_http) == "started"
+    item = qm.list_items()[0]
+    assert item["status"] == qm.FAILED
+    assert item["error"] == "Falha interna ao iniciar worker"
+    assert item["finished_at"]
+
+
+def test_start_at_malformado_nao_explode_limpa_chave_e_inicia(tmp_path):
+    v = _novo_video(tmp_path)
+    qm.add_to_queue([v])
+    save_setting(qm.K_START_AT, "horario-corrompido")
+    lanc = Lancador()
+
+    assert _tick(lanc, now=datetime(2026, 11, 26, 22, 0)) == "started"
+    assert len(lanc.chamadas) == 1
+    assert qm.settings_snapshot()["start_at"] == ""
+    assert qm.list_items()[0]["status"] == qm.RUNNING
+
+
+def test_launcher_already_running_marca_item_como_falha(tmp_path):
+    v = _novo_video(tmp_path)
+    qm.add_to_queue([v])
+
+    def ja_rodando(**kw):
+        return {"success": True, "already_running": True, "job_id": 999, "message": "Vídeo já está em andamento."}
+
+    assert _tick(ja_rodando) == "started"
+    item = qm.list_items()[0]
+    assert item["status"] == qm.FAILED
+    assert item["error"] == "Vídeo já está em andamento."
+    assert item["finished_at"]
+
+
 def test_api_da_fila(tmp_path, monkeypatch):
     client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
     monkeypatch.setattr(qm, "tick", lambda *a, **k: "idle")
