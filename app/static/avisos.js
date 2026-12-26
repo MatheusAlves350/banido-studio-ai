@@ -85,26 +85,30 @@
             danger: true,
         });
         if (!ok) return;
-        try {
-            showState(await apiJson("/api/notify/webhook", "POST", { clear: true }));
-            window.BanidoSettings?.updateDirtyState?.();
-        } catch (e) {
-            $("discord-webhook-feedback").innerHTML = `<span class="text-error">${escapeHtml(formatApiError(e))}</span>`;
-        }
+        await withButtonBusy($("btn-clear-discord-webhook"), async () => {
+            try {
+                showState(await apiJson("/api/notify/webhook", "POST", { clear: true }));
+                window.BanidoSettings?.updateDirtyState?.();
+            } catch (e) {
+                $("discord-webhook-feedback").innerHTML = `<span class="text-error">${escapeHtml(formatApiError(e))}</span>`;
+            }
+        }, { label: "Removendo..." });
     }
 
     async function sendTest() {
-        const fb = $("notify-test-feedback");
-        fb.textContent = "Enviando...";
-        try {
-            const r = await apiJson("/api/notify/test", "POST");
-            const partes = [];
-            partes.push(r.windows ? "aviso do Windows enviado" : "o aviso do Windows só funciona no Windows");
-            if (r.discord_configured) partes.push(r.discord ? "Discord enviado" : "o Discord não recebeu (confira o link)");
-            fb.textContent = partes.join("; ") + ".";
-        } catch (e) {
-            fb.innerHTML = `<span class="text-error">${escapeHtml(formatApiError(e))}</span>`;
-        }
+        await withButtonBusy($("btn-test-notify"), async () => {
+            const fb = $("notify-test-feedback");
+            fb.textContent = "Enviando...";
+            try {
+                const r = await apiJson("/api/notify/test", "POST");
+                const partes = [];
+                partes.push(r.windows ? "aviso do Windows enviado" : "o aviso do Windows só funciona no Windows");
+                if (r.discord_configured) partes.push(r.discord ? "Discord enviado" : "o Discord não recebeu (confira o link)");
+                fb.textContent = partes.join("; ") + ".";
+            } catch (e) {
+                fb.innerHTML = `<span class="text-error">${escapeHtml(formatApiError(e))}</span>`;
+            }
+        }, { label: "Enviando..." });
     }
 
     // Faixa na tela quando um processamento termina (o mesmo aviso, para quem não vê o balão do Windows).

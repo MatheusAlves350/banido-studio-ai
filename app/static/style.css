@@ -209,6 +209,12 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent);
 
 button { font: inherit; cursor: pointer; }
 button:disabled { cursor: default; opacity: 0.5; }
+button[aria-busy="true"],
+button[aria-busy="true"]:disabled {
+    cursor: wait;
+    opacity: 0.92;
+    border-style: dashed;
+}
 
 .btn-primary, .btn-secondary, .btn-settings, .btn-cut, .btn-danger, .btn-close {
     display: inline-block;
@@ -2408,6 +2414,14 @@ dialog.tour-card:is(:popover-open, .\:popover-open, [open]) { display: block; }
     }
     .status-indicator-icon {
         color: CanvasText;
+    }
+    button[aria-busy="true"],
+    button[aria-busy="true"]:disabled {
+        opacity: 1;
+        color: ButtonText;
+        background: ButtonFace;
+        border-color: Highlight;
+        border-style: dashed;
     }
 }
 .backup-preview {
