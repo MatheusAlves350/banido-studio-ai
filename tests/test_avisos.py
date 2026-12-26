@@ -112,8 +112,8 @@ def test_aviso_de_teste(monkeypatch):
 
 
 def test_resolve_powershell_exe_usa_system_root_e_fallback(monkeypatch):
-    monkeypatch.setenv("SystemRoot", r"D:\WinSys")
     monkeypatch.delenv("SYSTEMROOT", raising=False)
+    monkeypatch.setenv("SystemRoot", r"D:\WinSys")
     assert win_subproc.resolve_powershell_exe() == r"D:\WinSys\System32\WindowsPowerShell\v1.0\powershell.exe"
 
     monkeypatch.delenv("SystemRoot", raising=False)
