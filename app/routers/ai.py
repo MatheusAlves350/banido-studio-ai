@@ -9,17 +9,48 @@ from app.database import (
     get_video_data_fields,
     get_video_validation_metadata,
     save_video_result,
+    update_raw_transcript_prompt,
     update_video_info,
 )
-from app.ai.prompt import generate_claude_web_prompt
+from app.ai.prompt import format_transcript_for_ai, generate_claude_web_prompt
 from app.ai.parsing import parse_claude_web_response
 from app.ai.youtube import ALLOWED_AI_KEYS, build_youtube_description
 from app.thumbnails import sanitize_thumbnails
+from app.voice_bank import list_known_voice_names
 from app.worker_control import (
     _ensure_not_busy,
 )
 
 router = APIRouter()
+
+
+def _get_or_rebuild_raw_transcript_prompt(video_id: int) -> str:
+    """Lê `raw_transcript_prompt` via projeção leve e reconstrói sob demanda quando ausente ou vazio."""
+    video = get_video_data_fields(video_id, ("raw_transcript_prompt",))
+    if not video or not video.get("has_data"):
+        raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
+    raw_prompt = video["data"].get("raw_transcript_prompt")
+    if isinstance(raw_prompt, str) and raw_prompt.strip():
+        return raw_prompt
+
+    full_video = get_video_by_id(video_id)
+    if not full_video or not full_video.get("data"):
+        raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
+    ai_data = full_video["data"]
+    segments = ai_data.get("segments") or []
+    if not segments:
+        return str(raw_prompt or "")
+
+    rebuilt = format_transcript_for_ai(
+        segments,
+        ai_data.get("hype_scores", []),
+        manual_game=ai_data.get("main_game", full_video.get("game_name", "")),
+        known_friends=list_known_voice_names(exclude_host=False),
+        extra_context=full_video.get("session_context", ""),
+    )
+    if rebuilt:
+        update_raw_transcript_prompt(video_id, rebuilt)
+    return rebuilt
 
 
 @router.get("/api/ai/estimate/{video_id}")
@@ -28,10 +59,7 @@ def estimate_ai_tokens(video_id: int, engine: str = "gemini", model: str = ""):
     from app.ai.tokens import estimate_request
     from app.config import DATABASE_DIR
 
-    video = get_video_by_id(video_id)
-    if not video or not video.get("data"):
-        raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
-    transcript = video["data"].get("raw_transcript_prompt", "")
+    transcript = _get_or_rebuild_raw_transcript_prompt(video_id)
     mosaics = list((DATABASE_DIR / "mosaics").glob(f"{video_id}_mosaic*.jpg"))
     return estimate_request(transcript, engine, model, mosaic_count=len(mosaics))
 
@@ -208,10 +236,7 @@ def get_ollama_status():
 
 @router.get("/api/claude-prompt/{video_id}")
 def get_claude_prompt(video_id: int):
-    video = get_video_data_fields(video_id, ("raw_transcript_prompt",))
-    if not video or not video.get("has_data"):
-        raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
-    raw_prompt = video["data"].get("raw_transcript_prompt", "")
+    raw_prompt = _get_or_rebuild_raw_transcript_prompt(video_id)
     full_prompt = generate_claude_web_prompt(raw_prompt)
     return {"prompt": full_prompt}
 
