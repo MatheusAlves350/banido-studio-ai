@@ -24,27 +24,120 @@ YOUTUBE_AUDIO_NORM_TAG = "youtube_gold_v1"
 # - Alvo: -15.5 a -16.6 LUFS (padrão YouTube -14 LUFS sem redução automática), True Peak <= -1.0 dBTP
 # - Equilíbrio Mic (Anfitrião) vs Discord: < 1 dB de diferença | Silêncio nas pausas ~ -78 dB (zero chiado)
 # - Estéreo 48 kHz AAC 320 kbps com channel coupling (c=1)
-YOUTUBE_GOLD_FILTER_MULTI = (
-    "[0:a:0]highpass=f=75,"
+_YOUTUBE_GOLD_MULTI_MIX_CHAIN = (
+    "highpass=f=75,"
     "dynaudnorm=f=250:g=21:p=0.82:m=12:c=1:b=1:t=0.004,"
-    "acompressor=threshold=-25dB:ratio=3.2:attack=6:release=90:makeup=9dB[a1];"
-    "[0:a:2]highpass=f=85,"
+    "acompressor=threshold=-25dB:ratio=3.2:attack=6:release=90:makeup=9dB"
+)
+_YOUTUBE_GOLD_MULTI_DISCORD_CHAIN = (
+    "highpass=f=85,"
     "dynaudnorm=f=200:g=15:p=0.78:m=75:c=1:b=1:t=0.0008,"
-    "acompressor=threshold=-25dB:ratio=3.2:attack=6:release=90:makeup=7.5dB[a3];"
-    "[a1][a3]amix=inputs=2:duration=longest:normalize=0:weights=1.0 0.80,"
+    "acompressor=threshold=-25dB:ratio=3.2:attack=6:release=90:makeup=7.5dB"
+)
+_YOUTUBE_GOLD_MULTI_MASTER_CHAIN = (
+    "amix=inputs=2:duration=longest:normalize=0:weights=1.0 0.80,"
     "volume=5.0dB,"
     "alimiter=limit=0.87:attack=5:release=50:level=false,"
-    "aformat=sample_rates=48000:channel_layouts=stereo[aout]"
+    "aformat=sample_rates=48000:channel_layouts=stereo"
 )
-
-YOUTUBE_GOLD_FILTER_SINGLE = (
-    "[0:a:0]highpass=f=75,"
+_YOUTUBE_GOLD_SINGLE_CHAIN = (
+    "highpass=f=75,"
     "dynaudnorm=f=220:g=15:p=0.80:m=45:c=1:b=1:t=0.001,"
     "acompressor=threshold=-25dB:ratio=3.2:attack=6:release=90:makeup=8.5dB,"
     "volume=4.5dB,"
     "alimiter=limit=0.87:attack=5:release=50:level=false,"
-    "aformat=sample_rates=48000:channel_layouts=stereo[aout]"
+    "aformat=sample_rates=48000:channel_layouts=stereo"
 )
+
+
+def build_youtube_gold_filter_complex(stream_count: int, *, include_whisper_split: bool = False) -> str:
+    """Compõe a cadeia calibrada YouTube Gold para fluxos dedicado e passada única."""
+    if stream_count >= 3:
+        if include_whisper_split:
+            discord_prefix = (
+                f"[0:a:2]asplit=2[disc_wh_in][disc_yt_in];[disc_wh_in]{DISCORD_NORM_FILTER_16K}[disc_wh];[disc_yt_in]"
+            )
+        else:
+            discord_prefix = "[0:a:2]"
+        return (
+            f"[0:a:0]{_YOUTUBE_GOLD_MULTI_MIX_CHAIN}[a1];"
+            f"{discord_prefix}{_YOUTUBE_GOLD_MULTI_DISCORD_CHAIN}[a3];"
+            f"[a1][a3]{_YOUTUBE_GOLD_MULTI_MASTER_CHAIN}[aout]"
+        )
+
+    if include_whisper_split:
+        single_prefix = f"[0:a:0]asplit=2[disc_wh_in][yt_in];[disc_wh_in]{DISCORD_NORM_FILTER_16K}[disc_wh];[yt_in]"
+    else:
+        single_prefix = "[0:a:0]"
+    return f"{single_prefix}{_YOUTUBE_GOLD_SINGLE_CHAIN}[aout]"
+
+
+def build_youtube_gold_mkv_output_args(stream_count: int, *, has_original_backup: bool = False) -> list[str]:
+    """
+    Monta os argumentos FFmpeg de saída MKV lossless (vídeo copy + Faixa 1 YouTube Gold +
+    faixas auxiliares copy + faixa extra opcional de backup original) com regra única.
+    """
+    from app.config import KEEP_ORIG_AUDIO_BACKUP
+
+    append_backup = bool(KEEP_ORIG_AUDIO_BACKUP) and not bool(has_original_backup)
+    args = [
+        "-map",
+        "0:v:0",
+        "-map",
+        "[aout]",
+    ]
+    for a_idx in range(1, stream_count):
+        args.extend(["-map", f"0:a:{a_idx}"])
+    if append_backup:
+        args.extend(["-map", "0:a:0"])
+
+    args.extend(
+        [
+            "-map_metadata",
+            "0",
+            "-map_chapters",
+            "0",
+            "-c:v",
+            "copy",
+            "-c:a:0",
+            "aac",
+            "-b:a:0",
+            "320k",
+        ]
+    )
+    for a_idx in range(1, stream_count):
+        args.extend([f"-c:a:{a_idx}", "copy"])
+    if append_backup:
+        args.extend(
+            [
+                f"-c:a:{stream_count}",
+                "copy",
+                f"-disposition:a:{stream_count}",
+                "0",
+                f"-metadata:s:a:{stream_count}",
+                "title=Track1 (Original Mix Backup)",
+                f"-metadata:s:a:{stream_count}",
+                "BANIDO_ORIGINAL_MIX=1",
+            ]
+        )
+
+    args.extend(
+        [
+            "-disposition:a:0",
+            "default",
+            "-metadata",
+            f"BANIDO_AUDIO_NORM={YOUTUBE_AUDIO_NORM_TAG}",
+            "-metadata:s:a:0",
+            "title=Track1 (YouTube Gold)",
+            "-metadata:s:a:0",
+            f"BANIDO_AUDIO_NORM={YOUTUBE_AUDIO_NORM_TAG}",
+        ]
+    )
+    return args
+
+
+YOUTUBE_GOLD_FILTER_MULTI = build_youtube_gold_filter_complex(3, include_whisper_split=False)
+YOUTUBE_GOLD_FILTER_SINGLE = build_youtube_gold_filter_complex(1, include_whisper_split=False)
 
 
 def parse_time_to_seconds(time_str: str) -> float:
@@ -488,11 +581,19 @@ class SegmentedAudioExtractor:
     ativos (garantindo que o FFmpeg já fechou k) ou quando o FFmpeg terminou com sucesso.
     """
 
-    def __init__(self, mkv_path: Path, seg_dir: Path, segment_sec: int = 300, norm_output_mkv: Path | None = None):
+    def __init__(
+        self,
+        mkv_path: Path,
+        seg_dir: Path,
+        segment_sec: int = 300,
+        norm_output_mkv: Path | None = None,
+        has_original_backup: bool = False,
+    ):
         self.mkv_path = mkv_path
         self.seg_dir = seg_dir
         self.segment_sec = int(segment_sec)
         self.norm_output_mkv: Path | None = Path(norm_output_mkv) if norm_output_mkv else None
+        self.has_original_backup: bool = bool(has_original_backup)
         self.stream_count, self.total_dur = get_audio_stream_count_and_duration(mkv_path)
         if self.stream_count == 0:
             raise RuntimeError(f"O vídeo '{mkv_path.name}' não possui nenhuma faixa de áudio.")
@@ -525,31 +626,7 @@ class SegmentedAudioExtractor:
         simultaneamente os blocos 16 kHz mono do Whisper ([disc_wh]) e a Faixa 1 YouTube Gold
         48 kHz Estéreo ([aout]) para o remux lossless do MKV.
         """
-        if self.stream_count >= 3:
-            return (
-                "[0:a:0]highpass=f=75,"
-                "dynaudnorm=f=250:g=21:p=0.82:m=12:c=1:b=1:t=0.004,"
-                "acompressor=threshold=-25dB:ratio=3.2:attack=6:release=90:makeup=9dB[a1];"
-                "[0:a:2]asplit=2[disc_wh_in][disc_yt_in];"
-                f"[disc_wh_in]{DISCORD_NORM_FILTER_16K}[disc_wh];"
-                "[disc_yt_in]highpass=f=85,"
-                "dynaudnorm=f=200:g=15:p=0.78:m=75:c=1:b=1:t=0.0008,"
-                "acompressor=threshold=-25dB:ratio=3.2:attack=6:release=90:makeup=7.5dB[a3];"
-                "[a1][a3]amix=inputs=2:duration=longest:normalize=0:weights=1.0 0.80,"
-                "volume=5.0dB,"
-                "alimiter=limit=0.87:attack=5:release=50:level=false,"
-                "aformat=sample_rates=48000:channel_layouts=stereo[aout]"
-            )
-        return (
-            "[0:a:0]asplit=2[disc_wh_in][yt_in];"
-            f"[disc_wh_in]{DISCORD_NORM_FILTER_16K}[disc_wh];"
-            "[yt_in]highpass=f=75,"
-            "dynaudnorm=f=220:g=15:p=0.80:m=45:c=1:b=1:t=0.001,"
-            "acompressor=threshold=-25dB:ratio=3.2:attack=6:release=90:makeup=8.5dB,"
-            "volume=4.5dB,"
-            "alimiter=limit=0.87:attack=5:release=50:level=false,"
-            "aformat=sample_rates=48000:channel_layouts=stereo[aout]"
-        )
+        return build_youtube_gold_filter_complex(self.stream_count, include_whisper_split=True)
 
     def start(self):
         self.seg_dir.mkdir(parents=True, exist_ok=True)
@@ -629,62 +706,13 @@ class SegmentedAudioExtractor:
                 )
 
             # Saída MKV normalizada (vídeo 100% lossless -c:v copy + Faixa 1 YouTube Gold + Faixas 2..N copy + backup opcional)
-            from app.config import KEEP_ORIG_AUDIO_BACKUP
-
             cmd.extend(
-                [
-                    "-map",
-                    "0:v:0",
-                    "-map",
-                    "[aout]",
-                ]
-            )
-            for a_idx in range(1, self.stream_count):
-                cmd.extend(["-map", f"0:a:{a_idx}"])
-            if KEEP_ORIG_AUDIO_BACKUP:
-                cmd.extend(["-map", "0:a:0"])
-            cmd.extend(
-                [
-                    "-map_metadata",
-                    "0",
-                    "-map_chapters",
-                    "0",
-                    "-c:v",
-                    "copy",
-                    "-c:a:0",
-                    "aac",
-                    "-b:a:0",
-                    "320k",
-                ]
-            )
-            for a_idx in range(1, self.stream_count):
-                cmd.extend([f"-c:a:{a_idx}", "copy"])
-            if KEEP_ORIG_AUDIO_BACKUP:
-                cmd.extend(
-                    [
-                        f"-c:a:{self.stream_count}",
-                        "copy",
-                        f"-disposition:a:{self.stream_count}",
-                        "0",
-                        f"-metadata:s:a:{self.stream_count}",
-                        "title=Track1 (Original Mix Backup)",
-                        f"-metadata:s:a:{self.stream_count}",
-                        "BANIDO_ORIGINAL_MIX=1",
-                    ]
+                build_youtube_gold_mkv_output_args(
+                    self.stream_count,
+                    has_original_backup=bool(getattr(self, "has_original_backup", False)),
                 )
-            cmd.extend(
-                [
-                    "-disposition:a:0",
-                    "default",
-                    "-metadata",
-                    f"BANIDO_AUDIO_NORM={YOUTUBE_AUDIO_NORM_TAG}",
-                    "-metadata:s:a:0",
-                    "title=Track1 (YouTube Gold)",
-                    "-metadata:s:a:0",
-                    f"BANIDO_AUDIO_NORM={YOUTUBE_AUDIO_NORM_TAG}",
-                    str(self.norm_output_mkv),
-                ]
             )
+            cmd.append(str(self.norm_output_mkv))
         elif self.stream_count >= 3:
             cmd.extend(
                 [

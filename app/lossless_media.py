@@ -16,6 +16,7 @@ from app.audio_pipeline import (
     YOUTUBE_AUDIO_NORM_TAG,
     YOUTUBE_GOLD_FILTER_MULTI,
     YOUTUBE_GOLD_FILTER_SINGLE,
+    build_youtube_gold_mkv_output_args,
     get_audio_stream_count_and_duration,
     read_stderr_tail,
     run_ffmpeg_with_progress,
@@ -1016,67 +1017,15 @@ def normalize_mkv_audio_lossless(
         str(mkv_path),
         "-filter_complex",
         filter_complex,
-        "-map",
-        "0:v:0",
-        "-map",
-        "[aout]",
+        *build_youtube_gold_mkv_output_args(
+            orig_audio,
+            has_original_backup=bool(info.get("has_original_backup")),
+        ),
+        "-progress",
+        "pipe:1",
+        "-nostats",
+        str(temp_mkv),
     ]
-    # Preservar intactas todas as faixas auxiliares (2..N: Mic, Discord cru, Jogo, Desktop, Soundpad)
-    for a_idx in range(1, orig_audio):
-        cmd.extend(["-map", f"0:a:{a_idx}"])
-    # Preservar o mix original (0:a:0) como faixa extra de backup lossless (sem alterar índices 2..N)
-    from app.config import KEEP_ORIG_AUDIO_BACKUP
-
-    append_backup = KEEP_ORIG_AUDIO_BACKUP and not bool(info.get("has_original_backup"))
-    if append_backup:
-        cmd.extend(["-map", "0:a:0"])
-
-    cmd.extend(
-        [
-            "-map_metadata",
-            "0",
-            "-map_chapters",
-            "0",
-            "-c:v",
-            "copy",
-            "-c:a:0",
-            "aac",
-            "-b:a:0",
-            "320k",
-        ]
-    )
-    for a_idx in range(1, orig_audio):
-        cmd.extend([f"-c:a:{a_idx}", "copy"])
-    if append_backup:
-        cmd.extend(
-            [
-                f"-c:a:{orig_audio}",
-                "copy",
-                f"-disposition:a:{orig_audio}",
-                "0",
-                f"-metadata:s:a:{orig_audio}",
-                "title=Track1 (Original Mix Backup)",
-                f"-metadata:s:a:{orig_audio}",
-                "BANIDO_ORIGINAL_MIX=1",
-            ]
-        )
-
-    cmd.extend(
-        [
-            "-disposition:a:0",
-            "default",
-            "-metadata",
-            f"BANIDO_AUDIO_NORM={YOUTUBE_AUDIO_NORM_TAG}",
-            "-metadata:s:a:0",
-            "title=Track1 (YouTube Gold)",
-            "-metadata:s:a:0",
-            f"BANIDO_AUDIO_NORM={YOUTUBE_AUDIO_NORM_TAG}",
-            "-progress",
-            "pipe:1",
-            "-nostats",
-            str(temp_mkv),
-        ]
-    )
 
     print(
         f"[AUDIO NORM] Iniciando normalização YouTube Gold | {mkv_path.name} "

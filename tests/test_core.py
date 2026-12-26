@@ -226,7 +226,13 @@ def test_fastapi_csrf_and_masked_settings(tmp_path, monkeypatch):
 
 
 def test_single_pass_filter_graph_and_prep_missing_file(tmp_path):
-    from app.audio_pipeline import SegmentedAudioExtractor
+    from app.audio_pipeline import (
+        DISCORD_NORM_FILTER_16K,
+        YOUTUBE_GOLD_FILTER_MULTI,
+        YOUTUBE_GOLD_FILTER_SINGLE,
+        SegmentedAudioExtractor,
+        build_youtube_gold_filter_complex,
+    )
     from app.lossless_media import prepare_single_pass_norm
 
     # Arquivo inexistente deve retornar should_run=False sem lançar exceção
@@ -236,12 +242,21 @@ def test_single_pass_filter_graph_and_prep_missing_file(tmp_path):
     assert "não encontrado" in prep["error"].lower()
 
     # Verificar grafo Single-Pass multi-faixa (6 faixas) e faixa única (1 faixa)
+    # e paridade exata dos parâmetros calibrados com o fluxo dedicado
     ext_multi = SegmentedAudioExtractor.__new__(SegmentedAudioExtractor)
     ext_multi.stream_count = 6
     fc_multi = ext_multi._build_single_pass_filter_complex()
     assert "[0:a:2]asplit=2[disc_wh_in][disc_yt_in]" in fc_multi
     assert "[disc_wh]" in fc_multi
     assert "[aout]" in fc_multi
+    assert fc_multi == build_youtube_gold_filter_complex(6, include_whisper_split=True)
+    assert (
+        fc_multi.replace(
+            f"[0:a:2]asplit=2[disc_wh_in][disc_yt_in];[disc_wh_in]{DISCORD_NORM_FILTER_16K}[disc_wh];[disc_yt_in]",
+            "[0:a:2]",
+        )
+        == YOUTUBE_GOLD_FILTER_MULTI
+    )
 
     ext_single = SegmentedAudioExtractor.__new__(SegmentedAudioExtractor)
     ext_single.stream_count = 1
@@ -249,6 +264,196 @@ def test_single_pass_filter_graph_and_prep_missing_file(tmp_path):
     assert "[0:a:0]asplit=2[disc_wh_in][yt_in]" in fc_single
     assert "[disc_wh]" in fc_single
     assert "[aout]" in fc_single
+    assert fc_single == build_youtube_gold_filter_complex(1, include_whisper_split=True)
+    assert (
+        fc_single.replace(
+            f"[0:a:0]asplit=2[disc_wh_in][yt_in];[disc_wh_in]{DISCORD_NORM_FILTER_16K}[disc_wh];[yt_in]",
+            "[0:a:0]",
+        )
+        == YOUTUBE_GOLD_FILTER_SINGLE
+    )
+
+
+def test_youtube_gold_mkv_output_args_parity(tmp_path, monkeypatch):
+    import app.audio_pipeline as ap
+    import app.config as cfg
+    import app.lossless_media as lm
+
+    mkv = tmp_path / "gravacao.mkv"
+    mkv.write_bytes(b"0" * 64)
+    norm_out = tmp_path / "norm_single_pass.mkv"
+
+    class _FakeProc:
+        stdout = iter([])
+
+        def wait(self):
+            return 0
+
+    for stream_count in (6, 1):
+        for keep_backup in (True, False):
+            for has_original_backup in (False, True):
+                monkeypatch.setattr(cfg, "KEEP_ORIG_AUDIO_BACKUP", keep_backup)
+
+                # 1. Capturar comando da Passada Única (SegmentedAudioExtractor.start)
+                sp_cmds: list[list[str]] = []
+                monkeypatch.setattr(ap, "get_audio_stream_count_and_duration", lambda _p, sc=stream_count: (sc, 120.0))
+                monkeypatch.setattr(
+                    ap,
+                    "popen_silent",
+                    lambda cmd, _cmds=sp_cmds, **kw: (_cmds.append(list(cmd)), _FakeProc())[1],
+                )
+                seg_dir = tmp_path / f"seg_{stream_count}_{int(keep_backup)}_{int(has_original_backup)}"
+                ext = ap.SegmentedAudioExtractor(
+                    mkv,
+                    seg_dir,
+                    norm_output_mkv=norm_out,
+                    has_original_backup=has_original_backup,
+                )
+                ext.start()
+                ext.done_event.wait(timeout=5)
+                assert len(sp_cmds) == 1
+                sp_cmd = sp_cmds[0]
+
+                # 2. Capturar comando da Normalização Dedicada (normalize_mkv_audio_lossless)
+                ded_cmds: list[list[str]] = []
+                monkeypatch.setattr(
+                    lm,
+                    "inspect_mkv_audio_norm",
+                    lambda _p, sc=stream_count, hb=has_original_backup: {
+                        "audio_streams": sc,
+                        "video_streams": 1,
+                        "duration": 120.0,
+                        "is_normalized": False,
+                        "norm_tag": "",
+                        "has_original_backup": hb,
+                        "original_backup_index": sc - 1 if hb else None,
+                    },
+                )
+                monkeypatch.setattr(
+                    lm.shutil,
+                    "disk_usage",
+                    lambda _p: type("Usage", (), {"free": 10 * 1024**3})(),
+                )
+
+                def _fake_run_ffmpeg(cmd, stderr_log, on_progress=None, max_err_lines=15, _cmds=ded_cmds):
+                    _cmds.append(list(cmd))
+                    return 1, "stop-after-capture"
+
+                monkeypatch.setattr(lm, "run_ffmpeg_with_progress", _fake_run_ffmpeg)
+                lm.normalize_mkv_audio_lossless(mkv)
+                assert len(ded_cmds) == 1
+                ded_cmd = ded_cmds[0]
+
+                # Extrair bloco de argumentos de saída MKV lossless de cada comando
+                expected_args = ap.build_youtube_gold_mkv_output_args(
+                    stream_count,
+                    has_original_backup=has_original_backup,
+                )
+                sp_mkv_start = sp_cmd.index("0:v:0") - 1
+                sp_mkv_end = sp_cmd.index(str(norm_out))
+                sp_mkv_args = sp_cmd[sp_mkv_start:sp_mkv_end]
+
+                ded_mkv_start = ded_cmd.index("0:v:0") - 1
+                ded_progress_idx = ded_cmd.index("-progress")
+                ded_mkv_args = ded_cmd[ded_mkv_start:ded_progress_idx]
+
+                # Paridade exata entre passada única, fluxo dedicado e helper compartilhado
+                assert sp_mkv_args == ded_mkv_args == expected_args
+
+                # Regra única de inclusão da faixa de backup
+                should_append_backup = keep_backup and not has_original_backup
+                if should_append_backup:
+                    assert ["-map", "0:a:0"] == [
+                        sp_mkv_args[sp_mkv_args.index("0:a:0") - 1],
+                        sp_mkv_args[sp_mkv_args.index("0:a:0")],
+                    ]
+                    assert f"-c:a:{stream_count}" in sp_mkv_args
+                    assert "title=Track1 (Original Mix Backup)" in sp_mkv_args
+                    assert "BANIDO_ORIGINAL_MIX=1" in sp_mkv_args
+                else:
+                    assert "0:a:0" not in sp_mkv_args
+                    assert f"-c:a:{stream_count}" not in sp_mkv_args
+                    assert "title=Track1 (Original Mix Backup)" not in sp_mkv_args
+                    assert "BANIDO_ORIGINAL_MIX=1" not in sp_mkv_args
+
+                # Preservar ordem de -progress pipe:1 -nostats em cada chamador
+                assert sp_cmd[-4:] == [str(norm_out), "-progress", "pipe:1", "-nostats"]
+                assert ded_cmd[-4:-1] == ["-progress", "pipe:1", "-nostats"]
+                assert ded_cmd[-1].endswith(".audio_norm_tmp.mkv")
+
+    # Validar também que o fluxo do worker propaga orig_info["has_original_backup"]
+    import app.worker as worker
+
+    captured_kw: dict[str, object] = {}
+    monkeypatch.setattr(worker, "generate_video_mosaic", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        worker,
+        "prepare_single_pass_norm",
+        lambda _p: {
+            "should_run": True,
+            "temp_mkv": norm_out,
+            "orig_info": {"has_original_backup": True, "audio_streams": 6, "duration": 120.0},
+            "orig_size": 64,
+        },
+    )
+
+    def _fake_transcribe(*_a, **kw):
+        captured_kw.update(kw)
+        return {
+            "segments": [],
+            "hype_scores": [],
+            "speaker_samples": {},
+            "duration": 120.0,
+            "single_pass_norm_mkv": str(norm_out),
+        }
+
+    monkeypatch.setattr(worker, "run_transcription_pipeline", _fake_transcribe)
+    monkeypatch.setattr(worker, "_reapply_manual_subtitle_edits", lambda *_a, **_kw: None)
+
+    worker._prepare_video_inputs(
+        mode="full",
+        video_id=1,
+        video={},
+        mkv_path=mkv,
+        mosaic_jpg=tmp_path / "mosaic.jpg",
+        srt_path=tmp_path / "out.srt",
+        temp_job_dir=tmp_path / "job_tmp",
+        effective_game="",
+        effective_context="",
+        normalize_audio=True,
+        separate_tracks=None,
+        report=lambda _m, _p: None,
+    )
+    assert captured_kw["norm_output_mkv"] == norm_out
+    assert captured_kw["has_original_backup"] is True
+
+    # Validar propagação de run_transcription_pipeline -> _run_parallel_segmented_pipeline -> SegmentedAudioExtractor
+    import app.transcription.pipeline as tp
+
+    extractor_kwargs: dict[str, object] = {}
+
+    class _StopAfterInit(RuntimeError):
+        pass
+
+    class _CapturingExtractor:
+        def __init__(self, mkv_path, seg_dir, segment_sec=300, norm_output_mkv=None, has_original_backup=False):
+            extractor_kwargs["norm_output_mkv"] = norm_output_mkv
+            extractor_kwargs["has_original_backup"] = has_original_backup
+            raise _StopAfterInit("captured")
+
+    monkeypatch.setattr(tp, "SegmentedAudioExtractor", _CapturingExtractor)
+    monkeypatch.setattr(tp, "release_whisper_model", lambda: None)
+    try:
+        tp.run_transcription_pipeline(
+            mkv,
+            tmp_path / "pipe_tmp",
+            tmp_path / "pipe.srt",
+            norm_output_mkv=norm_out,
+            has_original_backup=True,
+        )
+    except _StopAfterInit:
+        pass
+    assert extractor_kwargs == {"norm_output_mkv": norm_out, "has_original_backup": True}
 
 
 def _catalog_isolado(tmp_path, monkeypatch):

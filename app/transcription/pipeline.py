@@ -180,6 +180,7 @@ def run_transcription_pipeline(
     extra_context: str = "",
     norm_output_mkv: Path | None = None,
     separate_tracks: bool | None = None,
+    has_original_backup: bool = False,
 ) -> dict[str, Any]:
     temp_dir.mkdir(parents=True, exist_ok=True)
     stat = mkv_path.stat()
@@ -240,6 +241,7 @@ def run_transcription_pipeline(
             extra_context=extra_context,
             norm_output_mkv=norm_output_mkv,
             separate_tracks=separate_tracks,
+            has_original_backup=has_original_backup,
         )
 
     # 1. Caminho legado (apenas para retomar checkpoints antigos já extraídos como WAV único)
@@ -516,6 +518,7 @@ def _run_parallel_segmented_pipeline(
     extra_context: str = "",
     norm_output_mkv: Path | None = None,
     separate_tracks: bool | None = None,
+    has_original_backup: bool = False,
 ) -> dict[str, Any]:
     """
     Pipeline Paralelo em Diretório Temporário (preferencialmente SSD separado do disco de gravações):
@@ -569,7 +572,11 @@ def _run_parallel_segmented_pipeline(
     try:
         if not reused_seg_extract:
             extractor = SegmentedAudioExtractor(
-                mkv_path, seg_dir, segment_sec=segment_sec, norm_output_mkv=norm_output_mkv
+                mkv_path,
+                seg_dir,
+                segment_sec=segment_sec,
+                norm_output_mkv=norm_output_mkv,
+                has_original_backup=has_original_backup,
             )
             has_isolated_mic = extractor.has_isolated_mic
             has_soundpad = extractor.has_soundpad
