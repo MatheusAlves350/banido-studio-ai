@@ -4,9 +4,12 @@ Separado de app/voice_bank.py (issue #14). O comportamento é o mesmo; os nomes 
 trocam (pasta do banco, classificador, extração de embeddings) são lidos sempre por `vb.`.
 """
 
-import soundfile as sf
+import os
 from pathlib import Path
 from typing import Any
+
+import soundfile as sf
+
 from app import voice_bank as vb
 from app.voice_bank import MIN_TRAINING_SEC, _normalize_name_key
 
@@ -36,32 +39,59 @@ def plan_voice_bank_cleanup(
     total_delete_bytes = 0
 
     for friend_dir in friend_dirs:
-        wav_files = sorted(
-            friend_dir.glob("*.wav"),
-            key=lambda p: (p.stat().st_mtime if p.exists() else 0.0, p.name),
-            reverse=True,
-        )
+        wav_entries: list[tuple[float, str, str, int, int]] = []
+        has_embedding = False
+        has_prototypes_bank = False
+        with os.scandir(friend_dir) as it:
+            for dirent in it:
+                name_lower = dirent.name.lower()
+                if name_lower == "embedding.npy":
+                    try:
+                        if dirent.is_file():
+                            has_embedding = True
+                    except OSError:
+                        pass
+                    continue
+                if name_lower == "embeddings_bank.npy":
+                    try:
+                        if dirent.is_file():
+                            has_prototypes_bank = True
+                    except OSError:
+                        pass
+                    continue
+                if not name_lower.endswith(".wav"):
+                    continue
+                try:
+                    if not dirent.is_file():
+                        continue
+                except OSError:
+                    continue
+                try:
+                    st = dirent.stat()
+                    st_mtime = float(st.st_mtime)
+                    fsize = int(st.st_size)
+                    mtime = int(st_mtime)
+                except OSError:
+                    st_mtime = 0.0
+                    fsize = 0
+                    mtime = 0
+                wav_entries.append((st_mtime, dirent.name, dirent.path, fsize, mtime))
+
+        wav_entries.sort(key=lambda item: (item[0], item[1]), reverse=True)
         keep_items: list[dict[str, Any]] = []
         delete_items: list[dict[str, Any]] = []
         total_bytes = 0
         keep_bytes = 0
         delete_bytes = 0
 
-        for wav_p in wav_files:
-            try:
-                st = wav_p.stat()
-                fsize = int(st.st_size)
-                mtime = int(st.st_mtime)
-            except Exception:
-                fsize = 0
-                mtime = 0
+        for _st_mtime, fname, fpath, fsize, mtime in wav_entries:
             total_bytes += fsize
 
             dur_sec = 0.0
             valid_audio = False
             invalid_reason = ""
             try:
-                info = sf.info(str(wav_p))
+                info = sf.info(fpath)
                 dur_sec = float(info.duration or 0.0)
                 if dur_sec >= MIN_TRAINING_SEC:
                     valid_audio = True
@@ -71,7 +101,7 @@ def plan_voice_bank_cleanup(
                 invalid_reason = "Arquivo .wav inválido ou corrompido"
 
             entry = {
-                "filename": wav_p.name,
+                "filename": fname,
                 "size_bytes": fsize,
                 "duration_sec": round(dur_sec, 2),
                 "mtime": mtime,
@@ -93,9 +123,9 @@ def plan_voice_bank_cleanup(
         friends_out.append(
             {
                 "friend": friend_dir.name,
-                "has_embedding": (friend_dir / "embedding.npy").is_file(),
-                "has_prototypes_bank": (friend_dir / "embeddings_bank.npy").is_file(),
-                "total_wavs": len(wav_files),
+                "has_embedding": has_embedding,
+                "has_prototypes_bank": has_prototypes_bank,
+                "total_wavs": len(wav_entries),
                 "total_bytes": total_bytes,
                 "keep_count": len(keep_items),
                 "keep_bytes": keep_bytes,
@@ -136,8 +166,9 @@ def execute_voice_bank_cleanup(
     friend_dir = matched_dirs[0]
     friend_dir_resolved = friend_dir.resolve()
     plan = plan_voice_bank_cleanup(friend_name=friend_dir.name, keep_max=keep_max)
+    has_friend_plan = bool(plan["friends"])
     friend_plan: dict[str, Any] = (
-        plan["friends"][0] if plan["friends"] else {"delete": [], "keep_count": 0, "keep_bytes": 0}
+        plan["friends"][0] if has_friend_plan else {"delete": [], "keep": [], "keep_count": 0, "keep_bytes": 0}
     )
     allowed_map = {item["filename"]: item for item in friend_plan["delete"]}
 
@@ -165,8 +196,26 @@ def execute_voice_bank_cleanup(
         deleted_files.append(fname)
         deleted_bytes += int(fsize)
 
-    updated = plan_voice_bank_cleanup(friend_name=friend_dir.name, keep_max=keep_max)
-    updated_friend = updated["friends"][0] if updated["friends"] else None
+    updated_friend: dict[str, Any] | None = None
+    if has_friend_plan:
+        deleted_set = set(deleted_files)
+        remaining_delete = [item for item in friend_plan["delete"] if item["filename"] not in deleted_set]
+        remaining_delete_bytes = sum(int(item["size_bytes"]) for item in remaining_delete)
+        keep_items = list(friend_plan["keep"])
+        keep_bytes = int(friend_plan["keep_bytes"])
+        updated_friend = {
+            "friend": friend_plan["friend"],
+            "has_embedding": friend_plan["has_embedding"],
+            "has_prototypes_bank": friend_plan["has_prototypes_bank"],
+            "total_wavs": len(keep_items) + len(remaining_delete),
+            "total_bytes": keep_bytes + remaining_delete_bytes,
+            "keep_count": len(keep_items),
+            "keep_bytes": keep_bytes,
+            "delete_count": len(remaining_delete),
+            "delete_bytes": remaining_delete_bytes,
+            "keep": keep_items,
+            "delete": remaining_delete,
+        }
 
     return {
         "friend": friend_dir.name,
