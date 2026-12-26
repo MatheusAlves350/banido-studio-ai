@@ -476,3 +476,193 @@ def test_static_ui_exposes_multi_clip_batch_undo_and_manager_controls():
     assert "mergeSelectedVoiceProfile" in events_js
     assert "deleteSelectedVoiceProfile" in events_js
     assert os.linesep in ("\n", "\r\n")
+
+
+def test_voice_profile_mutations_return_scoped_plan_update_without_global_rescan(tmp_path, monkeypatch):
+    import numpy as np
+    import soundfile as sf
+    from fastapi.testclient import TestClient
+    import app.main as app_main
+    import app.routers.voices as voices_router
+    import app.voice_bank as vb
+    import app.voice_bank_cleanup as vb_cleanup
+
+    bank_dir = tmp_path / "vozes_amigos"
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", bank_dir)
+    monkeypatch.setattr(voices_router, "reconcile_worker_processes", lambda: None)
+    monkeypatch.setattr(voices_router, "ACTIVE_PROCESSES", {})
+    monkeypatch.setattr(
+        voices_router,
+        "_run_voice_rebuild_subprocess",
+        lambda friend_name=None: {"rebuilt_friends": [friend_name] if friend_name else []},
+    )
+
+    sr = 16000
+    for friend, files in [
+        ("Kaio", ["k1.wav", "k2.wav"]),
+        ("Rafa", ["r1.wav"]),
+        ("Intocado", ["i1.wav", "i2.wav"]),
+    ]:
+        fdir = bank_dir / friend
+        fdir.mkdir(parents=True, exist_ok=True)
+        for fname in files:
+            sf.write(str(fdir / fname), np.full(sr * 2, 0.1, dtype=np.float32), sr, subtype="FLOAT")
+        np.save(str(fdir / "embedding.npy"), np.ones(16, dtype=np.float32))
+        np.save(str(fdir / "embeddings_bank.npy"), np.ones((2, 16), dtype=np.float32))
+
+    sf_calls: list[str] = []
+    orig_sf_info = vb_cleanup.sf.info
+
+    def tracked_sf_info(path, *args, **kwargs):
+        sf_calls.append(str(path))
+        return orig_sf_info(path, *args, **kwargs)
+
+    plan_calls: list[str | None] = []
+    orig_plan = vb_cleanup.plan_voice_bank_cleanup
+
+    def tracked_plan(friend_name=None):
+        plan_calls.append(friend_name)
+        return orig_plan(friend_name=friend_name)
+
+    monkeypatch.setattr(vb_cleanup.sf, "info", tracked_sf_info)
+    monkeypatch.setattr(voices_router, "plan_voice_bank_cleanup", tracked_plan)
+
+    client = TestClient(app_main.app, headers={"X-Banido-Token": app_main.API_AUTH_TOKEN})
+
+    # 1. delete-samples parcial em Kaio não abre arquivos de Intocado nem Rafa
+    del_one = client.post("/api/speakers/bank/delete-samples", json={"friend_name": "Kaio", "filenames": ["k1.wav"]})
+    assert del_one.status_code == 200
+    body = del_one.json()
+    assert "plan" not in body
+    assert plan_calls == ["Kaio"]
+    assert all("Intocado" not in c and "Rafa" not in c for c in sf_calls)
+    assert body["plan_update"]["removed_friends"] == []
+    assert [f["friend"] for f in body["plan_update"]["updated_friends"]] == ["Kaio"]
+    assert body["plan_update"]["updated_friends"][0]["total_wavs"] == 1
+
+    # 2. delete-samples apagando o último .wav retorna total_wavs=0 e flags de embedding zeradas
+    sf_calls.clear()
+    plan_calls.clear()
+    del_last = client.post("/api/speakers/bank/delete-samples", json={"friend_name": "Kaio", "filenames": ["k2.wav"]})
+    assert del_last.status_code == 200
+    body = del_last.json()
+    assert plan_calls == ["Kaio"]
+    assert sf_calls == []
+    assert body["plan_update"]["removed_friends"] == []
+    assert len(body["plan_update"]["updated_friends"]) == 1
+    kaio_empty = body["plan_update"]["updated_friends"][0]
+    assert kaio_empty["friend"] == "Kaio"
+    assert kaio_empty["total_wavs"] == 0
+    assert kaio_empty["has_embedding"] is False
+    assert kaio_empty["has_prototypes_bank"] is False
+
+    # 3. rename escaneia apenas o novo nome e marca o antigo em removed_friends
+    sf_calls.clear()
+    plan_calls.clear()
+    ren_res = client.post("/api/speakers/profiles/rename", json={"old_name": "Rafa", "new_name": "Rafa Novo"})
+    assert ren_res.status_code == 200
+    body = ren_res.json()
+    assert "plan" not in body
+    assert plan_calls == ["Rafa Novo"]
+    assert all("Intocado" not in c for c in sf_calls)
+    assert body["plan_update"]["removed_friends"] == ["Rafa"]
+    assert [f["friend"] for f in body["plan_update"]["updated_friends"]] == ["Rafa Novo"]
+
+    # 4. merge escaneia apenas o destino e marca a origem em removed_friends
+    sf_calls.clear()
+    plan_calls.clear()
+    merge_res = client.post("/api/speakers/profiles/merge", json={"source_name": "Rafa Novo", "target_name": "Kaio"})
+    assert merge_res.status_code == 200
+    body = merge_res.json()
+    assert "plan" not in body
+    assert plan_calls == ["Kaio"]
+    assert all("Intocado" not in c for c in sf_calls)
+    assert body["plan_update"]["removed_friends"] == ["Rafa Novo"]
+    assert [f["friend"] for f in body["plan_update"]["updated_friends"]] == ["Kaio"]
+    assert body["plan_update"]["updated_friends"][0]["total_wavs"] == 1
+
+    # 5. delete de perfil não escaneia o disco nem chama sf.info
+    sf_calls.clear()
+    plan_calls.clear()
+    del_prof = client.delete("/api/speakers/profiles/Kaio")
+    assert del_prof.status_code == 200
+    body = del_prof.json()
+    assert "plan" not in body
+    assert plan_calls == []
+    assert sf_calls == []
+    assert body["plan_update"] == {"updated_friends": [], "removed_friends": ["Kaio"]}
+
+
+def test_frontend_apply_voice_cleanup_plan_update_merges_and_sorts():
+    import subprocess
+
+    speakers_js_path = Path(__file__).resolve().parent.parent / "app" / "static" / "js" / "speakers.js"
+    speakers_src = speakers_js_path.read_text(encoding="utf-8")
+    assert "_applyVoiceCleanupPlanUpdate" in speakers_src
+
+    node_script = (
+        f"const speakersPath = {json.dumps(str(speakers_js_path))};\n"
+        """
+const fs = require("fs");
+const vm = require("vm");
+const src = fs.readFileSync(speakersPath, "utf8");
+const ctx = {
+    voiceCleanupPlan: null,
+    voiceCleanupSelectedFriend: null,
+    document: { getElementById: () => null },
+    window: {},
+    console,
+};
+vm.createContext(ctx);
+vm.runInContext(src, ctx);
+
+// 1. Sem voiceCleanupPlan carregado deve retornar false (aciona fallback)
+if (vm.runInContext('_applyVoiceCleanupPlanUpdate({ updated_friends: [], removed_friends: ["A"] })', ctx) !== false) {
+    throw new Error("Esperava false quando voiceCleanupPlan é null");
+}
+
+// 2. Mescla atualização, remove excluído, reordena e recalcula totais
+vm.runInContext(`
+    voiceCleanupPlan = {
+        keep_max: 20,
+        total_delete_count: 5,
+        total_delete_bytes: 500,
+        friends: [
+            { friend: "Bruno", delete_count: 3, delete_bytes: 300, total_bytes: 1000 },
+            { friend: "Ana", delete_count: 2, delete_bytes: 200, total_bytes: 800 },
+            { friend: "Carlos", delete_count: 0, delete_bytes: 0, total_bytes: 800 },
+        ],
+    };
+`, ctx);
+
+const applied = vm.runInContext(`
+    _applyVoiceCleanupPlanUpdate({
+        removed_friends: ["Bruno"],
+        updated_friends: [
+            { friend: "Ana", delete_count: 0, delete_bytes: 0, total_bytes: 800 },
+            { friend: "Zeca", delete_count: 1, delete_bytes: 150, total_bytes: 400 },
+        ],
+    });
+`, ctx);
+if (applied !== true) {
+    throw new Error("Esperava true ao aplicar plan_update");
+}
+const plan = vm.runInContext("voiceCleanupPlan", ctx);
+const names = plan.friends.map(f => f.friend);
+if (JSON.stringify(names) !== JSON.stringify(["Zeca", "Ana", "Carlos"])) {
+    throw new Error("Ordem inesperada: " + JSON.stringify(names));
+}
+if (plan.total_delete_count !== 1 || plan.total_delete_bytes !== 150) {
+    throw new Error("Totais inesperados: " + JSON.stringify(plan));
+}
+"""
+    )
+    proc = subprocess.run(
+        ["node"],
+        input=node_script,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert proc.returncode == 0, f"Node falhou:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"

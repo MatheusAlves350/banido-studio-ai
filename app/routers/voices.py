@@ -651,6 +651,17 @@ class VoiceProfileMergeRequest(BaseModel):
     target_name: str
 
 
+def _build_plan_update(
+    *,
+    updated_friends: list[dict[str, Any]] | None = None,
+    removed_friends: list[str] | None = None,
+) -> dict[str, Any]:
+    return {
+        "updated_friends": list(updated_friends or []),
+        "removed_friends": list(removed_friends or []),
+    }
+
+
 @router.get("/api/speakers/cleanup-preview")
 def preview_voice_bank_cleanup(friend_name: str | None = None):
     """
@@ -684,10 +695,13 @@ def cleanup_voice_bank_friend(req: VoiceBankCleanupRequest):
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
 
+    remaining_plan = cleanup_res.get("remaining_plan") if isinstance(cleanup_res, dict) else None
+    updated_friends = [remaining_plan] if isinstance(remaining_plan, dict) else []
+
     return {
         "success": True,
         "cleanup": cleanup_res,
-        "plan": plan_voice_bank_cleanup(),
+        "plan_update": _build_plan_update(updated_friends=updated_friends),
     }
 
 
@@ -749,11 +763,14 @@ def delete_voice_bank_samples_route(req: VoiceBankDeleteSamplesRequest):
                     status_code=500, detail=f"Amostras excluídas, mas erro ao recalcular embeddings: {e}"
                 )
 
+    scoped_plan = plan_voice_bank_cleanup(friend_name=del_res["friend"])
+    updated_friends = scoped_plan.get("friends", []) if isinstance(scoped_plan, dict) else []
+
     return {
         "success": True,
         "deleted": del_res,
         "rebuild": rebuild_res,
-        "plan": plan_voice_bank_cleanup(),
+        "plan_update": _build_plan_update(updated_friends=updated_friends),
         "known_friends": list_known_voice_names(exclude_host=False),
     }
 
@@ -774,10 +791,17 @@ def rename_voice_profile_route(req: VoiceProfileRenameRequest):
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
 
+    scoped_plan = plan_voice_bank_cleanup(friend_name=res["new_name"])
+    updated_friends = scoped_plan.get("friends", []) if isinstance(scoped_plan, dict) else []
+    removed_friends = [res["old_name"]] if res["old_name"] != res["new_name"] else []
+
     return {
         "success": True,
         "profile": res,
-        "plan": plan_voice_bank_cleanup(),
+        "plan_update": _build_plan_update(
+            updated_friends=updated_friends,
+            removed_friends=removed_friends,
+        ),
         "known_friends": list_known_voice_names(exclude_host=False),
     }
 
@@ -803,11 +827,17 @@ def merge_voice_profiles_route(req: VoiceProfileMergeRequest):
             except Exception as e:
                 raise HTTPException(status_code=500, detail=f"Perfis mesclados, mas erro ao recalcular embeddings: {e}")
 
+    scoped_plan = plan_voice_bank_cleanup(friend_name=res["target_name"])
+    updated_friends = scoped_plan.get("friends", []) if isinstance(scoped_plan, dict) else []
+
     return {
         "success": True,
         "merge": res,
         "rebuild": rebuild_res,
-        "plan": plan_voice_bank_cleanup(),
+        "plan_update": _build_plan_update(
+            updated_friends=updated_friends,
+            removed_friends=[res["source_name"]],
+        ),
         "known_friends": list_known_voice_names(exclude_host=False),
     }
 
@@ -829,6 +859,6 @@ def delete_voice_profile_route(friend_name: str):
     return {
         "success": True,
         "deleted": res,
-        "plan": plan_voice_bank_cleanup(),
+        "plan_update": _build_plan_update(removed_friends=[res["friend"]]),
         "known_friends": list_known_voice_names(exclude_host=False),
     }
