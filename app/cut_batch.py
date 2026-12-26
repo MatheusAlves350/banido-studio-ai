@@ -161,6 +161,8 @@ def _run(job: dict[str, Any], mkv_path: Path, options: dict[str, Any], busy_chec
                     container=str(options.get("container") or "mkv"),
                     vertical_layout=str(options.get("vertical_layout") or "center_crop"),
                     cam_corner=str(options.get("cam_corner") or "top_left"),
+                    name_pattern=str(options.get("name_pattern") or "padrao"),
+                    group_by_source=bool(options.get("group_by_source", False)),
                 )
             except Exception as e:
                 res = {"success": False, "error": str(e)}
