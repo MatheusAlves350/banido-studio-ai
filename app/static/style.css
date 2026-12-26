@@ -2088,8 +2088,11 @@ button[hidden] { display: none !important; }
 .fila-item.is-running .fila-item-state { color: var(--accent); }
 .fila-item.is-done .fila-item-state { color: var(--ok); }
 .fila-item.is-failed .fila-item-state, .fila-error { color: var(--err); }
+.fila-item-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.fila-move-btn { padding: 3px 8px; font-size: 0.75rem; font-weight: 500; line-height: 1.25; }
 .fila-empty { margin: 0; padding: 10px; color: var(--muted); font-size: 0.8125rem; }
 .fila-start-info { margin: 0 0 8px; font-size: 0.8125rem; color: var(--text); }
+.fila-start-info.is-paused { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-ctrl); background: var(--panel-2); color: var(--accent); }
 .fila-power { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--err); border-radius: var(--r-ctrl); margin-bottom: 8px; }
 .fila-power[hidden] { display: none; }
 .fila-card input[type="time"] { background: var(--panel-2); color: var(--text); border: 1px solid var(--line-control); border-radius: var(--r-ctrl); padding: 3px 6px; }
@@ -2408,6 +2411,11 @@ dialog.tour-card:is(:popover-open, .\:popover-open, [open]) { display: block; }
     }
     .status-indicator-icon {
         color: CanvasText;
+    }
+    .fila-start-info.is-paused {
+        color: CanvasText;
+        background: Canvas;
+        border: 2px solid CanvasText;
     }
 }
 .backup-preview {

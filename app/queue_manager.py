@@ -54,6 +54,7 @@ K_POWER_DEADLINE = "queue_power_deadline"  # timestamp (segundos) em que a açã
 K_POWER_ACTION = "queue_power_action"
 K_POWER_ERROR = "queue_power_error"
 K_ROUND_START = "queue_round_started_at"  # quando a rodada atual começou (now_str); separa itens de rodadas antigas
+K_PAUSED = "queue_paused"  # "1" quando o avanço entre itens está pausado
 TRANSIENT_SETTING_KEYS = (
     K_POWER_ACTION,
     K_POWER_DEADLINE,
@@ -61,14 +62,24 @@ TRANSIENT_SETTING_KEYS = (
     K_ACTIVE,
     K_START_AT,
     K_ROUND_START,
+    K_PAUSED,
 )
 
 _lock = threading.Lock()
 _schema_lock = threading.Lock()
 _initialized_db_paths: set[str] = set()
 
-_SNAPSHOT_SETTING_KEYS = (K_START_AT, K_AFTER, K_POWER_OK, K_POWER_ACTION, K_POWER_DEADLINE, K_ACTIVE, K_POWER_ERROR)
-_TICK_SETTING_KEYS = (K_POWER_ACTION, K_POWER_DEADLINE, K_START_AT, K_ACTIVE, K_ROUND_START, K_AFTER)
+_SNAPSHOT_SETTING_KEYS = (
+    K_START_AT,
+    K_AFTER,
+    K_POWER_OK,
+    K_POWER_ACTION,
+    K_POWER_DEADLINE,
+    K_ACTIVE,
+    K_POWER_ERROR,
+    K_PAUSED,
+)
+_TICK_SETTING_KEYS = (K_POWER_ACTION, K_POWER_DEADLINE, K_START_AT, K_ACTIVE, K_ROUND_START, K_AFTER, K_PAUSED)
 
 
 def forget_db_state() -> None:
@@ -178,6 +189,7 @@ def snapshot() -> dict[str, Any]:
         "pending_power": _pending_power_from_values(vals),
         "power_error": vals.get(K_POWER_ERROR, ""),
         "active": vals.get(K_ACTIVE, "") == "1",
+        "paused": vals.get(K_PAUSED, "") == "1",
     }
 
 
@@ -273,6 +285,16 @@ def add_to_queue(
     return {"success": True, "added": added, "skipped": skipped, "start_at": start_at if added else ""}
 
 
+def has_future_start_at(start_at: str, now: datetime | None = None) -> bool:
+    """Informa se start_at representa um horário agendado ainda no futuro."""
+    if not start_at:
+        return False
+    try:
+        return (now or datetime.now()) < datetime.strptime(start_at, "%Y-%m-%d %H:%M")
+    except ValueError:
+        return False
+
+
 def remove_item(item_id: int) -> bool:
     ensure_table()
     with _lock:
@@ -281,6 +303,55 @@ def remove_item(item_id: int) -> bool:
         conn.commit()
         conn.close()
     return cur.rowcount > 0
+
+
+def move_item(item_id: int, direction: str) -> bool:
+    """Troca a posição de um item aguardando com o vizinho aguardando acima ou abaixo."""
+    if direction not in ("up", "down"):
+        raise HTTPException(status_code=400, detail="Direção inválida. Use 'up' ou 'down'.")
+    ensure_table()
+    with _lock:
+        conn = get_connection()
+        try:
+            rows = conn.execute(
+                "SELECT id, position FROM process_queue WHERE status = ? ORDER BY position, id",
+                (WAITING,),
+            ).fetchall()
+            idx = next((i for i, r in enumerate(rows) if r["id"] == item_id), None)
+            if idx is None:
+                return False
+            neighbor_idx = idx - 1 if direction == "up" else idx + 1
+            if not (0 <= neighbor_idx < len(rows)):
+                return True
+            cur_row = rows[idx]
+            other_row = rows[neighbor_idx]
+            if cur_row["position"] != other_row["position"]:
+                conn.execute(
+                    "UPDATE process_queue SET position = ? WHERE id = ?", (other_row["position"], cur_row["id"])
+                )
+                conn.execute(
+                    "UPDATE process_queue SET position = ? WHERE id = ?", (cur_row["position"], other_row["id"])
+                )
+            else:
+                ordered_ids = [r["id"] for r in rows]
+                ordered_ids[idx], ordered_ids[neighbor_idx] = ordered_ids[neighbor_idx], ordered_ids[idx]
+                base_pos = min(r["position"] for r in rows)
+                for offset, rid in enumerate(ordered_ids):
+                    conn.execute("UPDATE process_queue SET position = ? WHERE id = ?", (base_pos + offset, rid))
+            conn.commit()
+            return True
+        finally:
+            conn.close()
+
+
+def pause_queue() -> None:
+    """Pausa o avanço entre itens aguardando; o vídeo em andamento conclui normalmente."""
+    save_setting(K_PAUSED, "1")
+
+
+def resume_queue() -> None:
+    """Retoma o avanço da fila."""
+    save_setting(K_PAUSED, "")
 
 
 def clear_finished() -> int:
@@ -294,7 +365,7 @@ def clear_finished() -> int:
 
 
 def cancel_waiting() -> int:
-    """Esvazia o que ainda não começou e desliga o início agendado e a ação final."""
+    """Esvazia o que ainda não começou e desliga o início agendado, a pausa e a ação final."""
     ensure_table()
     with _lock:
         conn = get_connection()
@@ -302,6 +373,7 @@ def cancel_waiting() -> int:
         conn.commit()
         conn.close()
     save_setting(K_START_AT, "")
+    save_setting(K_PAUSED, "")
     cancel_power()
     return cur.rowcount
 
@@ -421,7 +493,7 @@ def tick(
     active_video_ids: Callable[[], Any] | None = None,
     before_power: Callable[[], Any] | None = None,
 ) -> str:
-    """Um passo do agendador. Devolve o que fez (útil nos testes): idle, waiting_time, busy, started, finished, power."""
+    """Um passo do agendador. Devolve o que fez (útil nos testes): idle, paused, waiting_time, busy, started, finished, power."""
     from app import worker_control
 
     now = now or datetime.now()
@@ -477,13 +549,12 @@ def tick(
             itens = _list_items(conn)
             aguardando = [i for i in itens if i["status"] == WAITING]
             if aguardando:
+                if cfg[K_PAUSED] == "1":
+                    return "paused"
                 start_at = cfg[K_START_AT]
                 if start_at:
-                    try:
-                        if now < datetime.strptime(start_at, "%Y-%m-%d %H:%M"):
-                            return "waiting_time"
-                    except ValueError:
-                        pass
+                    if has_future_start_at(start_at, now=now):
+                        return "waiting_time"
                     save_setting(K_START_AT, "")
                 item = aguardando[0]
                 video = get_video_by_id(item["video_id"], include_data=False) or {}
@@ -526,6 +597,7 @@ def tick(
             # Fila vazia: se havia uma rodada em andamento, ela acabou.
             if cfg[K_ACTIVE] == "1":
                 save_setting(K_ACTIVE, "")
+                save_setting(K_PAUSED, "")
                 inicio = cfg[K_ROUND_START]
                 desta_rodada = [i for i in itens if not inicio or (i.get("finished_at") or "") >= inicio]
                 feitos = sum(1 for i in desta_rodada if i["status"] == DONE)

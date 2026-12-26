@@ -19,6 +19,10 @@ class QueueAddRequest(BaseModel):
     confirm_power: bool = False
 
 
+class QueueMoveRequest(BaseModel):
+    direction: str
+
+
 @router.get("/api/queue")
 def get_queue():
     return queue_manager.snapshot()
@@ -45,6 +49,28 @@ def add_queue(req: QueueAddRequest):
 def remove_queue_item(item_id: int):
     if not queue_manager.remove_item(item_id):
         raise HTTPException(status_code=404, detail="Esse item não está mais aguardando na fila.")
+    return queue_manager.snapshot()
+
+
+@router.post("/api/queue/move/{item_id}")
+def move_queue_item(item_id: int, req: QueueMoveRequest):
+    if not queue_manager.move_item(item_id, req.direction):
+        raise HTTPException(status_code=404, detail="Esse item não está mais aguardando na fila.")
+    return queue_manager.snapshot()
+
+
+@router.post("/api/queue/pause")
+def pause_queue():
+    queue_manager.pause_queue()
+    return queue_manager.snapshot()
+
+
+@router.post("/api/queue/resume")
+def resume_queue():
+    queue_manager.resume_queue()
+    start_at = queue_manager.settings_snapshot().get("start_at", "")
+    if not queue_manager.has_future_start_at(start_at):
+        queue_manager.tick()
     return queue_manager.snapshot()
 
 
