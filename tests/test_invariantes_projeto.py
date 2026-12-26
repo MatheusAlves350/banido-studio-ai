@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import ast
 import configparser
+import os
 import re
 import shutil
 import subprocess
@@ -598,7 +599,12 @@ def test_arquivos_rastreados_sem_segredos_midia_ou_eol_faltante() -> None:
         p = RAIZ / rel
         if not p.is_file() or p.suffix.lower() in (".png", ".jpg", ".jpeg", ".ico", ".gif"):
             continue
+        st = p.stat()
         texto = p.read_text(encoding="utf-8", errors="ignore")
+        try:
+            os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+        except OSError:
+            pass
         m = padrao_segredo.search(texto)
         if m:
             vazamentos.append(f"{rel}: {m.group(0)[:10]}...")
