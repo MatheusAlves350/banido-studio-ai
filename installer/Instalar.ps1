@@ -54,13 +54,15 @@ $InstalacaoPadrao    = Join-Path $env:LOCALAPPDATA 'BanidoStudio'
 $InstallDirExplicito = $PSBoundParameters.ContainsKey('InstallDir')
 
 function DefinirCaminhos([string]$dir) {
-    $script:InstallDir = $dir
-    $script:CodigoDir  = Join-Path $dir 'codigo'
-    $script:RuntimeDir = Join-Path $dir 'runtime'
-    $script:ToolsDir   = Join-Path $dir 'tools'
-    $script:CacheDir   = Join-Path $dir 'cache'
-    $script:PythonExe  = Join-Path $script:RuntimeDir 'python.exe'
+    $script:InstallDir      = $dir
+    $script:CodigoDir       = Join-Path $dir 'codigo'
+    $script:BackupCodigoDir = Join-Path $dir 'codigo.bak'
+    $script:RuntimeDir      = Join-Path $dir 'runtime'
+    $script:ToolsDir        = Join-Path $dir 'tools'
+    $script:CacheDir        = Join-Path $dir 'cache'
+    $script:PythonExe       = Join-Path $script:RuntimeDir 'python.exe'
 }
+$script:BackupCodigoCriado = $false
 DefinirCaminhos $InstallDir
 
 function Etapa([string]$n, [string]$texto) { Write-Host ""; Write-Host "[$n] $texto" -ForegroundColor Cyan }
@@ -345,10 +347,22 @@ function EscolherPastaPrograma($discos) {
 # A pasta do programa nao pode ser a pasta do ZIP (fonte) nem ficar dentro dela: a copia seria pulada e nada seria instalado.
 # Pasta PAI da fonte e permitida (e o caso do instalador .exe, que descompacta em {app}\fonte).
 function ProblemaPastaPrograma([string]$dir) {
+    if ([string]::IsNullOrWhiteSpace($dir)) {
+        return 'Pasta do programa vazia. Escolha uma subpasta como E:\BanidoStudio.'
+    }
+    $limpo = $dir.Trim().Replace('/', '\')
+    if ($limpo.TrimEnd('\') -match '^[A-Za-z]:$') {
+        return "Nao e permitido instalar o programa na raiz do disco ($limpo). Escolha uma subpasta como $($limpo.TrimEnd('\'))\BanidoStudio."
+    }
     try {
-        $a = [IO.Path]::GetFullPath($dir).TrimEnd('\')
+        $full = [IO.Path]::GetFullPath($limpo)
+        $a = $full.TrimEnd('\')
+        $raiz = ([IO.Path]::GetPathRoot($full)).TrimEnd('\')
         $f = [IO.Path]::GetFullPath($FonteDir).TrimEnd('\')
     } catch { return "Caminho invalido: $dir" }
+    if ([string]::IsNullOrWhiteSpace($a) -or ($a -ieq $raiz) -or ($a -match '^[A-Za-z]:$')) {
+        return "Nao e permitido instalar o programa na raiz do disco ($dir). Escolha uma subpasta como E:\BanidoStudio."
+    }
     if (($a -ieq $f) -or ($a.StartsWith($f + '\', [StringComparison]::OrdinalIgnoreCase))) {
         return "Esta pasta ($a) e a pasta do ZIP baixado. Escolha outro disco ou pasta para instalar o programa."
     }
@@ -447,6 +461,27 @@ function GravarEnv([string]$arq, [string]$chave, [string]$valor) {
     [System.IO.File]::WriteAllLines($arq, $novas, (New-Object System.Text.UTF8Encoding($false)))
 }
 
+function RestaurarBackupCodigo {
+    if (-not $script:BackupCodigoCriado) { return }
+    if (-not (Test-Path -LiteralPath $script:BackupCodigoDir)) { return }
+    Write-Host "    restaurando versao anterior do codigo a partir de $($script:BackupCodigoDir)..." -ForegroundColor Yellow
+    try {
+        EncerrarPythonDaInstalacao
+        $xdExtrasDados = @(ValidarDestinoEspelho $CodigoDir)
+        & robocopy $script:BackupCodigoDir $CodigoDir /MIR /R:3 /W:2 /NFL /NDL /NJH /NJS /NP /XD .git .github .venv venv data __pycache__ .pytest_cache .mypy_cache .ruff_cache .hypothesis $xdExtrasDados /XF .env | Out-Null
+        if ($LASTEXITCODE -ge 8) {
+            Write-Host "    aviso: falha ao restaurar backup de codigo (robocopy codigo $LASTEXITCODE)." -ForegroundColor Yellow
+        } else {
+            $global:LASTEXITCODE = 0
+            Remove-Item -LiteralPath $script:BackupCodigoDir -Recurse -Force -ErrorAction SilentlyContinue
+            $script:BackupCodigoCriado = $false
+            Write-Host '    versao anterior do codigo restaurada com sucesso.' -ForegroundColor Green
+        }
+    } catch {
+        Write-Host "    aviso: erro ao restaurar backup de codigo: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+}
+
 try {
     if (-not [Environment]::Is64BitOperatingSystem) { throw 'E necessario Windows de 64 bits.' }
 
@@ -494,9 +529,19 @@ try {
         (Resolve-Path $FonteDir).Path -ne $CodigoDir) {
         EncerrarPythonDaInstalacao
         $xdExtrasDados = @(ValidarDestinoEspelho $CodigoDir)
-        # /MIR sincroniza removendo arquivos obsoletos no destino, preservando dados, .env, .venv e caches via /XD e /XF.
+        if (Test-Path -LiteralPath (Join-Path $CodigoDir 'app\main.py')) {
+            Write-Host "    criando backup temporario da versao anterior em $($script:BackupCodigoDir)..."
+            if (Test-Path -LiteralPath $script:BackupCodigoDir) {
+                Remove-Item -LiteralPath $script:BackupCodigoDir -Recurse -Force
+            }
+            & robocopy $CodigoDir $script:BackupCodigoDir /MIR /R:3 /W:2 /NFL /NDL /NJH /NJS /NP /XD .git .github .venv venv data __pycache__ .pytest_cache .mypy_cache .ruff_cache .hypothesis $xdExtrasDados /XF .env | Out-Null
+            if ($LASTEXITCODE -ge 8) { throw "Falha ao criar backup de codigo em $($script:BackupCodigoDir) (robocopy codigo $LASTEXITCODE)" }
+            $global:LASTEXITCODE = 0
+            $script:BackupCodigoCriado = $true
+        }
+        # /MIR sincroniza removendo arquivos obsoletos no destino, preservando dados, .env, VERSION, .venv e caches via /XD e /XF.
         $buildExcluir = Join-Path $FonteDir 'installer\build'
-        & robocopy $FonteDir $CodigoDir /MIR /R:3 /W:2 /NFL /NDL /NJH /NJS /NP /XD .git .github .venv venv data __pycache__ .pytest_cache .mypy_cache .ruff_cache .hypothesis $buildExcluir $xdExtrasDados /XF .env | Out-Null
+        & robocopy $FonteDir $CodigoDir /MIR /R:3 /W:2 /NFL /NDL /NJH /NJS /NP /XD .git .github .venv venv data __pycache__ .pytest_cache .mypy_cache .ruff_cache .hypothesis $buildExcluir $xdExtrasDados /XF .env VERSION | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "robocopy falhou (codigo $LASTEXITCODE)" }
         $global:LASTEXITCODE = 0
     }
@@ -727,6 +772,24 @@ try {
     Write-Host "PyTorch / CUDA disponivel: $info"
     if ($temNvidia -and $info -notmatch 'sim$') { Write-Host 'Aviso: placa NVIDIA encontrada, mas o PyTorch nao a enxerga. Atualize o driver da NVIDIA.' -ForegroundColor Yellow }
 
+    # Grava VERSION somente apos Banido_Studio.bat e verificacao de import torch passarem.
+    $versionFonte = Join-Path $FonteDir 'VERSION'
+    $versionDestino = Join-Path $CodigoDir 'VERSION'
+    if ((Test-Path -LiteralPath $versionFonte) -and
+        ([IO.Path]::GetFullPath($versionFonte) -ine [IO.Path]::GetFullPath($versionDestino))) {
+        Copy-Item -LiteralPath $versionFonte -Destination $versionDestino -Force
+    }
+
+    # Remove o backup temporario de codigo somente apos confirmacao completa da instalacao/atualizacao.
+    if ($script:BackupCodigoCriado -and (Test-Path -LiteralPath $script:BackupCodigoDir)) {
+        try {
+            Remove-Item -LiteralPath $script:BackupCodigoDir -Recurse -Force -ErrorAction SilentlyContinue
+        } catch {
+            Write-Verbose "Nao foi possivel remover backup temporario $($script:BackupCodigoDir): $($_.Exception.Message)"
+        }
+        $script:BackupCodigoCriado = $false
+    }
+
     # Libera o espaco dos downloads temporarios (zips). Uma nova execucao baixa de novo o que precisar.
     try { Get-ChildItem -Path $CacheDir -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue } catch { Write-Verbose "Nao foi possivel limpar o cache temporario: $($_.Exception.Message)" }
 
@@ -742,6 +805,7 @@ try {
 catch {
     Write-Host ""
     Write-Host "ERRO: $($_.Exception.Message)" -ForegroundColor Red
+    RestaurarBackupCodigo
     Write-Host 'Rode o instalador novamente: ele continua de onde parou.'
     try { Stop-Transcript | Out-Null } catch { Write-Verbose "Nao foi possivel encerrar o transcript: $($_.Exception.Message)" }
     exit 1
