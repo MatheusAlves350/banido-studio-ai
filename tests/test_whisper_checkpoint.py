@@ -536,3 +536,18 @@ def test_linear_bytes_regression_96_chunks_125_segments(tmp_path: Path):
     assert len(loaded["raw_segments"]) == num_chunks * segs_per_chunk
     assert loaded["host_count"] == host_count
     assert loaded["discord_count"] == discord_count
+
+
+def test_linha_corrompida_no_meio_preserva_os_blocos_anteriores(tmp_path: Path):
+    comum = {"mkv_sig": "disco.mkv|1|1", "mode": "segmented", "host_count": 0, "discord_count": 0}
+    for i in (1, 2):
+        append_whisper_chunk(tmp_path, chunk_index=i, segments=[_sample_seg(i)], **comum)
+    with open(tmp_path / WHISPER_CHECKPOINT_JSONL, "a", encoding="utf-8") as fh:
+        fh.write('{"type": "chunk", "completed_ch')  # disco encheu no meio do bloco 3
+    append_whisper_chunk(tmp_path, chunk_index=4, segments=[_sample_seg(4)], **comum)
+
+    lido = load_whisper_checkpoint(tmp_path, mkv_sig="disco.mkv|1|1", mode="segmented")
+
+    assert lido is not None
+    assert lido["completed_chunks"] == 2
+    assert lido["raw_segments"] == [_sample_seg(1), _sample_seg(2)]
