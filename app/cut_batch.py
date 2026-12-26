@@ -7,6 +7,7 @@ continua se um item falhar. Cada item passa pela verificação do C4 (feita dent
 
 O estado fica só em memória (uma fila por vez); se o servidor reiniciar, a fila recomeça do zero.
 """
+
 import threading
 import time
 import uuid
@@ -18,7 +19,7 @@ from app.disk_space import free_bytes
 from app.lossless_media import export_lossless_highlight
 
 # Margem de segurança de espaço livre na pasta de cortes.
-MIN_FREE_BYTES = 1 * 1024 ** 3
+MIN_FREE_BYTES = 1 * 1024**3
 SIZE_SAFETY = 1.3
 
 _JOBS: dict[str, dict[str, Any]] = {}
@@ -41,8 +42,8 @@ def check_free_space(needed_bytes: int, directory: Path = CLIPS_DIR) -> str | No
         return None  # não conseguiu medir: não bloqueia
     if free < needed_bytes + MIN_FREE_BYTES:
         return (
-            f"Espaço insuficiente na pasta de cortes: livres {free / 1024 ** 3:.1f} GB, "
-            f"necessários cerca de {(needed_bytes + MIN_FREE_BYTES) / 1024 ** 3:.1f} GB."
+            f"Espaço insuficiente na pasta de cortes: livres {free / 1024**3:.1f} GB, "
+            f"necessários cerca de {(needed_bytes + MIN_FREE_BYTES) / 1024**3:.1f} GB."
         )
     return None
 
@@ -80,14 +81,6 @@ def get_job(job_id: str) -> dict[str, Any] | None:
         return public_view(job) if job else None
 
 
-def running_job_id() -> str | None:
-    with _LOCK:
-        for jid, job in _JOBS.items():
-            if job["state"] == "running":
-                return jid
-    return None
-
-
 def cancel_job(job_id: str) -> bool:
     with _LOCK:
         job = _JOBS.get(job_id)
@@ -119,7 +112,11 @@ def start_batch(
             raise RuntimeError("Já existe uma fila de cortes em andamento. Aguarde terminar ou cancele.")
         job_id = uuid.uuid4().hex[:12]
         job = {
-            "job_id": job_id, "video_id": video_id, "state": "running", "cancel": False, "created": time.time(),
+            "job_id": job_id,
+            "video_id": video_id,
+            "state": "running",
+            "cancel": False,
+            "created": time.time(),
             "items": [dict(i, status="pending", result=None, error=None) for i in items],
         }
         _JOBS[job_id] = job
@@ -153,18 +150,23 @@ def _run(job: dict[str, Any], mkv_path: Path, options: dict[str, Any], busy_chec
             item["status"] = "running"
             try:
                 res = export_lossless_highlight(
-                    mkv_path, item["start_sec"], item["end_sec"], item["title"],
+                    mkv_path,
+                    item["start_sec"],
+                    item["end_sec"],
+                    item["title"],
                     boost_discord=bool(options.get("boost_discord", True)),
                     keep_all_tracks=bool(options.get("keep_all_tracks", False)),
                     exact_cut=bool(options.get("exact_cut", False)),
+                    orientation=str(options.get("orientation") or "16_9"),
+                    container=str(options.get("container") or "mkv"),
+                    vertical_layout=str(options.get("vertical_layout") or "center_crop"),
+                    cam_corner=str(options.get("cam_corner") or "top_left"),
                 )
             except Exception as e:
                 res = {"success": False, "error": str(e)}
             if res.get("success"):
                 item["status"] = "done"
-                item["result"] = {
-                    k: res.get(k) for k in ("filename", "clip_path", "duration", "verification")
-                }
+                item["result"] = {k: res.get(k) for k in ("filename", "clip_path", "duration", "verification")}
             else:
                 item["status"], item["error"] = "error", str(res.get("error") or "Erro ao exportar corte")
     finally:

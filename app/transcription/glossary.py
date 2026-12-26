@@ -3,10 +3,12 @@
 O arquivo é um texto simples, um termo por linha, em DATABASE_DIR/glossario.txt.
 Quem preferir pode editar o arquivo à mão; a interface usa as mesmas funções.
 """
+
 from pathlib import Path
 from collections.abc import Iterable
 
 from app.config import DATABASE_DIR
+from app.win_fs import safe_replace_windows
 
 GLOSSARY_PATH = DATABASE_DIR / "glossario.txt"
 MAX_TERMS = 200
@@ -46,5 +48,5 @@ def save_glossary(terms: Iterable[str], path: Path | None = None) -> list[str]:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text("\n".join(clean) + ("\n" if clean else ""), encoding="utf-8")
-    tmp.replace(path)
+    safe_replace_windows(tmp, path)
     return clean

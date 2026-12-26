@@ -1,3 +1,5 @@
+import types
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -173,7 +175,8 @@ def test_api_setup_bloqueia_criacao_silenciosa_e_aceita_com_confirmacao(tmp_path
 def test_api_setup_pick_folder_retorna_409_quando_ocupado(monkeypatch):
     from app.routers import setup as rs
 
-    monkeypatch.setattr(rs.os, "name", "nt")
+    # Troca só o "os" visto pelo router: mudar os.name global quebra o pathlib no Linux.
+    monkeypatch.setattr(rs, "os", types.SimpleNamespace(name="nt"))
     monkeypatch.setattr(rs.security, "is_network_mode", lambda _host: False)
 
     def fake_busy(_title):
@@ -184,3 +187,31 @@ def test_api_setup_pick_folder_retorna_409_quando_ocupado(monkeypatch):
     resp = client.post("/api/setup/pick-folder")
     assert resp.status_code == 409
     assert "já existe" in resp.json()["detail"].lower()
+
+
+@pytest.mark.parametrize(
+    "caminho_esperado",
+    [
+        r"E:\Vídeos\Gravações OBS",
+        r"\\servidor\gravações\OBS Studio",
+        r"C:\Pasta Com Espaços\Ação e Áudio",
+    ],
+)
+def test_pick_folder_windows_preserva_utf8_espacos_e_unc_e_remove_temp(monkeypatch, caminho_esperado):
+    import os
+    import types
+
+    visto = {}
+
+    def fake_run(_cmd, **kwargs):
+        out_path = kwargs["env"]["BANIDO_DIALOG_OUT"]
+        visto["out_path"] = out_path
+        with open(out_path, "w", encoding="utf-8") as fh:
+            fh.write(caminho_esperado)
+        return types.SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(first_run.os, "name", "nt")
+    monkeypatch.setattr(first_run.subprocess, "run", fake_run)
+
+    assert first_run.pick_folder_windows("Escolha a pasta") == caminho_esperado
+    assert not os.path.exists(visto["out_path"])

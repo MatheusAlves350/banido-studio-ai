@@ -1,4 +1,5 @@
 """Rotas do assistente de primeira configuração."""
+
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 import os
@@ -6,12 +7,8 @@ from pathlib import Path
 from pydantic import BaseModel
 from app import security
 
-from app.config import (
-    BASE_DIR, OBS_RECORDINGS_DIR, HOST_SPEAKER_NAME, GROUP_NAME, SERVER_HOST
-)
-from app.database import (
-    save_setting, get_setting
-)
+from app.config import BASE_DIR, OBS_RECORDINGS_DIR, HOST_SPEAKER_NAME, GROUP_NAME, SERVER_HOST
+from app.database import save_setting, get_setting
 from app import first_run
 from app import updater
 from app.setup_check import run_setup_check
@@ -22,6 +19,7 @@ router = APIRouter()
 # ==============================================================================
 # ASSISTENTE DE PRIMEIRA CONFIGURAÇÃO
 # ==============================================================================
+
 
 class SetupModel(BaseModel):
     obs_dir: str | None = None
@@ -63,7 +61,9 @@ def get_setup():
 def setup_pick_folder():
     """Abre a janela de pastas do Windows no computador onde o servidor roda (uso local)."""
     if os.name != "nt" or security.is_network_mode(SERVER_HOST):
-        raise HTTPException(status_code=400, detail="Escolher pasta por janela só funciona no Windows, no próprio computador.")
+        raise HTTPException(
+            status_code=400, detail="Escolher pasta por janela só funciona no Windows, no próprio computador."
+        )
     try:
         folder = first_run.pick_folder_windows("Escolha a pasta onde o OBS salva as gravações")
     except first_run.FolderPickerBusyError as e:
@@ -80,8 +80,8 @@ def post_setup(req: SetupModel):
         return {"success": True, "restart_needed": False, "restart_supported": updater.launched_by_launcher()}
 
     obs_path, err = first_run.validate_folder(req.obs_dir, create_if_missing=req.create_missing_folders)
-    if err:
-        if not req.create_missing_folders and first_run.is_missing_folder_error(err):
+    if err or obs_path is None:
+        if err and not req.create_missing_folders and first_run.is_missing_folder_error(err):
             cleaned_obs = (req.obs_dir or "").strip().strip('"').strip("'")
             return JSONResponse(
                 status_code=400,
@@ -91,16 +91,18 @@ def post_setup(req: SetupModel):
                     "missing_folders": [str(Path(cleaned_obs).expanduser())],
                 },
             )
-        raise HTTPException(status_code=400, detail=err)
+        raise HTTPException(status_code=400, detail=err or "Pasta do OBS inválida.")
     host_name = first_run.clean_name(req.host_name, HOST_SPEAKER_NAME)
     group_name = first_run.clean_name(req.group_name, GROUP_NAME)
 
     try:
-        first_run.upsert_env({
-            "BANIDO_OBS_DIR": str(obs_path),
-            "BANIDO_HOST_NAME": host_name,
-            "BANIDO_GROUP_NAME": group_name,
-        })
+        first_run.upsert_env(
+            {
+                "BANIDO_OBS_DIR": str(obs_path),
+                "BANIDO_HOST_NAME": host_name,
+                "BANIDO_GROUP_NAME": group_name,
+            }
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -113,9 +115,7 @@ def post_setup(req: SetupModel):
     save_setting(first_run.SETUP_DONE_KEY, "1")
 
     restart_needed = (
-        Path(obs_path) != Path(OBS_RECORDINGS_DIR)
-        or host_name != HOST_SPEAKER_NAME
-        or group_name != GROUP_NAME
+        Path(obs_path) != Path(OBS_RECORDINGS_DIR) or host_name != HOST_SPEAKER_NAME or group_name != GROUP_NAME
     )
     return {
         "success": True,

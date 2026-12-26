@@ -1,17 +1,23 @@
 """C1: prévia leve do trecho."""
+
+import json
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.clip_preview import MAX_PREVIEW_SEC, build_preview_proxy, clamp_window
+from app.main import API_AUTH_TOKEN, app
+from app.routers import media as media_router
 
 
 def test_janela_respeita_limites():
     assert clamp_window(-5, 3) == (0.0, 3.0)
-    s, e = clamp_window(10, 11)           # mínimo de 2 s
+    s, e = clamp_window(10, 11)  # mínimo de 2 s
     assert (s, e) == (10.0, 12.0)
-    s, e = clamp_window(0, 1000)          # máximo de 2 min
+    s, e = clamp_window(0, 1000)  # máximo de 2 min
     assert e - s == MAX_PREVIEW_SEC
     s, e = clamp_window(95, 200, total_duration=100)  # não passa do fim do vídeo
     assert e <= 100 and e - s >= 2
@@ -25,11 +31,359 @@ def test_original_inexistente(tmp_path):
 def test_gera_proxy_menor_sem_alterar_original(tmp_path):
     src = tmp_path / "src.mkv"
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=640x480:rate=10:duration=10",
-         "-f", "lavfi", "-i", "sine=duration=10", "-c:v", "libx264", "-c:a", "aac", str(src)], check=True)
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=640x480:rate=10:duration=10",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=duration=10",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            str(src),
+        ],
+        check=True,
+    )
     antes = src.read_bytes()
     out = tmp_path / "previews" / "p.mp4"
     assert build_preview_proxy(src, 2, 6, out)
     assert out.stat().st_size > 1000
     assert src.read_bytes() == antes
     assert not list(out.parent.glob("*.part.mp4"))
+
+
+def _setup_preview_fixture(monkeypatch, tmp_path, *, build_real_mp4: bool = False, fps_rate: int = 60):
+    src = tmp_path / "gravacao.mkv"
+    if build_real_mp4 and shutil.which("ffmpeg"):
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                f"testsrc=size=320x180:rate={fps_rate}:duration=4",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=duration=4",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-c:a",
+                "aac",
+                str(src),
+            ],
+            check=True,
+        )
+    else:
+        src.write_bytes(b"fake-mkv" * 512)
+
+    temp_dir = tmp_path / "tmp_previews"
+    monkeypatch.setattr(media_router, "TEMP_DIR", temp_dir)
+    monkeypatch.setattr(
+        media_router,
+        "get_video_by_id",
+        lambda video_id, include_data=False: {
+            "id": video_id,
+            "file_path": str(src),
+            "mtime": 1700000000,
+            "duration_sec": 120.0,
+        },
+    )
+    if not build_real_mp4:
+
+        def _fake_proxy(_mkv, _s, _e, out_mp4: Path, **_opcoes) -> bool:
+            out_mp4.parent.mkdir(parents=True, exist_ok=True)
+            out_mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"A" * 4096)
+            return True
+
+        monkeypatch.setattr(media_router, "build_preview_proxy", _fake_proxy)
+    return src
+
+
+def test_preview_clip_video_expoe_x_video_fps_e_suporta_range_206(monkeypatch, tmp_path):
+    use_real_ffmpeg = bool(shutil.which("ffmpeg"))
+    _setup_preview_fixture(monkeypatch, tmp_path, build_real_mp4=use_real_ffmpeg, fps_rate=60)
+    if not use_real_ffmpeg:
+        monkeypatch.setattr(media_router, "probe_video_format", lambda _p: {"width": 1920, "height": 1080, "fps": 60.0})
+
+    client = TestClient(app)
+    headers = {"X-Banido-Token": API_AUTH_TOKEN, "Range": "bytes=0-63"}
+    res = client.get("/api/video/preview/1?start=0&end=4", headers=headers)
+    assert res.status_code == 206
+    assert res.headers.get("X-Video-Fps") == "60"
+    assert res.headers.get("Accept-Ranges") == "bytes"
+    assert res.headers.get("Content-Range", "").startswith("bytes 0-63/")
+    assert len(res.content) == 64
+
+    # Streaming via <video src="...&token=..."> deve funcionar sem cabeçalho customizado
+    stream_res = client.get(
+        f"/api/video/preview/1?start=0&end=4&token={API_AUTH_TOKEN}",
+        headers={"Range": "bytes=0-0"},
+    )
+    assert stream_res.status_code == 206
+    assert stream_res.headers.get("X-Video-Fps") == "60"
+    assert len(stream_res.content) == 1
+
+    # Sem token ou token inválido continua bloqueado com 403
+    assert client.get("/api/video/preview/1?start=0&end=4").status_code == 403
+    assert client.get("/api/video/preview/1?start=0&end=4&token=invalido").status_code == 403
+
+
+def test_preview_clip_video_recorre_a_30fps_quando_ffprobe_retorna_vazio(monkeypatch, tmp_path):
+    _setup_preview_fixture(monkeypatch, tmp_path, build_real_mp4=False)
+    monkeypatch.setattr(media_router, "probe_video_format", lambda _p: {})
+
+    client = TestClient(app)
+    res = client.get(
+        "/api/video/preview/7?start=5&end=15",
+        headers={"X-Banido-Token": API_AUTH_TOKEN},
+    )
+    assert res.status_code == 200
+    assert res.headers.get("X-Video-Fps") == "30"
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node ausente")
+def test_clip_preview_js_atalhos_scrubber_fps_e_abort():
+    repo_root = Path(__file__).resolve().parent.parent
+    clip_preview_js = (repo_root / "app" / "static" / "js" / "clip_preview.js").read_text(encoding="utf-8")
+
+    harness = """
+const vm = require("vm");
+const assert = require("assert");
+
+class FakeElement {
+    constructor(tag) {
+        this.tagName = tag.toUpperCase();
+        this.className = "";
+        this.textContent = "";
+        this.title = "";
+        this.style = {};
+        this.attrs = {};
+        this.children = [];
+        this.listeners = {};
+        this.hidden = false;
+        this.disabled = false;
+        this.open = false;
+        this.paused = true;
+        this.currentTime = 0;
+        this.duration = 20;
+        this.playbackRate = 1;
+        this.src = "";
+        this.loadCalls = 0;
+        this.playCalls = 0;
+        this.pauseCalls = 0;
+        this.removed = false;
+    }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    getAttribute(k) { return this.attrs[k] ?? null; }
+    removeAttribute(k) { delete this.attrs[k]; if (k === "src") this.src = ""; }
+    append(...nodes) {
+        for (const n of nodes) {
+            if (typeof n !== "string") this.children.push(n);
+        }
+    }
+    appendChild(n) { this.children.push(n); return n; }
+    prepend(n) { this.children.unshift(n); return n; }
+    replaceChildren(...nodes) { this.children = [...nodes]; }
+    remove() { this.removed = true; }
+    addEventListener(type, fn) {
+        (this.listeners[type] ||= []).push(fn);
+    }
+    dispatch(type, evt = {}) {
+        const event = {
+            preventDefault() { this.defaultPrevented = true; },
+            stopPropagation() { this.stopped = true; },
+            target: this,
+            ...evt,
+        };
+        for (const fn of (this.listeners[type] || [])) fn(event);
+        return event;
+    }
+    getBoundingClientRect() { return { left: 100, width: 200, top: 0, height: 40 }; }
+    play() { this.paused = false; this.playCalls += 1; return Promise.resolve(); }
+    pause() { this.paused = true; this.pauseCalls += 1; }
+    load() { this.loadCalls += 1; }
+}
+
+function findAll(node, pred, out = []) {
+    if (pred(node)) out.push(node);
+    for (const c of (node.children || [])) findAll(c, pred, out);
+    return out;
+}
+
+const body = new FakeElement("body");
+const windowListeners = {};
+const fetchCalls = [];
+let pendingResolvers = [];
+
+const sandbox = {
+    console,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    Promise,
+    AbortController,
+    encodeURIComponent,
+    URLSearchParams,
+    setInterval,
+    clearInterval,
+    BANIDO_API_TOKEN: "tok-secret",
+    activeSegments: [],
+    formatSecondsToHHMMSS(s) {
+        const total = Math.max(0, Math.floor(s));
+        const h = String(Math.floor(total / 3600)).padStart(2, "0");
+        const m = String(Math.floor((total % 3600) / 60)).padStart(2, "0");
+        const sec = String(total % 60).padStart(2, "0");
+        return `${h}:${m}:${sec}`;
+    },
+    openDialogModal(d) { d.open = true; },
+    closeDialog(d) { d.open = false; d.dispatch("close"); },
+    document: {
+        body,
+        createElement: (tag) => new FakeElement(tag),
+    },
+    window: {
+        addEventListener(t, fn) { (windowListeners[t] ||= []).push(fn); },
+        removeEventListener(t, fn) {
+            windowListeners[t] = (windowListeners[t] || []).filter(x => x !== fn);
+        },
+        dispatch(t, evt) { for (const fn of [...(windowListeners[t] || [])]) fn(evt); },
+    },
+    fetch(url, opts = {}) {
+        const rec = { url, opts, aborted: false };
+        fetchCalls.push(rec);
+        if (opts.signal) {
+            opts.signal.addEventListener("abort", () => { rec.aborted = true; });
+        }
+        return new Promise((resolve, reject) => {
+            pendingResolvers.push({ resolve, reject, rec });
+        });
+    },
+};
+
+vm.runInNewContext(CLIP_PREVIEW_SRC, sandbox);
+
+(async () => {
+    let applied = null;
+    sandbox.openClipPreview({
+        videoId: 42,
+        title: "Clutch 1v4",
+        startSec: 10,
+        endSec: 20,
+        totalDurationSec: 120,
+        fps: 60,
+        onApply: (s, e) => { applied = [s, e]; },
+    });
+
+    const dialog = body.children[0];
+    const video = findAll(dialog, el => el.tagName === "VIDEO")[0];
+    const fpsBadge = findAll(dialog, el => el.className.includes("clip-preview-fps-badge"))[0];
+    const startHandle = findAll(dialog, el => el.className.includes("is-start"))[0];
+    const endHandle = findAll(dialog, el => el.className.includes("is-end"))[0];
+    const buttons = findAll(dialog, el => el.tagName === "BUTTON");
+    const btnStartPlusFrame = buttons.filter(b => b.textContent === "+1 quadro")[0];
+    const btnTestStart = buttons.find(b => b.textContent.includes("Testar o início"));
+    const btnApply = buttons.find(b => b.textContent === "Usar estes tempos");
+
+    assert.strictEqual(fpsBadge.textContent, "60 fps");
+    assert.strictEqual(fetchCalls.length, 1);
+    assert.strictEqual(fetchCalls[0].opts.headers.Range, "bytes=0-0");
+
+    // Resolve first readiness fetch with 59.94 fps
+    pendingResolvers.shift().resolve({
+        ok: true,
+        status: 206,
+        headers: { get: (k) => (k === "X-Video-Fps" ? "59.94" : null) },
+        body: { cancel: () => Promise.resolve() },
+    });
+    await new Promise(r => setImmediate(r));
+
+    assert.strictEqual(fpsBadge.textContent, "59.94 fps");
+    assert.ok(video.src.includes("/api/video/preview/42?start=5.00&end=25.00"));
+    assert.ok(video.src.includes("token=tok-secret"));
+
+    // +1 quadro steps by 1 / 59.94
+    btnStartPlusFrame.dispatch("click");
+    // Keyboard shortcuts: ArrowRight steps 1 frame, Shift+ArrowRight steps 1s
+    video.currentTime = 5;
+    dialog.dispatch("keydown", { key: "ArrowRight" });
+    assert.ok(Math.abs(video.currentTime - (5 + 1 / 59.94)) < 1e-4);
+
+    dialog.dispatch("keydown", { key: "ArrowRight", shiftKey: true });
+    assert.ok(Math.abs(video.currentTime - (6 + 1 / 59.94)) < 1e-4);
+
+    // Shuttle L increases playbackRate, K resets playbackRate to 1 and pauses
+    dialog.dispatch("keydown", { key: "l" });
+    dialog.dispatch("keydown", { key: "l" });
+    assert.strictEqual(video.playbackRate, 1.5);
+    dialog.dispatch("keydown", { key: "k" });
+    assert.strictEqual(video.playbackRate, 1);
+    assert.strictEqual(video.paused, true);
+
+    // Space toggles play/pause and resets playbackRate
+    dialog.dispatch("keydown", { code: "Space", key: " " });
+    assert.strictEqual(video.paused, false);
+    dialog.dispatch("keydown", { code: "Space", key: " " });
+    assert.strictEqual(video.paused, true);
+
+    // Shortcuts ignored inside text inputs
+    const fakeInput = new FakeElement("input");
+    dialog.dispatch("keydown", { key: "i", target: fakeInput });
+    assert.strictEqual(video.paused, true);
+
+    // I and O keys mark start/end
+    video.currentTime = 7; // windowStart=5 -> abs=12
+    dialog.dispatch("keydown", { key: "i" });
+    video.currentTime = 11; // abs=16
+    dialog.dispatch("keydown", { key: "o" });
+
+    // Drag startHandle past endHandle: clamped to endSec - 1 (min 1s duration)
+    startHandle.dispatch("pointerdown", { button: 0, pointerId: 1, clientX: 295 });
+    sandbox.window.dispatch("pointerup", { pointerId: 1 });
+    // Drag endHandle before startHandle: clamped to startSec + 1
+    endHandle.dispatch("pointerdown", { button: 0, pointerId: 2, clientX: 105 });
+    sandbox.window.dispatch("pointerup", { pointerId: 2 });
+
+    // Trigger new preview fetch and close dialog while in-flight -> must abort and clear video.src
+    btnTestStart.dispatch("click");
+    assert.strictEqual(fetchCalls.length, 2);
+    const inFlight = fetchCalls[1];
+
+    btnApply.dispatch("click");
+    assert.ok(applied !== null);
+    assert.ok(applied[1] - applied[0] >= 1 - 1e-6, "duração mínima de 1s deve ser preservada");
+    assert.strictEqual(inFlight.aborted, true);
+    assert.strictEqual(video.src, "");
+    assert.ok(video.loadCalls >= 1);
+    console.log(JSON.stringify({ ok: true, applied }));
+})().catch(err => {
+    console.error(err);
+    process.exit(1);
+});
+"""
+    script = f"const CLIP_PREVIEW_SRC = {json.dumps(clip_preview_js)};\n{harness}"
+    res = subprocess.run(
+        ["node"],
+        input=script,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert res.returncode == 0, f"Node test failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
+    assert '"ok":true' in res.stdout

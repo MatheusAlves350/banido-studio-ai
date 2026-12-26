@@ -6,6 +6,7 @@ mais um álbum só com os momentos em que a paisagem mudou, mostra melhor a hist
 O mosaico principal ({id}_mosaic.jpg, 16 quadros na sessão inteira) continua igual. Os extras são
 {id}_mosaic_h01.jpg, _h02.jpg... (um por hora, só em vídeos com mais de 1 hora) e {id}_mosaic_scenes.jpg.
 """
+
 import os
 import shutil
 from concurrent.futures import ThreadPoolExecutor
@@ -19,11 +20,11 @@ from app.mosaic_generator import extract_frames, generate_video_mosaic, get_vide
 
 FRAMES_PER_MOSAIC = 16
 HOUR = 3600.0
-MIN_WINDOW_SEC = 600.0           # não faz mosaico de uma "hora" com menos de 10 minutos
-SCENE_SAMPLE_STEP = 300.0        # uma amostra a cada 5 minutos (mínimo)
+MIN_WINDOW_SEC = 600.0  # não faz mosaico de uma "hora" com menos de 10 minutos
+SCENE_SAMPLE_STEP = 300.0  # uma amostra a cada 5 minutos (mínimo)
 SCENE_MAX_SAMPLES = 48
-SCENE_MIN_FRAMES = 4             # menos que isso não vale um mosaico
-SCENE_DEFAULT_THRESHOLD = 0.25   # diferença média (0 a 1) entre amostras vizinhas; NÃO validado com gravações reais
+SCENE_MIN_FRAMES = 4  # menos que isso não vale um mosaico
+SCENE_DEFAULT_THRESHOLD = 0.25  # diferença média (0 a 1) entre amostras vizinhas; NÃO validado com gravações reais
 DEFAULT_MAX_MOSAICS = 12
 DEFAULT_MOSAIC_WORKERS = 2
 MAX_MOSAIC_WORKERS = 4
@@ -63,7 +64,7 @@ def plan_hourly_windows(duration: float, max_windows: int) -> list[tuple[float, 
     """Janelas de uma hora (início, fim). Vídeo de até 1 hora não ganha mosaicos por hora."""
     if duration <= HOUR or max_windows <= 0:
         return []
-    windows = []
+    windows: list[tuple[float, float]] = []
     start = 0.0
     while start < duration and len(windows) < max_windows:
         end = min(start + HOUR, duration)
@@ -79,7 +80,9 @@ def window_timestamps(start: float, end: float, n: int = FRAMES_PER_MOSAIC) -> l
     return [start + length * (0.03 + 0.94 * (i / max(1, n - 1))) for i in range(n)]
 
 
-def pick_scene_times(samples: list[tuple[float, float]], threshold: float, limit: int = FRAMES_PER_MOSAIC) -> list[float]:
+def pick_scene_times(
+    samples: list[tuple[float, float]], threshold: float, limit: int = FRAMES_PER_MOSAIC
+) -> list[float]:
     """
     `samples` = [(instante, diferença para a amostra anterior)]. Devolve até `limit` instantes cuja
     diferença passa do limiar (os maiores saltos), em ordem cronológica.
@@ -96,10 +99,6 @@ def _load_grayscale(path: Path) -> Image.Image:
 
 def _grayscale_difference(ga: Image.Image, gb: Image.Image) -> float:
     return ImageStat.Stat(ImageChops.difference(ga, gb)).mean[0] / 255.0
-
-
-def _frame_difference(a: Path, b: Path) -> float:
-    return _grayscale_difference(_load_grayscale(a), _load_grayscale(b))
 
 
 def detect_scene_changes(video_path: Path, duration: float, work_dir: Path) -> list[tuple[float, float]]:
@@ -121,8 +120,8 @@ def detect_scene_changes(video_path: Path, duration: float, work_dir: Path) -> l
     for i in range(0, len(times), FRAMES_PER_MOSAIC):
         batch_dir = work_dir / f"b{i}"
         batch_dir.mkdir(exist_ok=True)
-        got, _ = extract_frames(video_path, times[i:i + FRAMES_PER_MOSAIC], batch_dir, 64, 36)
-        frames.extend(got or [None] * len(times[i:i + FRAMES_PER_MOSAIC]))
+        got, _ = extract_frames(video_path, times[i : i + FRAMES_PER_MOSAIC], batch_dir, 64, 36)
+        frames.extend(got or [None] * len(times[i : i + FRAMES_PER_MOSAIC]))
 
     samples = []
     prev_gray: Image.Image | None = None
@@ -152,7 +151,9 @@ def _run_scene_mosaic(video_path: Path, mosaics_dir: Path, video_id: int, durati
         generate_video_mosaic(video_path, scenes_path, timestamps=times)
 
 
-def ensure_extra_mosaics(video_path: Path, mosaics_dir: Path, video_id: int, duration: float | None = None) -> list[Path]:
+def ensure_extra_mosaics(
+    video_path: Path, mosaics_dir: Path, video_id: int, duration: float | None = None
+) -> list[Path]:
     """
     Gera (ou reaproveita) os mosaicos extras do vídeo e devolve os caminhos existentes, em ordem.
     Nunca levanta erro: se algo falhar, a análise segue só com o mosaico principal.
@@ -177,15 +178,14 @@ def ensure_extra_mosaics(video_path: Path, mosaics_dir: Path, video_id: int, dur
             if not path.exists():
                 tasks.append((path.name, generate_video_mosaic, (video_path, path), {"timestamps": ts}))
         if schedule_scenes_concurrently and not scenes_path.exists():
-            tasks.append((scenes_path.name, _run_scene_mosaic, (video_path, mosaics_dir, video_id, duration, scenes_path), {}))
+            tasks.append(
+                (scenes_path.name, _run_scene_mosaic, (video_path, mosaics_dir, video_id, duration, scenes_path), {})
+            )
 
         if tasks:
             max_workers = min(get_mosaic_workers(), len(tasks))
             with ThreadPoolExecutor(max_workers=max_workers) as pool:
-                futures = [
-                    (label, pool.submit(fn, *args, **kwargs))
-                    for label, fn, args, kwargs in tasks
-                ]
+                futures = [(label, pool.submit(fn, *args, **kwargs)) for label, fn, args, kwargs in tasks]
                 for label, future in futures:
                     try:
                         future.result()

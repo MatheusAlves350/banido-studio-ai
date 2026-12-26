@@ -1,4 +1,5 @@
 """Testes de regressão para validação de URLs de miniaturas e allowlist de chaves de IA."""
+
 import json
 import shutil
 import subprocess

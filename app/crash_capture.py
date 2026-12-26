@@ -14,6 +14,7 @@ Dois lados:
 Limite conhecido: o 0xC0000409 costuma vir de `__fastfail`, que encerra o processo sem
 passar pelo faulthandler. Por isso o monitor e o Registro de Eventos importam tanto quanto a pilha.
 """
+
 import ctypes
 import faulthandler
 import os
@@ -21,6 +22,7 @@ import platform
 import re
 import shutil
 import sys
+import tempfile
 import threading
 from collections import deque
 from datetime import datetime
@@ -29,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from app.system_memory import get_system_memory
+from app.win_fs import safe_replace_windows
 from app.win_subproc import run_silent
 
 SAMPLE_INTERVAL_SEC = 5
@@ -63,6 +66,7 @@ def has_pending_crash_files(job_id: int, logs_dir: Path) -> bool:
 
 
 # ------------------------------------------------------------------ medições simples
+
 
 def _version(pkg: str) -> str:
     try:
@@ -109,22 +113,33 @@ def ram_mb() -> dict[str, int | None]:
         pass
     try:
         if os.name == "nt":
-            class PMC(ctypes.Structure):
-                _fields_ = [("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong),
-                            ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
-                            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
-                            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
-                            ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
-            pmc = PMC()
-            pmc.cb = ctypes.sizeof(PMC)
-            get_cur = ctypes.windll.kernel32.GetCurrentProcess
-            get_cur.restype = ctypes.c_void_p
-            get_mem = ctypes.windll.psapi.GetProcessMemoryInfo
-            get_mem.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong]
-            get_mem.restype = ctypes.c_int
-            handle = get_cur()
-            if get_mem(handle, ctypes.byref(pmc), pmc.cb):
-                proc = int(pmc.WorkingSetSize // (1024 * 1024))
+            windll = getattr(ctypes, "windll", None)
+            if windll is not None:
+
+                class PMC(ctypes.Structure):
+                    _fields_ = [
+                        ("cb", ctypes.c_ulong),
+                        ("PageFaultCount", ctypes.c_ulong),
+                        ("PeakWorkingSetSize", ctypes.c_size_t),
+                        ("WorkingSetSize", ctypes.c_size_t),
+                        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                        ("PagefileUsage", ctypes.c_size_t),
+                        ("PeakPagefileUsage", ctypes.c_size_t),
+                    ]
+
+                pmc = PMC()
+                pmc.cb = ctypes.sizeof(PMC)
+                get_cur = windll.kernel32.GetCurrentProcess
+                get_cur.restype = ctypes.c_void_p
+                get_mem = windll.psapi.GetProcessMemoryInfo
+                get_mem.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong]
+                get_mem.restype = ctypes.c_int
+                handle = get_cur()
+                if get_mem(handle, ctypes.byref(pmc), pmc.cb):
+                    proc = int(pmc.WorkingSetSize // (1024 * 1024))
     except Exception:
         pass
     return {"free": free, "proc": proc}
@@ -147,6 +162,7 @@ def build_header() -> str:
 
 
 # ------------------------------------------------------------------ lado do worker
+
 
 def set_stage(text: str) -> None:
     """Informa a etapa em curso (ex.: 'Whisper bloco 12/40') para constar nas amostras."""
@@ -186,7 +202,9 @@ def start(job_id: int, logs_dir: Path) -> None:
 
         stop = threading.Event()
         samples: deque[str] = deque(maxlen=KEEP_SAMPLES)
-        t = threading.Thread(target=_monitor_loop, args=(files["resources"], stop, samples), daemon=True, name="crash-monitor")
+        t = threading.Thread(
+            target=_monitor_loop, args=(files["resources"], stop, samples), daemon=True, name="crash-monitor"
+        )
         _state.update(thread=t, stop=stop, samples=samples)
         t.start()
     except Exception:
@@ -215,6 +233,7 @@ def stop(success: bool) -> None:
 
 # ------------------------------------------------------------------ lado do programa principal
 
+
 def describe_exit_code(code: int) -> str:
     """'0xC0000409 (falha interna de memória ...)'; códigos comuns viram texto simples."""
     unsigned = code & 0xFFFFFFFF
@@ -240,19 +259,72 @@ def parse_application_error_xml(xml_text: str, pid: int) -> dict[str, str] | Non
                 continue
         except ValueError:
             continue
-        return {"app": data[0].strip(), "module": data[3].strip(), "exception": data[6].strip(), "offset": data[7].strip()}
+        return {
+            "app": data[0].strip(),
+            "module": data[3].strip(),
+            "exception": data[6].strip(),
+            "offset": data[7].strip(),
+        }
     return None
+
+
+def _find_wevtutil() -> str | None:
+    """Localiza wevtutil no PATH ou em %SystemRoot%\\System32\\wevtutil.exe no Windows."""
+    if os.name != "nt":
+        return None
+    found = shutil.which("wevtutil")
+    if found:
+        return found
+    system_root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
+    candidate = os.path.join(system_root, "System32", "wevtutil.exe")
+    if os.path.isfile(candidate):
+        return candidate
+    return None
+
+
+def _atomic_write_text(target: Path, text: str, encoding: str = "utf-8") -> None:
+    """Grava texto em arquivo temporário na mesma pasta e substitui atomicamente."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    closed = False
+    try:
+        with os.fdopen(fd, "w", encoding=encoding) as fh:
+            closed = True
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        safe_replace_windows(tmp_path, target)
+    except BaseException:
+        if not closed:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def windows_fault_module(pid: int) -> dict[str, str] | None:
     """No Windows, pergunta ao Registro de Eventos qual módulo derrubou o processo (últimos 10 min)."""
-    if os.name != "nt" or not shutil.which("wevtutil"):
+    wevtutil = _find_wevtutil()
+    if not wevtutil:
         return None
-    xml = _run_quiet([
-        "wevtutil", "qe", "Application",
-        "/q:*[System[Provider[@Name='Application Error'] and TimeCreated[timediff(@SystemTime) <= 600000]]]",
-        "/c:10", "/rd:true", "/f:xml",
-    ], timeout=10)
+    xml = _run_quiet(
+        [
+            wevtutil,
+            "qe",
+            "Application",
+            "/q:*[System[Provider[@Name='Application Error'] and TimeCreated[timediff(@SystemTime) <= 600000]]]",
+            "/c:10",
+            "/rd:true",
+            "/f:xml",
+        ],
+        timeout=10,
+    )
     return parse_application_error_xml(xml, pid) if xml else None
 
 
@@ -280,7 +352,10 @@ def collect_crash_info(job_id: int, exit_code: int, logs_dir: Path, pid: int = 0
             f"(exceção {fault['exception']}, deslocamento {fault['offset']}, aplicativo {fault['app']})"
         )
 
-    for label, key in (("Cabeçalho e pilha do Python", "crash"), ("Últimos 2 minutos de RAM/VRAM (de 5 em 5 s)", "resources")):
+    for label, key in (
+        ("Cabeçalho e pilha do Python", "crash"),
+        ("Últimos 2 minutos de RAM/VRAM (de 5 em 5 s)", "resources"),
+    ):
         try:
             txt = files[key].read_text(encoding="utf-8", errors="replace").strip() if files[key].exists() else ""
         except Exception:
@@ -288,16 +363,19 @@ def collect_crash_info(job_id: int, exit_code: int, logs_dir: Path, pid: int = 0
         parts.append(f"\n--- {label} ---\n{txt or 'sem registro (o worker caiu antes de gravar)'}")
 
     report_text = "\n".join(parts) + "\n"
-    report_path: Path | None = files["report"]
+    report_path: Path | None = None
     try:
-        report_path.write_text(report_text, encoding="utf-8")
+        target_path = files["report"]
+        _atomic_write_text(target_path, report_text, encoding="utf-8")
+        report_path = target_path
     except Exception:
         report_path = None
-    for key in ("crash", "resources"):
-        try:
-            files[key].unlink(missing_ok=True)
-        except Exception:
-            pass
+    else:
+        for key in ("crash", "resources"):
+            try:
+                files[key].unlink(missing_ok=True)
+            except Exception:
+                pass
 
     summary = f"código {describe_exit_code(exit_code)}"
     if fault:
@@ -310,7 +388,12 @@ def collect_crash_info(job_id: int, exit_code: int, logs_dir: Path, pid: int = 0
 def last_known_stage(job_id: int, logs_dir: Path) -> str:
     """Etapa da última amostra do monitor (útil quando o banco já perdeu a etapa)."""
     try:
-        lines = crash_files(job_id, logs_dir)["resources"].read_text(encoding="utf-8", errors="replace").strip().splitlines()
+        lines = (
+            crash_files(job_id, logs_dir)["resources"]
+            .read_text(encoding="utf-8", errors="replace")
+            .strip()
+            .splitlines()
+        )
         m = re.search(r"etapa: (.*)$", lines[-1]) if lines else None
         stage = m.group(1).strip() if m else ""
         return "" if stage == "-" else stage

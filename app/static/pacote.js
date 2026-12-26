@@ -26,8 +26,17 @@
     function badge(id, len, limit, unit) {
         const el = $(id);
         if (!el) return;
-        el.textContent = `${fmt(len)} / ${fmt(limit)}${unit || ""}`;
-        el.style.color = len > limit ? "var(--err)" : (len >= limit * 0.9 ? "var(--warn)" : "");
+        const text = `${fmt(len)} / ${fmt(limit)}${unit || ""}`;
+        let status = "";
+        let statusLabel = "";
+        if (len > limit) {
+            status = "error";
+            statusLabel = "Acima do limite";
+        } else if (len >= limit * 0.9) {
+            status = "warn";
+            statusLabel = "Quase no limite";
+        }
+        updateStatusBadge(el, { status, text, statusLabel });
     }
 
     function refresh() {
@@ -44,8 +53,13 @@
         const n = (pack.chapters || []).length;
         const ch = $("pack-chapters-count");
         if (ch) {
-            ch.textContent = `${n} capítulo${n === 1 ? "" : "s"}`;
-            ch.style.color = n > 0 && n < 3 ? "var(--warn)" : "";
+            const text = `${n} capítulo${n === 1 ? "" : "s"}`;
+            const needsMin = n > 0 && n < 3;
+            updateStatusBadge(ch, {
+                status: needsMin ? "warn" : "",
+                text,
+                statusLabel: needsMin ? "Mínimo 3" : "",
+            });
         }
         const emptyEl = $("pack-empty");
         if (emptyEl) emptyEl.hidden = Boolean(v.title || v.desc || n);
@@ -71,7 +85,7 @@
             area.value = text;
             document.body.appendChild(area);
             area.select();
-            try { document.execCommand("copy"); } catch (_) {}
+            try { document.execCommand("copy"); } catch { /* fallback de cópia sem suporte */ }
             area.remove();
         }
         flash(button, label || "Copiado!");

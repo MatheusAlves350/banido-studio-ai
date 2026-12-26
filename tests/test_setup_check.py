@@ -155,3 +155,159 @@ def test_check_gpu_valida_prontidao_cuda_e_cudnn_sem_importar_torch(monkeypatch)
     if not antes_ct2:
         assert "ctranslate2" not in sys.modules
 
+
+def test_probe_gpu_readiness_rejeita_bibliotecas_cuda_isoladas_e_torch_sem_cu_no_windows(monkeypatch):
+    import sys
+    import types
+    import app.setup_check as sc
+    import app.windows_probe as wp
+
+    antes_torch = "torch" in sys.modules
+    antes_ct2 = "ctranslate2" in sys.modules
+
+    monkeypatch.setattr(wp.os, "name", "nt")
+    monkeypatch.setattr(wp, "find_nvidia_smi", lambda: r"C:\Windows\System32\nvidia-smi.exe")
+    monkeypatch.setattr(
+        "subprocess.run",
+        lambda *a, **k: types.SimpleNamespace(returncode=0, stdout="NVIDIA GeForce RTX 4070, 12282 MiB\n"),
+    )
+
+    # 1) nvidia-cublas isolado (sem nvidia-cudnn e sem torch) -> cuda_ready False e WARN
+    monkeypatch.setattr(
+        wp,
+        "gpu_library_versions",
+        lambda: [
+            ("ctranslate2", "4.5.0"),
+            ("faster-whisper", "1.1.0"),
+            ("torch", "não instalado"),
+            ("nvidia-cublas-cu12", "12.4.5.8"),
+        ],
+    )
+    probe_cublas = wp.probe_gpu_readiness()
+    assert probe_cublas["has_nvidia"] is True
+    assert probe_cublas["cuda_ready"] is False
+    assert "nvidia-cudnn" in probe_cublas["issue"]
+    assert probe_cublas["fix"]
+    assert sc._check_gpu()["status"] == sc.WARN
+
+    # 2) nvidia-cudnn isolado (sem nvidia-cublas e sem torch) -> cuda_ready False e WARN
+    monkeypatch.setattr(
+        wp,
+        "gpu_library_versions",
+        lambda: [
+            ("ctranslate2", "4.5.0"),
+            ("faster-whisper", "1.1.0"),
+            ("torch", "não instalado"),
+            ("nvidia-cudnn-cu12", "9.1.0.70"),
+        ],
+    )
+    probe_cudnn = wp.probe_gpu_readiness()
+    assert probe_cudnn["has_nvidia"] is True
+    assert probe_cudnn["cuda_ready"] is False
+    assert "nvidia-cublas" in probe_cudnn["issue"]
+    assert probe_cudnn["fix"]
+    assert sc._check_gpu()["status"] == sc.WARN
+
+    # 3) nvidia-cudnn + nvidia-cublas juntos (sem torch) -> cuda_ready True e OK
+    monkeypatch.setattr(
+        wp,
+        "gpu_library_versions",
+        lambda: [
+            ("ctranslate2", "4.5.0"),
+            ("faster-whisper", "1.1.0"),
+            ("torch", "não instalado"),
+            ("nvidia-cudnn-cu12", "9.1.0.70"),
+            ("nvidia-cublas-cu12", "12.4.5.8"),
+        ],
+    )
+    probe_both = wp.probe_gpu_readiness()
+    assert probe_both["cuda_ready"] is True
+    assert sc._check_gpu()["status"] == sc.OK
+
+    # 4) Wheel padrão do PyPI sem +cu no Windows (mesmo com nvidia-cudnn e nvidia-cublas) -> cuda_ready False e WARN
+    monkeypatch.setattr(
+        wp,
+        "gpu_library_versions",
+        lambda: [
+            ("ctranslate2", "4.5.0"),
+            ("faster-whisper", "1.1.0"),
+            ("torch", "2.5.1"),
+            ("nvidia-cudnn-cu12", "9.1.0.70"),
+            ("nvidia-cublas-cu12", "12.4.5.8"),
+        ],
+    )
+    probe_pypi_win = wp.probe_gpu_readiness()
+    assert probe_pypi_win["cuda_ready"] is False
+    assert "+cu" in probe_pypi_win["issue"]
+    assert "cu121" in probe_pypi_win["fix"]
+    item_pypi_win = sc._check_gpu()
+    assert item_pypi_win["status"] == sc.WARN
+    assert "+cu" in item_pypi_win["detail"]
+
+    # 5) PyTorch +cpu mesmo com nvidia-cudnn e nvidia-cublas -> cuda_ready False e WARN
+    monkeypatch.setattr(
+        wp,
+        "gpu_library_versions",
+        lambda: [
+            ("ctranslate2", "4.5.0"),
+            ("faster-whisper", "1.1.0"),
+            ("torch", "2.5.1+cpu"),
+            ("nvidia-cudnn-cu12", "9.1.0.70"),
+            ("nvidia-cublas-cu12", "12.4.5.8"),
+        ],
+    )
+    probe_cpu = wp.probe_gpu_readiness()
+    assert probe_cpu["cuda_ready"] is False
+    assert "CPU" in probe_cpu["issue"]
+    assert sc._check_gpu()["status"] == sc.WARN
+
+    # 6) PyTorch +cu alinhado com ctranslate2 -> cuda_ready True e OK
+    monkeypatch.setattr(
+        wp,
+        "gpu_library_versions",
+        lambda: [
+            ("ctranslate2", "4.5.0"),
+            ("faster-whisper", "1.1.0"),
+            ("torch", "2.5.1+cu121"),
+        ],
+    )
+    probe_cu = wp.probe_gpu_readiness()
+    assert probe_cu["cuda_ready"] is True
+    assert sc._check_gpu()["status"] == sc.OK
+
+    if not antes_torch:
+        assert "torch" not in sys.modules
+    if not antes_ct2:
+        assert "ctranslate2" not in sys.modules
+
+
+def test_setup_check_sem_jargao_cli_ou_env_no_texto_padrao(monkeypatch, tmp_path):
+    import app.setup_check as sc
+    import app.windows_probe as wp
+
+    monkeypatch.setattr(sc.shutil, "which", lambda name: None)
+    monkeypatch.setattr(sc, "OBS_RECORDINGS_DIR", tmp_path / "obs_ausente")
+    monkeypatch.setattr(sc, "TEMP_DIR", tmp_path / "tmp_ausente")
+    monkeypatch.setattr(
+        wp,
+        "probe_gpu_readiness",
+        lambda: {"has_nvidia": False, "cuda_ready": False, "gpu_label": ""},
+    )
+
+    items = {i["key"]: i for i in sc.run_setup_check()["items"]}
+
+    for key in ("ffmpeg", "mkvtoolnix", "gpu", "obs_folder", "disk"):
+        item = items[key]
+        visivel = f"{item['title']} {item['detail']} {item['fix']}"
+        for proibido in ("winget", "PowerShell", "BANIDO_WHISPER_MODEL", "BANIDO_OBS_DIR", "BANIDO_TEMP_DIR", ".env"):
+            assert proibido not in visivel, f"{proibido!r} vazou em {key}: {visivel}"
+
+    assert items["ffmpeg"]["action"] == "open-installer"
+    assert items["ffmpeg"]["action_label"] == "Baixar instalador oficial"
+    assert "winget install Gyan.FFmpeg" in items["ffmpeg"]["technical"]
+
+    assert items["gpu"]["action"] == "open-env-settings"
+    assert items["gpu"]["action_label"]
+    assert items["obs_folder"]["action"] == "open-env-settings"
+    assert items["obs_folder"]["action_label"]
+    assert items["disk"]["action"] == "open-env-settings"

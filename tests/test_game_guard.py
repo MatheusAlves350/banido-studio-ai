@@ -5,6 +5,15 @@ import time
 from types import SimpleNamespace
 
 
+class _OsNT:
+    """os com name="nt" só para o módulo testado; mudar os.name global quebra o pathlib no Linux."""
+
+    name = "nt"
+
+    def __getattr__(self, attr):
+        return getattr(os, attr)
+
+
 def test_detect_active_obs_recording_ignores_old_hidden_and_excluded(tmp_path):
     from app.game_guard import detect_active_obs_recording
 
@@ -96,9 +105,14 @@ def _make_win32_mock(
     fg_image_path: str | None = r"C:\Games\cs2.exe",
     open_process_handle: int = 777,
     snapshot_handle: int = 555,
+    pid_image_paths: dict[int, str] | None = None,
+    child_windows: list[tuple[int, str, int]] | None = None,
 ):
     closed_handles: list[int] = []
     iter_state = {"idx": 0}
+    handle_to_pid: dict[int, int] = {}
+    next_proc_handle = {"val": open_process_handle}
+    child_map = {ch_hwnd: (cls_name, ch_pid) for ch_hwnd, cls_name, ch_pid in (child_windows or [])}
 
     def CreateToolhelp32Snapshot(flags, pid):
         iter_state["idx"] = 0
@@ -123,15 +137,29 @@ def _make_win32_mock(
         return 1
 
     def OpenProcess(access, inherit, pid):
+        if pid_image_paths is not None:
+            if pid not in pid_image_paths:
+                return 0
+            h = next_proc_handle["val"]
+            next_proc_handle["val"] += 1
+            handle_to_pid[h] = pid
+            return h
         if pid != fg_pid:
             return 0
         return open_process_handle
 
     def QueryFullProcessImageNameW(handle, flags, buf, size_ptr):
-        if not handle or not fg_image_path:
+        if not handle:
             return 0
-        buf.value = fg_image_path
-        size_ptr._obj.value = len(fg_image_path)
+        if pid_image_paths is not None:
+            pid = handle_to_pid.get(handle)
+            img = pid_image_paths.get(pid) if pid is not None else None
+        else:
+            img = fg_image_path
+        if not img:
+            return 0
+        buf.value = img
+        size_ptr._obj.value = len(img)
         return 1
 
     def CloseHandle(handle):
@@ -164,8 +192,26 @@ def _make_win32_mock(
         return 1
 
     def GetWindowThreadProcessId(h, pid_ptr):
-        pid_ptr._obj.value = fg_pid
+        if h in child_map:
+            pid_ptr._obj.value = child_map[h][1]
+        else:
+            pid_ptr._obj.value = fg_pid
         return 1
+
+    def EnumChildWindows(parent_hwnd, callback, lparam):
+        if parent_hwnd != hwnd:
+            return 1
+        for ch_hwnd, _cls_name, _ch_pid in child_windows or []:
+            if not callback(ch_hwnd, lparam):
+                break
+        return 1
+
+    def GetClassNameW(h, buf, max_count):
+        if h not in child_map:
+            return 0
+        cls_name = child_map[h][0]
+        buf.value = cls_name[: max_count - 1]
+        return len(buf.value)
 
     kernel32 = SimpleNamespace(
         CreateToolhelp32Snapshot=CreateToolhelp32Snapshot,
@@ -182,6 +228,8 @@ def _make_win32_mock(
         MonitorFromWindow=MonitorFromWindow,
         GetMonitorInfoW=GetMonitorInfoW,
         GetWindowThreadProcessId=GetWindowThreadProcessId,
+        EnumChildWindows=EnumChildWindows,
+        GetClassNameW=GetClassNameW,
     )
     return SimpleNamespace(kernel32=kernel32, shell32=shell32, user32=user32), closed_handles
 
@@ -189,12 +237,14 @@ def _make_win32_mock(
 def test_list_running_process_names_win32_unicode_without_tasklist(monkeypatch):
     from app import game_guard as gg
 
-    fake_windll, closed = _make_win32_mock([
-        (101, "CS2.exe"),
-        (202, "Ação_Jogo_Ü.exe"),
-        (303, "obs64.exe"),
-    ])
-    monkeypatch.setattr(gg.os, "name", "nt")
+    fake_windll, closed = _make_win32_mock(
+        [
+            (101, "CS2.exe"),
+            (202, "Ação_Jogo_Ü.exe"),
+            (303, "obs64.exe"),
+        ]
+    )
+    monkeypatch.setattr(gg, "os", _OsNT())
     monkeypatch.setattr(gg.ctypes, "windll", fake_windll, raising=False)
     monkeypatch.setattr(
         "subprocess.run",
@@ -210,7 +260,7 @@ def test_list_running_process_names_win32_invalid_handle_returns_empty(monkeypat
     from app import game_guard as gg
 
     fake_windll, closed = _make_win32_mock([], snapshot_handle=gg.INVALID_HANDLE_VALUE)
-    monkeypatch.setattr(gg.os, "name", "nt")
+    monkeypatch.setattr(gg, "os", _OsNT())
     monkeypatch.setattr(gg.ctypes, "windll", fake_windll, raising=False)
 
     assert gg._list_running_process_names() == set()
@@ -220,7 +270,7 @@ def test_list_running_process_names_win32_invalid_handle_returns_empty(monkeypat
 def test_detect_windows_fullscreen_game_d3d_and_borderless(monkeypatch):
     from app import game_guard as gg
 
-    monkeypatch.setattr(gg.os, "name", "nt")
+    monkeypatch.setattr(gg, "os", _OsNT())
 
     # 1. D3D exclusivo (QUNS_RUNNING_D3D_FULL_SCREEN = 3)
     fake_d3d, _ = _make_win32_mock([], quns_state=3, hwnd=0)
@@ -265,7 +315,7 @@ def test_detect_windows_fullscreen_game_d3d_and_borderless(monkeypatch):
 def test_detect_windows_fullscreen_game_ignores_shell_browsers_and_players(monkeypatch):
     from app import game_guard as gg
 
-    monkeypatch.setattr(gg.os, "name", "nt")
+    monkeypatch.setattr(gg, "os", _OsNT())
 
     for ignored in (
         r"C:\Windows\explorer.exe",
@@ -283,7 +333,7 @@ def test_detect_windows_fullscreen_game_ignores_shell_browsers_and_players(monke
 def test_detect_windows_fullscreen_game_handles_win32_errors_safely(monkeypatch):
     from app import game_guard as gg
 
-    monkeypatch.setattr(gg.os, "name", "nt")
+    monkeypatch.setattr(gg, "os", _OsNT())
     monkeypatch.setattr(gg.ctypes, "windll", SimpleNamespace(), raising=False)
     assert gg.detect_windows_fullscreen_game() is False
 
@@ -332,3 +382,242 @@ def test_resume_override_endpoint_requires_token_and_creates_flag(tmp_path, monk
     r = client.post("/api/process/42/resume-override", headers={"X-Banido-Token": token})
     assert r.status_code == 200 and r.json()["success"] is True
     assert (tmp_path / "video_42_work" / "force_resume.flag").exists()
+
+
+def _unix_ts_to_filetime_parts(ts: float) -> tuple[int, int]:
+    from app import game_guard as gg
+
+    ticks = int((ts + gg._SEC_TO_UNIX_EPOCH) * gg._WINDOWS_TICK)
+    return ticks & 0xFFFFFFFF, (ticks >> 32) & 0xFFFFFFFF
+
+
+def test_detect_active_obs_recording_ntfs_sharing_violation_and_release(tmp_path, monkeypatch):
+    from app import game_guard as gg
+
+    now = time.time()
+    rec = tmp_path / "sessao_longa.mkv"
+    rec.write_bytes(b"0")
+    # Simula st_mtime congelado no cache de diretório NTFS há 10 minutos (> 15s)
+    os.utime(rec, (now - 600, now - 600))
+
+    calls: list[tuple] = []
+    closed_handles: list[int] = []
+    state = {"locked": True}
+
+    def CreateFileW(path, access, share_mode, sec_attrs, disp, flags, template):
+        calls.append((path, access, share_mode, sec_attrs, disp, flags, template))
+        if state["locked"]:
+            return gg.INVALID_HANDLE_VALUE
+        return 901
+
+    def GetLastError():
+        return gg.ERROR_SHARING_VIOLATION if state["locked"] else 0
+
+    def GetFileInformationByHandle(handle, info_ptr):
+        assert handle == 901
+        low, high = _unix_ts_to_filetime_parts(now - 600)
+        info = info_ptr._obj
+        info.ftLastWriteTime.dwLowDateTime = low
+        info.ftLastWriteTime.dwHighDateTime = high
+        return 1
+
+    def CloseHandle(handle):
+        closed_handles.append(handle)
+        return 1
+
+    fake_windll = SimpleNamespace(
+        kernel32=SimpleNamespace(
+            CreateFileW=CreateFileW,
+            GetLastError=GetLastError,
+            GetFileInformationByHandle=GetFileInformationByHandle,
+            CloseHandle=CloseHandle,
+        )
+    )
+    monkeypatch.setattr(gg, "os", _OsNT())
+    monkeypatch.setattr(gg.ctypes, "windll", fake_windll, raising=False)
+
+    # 1. Enquanto o OBS mantém o handle de escrita aberto -> ERROR_SHARING_VIOLATION detecta gravação ativa
+    assert gg.detect_active_obs_recording(tmp_path, recent_sec=15.0, now=now) == "sessao_longa.mkv"
+    assert len(calls) == 1
+    _path, access, share_mode, _sec, disp, _flags, _tpl = calls[0]
+    assert access == gg.FILE_READ_ATTRIBUTES
+    assert share_mode == gg.FILE_SHARE_READ
+    assert disp == gg.OPEN_EXISTING
+    assert closed_handles == []
+
+    # Verifica argtypes/restype configurados nas funções NTFS
+    assert CreateFileW.restype is ctypes.c_void_p
+    assert len(CreateFileW.argtypes) == 7
+    assert GetLastError.argtypes == []
+    assert GetLastError.restype is ctypes.c_uint32
+    assert GetFileInformationByHandle.argtypes == [ctypes.c_void_p, ctypes.c_void_p]
+    assert GetFileInformationByHandle.restype is ctypes.c_int
+    assert CloseHandle.argtypes == [ctypes.c_void_p]
+    assert CloseHandle.restype is ctypes.c_int
+
+    # 2. Após o OBS fechar o arquivo -> handle abre, metadado é antigo, fecha handle e retorna None
+    state["locked"] = False
+    assert gg.detect_active_obs_recording(tmp_path, recent_sec=15.0, now=now) is None
+    assert closed_handles == [901]
+
+
+def test_detect_active_obs_recording_ntfs_live_file_info_and_finally_close(tmp_path, monkeypatch):
+    from app import game_guard as gg
+
+    now = time.time()
+    rec = tmp_path / "gravacao_live_info.mp4"
+    rec.write_bytes(b"0")
+    os.utime(rec, (now - 300, now - 300))
+
+    closed_handles: list[int] = []
+    mode = {"raise_on_info": False}
+
+    def CreateFileW(path, access, share_mode, sec_attrs, disp, flags, template):
+        return 902
+
+    def GetLastError():
+        return 0
+
+    def GetFileInformationByHandle(handle, info_ptr):
+        if mode["raise_on_info"]:
+            raise RuntimeError("falha simulada em GetFileInformationByHandle")
+        low, high = _unix_ts_to_filetime_parts(now - 2.0)
+        info = info_ptr._obj
+        info.ftLastWriteTime.dwLowDateTime = low
+        info.ftLastWriteTime.dwHighDateTime = high
+        return 1
+
+    def CloseHandle(handle):
+        closed_handles.append(handle)
+        return 1
+
+    fake_windll = SimpleNamespace(
+        kernel32=SimpleNamespace(
+            CreateFileW=CreateFileW,
+            GetLastError=GetLastError,
+            GetFileInformationByHandle=GetFileInformationByHandle,
+            CloseHandle=CloseHandle,
+        )
+    )
+    monkeypatch.setattr(gg, "os", _OsNT())
+    monkeypatch.setattr(gg.ctypes, "windll", fake_windll, raising=False)
+
+    # Metadados ativos via GetFileInformationByHandle detectam escrita recente mesmo com st_mtime antigo
+    assert gg.detect_active_obs_recording(tmp_path, recent_sec=15.0, now=now) == "gravacao_live_info.mp4"
+    assert closed_handles == [902]
+
+    # Mesmo em erro na consulta de metadados, handle é fechado em finally e não lança exceção
+    mode["raise_on_info"] = True
+    assert gg.detect_active_obs_recording(tmp_path, recent_sec=15.0, now=now) is None
+    assert closed_handles == [902, 902]
+
+
+def test_detect_windows_fullscreen_game_uwp_corewindow_game_and_ignored_apps(monkeypatch):
+    from app import game_guard as gg
+
+    monkeypatch.setattr(gg, "os", _OsNT())
+
+    # 1. Jogo UWP / Xbox Game Pass sob ApplicationFrameHost.exe -> pausa (True)
+    fake_uwp_game, closed_game = _make_win32_mock(
+        [],
+        quns_state=5,
+        hwnd=1001,
+        fg_pid=1000,
+        pid_image_paths={
+            1000: r"C:\Windows\System32\ApplicationFrameHost.exe",
+            5001: r"C:\XboxGames\Forza Horizon 5\Content\ForzaHorizon5.exe",
+        },
+        child_windows=[
+            (2001, "ApplicationFrameInputSinkWindow", 1000),
+            (2002, "Windows.UI.Core.CoreWindow", 1000),  # mesmo PID do host -> ignorar
+            (2003, "Windows.UI.Core.CoreWindow", 5001),  # PID real do jogo
+        ],
+    )
+    monkeypatch.setattr(gg.ctypes, "windll", fake_uwp_game, raising=False)
+    assert gg.detect_windows_fullscreen_game() is True
+    assert len(closed_game) == 2
+
+    # Verifica argtypes/restype das funções UWP
+    assert fake_uwp_game.user32.EnumChildWindows.argtypes == [
+        ctypes.c_void_p,
+        gg._ENUM_WINDOWS_PROC,
+        ctypes.c_void_p,
+    ]
+    assert fake_uwp_game.user32.EnumChildWindows.restype is ctypes.c_int
+    assert fake_uwp_game.user32.GetClassNameW.argtypes == [
+        ctypes.c_void_p,
+        ctypes.c_wchar_p,
+        ctypes.c_int,
+    ]
+    assert fake_uwp_game.user32.GetClassNameW.restype is ctypes.c_int
+
+    # 2. Apps UWP do sistema / reprodutores em _FULLSCREEN_IGNORED_PROCESSES -> não pausa (False)
+    for ignored_uwp in (
+        r"C:\Windows\ImmersiveControlPanel\SystemSettings.exe",
+        r"C:\Program Files\WindowsApps\Microsoft.ZuneVideo\Video.UI.exe",
+        r"C:\Program Files\WindowsApps\Microsoft.ZuneMusic\Microsoft.Media.Player.exe",
+    ):
+        fake_uwp_ignored, closed_ign = _make_win32_mock(
+            [],
+            quns_state=5,
+            hwnd=1001,
+            fg_pid=1000,
+            pid_image_paths={
+                1000: r"C:\Windows\System32\ApplicationFrameHost.exe",
+                5002: ignored_uwp,
+            },
+            child_windows=[
+                (2004, "Windows.UI.Core.CoreWindow", 5002),
+            ],
+        )
+        monkeypatch.setattr(gg.ctypes, "windll", fake_uwp_ignored, raising=False)
+        assert gg.detect_windows_fullscreen_game() is False, f"Deveria ignorar UWP {ignored_uwp}"
+        assert len(closed_ign) == 2
+
+    # 3. ApplicationFrameHost sem janela filha CoreWindow válida -> False
+    fake_uwp_empty, closed_empty = _make_win32_mock(
+        [],
+        quns_state=5,
+        hwnd=1001,
+        fg_pid=1000,
+        pid_image_paths={1000: r"C:\Windows\System32\ApplicationFrameHost.exe"},
+        child_windows=[(2005, "ApplicationFrameInputSinkWindow", 1000)],
+    )
+    monkeypatch.setattr(gg.ctypes, "windll", fake_uwp_empty, raising=False)
+    assert gg.detect_windows_fullscreen_game() is False
+    assert len(closed_empty) == 1
+
+
+def test_win32_x64_argtypes_and_restype_for_priority_and_notification_state(monkeypatch):
+    from app import game_guard as gg
+
+    pseudo_handle_64 = ctypes.c_void_p(-1).value
+    received: dict[str, object] = {}
+
+    def GetCurrentProcess():
+        return pseudo_handle_64
+
+    def SetPriorityClass(handle, priority_class):
+        received["handle"] = handle
+        received["priority_class"] = priority_class
+        return 1
+
+    fake_windll, _ = _make_win32_mock([], quns_state=gg.QUNS_RUNNING_D3D_FULL_SCREEN, hwnd=0)
+    fake_windll.kernel32.GetCurrentProcess = GetCurrentProcess
+    fake_windll.kernel32.SetPriorityClass = SetPriorityClass
+
+    monkeypatch.setattr(gg, "os", _OsNT())
+    monkeypatch.setattr(gg.ctypes, "windll", fake_windll, raising=False)
+
+    assert gg.lower_current_process_priority() is True
+    assert GetCurrentProcess.argtypes == []
+    assert GetCurrentProcess.restype is ctypes.c_void_p
+    assert SetPriorityClass.argtypes == [ctypes.c_void_p, ctypes.c_uint32]
+    assert SetPriorityClass.restype is ctypes.c_int
+    assert received["handle"] == pseudo_handle_64
+    assert received["priority_class"] == gg.BELOW_NORMAL_PRIORITY_CLASS
+
+    assert gg.detect_windows_fullscreen_game() is True
+    sh_query = fake_windll.shell32.SHQueryUserNotificationState
+    assert sh_query.argtypes == [ctypes.c_void_p]
+    assert sh_query.restype is ctypes.c_int32

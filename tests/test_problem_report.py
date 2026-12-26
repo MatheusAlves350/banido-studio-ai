@@ -1,4 +1,5 @@
 """F3: relatório de problema (.zip). Sem GPU, sem modelos e sem rede."""
+
 import io
 import os
 import re
@@ -61,9 +62,20 @@ def test_zip_nao_contem_chaves_falas_nomes_nem_caminhos(ambiente):
     assert nome.startswith("banido-relatorio-") and nome.endswith(".zip")
     arquivos = _conteudo(dados)
     tudo = "\n".join(arquivos.values())
-    for proibido in (CHAVE_GOOGLE, CHAVE_NVIDIA, "AIzaSy", "nvapi-", "conversa privada", "Joaozinho",
-                     "203.0.113.7", "sessao_do_grupo", str(ambiente["obs"]), str(ambiente["base"]),
-                     "MinhaPastaBase", "Gravacoes OBS"):
+    for proibido in (
+        CHAVE_GOOGLE,
+        CHAVE_NVIDIA,
+        "AIzaSy",
+        "nvapi-",
+        "conversa privada",
+        "Joaozinho",
+        "203.0.113.7",
+        "sessao_do_grupo",
+        str(ambiente["obs"]),
+        str(ambiente["base"]),
+        "MinhaPastaBase",
+        "Gravacoes OBS",
+    ):
         assert proibido not in tudo, proibido
 
 
@@ -81,7 +93,8 @@ def test_zip_traz_o_conteudo_prometido(ambiente):
 
 def test_inclui_relatorio_de_queda_do_f1_com_caminhos_trocados(ambiente):
     (ambiente["logs"] / "job_9_crash_report.txt").write_text(
-        f"Código 0xC0000409 em {ambiente['base']}\\models\n", encoding="utf-8")
+        f"Código 0xC0000409 em {ambiente['base']}\\models\n", encoding="utf-8"
+    )
     arquivos = _conteudo(pr.build_problem_zip()[0])
     queda = arquivos["queda/job_9_crash_report.txt"]
     assert "0xC0000409" in queda and "<BASE_DIR>" in queda and str(ambiente["base"]) not in queda
@@ -227,3 +240,27 @@ def test_segredos_muito_curtos_nao_corrompem_logs(ambiente, monkeypatch):
     limpo = pr.clean(texto)
     assert limpo == texto
     assert pr.scan_for_leaks({"logs/job_1.log": limpo}) == []
+
+
+def test_zip_preserva_versoes_nvidia_quatro_numeros_sem_disparar_report_blocked(ambiente, monkeypatch):
+    import app.diagnostics as diag
+
+    versoes_gpu = [
+        ("ctranslate2", "4.5.0"),
+        ("faster-whisper", "1.1.0"),
+        ("torch", "2.5.1+cu121"),
+        ("nvidia-cudnn-cu12", "9.1.0.70"),
+        ("nvidia-cublas-cu12", "12.1.3.1"),
+    ]
+    monkeypatch.setattr(pr, "gpu_library_versions", lambda: versoes_gpu)
+    monkeypatch.setattr(diag, "gpu_library_versions", lambda: versoes_gpu)
+
+    dados, _ = pr.build_problem_zip()
+    arquivos = _conteudo(dados)
+
+    assert "- nvidia-cudnn-cu12: 9.1.0.70" in arquivos["ambiente.txt"]
+    assert "- nvidia-cublas-cu12: 12.1.3.1" in arquivos["ambiente.txt"]
+    assert "nvidia-cudnn-cu12 `9.1.0.70`" in arquivos["diagnostico.txt"]
+    assert "nvidia-cublas-cu12 `12.1.3.1`" in arquivos["diagnostico.txt"]
+    assert "<IP>" not in arquivos["ambiente.txt"]
+    assert pr.scan_for_leaks(arquivos) == []

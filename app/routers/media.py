@@ -1,5 +1,7 @@
 """Rotas de mídia: renomear, prévia de áudio, cortes e capítulos."""
+
 import math
+from typing import Literal
 from fastapi import APIRouter
 from pathlib import Path
 from fastapi import HTTPException
@@ -7,20 +9,13 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from app import config, cut_batch, security
 
-from app.config import (
-    TEMP_DIR
-)
-from app.database import (
-    get_video_by_id, update_video_paths_after_rename
-)
+from app.config import TEMP_DIR
+from app.database import get_video_by_id, get_video_data_fields, update_video_paths_after_rename
+from app.ai.validator import probe_video_format
 from app.ai.youtube import build_chapters_text
-from app.lossless_media import (
-    rename_mkv_and_srt, export_lossless_highlight, embed_chapters_into_mkv
-)
+from app.lossless_media import rename_mkv_and_srt, export_lossless_highlight, embed_chapters_into_mkv
 from app.clip_preview import build_preview_proxy, clamp_window
-from app.voice_bank import (
-    extract_highlight_preview_wav
-)
+from app.voice_bank import extract_highlight_preview_wav
 from app.worker_control import (
     _ensure_not_busy,
 )
@@ -61,7 +56,7 @@ def rename_video(video_id: int, req: RenameRequest):
         new_file_path=res["new_path"],
         new_srt_path=res.get("srt_path"),
         chosen_title=req.title,
-        game_name=effective_game
+        game_name=effective_game,
     )
     return res
 
@@ -93,8 +88,28 @@ def preview_highlight_audio(video_id: int, start: float = 0.0, end: float = 15.0
     return FileResponse(str(preview_wav), media_type="audio/wav", filename=preview_wav.name)
 
 
+def _preview_fps_header(mkv_path: Path) -> str:
+    """Lê o FPS de origem via ffprobe (com cache) e recorre a 30 quando indisponível."""
+    info = probe_video_format(mkv_path) or {}
+    raw_fps = info.get("fps")
+    try:
+        fps = float(raw_fps) if raw_fps is not None else 0.0
+    except (TypeError, ValueError):
+        fps = 0.0
+    if not math.isfinite(fps) or fps <= 0.0:
+        fps = 30.0
+    return f"{round(fps, 2):g}"
+
+
 @router.get("/api/video/preview/{video_id}")
-def preview_clip_video(video_id: int, start: float = 0.0, end: float = 15.0):
+def preview_clip_video(
+    video_id: int,
+    start: float = 0.0,
+    end: float = 15.0,
+    orientation: Literal["16_9", "9_16"] = "16_9",
+    vertical_layout: Literal["center_crop", "blur_pad", "split_screen"] = "center_crop",
+    cam_corner: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_left",
+):
     """C1: prévia leve (360p, até 2 min) do trecho para conferir início e fim antes de exportar."""
     video = get_video_by_id(video_id, include_data=False)
     if not video:
@@ -103,14 +118,32 @@ def preview_clip_video(video_id: int, start: float = 0.0, end: float = 15.0):
     if not mkv_path.exists():
         raise HTTPException(status_code=404, detail="Arquivo MKV não encontrado no disco")
 
-    s, e = clamp_window(_tempo_finito(start, "start"), _tempo_finito(end, "end"), float(video.get("duration_sec") or 0.0))
+    s, e = clamp_window(
+        _tempo_finito(start, "start"), _tempo_finito(end, "end"), float(video.get("duration_sec") or 0.0)
+    )
     preview_dir = TEMP_DIR / "previews"
-    preview_mp4 = preview_dir / f"clip_v{video_id}_{int(video.get('mtime') or 0)}_{int(s * 10)}_{int(e * 10)}.mp4"
+    layout_suffix = f"_{orientation}_{vertical_layout}_{cam_corner}" if orientation == "9_16" else ""
+    preview_mp4 = (
+        preview_dir / f"clip_v{video_id}_{int(video.get('mtime') or 0)}_{int(s * 10)}_{int(e * 10)}{layout_suffix}.mp4"
+    )
     if not preview_mp4.exists() or preview_mp4.stat().st_size <= 1000:
-        if not build_preview_proxy(mkv_path, s, e, preview_mp4):
+        if not build_preview_proxy(
+            mkv_path,
+            s,
+            e,
+            preview_mp4,
+            orientation=orientation,
+            vertical_layout=vertical_layout,
+            cam_corner=cam_corner,
+        ):
             raise HTTPException(status_code=500, detail="Não foi possível gerar a prévia do trecho.")
         security.prune_directory(preview_dir)
-    return FileResponse(str(preview_mp4), media_type="video/mp4", filename=preview_mp4.name)
+    return FileResponse(
+        str(preview_mp4),
+        media_type="video/mp4",
+        filename=preview_mp4.name,
+        headers={"X-Video-Fps": _preview_fps_header(mkv_path)},
+    )
 
 
 class CutRequest(BaseModel):
@@ -121,12 +154,16 @@ class CutRequest(BaseModel):
     boost_discord: bool = True
     keep_all_tracks: bool = False
     exact_cut: bool = False
+    orientation: Literal["16_9", "9_16"] = "16_9"
+    container: Literal["mkv", "mp4"] = "mkv"
+    vertical_layout: Literal["center_crop", "blur_pad", "split_screen"] = "center_crop"
+    cam_corner: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_left"
 
 
 @router.post("/api/cut")
 def cut_highlight(req: CutRequest):
     _ensure_not_busy(req.video_id, "exportar cortes deste vídeo")
-    video = get_video_by_id(req.video_id)
+    video = get_video_by_id(req.video_id, include_data=False)
     if not video:
         raise HTTPException(status_code=404, detail="Vídeo não encontrado")
 
@@ -138,16 +175,24 @@ def cut_highlight(req: CutRequest):
     # Mesma conferência de espaço do corte em lote (C3): um corte longo sem recodificar enche o disco.
     needed = cut_batch.estimate_batch_bytes(
         [{"start_sec": req.start_sec, "end_sec": req.end_sec}],
-        int(video.get("file_size_bytes") or 0), float(video.get("duration_sec") or 0.0),
+        int(video.get("file_size_bytes") or 0),
+        float(video.get("duration_sec") or 0.0),
     )
     space_error = cut_batch.check_free_space(needed)
     if space_error:
         raise HTTPException(status_code=409, detail=space_error)
     res = export_lossless_highlight(
-        mkv_path, req.start_sec, req.end_sec, req.title,
+        mkv_path,
+        req.start_sec,
+        req.end_sec,
+        req.title,
         boost_discord=req.boost_discord,
         keep_all_tracks=req.keep_all_tracks,
         exact_cut=req.exact_cut,
+        orientation=req.orientation,
+        container=req.container,
+        vertical_layout=req.vertical_layout,
+        cam_corner=req.cam_corner,
     )
     if not res["success"]:
         raise HTTPException(status_code=500, detail=res.get("error", "Erro ao exportar corte"))
@@ -166,6 +211,10 @@ class CutBatchRequest(BaseModel):
     boost_discord: bool = True
     keep_all_tracks: bool = False
     exact_cut: bool = False
+    orientation: Literal["16_9", "9_16"] = "16_9"
+    container: Literal["mkv", "mp4"] = "mkv"
+    vertical_layout: Literal["center_crop", "blur_pad", "split_screen"] = "center_crop"
+    cam_corner: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_left"
 
 
 @router.post("/api/cut/batch")
@@ -180,11 +229,17 @@ def start_cut_batch(req: CutBatchRequest):
         raise HTTPException(status_code=404, detail="Arquivo MKV não encontrado no disco")
     try:
         job_id = cut_batch.start_batch(
-            req.video_id, mkv_path, [i.model_dump() for i in req.items],
+            req.video_id,
+            mkv_path,
+            [i.model_dump() for i in req.items],
             options={
                 "boost_discord": req.boost_discord,
                 "keep_all_tracks": req.keep_all_tracks,
                 "exact_cut": req.exact_cut,
+                "orientation": req.orientation,
+                "container": req.container,
+                "vertical_layout": req.vertical_layout,
+                "cam_corner": req.cam_corner,
             },
             busy_check=lambda: _ensure_not_busy(req.video_id, "exportar cortes deste vídeo"),
             source_bytes=int(video.get("file_size_bytes") or 0),
@@ -220,8 +275,8 @@ class EmbedChaptersRequest(BaseModel):
 @router.post("/api/embed-chapters/{video_id}")
 def embed_chapters(video_id: int, req: EmbedChaptersRequest):
     _ensure_not_busy(video_id, "embutir capítulos neste MKV")
-    video = get_video_by_id(video_id)
-    if not video or not video.get("data"):
+    video = get_video_data_fields(video_id, ("chapters", "highlights"))
+    if not video or not video.get("has_data"):
         raise HTTPException(status_code=404, detail="Vídeo ou dados de capítulos não encontrados")
 
     mode = (req.mode or "both").strip().lower()
@@ -231,10 +286,7 @@ def embed_chapters(video_id: int, req: EmbedChaptersRequest):
     mkv_path = Path(video["file_path"])
     data = video["data"]
     res = embed_chapters_into_mkv(
-        mkv_path=mkv_path,
-        chapters=data.get("chapters") or [],
-        highlights=data.get("highlights") or [],
-        mode=mode
+        mkv_path=mkv_path, chapters=data.get("chapters") or [], highlights=data.get("highlights") or [], mode=mode
     )
     if not res.get("success"):
         raise HTTPException(status_code=500, detail=res.get("error", "Erro ao embutir capítulos no MKV"))
@@ -242,9 +294,11 @@ def embed_chapters(video_id: int, req: EmbedChaptersRequest):
 
 
 def _chapters_text_for_video(video_id: int):
-    video = get_video_by_id(video_id)
-    if not video or not video.get("data") or not video["data"].get("chapters"):
-        raise HTTPException(status_code=404, detail="Esta gravação ainda não tem capítulos. Analise o vídeo com a IA primeiro.")
+    video = get_video_data_fields(video_id, ("chapters",))
+    if not video or not video.get("has_data") or not video["data"].get("chapters"):
+        raise HTTPException(
+            status_code=404, detail="Esta gravação ainda não tem capítulos. Analise o vídeo com a IA primeiro."
+        )
     text = build_chapters_text(video["data"]["chapters"], duration_sec=video.get("duration_sec"))
     count = len(text.splitlines())
     warning = None
@@ -272,7 +326,9 @@ def export_chapters_txt(video_id: int):
         config.OBS_RECORDINGS_DIR,
     )
     if out_path is None:
-        raise HTTPException(status_code=400, detail="Caminho do arquivo de capítulos fora da pasta de gravações permitida.")
+        raise HTTPException(
+            status_code=400, detail="Caminho do arquivo de capítulos fora da pasta de gravações permitida."
+        )
     try:
         out_path.write_text(text + "\n", encoding="utf-8")
     except OSError as e:

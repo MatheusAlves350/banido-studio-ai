@@ -10,7 +10,11 @@ pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git não in
 def _git(cwd: Path, *args: str) -> str:
     res = subprocess.run(
         ["git", "-c", "user.name=Teste", "-c", "user.email=teste@example.com", *args],
-        cwd=str(cwd), capture_output=True, text=True, encoding="utf-8", check=True
+        cwd=str(cwd),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
     )
     return res.stdout.strip()
 
@@ -42,6 +46,7 @@ def _publish(seed: Path, filename: str, content: str, message: str):
 
 def test_up_to_date(repos):
     from app import updater
+
     info = updater.check_for_updates(root=repos["local"])
     assert info["error"] == ""
     assert info["local"]["mode"] == "git"
@@ -52,6 +57,7 @@ def test_up_to_date(repos):
 
 def test_detects_and_applies_update(repos):
     from app import updater
+
     _publish(repos["seed"], "README.md", "v2\n", "Melhora a interface")
 
     info = updater.check_for_updates(root=repos["local"])
@@ -71,6 +77,7 @@ def test_detects_and_applies_update(repos):
 
 def test_local_changes_block_update(repos):
     from app import updater
+
     _publish(repos["seed"], "README.md", "v2\n", "Atualização")
     (repos["local"] / "README.md").write_text("editado pelo usuário\n", encoding="utf-8")
 
@@ -88,6 +95,7 @@ def test_local_changes_block_update(repos):
 
 def test_requirements_change_is_flagged(repos):
     from app import updater
+
     _publish(repos["seed"], "requirements.txt", "fastapi\nhttpx\n", "Nova dependência")
     info = updater.check_for_updates(root=repos["local"])
     assert info["requirements_changed"] is True
@@ -95,6 +103,7 @@ def test_requirements_change_is_flagged(repos):
 
 def test_zip_install_without_git(tmp_path, monkeypatch):
     from app import updater
+
     monkeypatch.setattr(updater, "_fetch_github_latest_commit", lambda: {"sha": "abc1234", "date": "", "subject": "x"})
     info = updater.check_for_updates(root=tmp_path)
     assert info["local"]["mode"] == "zip"
@@ -109,8 +118,7 @@ def test_build_torch_constraints_pins_torch_and_torchaudio(tmp_path, monkeypatch
 
     fake_out = "fastapi==0.115.0\ntorch==2.5.1+cu121\ntorchaudio==2.5.1+cu121\nnumpy==1.26.4\n"
     monkeypatch.setattr(
-        updater.subprocess, "run",
-        lambda *a, **kw: SimpleNamespace(returncode=0, stdout=fake_out, stderr="")
+        updater.subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=0, stdout=fake_out, stderr="")
     )
     c_path = updater._build_torch_constraints("python", tmp_path)
     assert c_path is not None and c_path.exists()
@@ -122,7 +130,9 @@ def test_update_endpoints_require_token_and_idle(monkeypatch):
     from fastapi.testclient import TestClient
     from app import main as app_main
 
-    monkeypatch.setattr(app_main.updater, "check_for_updates", lambda force=False: {"update_available": False, "local": {}})
+    monkeypatch.setattr(
+        app_main.updater, "check_for_updates", lambda force=False: {"update_available": False, "local": {}}
+    )
     client = TestClient(app_main.app)
 
     # Desde a correção da issue #7, o GET de status também exige o token (ele pode disparar git fetch)

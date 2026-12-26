@@ -24,21 +24,83 @@ Aplicativo **local** (Windows, abre no navegador) que transforma gravações `.m
 
 ## 3. Comandos
 
-O programa é suportado somente no Windows. O CI roda lint, tipos e testes em Linux e repete os testes em Windows, com Python 3.11 e Node 20, sem torch, Whisper ou SpeechBrain.
+O programa é suportado somente no Windows. O CI (`.github/workflows/ci.yml`) roda `lint-and-test` em `ubuntu-latest` e `windows-test` em `windows-latest` (com Python 3.11 e Node 20, sem torch, Whisper ou SpeechBrain) e consolida ambos no job agregador `ci-gate`.
+
+- **Proteção da branch `main` (`ci-gate`):** o job `ci-gate` (`needs: [lint-and-test, windows-test]`, `if: always()`) exige resultado `success` em todos os jobs obrigatórios e atua como status check único no ruleset `Proteger main` (`id: 28038928`). Ao adicionar qualquer novo job crítico em `.github/workflows/ci.yml`, conecte-o à lista `needs` e à verificação de resultados do `ci-gate` no mesmo PR para que ele passe a bloquear merges automaticamente.
 
 ```bash
 pip install -r requirements-dev.txt
 export BANIDO_BASE_DIR=/tmp/banido_data BANIDO_OBS_DIR=/tmp/banido_obs BANIDO_TEMP_DIR=/tmp/banido_tmp
 
 mypy app
+python -c "import ast, pathlib; [ast.parse(f.read_text(encoding='utf-8'), filename=str(f)) for f in pathlib.Path('app').rglob('*.py')]"
 find app/static -name '*.js' -print0 | xargs -0 -n1 node --check
+biome lint app/static                          # binário único (versão fixada em biome.json / ci.yml)
 ruff check app tests
+coverage run -m pytest -q -m "not benchmark" && coverage report   # piso: 55%
+```
+
+- **Rodar microbenchmarks sob demanda:** `pytest -m benchmark` (executa localmente os benchmarks de tempo de parede excluídos do CI padrão).
+No Windows (equivalente ao `windows-test`), além de `pytest -q --tb=short`, valide a sintaxe dos scripts PowerShell em `installer/` (`Instalar.ps1`, `InstalarSemPerguntas.ps1` e `Desinstalar.ps1`) via `[System.Management.Automation.Language.Parser]::ParseFile(...)`.
+
+- **Auditar e atualizar o ruleset `Proteger main` (`id: 28038928`):** aplicar a troca de `required_status_checks` em duas etapas seguras — primeiro mesclar a criação de `ci-gate` em `main` e aguardar uma execução verde; depois executar o `PUT` abaixo preservando `enforcement: active`, `deletion` e `non_fast_forward`:
+
+```bash
+# Auditar o ruleset atual (antes e depois da atualização)
+gh api repos/MatheusAlves350/banido-studio-ai/rulesets/28038928 \
+  --jq '{id, name, target, enforcement, conditions, bypass_actors, rules}'
+
+# Atualizar required_status_checks para exigir ci-gate preservando deletion e non_fast_forward
+gh api repos/MatheusAlves350/banido-studio-ai/rulesets/28038928 \
+  --jq '{
+    name,
+    target,
+    enforcement,
+    conditions,
+    bypass_actors: (.bypass_actors // []),
+    rules: (
+      .rules | map(
+        if .type == "required_status_checks" then
+          .parameters.required_status_checks = [{"context": "ci-gate"}]
+        else
+          .
+        end
+      )
+    )
+  }' | gh api --method PUT repos/MatheusAlves350/banido-studio-ai/rulesets/28038928 --input -
+```
+
+- **Instalador Windows (PowerShell + Inno Setup):** no Windows (PowerShell 7 / `pwsh`), valide sintaxe, análise estática e compilação antes de abrir PR:
+
+```powershell
+# 1. Verificação sintática dos scripts PowerShell
+Get-ChildItem installer -Filter '*.ps1' | ForEach-Object {
+  $t = $null; $e = $null
+  [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$t, [ref]$e)
+  if ($e) { throw "$($_.Name): $($e | Out-String)" }
+}
+
+# 2. Análise estática com PSScriptAnalyzer
+Install-Module -Name PSScriptAnalyzer -Scope CurrentUser -Force -Repository PSGallery
+Get-ChildItem installer -Filter '*.ps1' | ForEach-Object {
+  Invoke-ScriptAnalyzer -Path $_.FullName -Settings installer/PSScriptAnalyzerSettings.psd1
+}
+
+# 3. Compilar installer/banido_studio.iss (requer Inno Setup 6.7.1; adicione -InstallInnoSetup para instalar via Chocolatey)
+./installer/build_installer.ps1 -Version 0.0.0-dev
+```
+
+- **Biome local (sem `node_modules`):** baixe o binário da versão fixada em `biome.json` (ex.: `curl -sSL -o /tmp/biome https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.12/biome-linux-x64 && chmod +x /tmp/biome`) e execute `/tmp/biome lint app/static` (ou `biome lint app/static` se estiver no `PATH`).
+ruff format --check app tests                  # formatar localmente: ruff format app tests
+pytest -q
 coverage run -m pytest -q && coverage report   # piso: 55%
 ```
 
+- **Pre-commit local:** `.pre-commit-config.yaml` executa `ruff check` e `ruff format --check` usando o ambiente Python ativo (`pre-commit install` / `pre-commit run --all-files`).
+
 - **Rodar o painel:** `python -m app.main` (ou `Iniciar_Banido_Studio.bat`), em `http://127.0.0.1:8765`.
 - **Instalação completa:** `requirements.txt`, com PyTorch CUDA instalado antes. Ver `README.md`.
-- **Release:** `.github/workflows/release.yml` compila o instalador (Inno Setup) em Windows quando uma tag `v*` é enviada.
+- **Release:** `.github/workflows/release.yml` compila o instalador (Inno Setup 6.7.1) em Windows via `installer/build_installer.ps1` quando uma tag `v*` é enviada.
 
 ## 4. Arquitetura
 

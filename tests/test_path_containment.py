@@ -1,4 +1,5 @@
 """Testes de contenção de diretórios (CWE-22) no helper compartilhado e em todos os sinks de caminho."""
+
 import os
 import pytest
 from fastapi import HTTPException
@@ -73,6 +74,18 @@ def test_media_rename_e_export_chapters_rejeitam_caminhos_fora_de_obs_dir(tmp_pa
             "data": {"chapters": [{"timestamp": "00:00:00", "title": "Início"}]},
         },
     )
+    monkeypatch.setattr(
+        media,
+        "get_video_data_fields",
+        lambda vid, fields: {
+            "id": vid,
+            "file_path": str(outside_mkv),
+            "duration_sec": 60.0,
+            "mtime": 0.0,
+            "has_data": True,
+            "data": {"chapters": [{"timestamp": "00:00:00", "title": "Início"}]},
+        },
+    )
 
     with pytest.raises(HTTPException) as err_rename:
         media.rename_video(1, media.RenameRequest(title="Novo", game_name="Jogo"))
@@ -95,8 +108,12 @@ def test_confirm_speaker_e_transcript_persist_rejeitam_file_path_e_srt_fora_de_o
     monkeypatch.setattr(config, "OBS_RECORDINGS_DIR", obs_dir)
     monkeypatch.setattr(voices, "_ensure_not_busy", lambda vid, desc: None)
     monkeypatch.setattr(voices, "resolve_canonical_friend_name", lambda nome: nome)
-    monkeypatch.setattr(voices, "export_srt_file", lambda segs, p: (_ for _ in ()).throw(AssertionError("não deveria gravar")))
-    monkeypatch.setattr(transcript, "export_srt_file", lambda segs, p: (_ for _ in ()).throw(AssertionError("não deveria gravar")))
+    monkeypatch.setattr(
+        voices, "export_srt_file", lambda segs, p: (_ for _ in ()).throw(AssertionError("não deveria gravar"))
+    )
+    monkeypatch.setattr(
+        transcript, "export_srt_file", lambda segs, p: (_ for _ in ()).throw(AssertionError("não deveria gravar"))
+    )
 
     # Caso 1: file_path fora de OBS_RECORDINGS_DIR
     bad_video_file = {

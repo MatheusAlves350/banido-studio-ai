@@ -8,24 +8,66 @@
     // ------------------------------------------------------------------
     // Primeiros passos
     // ------------------------------------------------------------------
-    const STATUS_TEXT = { ok: "Tudo certo", warn: "Atenção", error: "Precisa resolver" };
+    function setSetupCheckVisible(visible) {
+        const section = $("setup-check") || document.querySelector(".setup-check");
+        if (section) section.hidden = !visible;
+    }
 
     async function loadSetupCheck() {
+        const inlineCard = $("setup-inline-card");
+        if (inlineCard && !inlineCard.hidden) return;
         const list = $("setup-items");
         const summary = $("setup-summary");
         const btn = $("btn-setup-recheck");
         if (!list) return;
+        setSetupCheckVisible(true);
         if (btn) { btn.disabled = true; btn.textContent = "Verificando..."; }
         try {
-            const res = await fetch("/api/setup/check", { cache: "no-store" });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+            const data = await apiJson("/api/setup/check", { cache: "no-store" });
             renderSetup(data);
         } catch (e) {
-            summary.textContent = "Não foi possível verificar agora. O servidor está aberto?";
+            summary.textContent = "Não foi possível verificar agora: " + formatApiError(e, "O servidor está aberto?");
         } finally {
             if (btn) { btn.disabled = false; btn.textContent = "Verificar de novo"; }
         }
+    }
+
+    function buildSetupAction(item) {
+        if (item.status === "ok" || !item.action) return null;
+        const defaultLabels = {
+            "open-settings": "Abrir configurações",
+            "open-env-settings": "Abrir configurações avançadas",
+            "open-installer": "Baixar instalador oficial",
+        };
+        const label = item.action_label || defaultLabels[item.action] || "Abrir configurações";
+        if (item.action === "open-installer") {
+            const rawUrl = typeof item.action_url === "string" && /^https:\/\//i.test(item.action_url)
+                ? item.action_url
+                : "https://github.com/MatheusAlves350/banido-studio-ai/releases/latest";
+            const a = document.createElement("a");
+            a.className = "btn-secondary btn-sm setup-action";
+            a.href = rawUrl;
+            a.target = "_blank";
+            a.rel = "noopener";
+            a.textContent = label;
+            return a;
+        }
+        if (item.action === "open-settings" || item.action === "open-env-settings") {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn-secondary btn-sm setup-action";
+            btn.dataset.action = item.action;
+            btn.textContent = label;
+            btn.addEventListener("click", () => {
+                if (item.action === "open-env-settings" && window.BanidoEnvSettings && typeof window.BanidoEnvSettings.open === "function") {
+                    window.BanidoEnvSettings.open();
+                } else {
+                    $("btn-open-settings")?.click();
+                }
+            });
+            return btn;
+        }
+        return null;
     }
 
     function renderSetup(data) {
@@ -33,7 +75,7 @@
         const summary = $("setup-summary");
         const items = data.items || [];
         const order = { error: 0, warn: 1, ok: 2 };
-        const sorted = items.toSorted((a, b) => order[a.status] - order[b.status]);
+        const sorted = items.toSorted((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9));
         const pending = items.filter(i => i.status !== "ok");
 
         if (data.errors > 0) {
@@ -49,20 +91,63 @@
             summary.className = "setup-summary is-ok";
         }
 
-        list.innerHTML = sorted.map(i => `
-            <li class="setup-item is-${escapeHtml(i.status)}">
-                <span class="setup-dot" aria-hidden="true"></span>
-                <div class="setup-body">
-                    <div class="setup-title"><span class="sr-only">${escapeHtml(STATUS_TEXT[i.status] || "")}: </span>${escapeHtml(i.title)}</div>
-                    ${i.detail ? `<div class="setup-detail">${escapeHtml(i.detail)}</div>` : ""}
-                    ${i.status !== "ok" && i.fix ? `<div class="setup-fix">${escapeHtml(i.fix)}</div>` : ""}
-                    ${i.status !== "ok" && i.action === "open-settings" ? `<button type="button" class="btn-secondary btn-sm setup-action" data-action="open-settings">Abrir configurações</button>` : ""}
-                </div>
-            </li>`).join("");
+        const nodes = sorted.map((i) => {
+            const status = i.status === "ok" || i.status === "warn" || i.status === "error" ? i.status : "warn";
+            const li = document.createElement("li");
+            li.className = `setup-item is-${status}`;
 
-        list.querySelectorAll('[data-action="open-settings"]').forEach(b => {
-            b.addEventListener("click", () => $("btn-open-settings")?.click());
+            const body = document.createElement("div");
+            body.className = "setup-body";
+
+            const indicator = createStatusIndicator(status, { className: "setup-status" });
+            if (indicator) body.appendChild(indicator);
+
+            const titleEl = document.createElement("div");
+            titleEl.className = "setup-title";
+            titleEl.textContent = i.title || "";
+            body.appendChild(titleEl);
+
+            if (i.detail) {
+                const detailEl = document.createElement("div");
+                detailEl.className = "setup-detail";
+                detailEl.textContent = i.detail;
+                body.appendChild(detailEl);
+            }
+
+            if (status !== "ok" && i.fix) {
+                const fixEl = document.createElement("div");
+                fixEl.className = "setup-fix";
+                fixEl.textContent = i.fix;
+                body.appendChild(fixEl);
+            }
+
+            const actionEl = buildSetupAction(i);
+            let techEl = null;
+            if (status !== "ok" && i.technical) {
+                techEl = document.createElement("details");
+                techEl.className = "setup-tech";
+                const sum = document.createElement("summary");
+                sum.textContent = "Ver detalhes técnicos";
+                const pre = document.createElement("pre");
+                pre.className = "setup-tech-text";
+                pre.textContent = i.technical;
+                techEl.appendChild(sum);
+                techEl.appendChild(pre);
+            }
+
+            if (actionEl || techEl) {
+                const actionsWrap = document.createElement("div");
+                actionsWrap.className = "setup-actions";
+                if (actionEl) actionsWrap.appendChild(actionEl);
+                if (techEl) actionsWrap.appendChild(techEl);
+                body.appendChild(actionsWrap);
+            }
+
+            li.appendChild(body);
+            return li;
         });
+
+        list.replaceChildren(...nodes);
     }
 
     // ------------------------------------------------------------------
@@ -116,6 +201,7 @@
             if (panel?.id) selectTab(panel.id);
         });
 
+        window.selectResultTab = selectTab;
         selectTab("tab-titulo");
     }
 
@@ -123,7 +209,7 @@
     // Etapas (1 jogo, 2 processar, 3 vozes, 4 publicar)
     // ------------------------------------------------------------------
     function isShown(el) {
-        return !!el && el.style.display !== "none" && el.offsetParent !== null;
+        return !!el && !el.hidden && el.style.display !== "none";
     }
 
     function pendingVoices() {
@@ -133,9 +219,10 @@
     }
 
     function computeSteps() {
+        const workspaceVisible = isShown($("video-workspace"));
         const game = ($("custom-game-input")?.value || "").trim();
-        const processing = isShown($("progress-container"));
-        const done = isShown($("results-container"));
+        const processing = workspaceVisible && isShown($("progress-container"));
+        const done = workspaceVisible && isShown($("results-container"));
         const voices = pendingVoices();
 
         const state = {
@@ -148,22 +235,41 @@
         return { state, current, voices, done };
     }
 
+    function syncClass(el, cls, expected) {
+        const shouldHave = Boolean(expected);
+        if (el.classList.contains(cls) !== shouldHave) {
+            el.classList.toggle(cls, shouldHave);
+        }
+    }
+
     function renderSteps() {
         const nav = $("flow-steps");
         if (!nav) return;
         const { state, current, voices } = computeSteps();
         nav.querySelectorAll(".flow-step").forEach(btn => {
             const n = Number(btn.dataset.step);
-            btn.classList.remove("is-done", "is-current", "is-locked", "is-running");
-            if (state[n] === "done") btn.classList.add("is-done");
-            if (state[n] === "locked") btn.classList.add("is-locked");
-            if (state[n] === "running") btn.classList.add("is-running");
-            if (n === current) btn.classList.add("is-current");
-            btn.setAttribute("aria-current", n === current ? "step" : "false");
-            btn.disabled = state[n] === "locked";
+            syncClass(btn, "is-done", state[n] === "done");
+            syncClass(btn, "is-locked", state[n] === "locked");
+            syncClass(btn, "is-running", state[n] === "running");
+            syncClass(btn, "is-current", n === current);
+
+            const nextAria = n === current ? "step" : "false";
+            if (btn.getAttribute("aria-current") !== nextAria) {
+                btn.setAttribute("aria-current", nextAria);
+            }
+
+            const nextDisabled = state[n] === "locked";
+            if (btn.disabled !== nextDisabled) {
+                btn.disabled = nextDisabled;
+            }
         });
         const count = $("tab-count-vozes");
-        if (count) count.textContent = voices > 0 ? String(voices) : "";
+        if (count) {
+            const nextCount = voices > 0 ? String(voices) : "";
+            if (count.textContent !== nextCount) {
+                count.textContent = nextCount;
+            }
+        }
     }
 
     function setupSteps() {
@@ -175,6 +281,9 @@
                     selectTab(btn.dataset.tab);
                     scrollIntoViewRespectingMotion(document.querySelector(".tabs"), { block: "start" });
                 } else if (btn.dataset.target) {
+                    if (btn.dataset.target === "step-setup" && typeof setSetupExpanded === "function") {
+                        setSetupExpanded(true);
+                    }
                     scrollIntoViewRespectingMotion($(btn.dataset.target), { block: "start" });
                     if (btn.dataset.step === "1") $("custom-game-input")?.focus();
                 }
@@ -183,12 +292,33 @@
 
         let timer = null;
         const schedule = () => { clearTimeout(timer); timer = setTimeout(renderSteps, 120); };
-        const ws = $("video-workspace");
-        if (ws) {
-            new MutationObserver(schedule).observe(ws, {
-                subtree: true, childList: true, attributes: true, attributeFilter: ["style", "class"]
+        const isInsideFlowSteps = (node) => !!node && (node === nav || (typeof nav.contains === "function" && nav.contains(node)));
+        const onMutations = (records) => {
+            if (!Array.isArray(records) || !records.some((r) => !isInsideFlowSteps(r.target))) return;
+            schedule();
+        };
+
+        const observer = new MutationObserver(onMutations);
+        const styleObsConfig = { attributes: true, attributeFilter: ["style"] };
+        [$("video-workspace"), $("progress-container"), $("results-container")].forEach((el) => {
+            if (el) observer.observe(el, styleObsConfig);
+        });
+
+        const speakersGrid = $("speakers-grid");
+        if (speakersGrid) {
+            observer.observe(speakersGrid, { childList: true });
+        }
+
+        const quickGamesChips = $("quick-games-chips");
+        if (quickGamesChips) {
+            observer.observe(quickGamesChips, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ["class"],
             });
         }
+
         $("custom-game-input")?.addEventListener("input", schedule);
         renderSteps();
     }
@@ -287,7 +417,7 @@
                             trigger.dataset.escDismissed = "1";
                         });
                     }
-                    try { pop.hidePopover(); } catch (_) {}
+                    try { pop.hidePopover(); } catch (_) { /* popover já fechado */ }
                 });
             }, true);
             return;
@@ -326,14 +456,13 @@
         });
     }
 
-    window.BanidoGuide = { loadSetupCheck };
+    window.BanidoGuide = { loadSetupCheck, setSetupCheckVisible };
 
     document.addEventListener("DOMContentLoaded", () => {
         setupTabs();
         setupSteps();
         setupVideoChangeReset();
         setupHelp();
-        loadSetupCheck();
         $("btn-setup-recheck")?.addEventListener("click", loadSetupCheck);
     });
 })();

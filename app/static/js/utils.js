@@ -31,6 +31,14 @@ function escapeHtml(str) {
         .replace(/'/g, "&#39;");
 }
 
+function normalizeSearchText(str) {
+    return String(str == null ? "" : str)
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .trim();
+}
+
 // Nome amigável: "2026-11-20 21-14-03 - Overwatch 2 - Título.mkv" -> título + "qui., 20/11/2026 às 21:14"
 const _recordingWeekdayFormatter = new Intl.DateTimeFormat("pt-BR", { weekday: "short" });
 const _describeRecordingCache = new Map();
@@ -235,6 +243,152 @@ function confirmDialog({
     });
 }
 
+function promptDialog({
+    title = "Informar valor",
+    message = "",
+    label = "Novo nome",
+    defaultValue = "",
+    placeholder = "",
+    confirmLabel = "Salvar",
+    cancelLabel = "Cancelar",
+} = {}) {
+    return new Promise((resolve) => {
+        let dialog = document.getElementById("app-prompt-dialog");
+        if (!dialog) {
+            dialog = document.createElement("dialog");
+            dialog.id = "app-prompt-dialog";
+            dialog.className = "app-dialog modal-card confirm-dialog";
+            dialog.setAttribute("closedby", "any");
+            dialog.setAttribute("aria-labelledby", "app-prompt-title");
+            dialog.innerHTML = `
+                <form method="dialog">
+                    <div class="modal-header">
+                        <h3 id="app-prompt-title"></h3>
+                    </div>
+                    <div class="modal-body">
+                        <p id="app-prompt-msg" class="confirm-dialog-msg"></p>
+                        <div class="field">
+                            <label id="app-prompt-label" class="field-label" for="app-prompt-input"></label>
+                            <input type="text" id="app-prompt-input" class="prompt-dialog-input" autocomplete="off">
+                        </div>
+                    </div>
+                    <div class="modal-footer confirm-dialog-footer">
+                        <button type="submit" value="cancel" id="app-prompt-cancel" class="btn-secondary"></button>
+                        <button type="submit" value="confirm" id="app-prompt-ok" class="btn-primary"></button>
+                    </div>
+                </form>
+            `;
+            document.body.appendChild(dialog);
+            setupDialogLightDismiss(dialog);
+        }
+
+        const titleEl = document.getElementById("app-prompt-title");
+        const msgEl = document.getElementById("app-prompt-msg");
+        const labelEl = document.getElementById("app-prompt-label");
+        const inputEl = document.getElementById("app-prompt-input");
+        const cancelBtn = document.getElementById("app-prompt-cancel");
+        const okBtn = document.getElementById("app-prompt-ok");
+
+        titleEl.textContent = title;
+        msgEl.textContent = message;
+        msgEl.hidden = !message;
+        labelEl.textContent = label;
+        inputEl.value = defaultValue;
+        inputEl.placeholder = placeholder;
+        cancelBtn.textContent = cancelLabel;
+        okBtn.textContent = confirmLabel;
+
+        const onClose = () => {
+            dialog.removeEventListener("close", onClose);
+            const confirmed = dialog.returnValue === "confirm";
+            const value = inputEl.value.trim();
+            dialog.returnValue = "";
+            resolve(confirmed ? value : null);
+        };
+        dialog.addEventListener("close", onClose);
+        openDialogModal(dialog);
+        inputEl.focus();
+        inputEl.select();
+    });
+}
+
+function selectDialog({
+    title = "Selecionar opção",
+    message = "",
+    label = "Destino",
+    options = [],
+    confirmLabel = "Continuar",
+    cancelLabel = "Cancelar",
+} = {}) {
+    return new Promise((resolve) => {
+        let dialog = document.getElementById("app-select-dialog");
+        if (!dialog) {
+            dialog = document.createElement("dialog");
+            dialog.id = "app-select-dialog";
+            dialog.className = "app-dialog modal-card confirm-dialog";
+            dialog.setAttribute("closedby", "any");
+            dialog.setAttribute("aria-labelledby", "app-select-title");
+            dialog.innerHTML = `
+                <form method="dialog">
+                    <div class="modal-header">
+                        <h3 id="app-select-title"></h3>
+                    </div>
+                    <div class="modal-body">
+                        <p id="app-select-msg" class="confirm-dialog-msg"></p>
+                        <div class="field">
+                            <label id="app-select-label" class="field-label" for="app-select-control"></label>
+                            <select id="app-select-control" class="prompt-dialog-select"></select>
+                        </div>
+                    </div>
+                    <div class="modal-footer confirm-dialog-footer">
+                        <button type="submit" value="cancel" id="app-select-cancel" class="btn-secondary"></button>
+                        <button type="submit" value="confirm" id="app-select-ok" class="btn-primary"></button>
+                    </div>
+                </form>
+            `;
+            document.body.appendChild(dialog);
+            setupDialogLightDismiss(dialog);
+        }
+
+        const titleEl = document.getElementById("app-select-title");
+        const msgEl = document.getElementById("app-select-msg");
+        const labelEl = document.getElementById("app-select-label");
+        const selectEl = document.getElementById("app-select-control");
+        const cancelBtn = document.getElementById("app-select-cancel");
+        const okBtn = document.getElementById("app-select-ok");
+
+        titleEl.textContent = title;
+        msgEl.textContent = message;
+        msgEl.hidden = !message;
+        labelEl.textContent = label;
+        selectEl.replaceChildren();
+        (options || []).forEach(opt => {
+            const o = document.createElement("option");
+            if (typeof opt === "string") {
+                o.value = opt;
+                o.textContent = opt;
+            } else {
+                o.value = String(opt.value ?? "");
+                o.textContent = String(opt.label ?? opt.value ?? "");
+            }
+            selectEl.appendChild(o);
+        });
+        cancelBtn.textContent = cancelLabel;
+        okBtn.textContent = confirmLabel;
+
+        const onClose = () => {
+            dialog.removeEventListener("close", onClose);
+            const confirmed = dialog.returnValue === "confirm";
+            const value = selectEl.value;
+            dialog.returnValue = "";
+            resolve(confirmed ? value : null);
+        };
+        dialog.addEventListener("close", onClose);
+        openDialogModal(dialog);
+        selectEl.focus();
+    });
+}
+
 function showSummaryDialog({
     title = "Resumo",
     summary = "",
@@ -253,7 +407,7 @@ function showSummaryDialog({
             dialog.innerHTML = `
                 <div class="modal-header">
                     <h3 id="app-summary-title"></h3>
-                    <button type="button" id="app-summary-close-x" class="btn-close" aria-label="Fechar">✕</button>
+                    <button type="button" id="app-summary-close-x" class="btn-close" aria-label="Fechar">Fechar</button>
                 </div>
                 <div class="modal-body">
                     <p id="app-summary-lead" class="summary-dialog-lead"></p>
@@ -339,7 +493,7 @@ function announceStatus(message, { hasActions = false } = {}) {
         try {
             document.ariaNotify(text);
             return;
-        } catch (_) {}
+        } catch (_) { /* fallback para região live ARIA */ }
     }
     let live = document.getElementById("toast-live");
     if (!live) {
@@ -409,7 +563,7 @@ function _collectFocusCandidates(item, out) {
     if (typeof item === "function") {
         try {
             _collectFocusCandidates(item(), out);
-        } catch (_) {}
+        } catch (_) { /* ignora candidato de foco indisponível */ }
         return;
     }
     if (Array.isArray(item)) {
@@ -421,7 +575,7 @@ function _collectFocusCandidates(item, out) {
             try {
                 const found = document.querySelector(item);
                 if (found) out.push(found);
-            } catch (_) {}
+            } catch (_) { /* seletor inválido ou indisponível */ }
         }
         return;
     }
@@ -721,8 +875,17 @@ function showToast(message, options = {}) {
             const msgEl = existing.querySelector(".toast-msg");
             if (msgEl) msgEl.textContent = message;
             existing.className = `toast-item is-${kind}`;
+            const st = _toastState.get(existing);
+            if (st && !persistent && !st.paused && !st.closing) {
+                clearTimeout(st.timer);
+                st.timer = setTimeout(() => dismissToast(existing, { restoreFocus: true }), durationMs);
+            }
             if (!opts.silentUpdate) {
                 announceStatus(message, { hasActions: Boolean(opts.actionLabel) });
+            }
+            const existingState = _toastState.get(existing);
+            if (existingState && typeof existingState.scheduleDismiss === "function") {
+                existingState.scheduleDismiss();
             }
             layoutToastStack();
             return existing;
@@ -778,6 +941,7 @@ function showToast(message, options = {}) {
         clearTimeout(state.timer);
         state.timer = setTimeout(() => dismissToast(el, { restoreFocus: true }), durationMs);
     };
+    state.scheduleDismiss = scheduleDismiss;
 
     const pauseDismiss = () => {
         state.paused = true;
@@ -803,7 +967,7 @@ function showToast(message, options = {}) {
         });
         try {
             el.showPopover();
-        } catch (_) {}
+        } catch (_) { /* fallback sem suporte a popover */ }
     }
 
     layoutToastStack();
@@ -981,5 +1145,173 @@ function createLabeledField({
 
     return { wrapper, label: labelEl, control, hint: hintEl, id: controlId };
 }
+
+const STATUS_INDICATOR_LABELS = {
+    ok: "Tudo certo",
+    warn: "Atenção",
+    error: "Precisa resolver",
+};
+
+const _STATUS_ICON_SHAPES = {
+    ok: "square-check",
+    warn: "triangle-alert",
+    error: "circle-x",
+};
+
+function _normalizeStatusKind(status) {
+    return status === "ok" || status === "warn" || status === "error" ? status : "";
+}
+
+function createStatusIconSvg(status) {
+    if (typeof document === "undefined") return null;
+    const kind = _normalizeStatusKind(status);
+    if (!kind) return null;
+
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "status-indicator-icon");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("width", "14");
+    svg.setAttribute("height", "14");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    svg.setAttribute("data-status-shape", _STATUS_ICON_SHAPES[kind]);
+
+    const addEl = (tag, attrs) => {
+        const node = document.createElementNS(ns, tag);
+        for (const [k, v] of Object.entries(attrs)) {
+            node.setAttribute(k, v);
+        }
+        svg.appendChild(node);
+    };
+
+    if (kind === "ok") {
+        addEl("rect", {
+            x: "2",
+            y: "2",
+            width: "12",
+            height: "12",
+            rx: "2.5",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.6",
+        });
+        addEl("path", {
+            d: "M5 8.2 7.2 10.4 11.2 5.8",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.6",
+            "stroke-linecap": "round",
+            "stroke-linejoin": "round",
+        });
+    } else if (kind === "warn") {
+        addEl("path", {
+            d: "M8 1.8 14.5 13.5H1.5Z",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.6",
+            "stroke-linejoin": "round",
+        });
+        addEl("path", {
+            d: "M8 6.1v3.3",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.6",
+            "stroke-linecap": "round",
+        });
+        addEl("circle", {
+            cx: "8",
+            cy: "11.5",
+            r: "0.95",
+            fill: "currentColor",
+        });
+    } else {
+        addEl("circle", {
+            cx: "8",
+            cy: "8",
+            r: "6.2",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.6",
+        });
+        addEl("path", {
+            d: "M5.6 5.6 10.4 10.4M10.4 5.6 5.6 10.4",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.6",
+            "stroke-linecap": "round",
+        });
+    }
+
+    return svg;
+}
+
+function createStatusIndicator(status, { label = "", className = "" } = {}) {
+    if (typeof document === "undefined") return null;
+    const kind = _normalizeStatusKind(status) || "warn";
+    const resolvedLabel = label || STATUS_INDICATOR_LABELS[kind] || "";
+
+    const el = document.createElement("span");
+    el.className = className
+        ? `status-indicator is-${kind} ${className}`
+        : `status-indicator is-${kind}`;
+    el.dataset.status = kind;
+
+    const icon = createStatusIconSvg(kind);
+    if (icon) el.appendChild(icon);
+
+    const textEl = document.createElement("span");
+    textEl.className = "status-indicator-label";
+    textEl.textContent = resolvedLabel;
+    el.appendChild(textEl);
+
+    return el;
+}
+
+function updateStatusBadge(el, { status = "", text = "", statusLabel = "" } = {}) {
+    if (!el || typeof document === "undefined") return;
+    const kind = _normalizeStatusKind(status);
+
+    el.style.color = "";
+    el.classList.remove("is-ok", "is-warn", "is-error", "has-status");
+
+    if (!kind) {
+        delete el.dataset.status;
+        el.textContent = text;
+        return;
+    }
+
+    el.classList.add(`is-${kind}`, "has-status");
+    el.dataset.status = kind;
+
+    const nodes = [];
+    const icon = createStatusIconSvg(kind);
+    if (icon) nodes.push(icon);
+
+    if (text) {
+        const valueEl = document.createElement("span");
+        valueEl.className = "status-badge-value";
+        valueEl.textContent = text;
+        nodes.push(valueEl);
+    }
+
+    const resolvedLabel = statusLabel || STATUS_INDICATOR_LABELS[kind] || "";
+    if (resolvedLabel) {
+        if (text) {
+            const sep = document.createElement("span");
+            sep.className = "status-badge-sep";
+            sep.setAttribute("aria-hidden", "true");
+            sep.textContent = " · ";
+            nodes.push(sep);
+        }
+        const labelEl = document.createElement("span");
+        labelEl.className = "status-indicator-label";
+        labelEl.textContent = resolvedLabel;
+        nodes.push(labelEl);
+    }
+
+    el.replaceChildren(...nodes);
+}
+
 
 

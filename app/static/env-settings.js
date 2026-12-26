@@ -57,41 +57,25 @@
         }).join("");
     }
 
-    function buildModal() {
-        if ($("env-modal")) return;
-        const modal = document.createElement("dialog");
-        modal.className = "app-dialog modal-card setup-card env-card";
-        modal.id = "env-modal";
-        modal.setAttribute("closedby", "closerequest");
-        modal.setAttribute("aria-labelledby", "env-title");
-        modal.innerHTML = `
-            <div class="modal-header">
-                <h3 id="env-title">Configurações avançadas</h3>
-                <button id="env-close" class="btn-close" type="button" aria-label="Fechar">✕</button>
-            </div>
-            <div class="modal-body">
-                <p class="setup-intro">Aqui você muda o jeito que o programa trabalha. Se não tiver certeza, deixe como está: os valores atuais já funcionam. As chaves de API ficam na tela de Configurações.</p>
-                <div id="env-body"></div>
-                <p id="env-feedback" class="setup-feedback" hidden></p>
-            </div>
-            <div class="modal-footer setup-footer">
-                <button type="button" id="env-cancel" class="btn-secondary">Cancelar</button>
-                <button type="button" id="env-save" class="btn-primary">Salvar e reiniciar</button>
-            </div>`;
-        document.body.appendChild(modal);
-        $("env-close").addEventListener("click", close);
-        $("env-cancel").addEventListener("click", close);
-        $("env-save").addEventListener("click", save);
-        $("env-body").addEventListener("click", (ev) => {
+    let eventsBound = false;
+
+    function bindBodyEvents() {
+        const body = $("env-body");
+        if (!body || eventsBound) return;
+        eventsBound = true;
+        body.addEventListener("click", (ev) => {
             const btn = ev.target.closest(".env-pick");
             if (btn) pickFolder(btn);
         });
         const onEdit = (ev) => {
             const el = ev.target.closest("[data-key]");
-            if (el) clearFieldError(el.dataset.key);
+            if (el) {
+                clearFieldError(el.dataset.key);
+                window.BanidoSettings?.updateDirtyState?.();
+            }
         };
-        $("env-body").addEventListener("input", onEdit);
-        $("env-body").addEventListener("change", onEdit);
+        body.addEventListener("input", onEdit);
+        body.addEventListener("change", onEdit);
     }
 
     function clearFieldError(key) {
@@ -146,24 +130,19 @@
         return keys.length;
     }
 
-    function close() {
-        const modal = $("env-modal");
-        if (modal) closeDialog(modal);
-    }
-
-    async function open() {
+    async function load() {
+        const body = $("env-body");
+        if (!body) return;
+        bindBodyEvents();
         try {
             info = await apiJson("/api/env-settings");
+            body.innerHTML = bodyHtml();
+            showInlineFeedback("env-feedback", "");
         } catch (e) {
-            showToast("Não consegui carregar as configurações: " + e.message, { kind: "error" });
-            return;
+            body.textContent = "Não foi possível carregar as opções de pastas e transcrição.";
+            showInlineFeedback("env-feedback", formatApiError(e), "error");
         }
-        buildModal();
-        $("env-body").innerHTML = bodyHtml();
-        $("env-save").hidden = false;
-        $("env-save").disabled = false;
-        showInlineFeedback("env-feedback", "");
-        openDialogModal($("env-modal"));
+        window.BanidoSettings?.updateDirtyState?.();
     }
 
     async function pickFolder(btn) {
@@ -183,10 +162,11 @@
             if (res.folder) {
                 input.value = res.folder;
                 if (input.dataset.key) clearFieldError(input.dataset.key);
+                window.BanidoSettings?.updateDirtyState?.();
             }
             showInlineFeedback("env-feedback", "");
         } catch (e) {
-            showInlineFeedback("env-feedback", e.message, "error");
+            showInlineFeedback("env-feedback", formatApiError(e), "error");
         } finally {
             pickingFolder = false;
             allPickButtons.forEach(el => { el.disabled = false; });
@@ -200,32 +180,43 @@
         return values;
     }
 
+    function getDirtyCount() {
+        if (!info || !info.values) return 0;
+        let count = 0;
+        document.querySelectorAll("#env-body [data-key]").forEach(el => {
+            const baseline = info.values[el.dataset.key] || "";
+            if (el.value !== baseline) count += 1;
+        });
+        return count;
+    }
+
+    function reset() {
+        if (!info || !info.values) return;
+        document.querySelectorAll("#env-body [data-key]").forEach(el => {
+            el.value = info.values[el.dataset.key] || "";
+        });
+        clearFieldErrors();
+        showInlineFeedback("env-feedback", "");
+    }
+
     async function save(createMissingFolders = false) {
+        if (!info) return { ok: true, restart_needed: false, restart_supported: false };
         const allowCreate = createMissingFolders === true;
-        const btn = $("env-save");
-        btn.disabled = true;
         clearFieldErrors();
         showInlineFeedback("env-feedback", "Salvando...", "info");
         try {
+            const values = collect();
             const res = await apiJson("/api/env-settings", "POST", {
-                values: collect(),
+                values,
                 create_missing_folders: allowCreate,
             });
-            if (!res.restart_needed) {
-                showInlineFeedback("env-feedback", "Nada mudou. Nenhuma alteração foi salva.", "ok");
-                btn.disabled = false;
-                return;
-            }
-            if (res.restart_supported) {
-                showInlineFeedback("env-feedback", "Configurações salvas. Reiniciando o programa para aplicar... (alguns segundos)", "ok");
-                await apiJson("/api/update/restart", "POST");
-                waitForServerAndReload(120000, () => {
-                    showInlineFeedback("env-feedback", "O programa não voltou a tempo. Abra o Banido Studio de novo pelo atalho.", "error");
-                });
-            } else {
-                showInlineFeedback("env-feedback", "Configurações salvas. Feche a janela do programa e abra o Banido Studio de novo pelo atalho para aplicar.", "ok");
-                btn.hidden = true;
-            }
+            info.values = { ...info.values, ...values };
+            showInlineFeedback("env-feedback", "");
+            return {
+                ok: true,
+                restart_needed: Boolean(res.restart_needed),
+                restart_supported: Boolean(res.restart_supported),
+            };
         } catch (e) {
             if (!allowCreate && e.data && e.data.can_create_missing_folders) {
                 const list = e.data.missing_folders || [];
@@ -242,35 +233,23 @@
             }
             if (e.errors && Object.keys(e.errors).length > 0) {
                 const n = showFieldErrors(e.errors);
-                showInlineFeedback("env-feedback", n === 1 ? "Corrija o campo destacado acima." : `Corrija os ${n} campos destacados acima.`, "error");
-            } else {
-                showInlineFeedback("env-feedback", e.message, "error");
+                const msg = n === 1 ? "Corrija o campo destacado acima." : `Corrija os ${n} campos destacados acima.`;
+                showInlineFeedback("env-feedback", msg, "error");
+                return { ok: false, message: msg };
             }
-            btn.disabled = false;
+            showInlineFeedback("env-feedback", formatApiError(e), "error");
+            return { ok: false, message: formatApiError(e) };
         }
     }
 
-    // Botão dentro do modal de Configurações.
-    function addOpenButton() {
-        const host = $("instance-paths-info");
-        if (!host || $("env-open")) return;
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.id = "env-open";
-        btn.className = "btn-secondary";
-        btn.style.marginTop = "10px";
-        btn.style.marginRight = "8px";
-        btn.textContent = "Configurações avançadas";
-        btn.addEventListener("click", () => {
-            const settings = $("settings-modal");
-            if (settings?.open) {
-                if (typeof closeDialog === "function") closeDialog(settings);
-                else settings.close();
-            }
-            open();
-        });
-        host.parentNode.insertBefore(btn, host.nextSibling);
-    }
+    window.BanidoEnvSettings = {
+        load,
+        getDirtyCount,
+        hasChanges: () => getDirtyCount() > 0,
+        reset,
+        save,
+        clearFieldErrors,
+    };
 
-    document.addEventListener("DOMContentLoaded", addOpenButton);
+    document.addEventListener("DOMContentLoaded", bindBodyEvents);
 })();

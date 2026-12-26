@@ -1,9 +1,10 @@
 """Montagem de título, descrição, tags e capítulos para o YouTube a partir da resposta da IA."""
-import math
+
 import os
 import re
 from typing import Any
 from app.config import PC_SPECS, OBS_SPECS, AI_SPECS, HOST_SPEAKER_NAME
+from app.timecode import format_seconds_to_hhmmss, parse_timestamp_to_seconds
 
 
 YT_MAX_DESC_CHARS = 5000
@@ -18,12 +19,28 @@ def get_fixed_tags() -> list[str]:
         return list(DEFAULT_FIXED_TAGS)
     return [t.strip() for t in raw.split(",") if t.strip()]
 
+
 GENERIC_SPEAKER_LABELS = {
-    "discord", "vários (discord)", "varios (discord)", "vários", "varios",
-    "amigo", "amiga", "desconhecido", "desconhecida",
-    "indefinido", "indefinida", "outro", "outra", "participante",
-    "voz", "ninguém", "ninguem", ""
+    "discord",
+    "vários (discord)",
+    "varios (discord)",
+    "vários",
+    "varios",
+    "amigo",
+    "amiga",
+    "desconhecido",
+    "desconhecida",
+    "indefinido",
+    "indefinida",
+    "outro",
+    "outra",
+    "participante",
+    "voz",
+    "ninguém",
+    "ninguem",
+    "",
 }
+
 
 def sanitize_video_title(title: str) -> str:
     """
@@ -41,45 +58,6 @@ def sanitize_video_title(title: str) -> str:
     txt = re.sub(r"\s*-\s*-\s*", " - ", txt)
     txt = re.sub(r"\s{2,}", " ", txt).strip(" -")
     return txt
-
-
-def _parse_ts_to_seconds_raw(value: Any) -> float | None:
-    if isinstance(value, (int, float)):
-        return float(value)
-    if not isinstance(value, str):
-        return None
-    txt = value.strip()
-    if not txt:
-        return None
-    try:
-        return float(txt)
-    except ValueError:
-        pass
-    parts = txt.split(":")
-    try:
-        if len(parts) == 3:
-            return float(parts[0]) * 3600 + float(parts[1]) * 60 + float(parts[2])
-        if len(parts) == 2:
-            return float(parts[0]) * 60 + float(parts[1])
-    except ValueError:
-        return None
-    return None
-
-
-def _parse_ts_to_seconds(value: Any) -> float | None:
-    """Como _parse_ts_to_seconds_raw, mas recusa 'Infinity'/'NaN' vindos da IA (viravam erro adiante)."""
-    sec = _parse_ts_to_seconds_raw(value)
-    if sec is None or not math.isfinite(sec):
-        return None
-    return sec
-
-
-def _seconds_to_hhmmss(seconds: float) -> str:
-    s = max(0, int(round(seconds)))
-    hrs = s // 3600
-    mins = (s % 3600) // 60
-    rem = s % 60
-    return f"{hrs:02d}:{mins:02d}:{rem:02d}"
 
 
 def extract_video_participants(ai_data: dict[str, Any]) -> list[str]:
@@ -119,7 +97,19 @@ def extract_video_participants(ai_data: dict[str, Any]) -> list[str]:
         for _, info in mapping.items():
             raw = str(info.get("name") if isinstance(info, dict) else info or "").strip()
             head = re.split(r"[\(\-\—\:\[]", raw, maxsplit=1)[0].strip()
-            if head and not any(head.lower().startswith(bad) for bad in ("desconhecid", "provavelmente", "possivelmente", "talvez", "não", "nao", "sem ", "indefinid")):
+            if head and not any(
+                head.lower().startswith(bad)
+                for bad in (
+                    "desconhecid",
+                    "provavelmente",
+                    "possivelmente",
+                    "talvez",
+                    "não",
+                    "nao",
+                    "sem ",
+                    "indefinid",
+                )
+            ):
                 _add(head)
 
     if has_host or host_low not in seen_lower:
@@ -180,10 +170,7 @@ def build_youtube_tags_csv(ai_data: dict[str, Any], max_chars: int = YT_MAX_TAGS
     return ", ".join(selected)
 
 
-def normalize_youtube_chapters(
-    raw_chapters: Any,
-    duration_sec: float | None = None
-) -> list[dict[str, str]]:
+def normalize_youtube_chapters(raw_chapters: Any, duration_sec: float | None = None) -> list[dict[str, str]]:
     """
     Normaliza capítulos segundo as regras obrigatórias do YouTube:
     - Ordenação estritamente cronológica;
@@ -196,7 +183,7 @@ def normalize_youtube_chapters(
         if not isinstance(c, dict):
             continue
         ts_raw = str(c.get("timestamp") or c.get("time") or "00:00:00").strip()
-        ts_sec = _parse_ts_to_seconds(ts_raw)
+        ts_sec = parse_timestamp_to_seconds(ts_raw)
         if ts_sec is None or ts_sec < 0:
             continue
         if duration_sec and duration_sec > 0 and ts_sec > duration_sec + 5:
@@ -226,7 +213,7 @@ def normalize_youtube_chapters(
             clean_entries.insert(0, (0, "Início da Sessão"))
 
     return [
-        {"timestamp": _seconds_to_hhmmss(sec_val), "title": title}
+        {"timestamp": format_seconds_to_hhmmss(sec_val, mode="round"), "title": title}
         for sec_val, title in clean_entries
     ]
 
@@ -294,7 +281,12 @@ def normalize_ai_data(data: dict[str, Any], duration_sec: float | None = None) -
     seen_og = set()
     for g in og_list:
         gl = g.lower()
-        if gl and gl != main_game_low and gl not in ("nenhum", "none", "n/a", "gameplay", "videogame") and gl not in seen_og:
+        if (
+            gl
+            and gl != main_game_low
+            and gl not in ("nenhum", "none", "n/a", "gameplay", "videogame")
+            and gl not in seen_og
+        ):
             seen_og.add(gl)
             clean_other_games.append(g)
     normalized["other_games"] = clean_other_games
@@ -316,11 +308,13 @@ def normalize_ai_data(data: dict[str, Any], duration_sec: float | None = None) -
             tags = t.get("tags") or []
             if isinstance(tags, str):
                 tags = [x.strip() for x in re.split(r"[\s,]+", tags) if x.strip()]
-            norm_topics.append({
-                "topic": str(t.get("topic") or t.get("title") or t.get("name") or "").strip(),
-                "timestamp": str(t.get("timestamp") or t.get("time") or "").strip(),
-                "tags": [re.sub(r"^[#]+", "", str(tag).strip()) for tag in tags if str(tag).strip()]
-            })
+            norm_topics.append(
+                {
+                    "topic": str(t.get("topic") or t.get("title") or t.get("name") or "").strip(),
+                    "timestamp": str(t.get("timestamp") or t.get("time") or "").strip(),
+                    "tags": [re.sub(r"^[#]+", "", str(tag).strip()) for tag in tags if str(tag).strip()],
+                }
+            )
         elif isinstance(t, str) and t.strip():
             norm_topics.append({"topic": t.strip(), "timestamp": "", "tags": []})
     normalized["topics"] = [t for t in norm_topics if t["topic"]]
@@ -330,12 +324,12 @@ def normalize_ai_data(data: dict[str, Any], duration_sec: float | None = None) -
     for h in raw_highlights:
         if not isinstance(h, dict):
             continue
-        start_val = _parse_ts_to_seconds(h.get("start"))
+        start_val = parse_timestamp_to_seconds(h.get("start"))
         if start_val is None:
-            start_val = _parse_ts_to_seconds(h.get("start_time"))
-        end_val = _parse_ts_to_seconds(h.get("end"))
+            start_val = parse_timestamp_to_seconds(h.get("start_time"))
+        end_val = parse_timestamp_to_seconds(h.get("end"))
         if end_val is None:
-            end_val = _parse_ts_to_seconds(h.get("end_time"))
+            end_val = parse_timestamp_to_seconds(h.get("end_time"))
 
         start_sec = max(0.0, start_val if start_val is not None else 0.0)
         if duration_sec and duration_sec > 0 and start_sec >= duration_sec:
@@ -356,15 +350,17 @@ def normalize_ai_data(data: dict[str, Any], duration_sec: float | None = None) -
             score = 85
         score = max(0, min(100, score))
 
-        norm_highlights.append({
-            "start": round(start_sec, 2),
-            "end": round(end_sec, 2),
-            "start_time": _seconds_to_hhmmss(start_sec),
-            "end_time": _seconds_to_hhmmss(end_sec),
-            "score": score,
-            "title": sanitize_video_title(str(h.get("title") or "Melhor Momento").strip()),
-            "reason": str(h.get("reason") or "").strip()
-        })
+        norm_highlights.append(
+            {
+                "start": round(start_sec, 2),
+                "end": round(end_sec, 2),
+                "start_time": format_seconds_to_hhmmss(start_sec, mode="round"),
+                "end_time": format_seconds_to_hhmmss(end_sec, mode="round"),
+                "score": score,
+                "title": sanitize_video_title(str(h.get("title") or "Melhor Momento").strip()),
+                "reason": str(h.get("reason") or "").strip(),
+            }
+        )
 
     norm_highlights.sort(key=lambda x: x["start"])
     normalized["highlights"] = norm_highlights
@@ -382,8 +378,7 @@ def build_youtube_description(ai_data: dict[str, Any], max_chars: int = YT_MAX_D
     main_game = str(ai_data.get("main_game") or "Videogame").strip()
     raw_other_games = ai_data.get("other_games") or []
     other_games = [
-        str(g).strip() for g in raw_other_games
-        if str(g or "").strip() and str(g).strip().lower() != main_game.lower()
+        str(g).strip() for g in raw_other_games if str(g or "").strip() and str(g).strip().lower() != main_game.lower()
     ]
 
     participants = extract_video_participants(ai_data)
@@ -404,8 +399,8 @@ def build_youtube_description(ai_data: dict[str, Any], max_chars: int = YT_MAX_D
     highlights_lines = []
     for h in ai_data.get("highlights") or []:
         if isinstance(h, dict):
-            st = h.get("start_time") or _seconds_to_hhmmss(float(h.get("start") or 0))
-            et = h.get("end_time") or _seconds_to_hhmmss(float(h.get("end") or 0))
+            st = h.get("start_time") or format_seconds_to_hhmmss(float(h.get("start") or 0), mode="round")
+            et = h.get("end_time") or format_seconds_to_hhmmss(float(h.get("end") or 0), mode="round")
             score = h.get("score", 90)
             title = h.get("title", "Melhor Momento")
             highlights_lines.append(f"• {st} a {et} - {title} (Hype: {score}/100)")
@@ -436,23 +431,23 @@ def build_youtube_description(ai_data: dict[str, Any], max_chars: int = YT_MAX_D
 
 ⚙️ FICHA TÉCNICA E CONFIGURAÇÕES DE GRAVAÇÃO / IA
 🖥️ Especificações do PC:
-• Processador (CPU): {PC_SPECS['cpu']}
-• Placa de Vídeo (GPU): {PC_SPECS['gpu']}
-• Memória RAM: {PC_SPECS['ram']}
-• Sistema Operacional: {PC_SPECS['os']}
+• Processador (CPU): {PC_SPECS["cpu"]}
+• Placa de Vídeo (GPU): {PC_SPECS["gpu"]}
+• Memória RAM: {PC_SPECS["ram"]}
+• Sistema Operacional: {PC_SPECS["os"]}
 
 🎥 Configurações de Gravação (OBS Studio - Alta Fidelidade):
-• Resolução e Taxa de Quadros: {OBS_SPECS['resolution']}
-• Encoder de Vídeo: {OBS_SPECS['encoder']}
-• Controle de Taxa de Bits: {OBS_SPECS['rate_control']}
-• Preset & Multipass: {OBS_SPECS['preset']}
-• Espaço de Cor: {OBS_SPECS['color_format']}
-• Áudio Multi-Track: {OBS_SPECS['audio']}
+• Resolução e Taxa de Quadros: {OBS_SPECS["resolution"]}
+• Encoder de Vídeo: {OBS_SPECS["encoder"]}
+• Controle de Taxa de Bits: {OBS_SPECS["rate_control"]}
+• Preset & Multipass: {OBS_SPECS["preset"]}
+• Espaço de Cor: {OBS_SPECS["color_format"]}
+• Áudio Multi-Track: {OBS_SPECS["audio"]}
 
 🤖 Pipeline Automatizado de Transcrição, Catalogação e Cortes (Banido Studio AI):
-• Transcrição de Áudio (Speech-to-Text): {AI_SPECS['whisper']}
-• Separação de Vozes e Diarização: {AI_SPECS['diarization']}
-• Edição e Cortes: {AI_SPECS['cutting']}
+• Transcrição de Áudio (Speech-to-Text): {AI_SPECS["whisper"]}
+• Separação de Vozes e Diarização: {AI_SPECS["diarization"]}
+• Edição e Cortes: {AI_SPECS["cutting"]}
 
 ⚠️ AVISO: Todo o conteúdo deste vídeo consiste em brincadeiras, ironias e humor interno entre amigos no Discord, sem refletir opiniões reais ou literais dos participantes.{tags_block}
 """
@@ -483,6 +478,6 @@ def build_youtube_description(ai_data: dict[str, Any], max_chars: int = YT_MAX_D
         desc = _assemble(ch_curr, tp_curr, hl_curr)
 
     if len(desc) > max_chars:
-        desc = desc[:max_chars - 3].rstrip() + "..."
+        desc = desc[: max_chars - 3].rstrip() + "..."
 
     return desc

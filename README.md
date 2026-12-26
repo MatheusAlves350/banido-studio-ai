@@ -72,7 +72,11 @@ Veja o guia completo em [docs/INSTALACAO_AMIGOS.md](docs/INSTALACAO_AMIGOS.md). 
 2. Siga o assistente escolhendo onde instalar o programa e onde salvar dados/gravações (recomendado: cerca de **25 GB livres** se no mesmo disco — 10 GB programa + 15 GB dados).
 3. Abra pelo atalho **Banido Studio AI** na Área de Trabalho e configure suas chaves de IA em **Configurações**.
 
-> **Nota do Windows SmartScreen:** como o instalador não possui certificado digital pago, o Windows pode exibir "O Windows protegeu o computador". Clique em **Mais informações → Executar assim mesmo**.
+> **Nota do Windows SmartScreen:** como o instalador não possui certificado digital pago, o Windows pode exibir "O Windows protegeu o computador". Antes de clicar em **Mais informações → Executar assim mesmo**, você pode confirmar a origem oficial do arquivo usando o [GitHub CLI](https://cli.github.com/):
+>
+> ```powershell
+> gh attestation verify BanidoStudio-Setup.exe --repo MatheusAlves350/banido-studio-ai
+> ```
 
 ---
 

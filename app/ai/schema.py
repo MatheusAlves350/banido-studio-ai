@@ -3,6 +3,7 @@
 Analogia: o contador (capítulos, tempos, JSON) trabalha com a calculadora ao lado; o título criativo
 fica para outra etapa. Aqui ficam a calculadora (temperatura baixa) e o conferente da folha (esquema).
 """
+
 import os
 from typing import Any
 
@@ -62,7 +63,11 @@ def validate_ai_schema(data: Any) -> list[str]:
     if not isinstance(chapters, list) or not chapters:
         problems.append("'chapters' precisa ser uma lista com pelo menos um capítulo")
     else:
-        bad = [c for c in chapters if not (isinstance(c, dict) and _has_text(c.get("timestamp")) and _has_text(c.get("title")))]
+        bad = [
+            c
+            for c in chapters
+            if not (isinstance(c, dict) and _has_text(c.get("timestamp")) and _has_text(c.get("title")))
+        ]
         if bad:
             problems.append("cada item de 'chapters' precisa de 'timestamp' e 'title'")
 
@@ -78,7 +83,9 @@ def validate_ai_schema(data: Any) -> list[str]:
             has_start = isinstance(h, dict) and (h.get("start") is not None or h.get("start_time") is not None)
             has_end = isinstance(h, dict) and (h.get("end") is not None or h.get("end_time") is not None)
             if not (has_start and has_end):
-                problems.append("cada item de 'highlights' precisa de início e fim ('start'/'end' ou 'start_time'/'end_time')")
+                problems.append(
+                    "cada item de 'highlights' precisa de início e fim ('start'/'end' ou 'start_time'/'end_time')"
+                )
                 break
 
     if "speaker_mapping" in data and not isinstance(data.get("speaker_mapping"), dict):

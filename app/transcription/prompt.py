@@ -1,8 +1,6 @@
 """Prompt inicial enviado ao Whisper, com o nome do jogo e contexto extra."""
 
-from app.config import (
-    HOST_SPEAKER_NAME
-)
+from app.config import HOST_SPEAKER_NAME
 from app.transcription.glossary import load_glossary
 from app.voice_bank import list_known_voice_names
 
@@ -10,8 +8,9 @@ from app.voice_bank import list_known_voice_names
 MAX_PROMPT_CHARS = 680
 
 
-def build_whisper_initial_prompt(manual_game: str = "", extra_context: str = "",
-                                 glossary_terms: list[str] | None = None) -> str:
+def build_whisper_initial_prompt(
+    manual_game: str = "", extra_context: str = "", glossary_terms: list[str] | None = None
+) -> str:
     """
     Constrói um initial_prompt dinâmico para o Whisper large-v3 contendo os nomes oficiais
     do Banco de Vozes, o jogo escolhido e o contexto extra digitado pelo usuário.

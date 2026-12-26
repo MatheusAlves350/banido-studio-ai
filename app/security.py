@@ -8,6 +8,7 @@ Proteções de acesso do Banido Studio AI.
 O token X-Banido-Token (CSRF) continua separado, em app/main.py: ele protege contra outros
 SITES; a senha protege contra outras PESSOAS da mesma rede.
 """
+
 import hashlib
 import hmac
 import html
@@ -186,4 +187,3 @@ def resolve_contained_path(raw_path: Union[str, Path] | None, allowed_root: Path
     if target == root or not target.is_relative_to(root):
         return None
     return target
-

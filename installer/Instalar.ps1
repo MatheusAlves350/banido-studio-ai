@@ -146,8 +146,83 @@ function Perguntar([string]$texto, [string]$padrao) {
     } catch { return $padrao }
 }
 
+function EncontrarNvidiaSmi {
+    $cmd = Get-Command nvidia-smi -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmd) {
+        if (-not [string]::IsNullOrWhiteSpace($cmd.Source)) { return $cmd.Source }
+        if (-not [string]::IsNullOrWhiteSpace($cmd.Path)) { return $cmd.Path }
+        return 'nvidia-smi'
+    }
+
+    $candidatos = New-Object System.Collections.Generic.List[string]
+    foreach ($varEnv in @('SystemRoot', 'WINDIR')) {
+        $sysroot = [Environment]::GetEnvironmentVariable($varEnv)
+        if (-not [string]::IsNullOrWhiteSpace($sysroot)) {
+            $candidatos.Add((Join-Path $sysroot 'System32\nvidia-smi.exe'))
+        }
+    }
+    foreach ($varEnv in @('ProgramW6432', 'ProgramFiles', 'ProgramFiles(x86)')) {
+        $base = [Environment]::GetEnvironmentVariable($varEnv)
+        if (-not [string]::IsNullOrWhiteSpace($base)) {
+            $candidatos.Add((Join-Path $base 'NVIDIA Corporation\NVSMI\nvidia-smi.exe'))
+        }
+    }
+    $candidatos.Add('C:\Windows\System32\nvidia-smi.exe')
+    $candidatos.Add('C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe')
+
+    $vistos = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($cand in $candidatos) {
+        if ($vistos.Add($cand) -and (Test-Path -LiteralPath $cand)) {
+            return $cand
+        }
+    }
+    return $null
+}
+
+function ErroCargaRuntimeCpp([string]$saida) {
+    if ([string]::IsNullOrWhiteSpace($saida)) { return $false }
+    return ($saida -match 'WinError 126|msvcp140\.dll|vcruntime140\.dll')
+}
+
+function TentarInstalarVcRedist {
+    $winget = Get-Command winget -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $winget) {
+        Write-Host '    winget nao encontrado. Instale manualmente o Microsoft Visual C++ Redistributable 2015-2022 (x64):' -ForegroundColor Yellow
+        Write-Host '    https://aka.ms/vs/17/release/vc_redist.x64.exe' -ForegroundColor Yellow
+        return $false
+    }
+    $r = Perguntar 'Instalar Microsoft Visual C++ Redistributable x64 automaticamente via winget? (S/N) [S]' 'S'
+    if ($r -notmatch '^[sSyY]') { return $false }
+
+    $wingetExe = if (-not [string]::IsNullOrWhiteSpace($winget.Source)) { $winget.Source } else { 'winget' }
+    Write-Host '    instalando Microsoft Visual C++ Redistributable x64 via winget...'
+    $saidaWinget = ExecutarQuieto $wingetExe @(
+        'install',
+        '--id', 'Microsoft.VCRedist.2015+.x64',
+        '--exact',
+        '--accept-package-agreements',
+        '--accept-source-agreements',
+        '--silent'
+    )
+    if ($script:CodigoSaida -ne 0 -and -not [string]::IsNullOrWhiteSpace($saidaWinget)) {
+        Write-Host "    aviso ao rodar winget (codigo $($script:CodigoSaida)): $saidaWinget" -ForegroundColor Yellow
+    }
+    return $true
+}
+
+function ExecutarImportTorch([string]$codigoPython) {
+    $saida = ExecutarQuieto $PythonExe @('-c', $codigoPython)
+    if ($script:CodigoSaida -ne 0 -and (ErroCargaRuntimeCpp $saida)) {
+        Write-Host '    Falha ao importar PyTorch por falta de DLL do Visual C++ Redistributable x64.' -ForegroundColor Yellow
+        if (TentarInstalarVcRedist) {
+            $saida = ExecutarQuieto $PythonExe @('-c', $codigoPython)
+        }
+    }
+    return $saida
+}
+
 function DiscosFixos {
-    @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction SilentlyContinue | Where-Object { $_.FreeSpace -ne $null })
+    @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.FreeSpace })
 }
 
 function GbLivresDe([string]$caminho) {
@@ -161,6 +236,13 @@ function GbLivresDe([string]$caminho) {
     return $null
 }
 
+function PastaDadosParaDisco([string]$deviceId) {
+    if ($deviceId -ieq $env:SystemDrive) {
+        return (Join-Path $InstalacaoPadrao 'data')
+    }
+    return (Join-Path ($deviceId + '\') 'BanidoStudio\data')
+}
+
 # Escolha da pasta de dados sem precisar digitar caminho:
 #   numero da lista (Enter = 1, o disco com mais espaco), letra do disco (ex.: E), P = janela de pastas,
 #   ou, se preferir, um caminho completo.
@@ -172,13 +254,14 @@ function EscolherPastaDados($discos) {
             $i++
             $marca = ''
             if ($i -eq 1) { $marca = '   <- recomendado (mais espaco livre)' }
-            Write-Host ('    [{0}] Disco {1}   {2,7:N1} GB livres{3}' -f $i, $d.DeviceID, ($d.FreeSpace / 1GB), $marca)
+            $pastaSug = PastaDadosParaDisco $d.DeviceID
+            Write-Host ('    [{0}] Disco {1} ({2})   {3,7:N1} GB livres{4}' -f $i, $d.DeviceID, $pastaSug, ($d.FreeSpace / 1GB), $marca)
         }
         Write-Host '    [P] Escolher outra pasta (abre uma janela)'
         $r = Perguntar 'Digite o numero e aperte Enter (apenas Enter = opcao 1)' '1'
 
         if ($r -match '^\d+$' -and [int]$r -ge 1 -and [int]$r -le $discos.Count) {
-            return (Join-Path ($discos[[int]$r - 1].DeviceID + '\') 'BanidoStudio\data')
+            return (PastaDadosParaDisco $discos[[int]$r - 1].DeviceID)
         }
         if ($r -match '^[pP]$') {
             try {
@@ -188,7 +271,7 @@ function EscolherPastaDados($discos) {
                 $dlg.ShowNewFolderButton = $true
                 if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
                     $p = $dlg.SelectedPath
-                    if ($p.TrimEnd('\') -match '^[A-Za-z]:$') { $p = Join-Path $p 'BanidoStudio\data' }
+                    if ($p.TrimEnd('\') -match '^[A-Za-z]:$') { $p = PastaDadosParaDisco ($p.TrimEnd('\')) }
                     return $p
                 }
             } catch { Write-Host '    Nao consegui abrir a janela de pastas.' -ForegroundColor Yellow }
@@ -196,12 +279,12 @@ function EscolherPastaDados($discos) {
         }
         if ($r -match '^[A-Za-z]:?\\?$') {
             $letra = $r.Substring(0, 1).ToUpper()
-            return ($letra + ':\BanidoStudio\data')
+            return (PastaDadosParaDisco ($letra + ':'))
         }
         if ([IO.Path]::IsPathRooted($r)) { return $r }
         Write-Host "    Nao entendi '$r'. Digite o NUMERO da lista (por exemplo: 1)." -ForegroundColor Yellow
     }
-    if ($discos.Count -gt 0) { return (Join-Path ($discos[0].DeviceID + '\') 'BanidoStudio\data') }
+    if ($discos.Count -gt 0) { return (PastaDadosParaDisco $discos[0].DeviceID) }
     return (Join-Path $CodigoDir 'data')
 }
 
@@ -290,7 +373,9 @@ function EncerrarPythonDaInstalacao {
             try {
                 Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
                 $pidsEncerrados.Add([int]$p.ProcessId)
-            } catch {}
+            } catch {
+                Write-Verbose "Nao foi possivel encerrar PID $($p.ProcessId): $($_.Exception.Message)"
+            }
         }
     }
 
@@ -301,6 +386,41 @@ function EncerrarPythonDaInstalacao {
             Start-Sleep -Milliseconds 300
         }
     }
+}
+
+# Guarda obrigatoria antes de robocopy /MIR: impede apagar raiz de disco, $InstallDir ou pasta de dados do usuario.
+function ValidarDestinoEspelho([string]$destino) {
+    if ([string]::IsNullOrWhiteSpace($destino)) {
+        throw 'Destino do espelho vazio. Operacao robocopy /MIR cancelada por seguranca.'
+    }
+    $destNorm = [IO.Path]::GetFullPath($destino).TrimEnd('\')
+    $rootNorm = [IO.Path]::GetPathRoot($destNorm).TrimEnd('\')
+    $installNorm = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
+    if ([string]::IsNullOrWhiteSpace($destNorm) -or ($destNorm -ieq $rootNorm) -or ($destNorm -match '^[A-Za-z]:$')) {
+        throw "Destino do espelho ($destNorm) aponta para raiz de disco. Operacao robocopy /MIR cancelada por seguranca."
+    }
+    if ($destNorm -ieq $installNorm) {
+        throw "Destino do espelho ($destNorm) coincide com a pasta de instalacao. Operacao robocopy /MIR cancelada por seguranca."
+    }
+    $candidatosDados = @()
+    if ($DadosDir) { $candidatosDados += $DadosDir }
+    $envExistente = LerEnv (Join-Path $destino '.env') 'BANIDO_BASE_DIR'
+    if ($envExistente) { $candidatosDados += $envExistente }
+    $extrasXd = @()
+    foreach ($cand in $candidatosDados) {
+        if ([string]::IsNullOrWhiteSpace($cand) -or -not [IO.Path]::IsPathRooted($cand)) { continue }
+        try {
+            $dadosNorm = [IO.Path]::GetFullPath($cand).TrimEnd('\')
+        } catch { continue }
+        if ($destNorm -ieq $dadosNorm) {
+            throw "Destino do espelho ($destNorm) coincide com a pasta de dados do usuario ($dadosNorm). Operacao robocopy /MIR cancelada por seguranca."
+        }
+        if ($dadosNorm.StartsWith($destNorm + '\', [StringComparison]::OrdinalIgnoreCase) -and
+            ($dadosNorm -ine (Join-Path $destNorm 'data'))) {
+            $extrasXd += $dadosNorm
+        }
+    }
+    return $extrasXd
 }
 
 function LerEnv([string]$arq, [string]$chave) {
@@ -349,7 +469,7 @@ try {
         if ($problema) { throw $problema }
     }
     New-Item -ItemType Directory -Force -Path $InstallDir, $CacheDir, $ToolsDir | Out-Null
-    try { Start-Transcript -Path (Join-Path $InstallDir 'instalacao.log') -Append | Out-Null } catch {}
+    try { Start-Transcript -Path (Join-Path $InstallDir 'instalacao.log') -Append | Out-Null } catch { Write-Verbose "Nao foi possivel iniciar o log de instalacao: $($_.Exception.Message)" }
     Write-Host "Programa em: $InstallDir"
 
     # ------------------------------------------------------------------ 0. espaco em disco do programa
@@ -373,9 +493,10 @@ try {
     if ((Resolve-Path $FonteDir).Path -ne (Resolve-Path $InstallDir -ErrorAction SilentlyContinue).Path -and
         (Resolve-Path $FonteDir).Path -ne $CodigoDir) {
         EncerrarPythonDaInstalacao
-        # /E copia subpastas; nada e apagado no destino (a pasta data fica intacta).
+        $xdExtrasDados = @(ValidarDestinoEspelho $CodigoDir)
+        # /MIR sincroniza removendo arquivos obsoletos no destino, preservando dados, .env, .venv e caches via /XD e /XF.
         $buildExcluir = Join-Path $FonteDir 'installer\build'
-        & robocopy $FonteDir $CodigoDir /E /R:3 /W:2 /NFL /NDL /NJH /NJS /NP /XD .git .github .venv venv data __pycache__ .pytest_cache .mypy_cache .ruff_cache .hypothesis $buildExcluir /XF .env | Out-Null
+        & robocopy $FonteDir $CodigoDir /MIR /R:3 /W:2 /NFL /NDL /NJH /NJS /NP /XD .git .github .venv venv data __pycache__ .pytest_cache .mypy_cache .ruff_cache .hypothesis $buildExcluir $xdExtrasDados /XF .env | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "robocopy falhou (codigo $LASTEXITCODE)" }
         $global:LASTEXITCODE = 0
     }
@@ -400,6 +521,7 @@ try {
         $discos = @(DiscosFixos | Sort-Object FreeSpace -Descending)
 
         $escolha = if ($DadosDir) { $DadosDir } else { EscolherPastaDados $discos }
+        if ($escolha.TrimEnd('\') -match '^[A-Za-z]:$') { $escolha = PastaDadosParaDisco ($escolha.TrimEnd('\')) }
         if (-not [IO.Path]::IsPathRooted($escolha)) { throw "Informe um caminho completo (ex.: E:\BanidoStudio\data). Recebi: $escolha" }
         New-Item -ItemType Directory -Force -Path $escolha | Out-Null
         $teste = Join-Path $escolha '.teste_escrita'
@@ -477,8 +599,11 @@ try {
     Etapa '3/6' 'Instalando bibliotecas de IA (pode levar 10 a 30 minutos; downloads grandes)...'
     $temNvidia = $false
     if (-not $ForcarCpu) {
-        $smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
-        if ($smi) { $null = ExecutarQuieto 'nvidia-smi' @('-L'); $temNvidia = ($script:CodigoSaida -eq 0) }
+        $smi = EncontrarNvidiaSmi
+        if ($smi) {
+            $null = ExecutarQuieto $smi @('-L')
+            $temNvidia = ($script:CodigoSaida -eq 0)
+        }
     }
     if ($temNvidia) {
         Write-Host '    Placa NVIDIA detectada: instalando PyTorch com CUDA.'
@@ -503,7 +628,11 @@ try {
 
     # Rede de seguranca: se mesmo assim o PyTorch ficou sem CUDA, reinstala so ele (sem mexer nas outras bibliotecas).
     if ($temNvidia) {
-        $ver = ExecutarQuieto $PythonExe @('-c', 'import torch; print(torch.__version__)')
+        $ver = ExecutarImportTorch 'import torch; print(torch.__version__)'
+        if ($script:CodigoSaida -ne 0) {
+            Write-Host '    Aviso: nao foi possivel importar o PyTorch. Instale o Microsoft Visual C++ Redistributable 2015-2022 (x64): https://aka.ms/vs/17/release/vc_redist.x64.exe' -ForegroundColor Yellow
+            throw "Falha ao importar PyTorch na verificacao de CUDA (codigo $($script:CodigoSaida)): $ver"
+        }
         $ver = ($ver -split "`r?`n" | Select-Object -Last 1)
         if ($ver -notmatch '\+cu') {
             Write-Host "    PyTorch sem CUDA detectado ($ver). Reinstalando a versao com CUDA..." -ForegroundColor Yellow
@@ -585,17 +714,21 @@ try {
         } catch { Write-Host "    nao consegui criar o atalho: $($_.Exception.Message)" -ForegroundColor Yellow }
     }
     # Informa aos .bat de onde abrir o programa (a instalacao pode estar fora da pasta padrao).
-    try { [System.IO.File]::WriteAllText((Join-Path $env:TEMP 'banido_ultima_instalacao.txt'), $launcher, (New-Object System.Text.UTF8Encoding($false))) } catch {}
+    try { [System.IO.File]::WriteAllText((Join-Path $env:TEMP 'banido_ultima_instalacao.txt'), $launcher, (New-Object System.Text.UTF8Encoding($false))) } catch { Write-Verbose "Nao foi possivel gravar banido_ultima_instalacao.txt: $($_.Exception.Message)" }
 
     # Verificacao rapida
-    $info = ExecutarQuieto $PythonExe @('-c', "import torch; print(torch.__version__, 'sim' if torch.cuda.is_available() else 'nao')")
+    $info = ExecutarImportTorch "import torch; print(torch.__version__, 'sim' if torch.cuda.is_available() else 'nao')"
+    if ($script:CodigoSaida -ne 0) {
+        Write-Host '    Aviso: nao foi possivel importar o PyTorch. Instale o Microsoft Visual C++ Redistributable 2015-2022 (x64): https://aka.ms/vs/17/release/vc_redist.x64.exe' -ForegroundColor Yellow
+        throw "Falha ao importar PyTorch na verificacao final (codigo $($script:CodigoSaida)): $info"
+    }
     $info = ($info -split "`r?`n" | Select-Object -Last 1)
     Write-Host ""
     Write-Host "PyTorch / CUDA disponivel: $info"
     if ($temNvidia -and $info -notmatch 'sim$') { Write-Host 'Aviso: placa NVIDIA encontrada, mas o PyTorch nao a enxerga. Atualize o driver da NVIDIA.' -ForegroundColor Yellow }
 
     # Libera o espaco dos downloads temporarios (zips). Uma nova execucao baixa de novo o que precisar.
-    try { Get-ChildItem -Path $CacheDir -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue } catch {}
+    try { Get-ChildItem -Path $CacheDir -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue } catch { Write-Verbose "Nao foi possivel limpar o cache temporario: $($_.Exception.Message)" }
 
     Write-Host ""
     Write-Host 'INSTALACAO CONCLUIDA!' -ForegroundColor Green
@@ -603,13 +736,13 @@ try {
     Write-Host "Programa em: $InstallDir"
     Write-Host "Para abrir depois, use o atalho '$nomeAtalho' na Area de Trabalho (ou $launcher)."
     Write-Host 'Na primeira transcricao o modelo Whisper (cerca de 3 GB) sera baixado automaticamente, se ainda nao existir.'
-    try { Stop-Transcript | Out-Null } catch {}
+    try { Stop-Transcript | Out-Null } catch { Write-Verbose "Nao foi possivel encerrar o transcript: $($_.Exception.Message)" }
     exit 0
 }
 catch {
     Write-Host ""
     Write-Host "ERRO: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host 'Rode o instalador novamente: ele continua de onde parou.'
-    try { Stop-Transcript | Out-Null } catch {}
+    try { Stop-Transcript | Out-Null } catch { Write-Verbose "Nao foi possivel encerrar o transcript: $($_.Exception.Message)" }
     exit 1
 }

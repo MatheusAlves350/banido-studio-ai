@@ -5,6 +5,7 @@ Na primeira abertura do painel, o usuário informa o essencial (pasta das grava�
 apresentador e do canal, chave do Gemini) sem editar o arquivo .env à mão. Este módulo valida as
 respostas e grava os valores no .env (preservando comentários e as demais linhas).
 """
+
 import ntpath
 import os
 import re
@@ -16,6 +17,7 @@ from pathlib import Path
 from app.win_subproc import run_silent
 
 from app.config import PROJECT_ROOT
+from app.win_fs import safe_replace_windows, safe_unlink_windows
 
 ENV_PATH = PROJECT_ROOT / ".env"
 SETUP_DONE_KEY = "setup_done"
@@ -106,17 +108,19 @@ def upsert_env(updates: dict[str, str], path: Path | None = None) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write("\n".join(out) + "\n")
-        os.replace(tmp_name, env_path)
+        safe_replace_windows(tmp_name, env_path)
     except Exception:
         try:
-            os.unlink(tmp_name)
+            safe_unlink_windows(tmp_name, missing_ok=True)
         except OSError:
             pass
         raise
 
 
 def _resolve_powershell_exe() -> str:
-    system_root = (os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT") or r"C:\Windows").strip() or r"C:\Windows"
+    system_root = (
+        os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT") or r"C:\Windows"
+    ).strip() or r"C:\Windows"
     return ntpath.join(system_root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 
 
@@ -125,43 +129,108 @@ def pick_folder_windows(title: str = "Escolha a pasta") -> str:
     if os.name != "nt":
         return ""
     if not _FOLDER_PICKER_LOCK.acquire(blocking=False):
-        raise FolderPickerBusyError(
-            "Já existe uma janela de seleção de pasta aberta. Feche ou conclua a janela atual."
-        )
+        raise FolderPickerBusyError("Já existe uma janela de seleção de pasta aberta. Feche ou conclua a janela atual.")
+    out_path = ""
     try:
+        fd, out_path = tempfile.mkstemp(prefix="banido_folder_picker_", suffix=".txt")
+        os.close(fd)
         env = os.environ.copy()
         env["BANIDO_DIALOG_TITLE"] = str(title or "Escolha a pasta")
+        env["BANIDO_DIALOG_OUT"] = out_path
+        csharp_type = (
+            "using System;\n"
+            "using System.Runtime.InteropServices;\n"
+            "public static class BanidoNativeFolderPicker {\n"
+            "  private const uint FOS_PICKFOLDERS = 0x20;\n"
+            "  private const uint FOS_FORCEFILESYSTEM = 0x40;\n"
+            "  private const uint SIGDN_FILESYSPATH = 0x80058000;\n"
+            "  private const int ERROR_CANCELLED = unchecked((int)0x800704C7);\n"
+            '  [ComImport, Guid("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7")]\n'
+            "  private class FileOpenDialogCom {}\n"
+            '  [ComImport, Guid("D57C7288-D4AD-4768-BE02-9D969532D960"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]\n'
+            "  private interface IFileOpenDialog {\n"
+            "    [PreserveSig] int Show([In] IntPtr hwndOwner);\n"
+            "    void SetFileTypes(uint cFileTypes, IntPtr rgFilterSpec);\n"
+            "    void SetFileTypeIndex(uint iFileType);\n"
+            "    void GetFileTypeIndex(out uint piFileType);\n"
+            "    void Advise(IntPtr pfde, out uint pdwCookie);\n"
+            "    void Unadvise(uint dwCookie);\n"
+            "    void SetOptions(uint fos);\n"
+            "    void GetOptions(out uint pfos);\n"
+            "    void SetDefaultFolder(IShellItem psi);\n"
+            "    void SetFolder(IShellItem psi);\n"
+            "    void GetFolder(out IShellItem ppsi);\n"
+            "    void GetCurrentSelection(out IShellItem ppsi);\n"
+            "    void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string pszName);\n"
+            "    void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string pszName);\n"
+            "    void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string pszTitle);\n"
+            "    void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string pszText);\n"
+            "    void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string pszLabel);\n"
+            "    void GetResult(out IShellItem ppsi);\n"
+            "    void AddPlace(IShellItem psi, int alignment);\n"
+            "    void SetDefaultExtension([MarshalAs(UnmanagedType.LPWStr)] string pszDefaultExtension);\n"
+            "    void Close(int hr);\n"
+            "    void SetClientGuid(ref Guid guid);\n"
+            "    void ClearClientData();\n"
+            "    void SetFilter(IntPtr pFilter);\n"
+            "    void GetResults(out IntPtr ppenum);\n"
+            "    void GetSelectedItems(out IntPtr ppsai);\n"
+            "  }\n"
+            '  [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]\n'
+            "  private interface IShellItem {\n"
+            "    void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);\n"
+            "    void GetParent(out IShellItem ppsi);\n"
+            "    void GetDisplayName(uint sigdnName, [MarshalAs(UnmanagedType.LPWStr)] out string ppszName);\n"
+            "    void GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);\n"
+            "    void Compare(IShellItem psi, uint hint, out int piOrder);\n"
+            "  }\n"
+            "  public static string Pick(IntPtr hwndOwner, string title) {\n"
+            "    IFileOpenDialog dialog = (IFileOpenDialog)new FileOpenDialogCom();\n"
+            "    IShellItem item = null;\n"
+            "    try {\n"
+            "      uint options;\n"
+            "      dialog.GetOptions(out options);\n"
+            "      dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);\n"
+            "      if (!string.IsNullOrEmpty(title)) { dialog.SetTitle(title); }\n"
+            "      int hr = dialog.Show(hwndOwner);\n"
+            "      if (hr == ERROR_CANCELLED) { return string.Empty; }\n"
+            "      if (hr != 0) { Marshal.ThrowExceptionForHR(hr); }\n"
+            "      dialog.GetResult(out item);\n"
+            "      string path;\n"
+            "      item.GetDisplayName(SIGDN_FILESYSPATH, out path);\n"
+            "      return path ?? string.Empty;\n"
+            "    } finally {\n"
+            "      if (item != null) { Marshal.ReleaseComObject(item); }\n"
+            "      if (dialog != null) { Marshal.ReleaseComObject(dialog); }\n"
+            "    }\n"
+            "  }\n"
+            "}\n"
+        )
         script = (
-            "$ErrorActionPreference = 'Stop';"
-            "[Console]::OutputEncoding = [Text.Encoding]::UTF8;"
-            "Add-Type -AssemblyName System.Windows.Forms;"
-            "Add-Type -AssemblyName System.Drawing;"
-            "$owner = New-Object System.Windows.Forms.Form;"
-            "$owner.TopMost = $true;"
-            "$owner.ShowInTaskbar = $false;"
-            "$owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None;"
-            "$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen;"
-            "$owner.Size = New-Object System.Drawing.Size(1, 1);"
-            "$owner.Opacity = 0;"
-            "$d = New-Object System.Windows.Forms.OpenFileDialog;"
-            "$d.Title = $env:BANIDO_DIALOG_TITLE;"
-            "$d.ValidateNames = $false;"
-            "$d.CheckFileExists = $false;"
-            "$d.CheckPathExists = $true;"
-            "$d.FileName = 'Selecionar pasta';"
-            "try {"
-            "  $owner.Show();"
-            "  $owner.Activate();"
-            "  $owner.BringToFront();"
-            "  if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {"
-            "    $chosen = [System.IO.Path]::GetDirectoryName($d.FileName);"
-            "    if ($chosen) { Write-Output $chosen }"
-            "  }"
-            "} finally {"
-            "  $d.Dispose();"
-            "  $owner.Close();"
-            "  $owner.Dispose();"
-            "}"
+            "$ErrorActionPreference = 'Stop';\n"
+            "Add-Type -AssemblyName System.Windows.Forms;\n"
+            "Add-Type -AssemblyName System.Drawing;\n"
+            f"Add-Type -TypeDefinition '{csharp_type}';\n"
+            "$owner = New-Object System.Windows.Forms.Form;\n"
+            "$owner.TopMost = $true;\n"
+            "$owner.ShowInTaskbar = $false;\n"
+            "$owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None;\n"
+            "$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen;\n"
+            "$owner.Size = New-Object System.Drawing.Size(1, 1);\n"
+            "$owner.Opacity = 0;\n"
+            "try {\n"
+            "  $owner.Show();\n"
+            "  $owner.Activate();\n"
+            "  $owner.BringToFront();\n"
+            "  $chosen = [BanidoNativeFolderPicker]::Pick($owner.Handle, $env:BANIDO_DIALOG_TITLE);\n"
+            "  if ($chosen) {\n"
+            "    $utf8NoBom = New-Object System.Text.UTF8Encoding($false);\n"
+            "    [System.IO.File]::WriteAllText($env:BANIDO_DIALOG_OUT, $chosen, $utf8NoBom);\n"
+            "  }\n"
+            "} finally {\n"
+            "  $owner.Close();\n"
+            "  $owner.Dispose();\n"
+            "}\n"
         )
         res = run_silent(
             [_resolve_powershell_exe(), "-NoProfile", "-STA", "-Command", script],
@@ -173,6 +242,15 @@ def pick_folder_windows(title: str = "Escolha a pasta") -> str:
         if returncode != 0:
             stderr = (getattr(res, "stderr", None) or b"").decode("utf-8", errors="replace").strip()
             raise RuntimeError(stderr or f"PowerShell retornou código {returncode}.")
-        return (res.stdout or b"").decode("utf-8", errors="replace").strip()
+        try:
+            with open(out_path, encoding="utf-8-sig") as fh:
+                return fh.read().strip()
+        except FileNotFoundError:
+            return ""
     finally:
+        if out_path:
+            try:
+                os.unlink(out_path)
+            except OSError:
+                pass
         _FOLDER_PICKER_LOCK.release()

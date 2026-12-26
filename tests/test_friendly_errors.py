@@ -1,4 +1,5 @@
 """Erros em linguagem simples (item E6): cada erro conhecido gera a mensagem esperada e o original é mantido."""
+
 import uuid
 
 import pytest
@@ -26,9 +27,13 @@ EXEMPLOS = {
     "limite_ia": "Falha na etapa da IA Gemini (x): 429 RESOURCE_EXHAUSTED",
     "rede": "httpx.ConnectError: getaddrinfo failed",
     "modelo_nao_baixou": "huggingface_hub.errors.LocalEntryNotFoundError: cached snapshot",
+    "erro_resposta_claude": "Erro ao interpretar resposta do Claude: Expecting value: line 1 column 1 (char 0)",
     "resposta_ia_invalida": "Resposta vazia recebida da IA.",
+    "erro_obs": "Não consegui ler a configuração do OBS: JSONDecodeError",
+    "erro_banco_vozes": "Erro ao recalcular banco de vozes: subprocess exited with code 1",
     "falha_ffmpeg": "FFmpeg falhou ao extrair faixas (código 1): Invalid data",
     "worker_caiu": "Processo worker encerrou abruptamente (código 3221226505). Verifique o log.",
+    "interrompido": "Processamento anterior interrompido (checkpoint em disco preservado). Clique em Processar para retomar.",
     "cancelado": "Cancelado pelo usuário",
 }
 
@@ -80,6 +85,7 @@ def test_friendly_text_junta_o_que_houve_e_o_que_fazer():
 
 def test_detalhes_do_video_com_erro_trazem_a_explicacao(tmp_path):
     from app.database import get_connection
+
     client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
     nome = f"e6_{uuid.uuid4().hex[:8]}.mkv"  # nome novo a cada execução: o banco de teste persiste
     conn = get_connection()
@@ -112,14 +118,14 @@ def test_erro_de_disco_identifica_pasta_e_espaco_do_volume_afetado(monkeypatch, 
     monkeypatch.setattr(friendly_errors, "TEMP_DIR", temp_dir)
 
     free_map = {
-        str(obs_dir): int(1.2 * (1024 ** 3)),
-        str(clips_dir): int(3.4 * (1024 ** 3)),
-        str(temp_dir): int(50.0 * (1024 ** 3)),
+        str(obs_dir): int(1.2 * (1024**3)),
+        str(clips_dir): int(3.4 * (1024**3)),
+        str(temp_dir): int(50.0 * (1024**3)),
     }
     monkeypatch.setattr(
         friendly_errors.shutil,
         "disk_usage",
-        lambda p: Uso(100 * (1024 ** 3), 0, free_map[str(p)]),
+        lambda p: Uso(100 * (1024**3), 0, free_map[str(p)]),
     )
 
     info_obs = explain(f"OSError: [Errno 28] No space left on device: '{obs_dir / 'live.mkv'}'")
@@ -145,17 +151,107 @@ def test_erro_de_disco_identifica_pasta_e_espaco_do_volume_afetado(monkeypatch, 
     monkeypatch.setattr(friendly_errors, "CLIPS_DIR", win_clips)
     monkeypatch.setattr(friendly_errors, "TEMP_DIR", win_temp)
     win_free = {
-        str(win_obs): int(0.8 * (1024 ** 3)),
-        str(win_clips): int(2.5 * (1024 ** 3)),
-        str(win_temp): int(80.0 * (1024 ** 3)),
+        str(win_obs): int(0.8 * (1024**3)),
+        str(win_clips): int(2.5 * (1024**3)),
+        str(win_temp): int(80.0 * (1024**3)),
     }
     monkeypatch.setattr(
         friendly_errors.shutil,
         "disk_usage",
-        lambda p: Uso(100 * (1024 ** 3), 0, win_free[str(p)]),
+        lambda p: Uso(100 * (1024**3), 0, win_free[str(p)]),
     )
 
     info_win = explain(r"[WinError 112] There is not enough space on the disk: 'E:\outro_arquivo.mkv'")
     assert str(win_obs) in info_win["todo"]
     assert "0,8 GB" in info_win["todo"]
 
+
+def _inserir_video_teste(tmp_path, prefixo="rst"):
+    from app.database import get_connection
+
+    nome = f"{prefixo}_{uuid.uuid4().hex[:8]}.mkv"
+    conn = get_connection()
+    conn.execute(
+        "INSERT INTO videos (filename, file_path, status) VALUES (?, ?, 'unprocessed')",
+        (nome, str(tmp_path / nome)),
+    )
+    conn.commit()
+    vid = conn.execute("SELECT id FROM videos WHERE filename=?", (nome,)).fetchone()[0]
+    conn.close()
+    return vid
+
+
+def test_reset_video_com_erro_preserva_checkpoint_quando_ha_video_data(tmp_path):
+    import json
+    from app.database import get_connection, get_video_by_id, has_video_data
+
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+    vid = _inserir_video_teste(tmp_path, "rst_com_dados")
+    conn = get_connection()
+    conn.execute(
+        "INSERT OR REPLACE INTO video_data (video_id, data_json) VALUES (?, ?)",
+        (vid, json.dumps({"segments": [{"start": 0.0, "end": 2.5, "text": "Fala salva"}]})),
+    )
+    conn.commit()
+    conn.close()
+    update_video_progress(vid, "Erro: 429 RESOURCE_EXHAUSTED", 0.0, "error")
+
+    detalhes_erro = client.get(f"/api/video/{vid}?include_data=false").json()
+    assert detalhes_erro["has_video_data"] is True
+    assert detalhes_erro["error_info"]["code"] == "limite_ia"
+
+    detalhes_completo = client.get(f"/api/video/{vid}?include_data=true").json()
+    assert detalhes_completo["has_video_data"] is True
+
+    resp = client.post(f"/api/reset/{vid}")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["success"] is True
+    assert body["cancelled_job_id"] is None
+    assert "transcrição salva restaurada" in body["message"]
+
+    atual = get_video_by_id(vid, include_data=True)
+    assert atual is not None
+    assert atual["status"] == "completed"
+    assert atual["progress_pct"] == 1.0
+    assert "Re-analisar só com IA" in (atual["progress_msg"] or "")
+    assert has_video_data(vid) is True
+    assert atual["data"]["segments"][0]["text"] == "Fala salva"
+
+
+def test_reset_video_com_erro_sem_video_data_volta_para_unprocessed(tmp_path):
+    from app.database import get_video_by_id, has_video_data
+
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+    vid = _inserir_video_teste(tmp_path, "rst_sem_dados")
+    update_video_progress(vid, "Erro: CUDA out of memory", 0.0, "error")
+
+    detalhes_erro = client.get(f"/api/video/{vid}?include_data=false").json()
+    assert detalhes_erro["has_video_data"] is False
+    assert detalhes_erro["error_info"]["code"] == "sem_memoria_gpu"
+
+    resp = client.post(f"/api/reset/{vid}")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["success"] is True
+    assert body["cancelled_job_id"] is None
+    assert "resetado com sucesso" in body["message"]
+
+    atual = get_video_by_id(vid, include_data=False)
+    assert atual is not None
+    assert atual["status"] == "unprocessed"
+    assert atual["progress_pct"] == 0.0
+    assert has_video_data(vid) is False
+
+
+def test_explain_nao_falha_quando_os_name_simulado_como_nt(monkeypatch, tmp_path):
+    import os
+
+    temp_simulado = str(tmp_path / "banido_temp_simulado")
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(friendly_errors, "TEMP_DIR", temp_simulado)
+    info_generico = explain("Já existe uma janela de seleção de pasta aberta.")
+    assert info_generico["known"] is False
+    info_disco = explain("OSError: [Errno 28] No space left on device")
+    assert info_disco["code"] == "sem_espaco_disco"
+    assert temp_simulado in info_disco["todo"]

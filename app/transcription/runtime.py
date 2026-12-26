@@ -1,12 +1,10 @@
 """Ambiente de execução: DLLs CUDA, memória e carregamento e liberação do modelo Whisper."""
+
 import os
 import time
 from pathlib import Path
 from typing import Any
-from app.config import (
-    MODELS_DIR, WHISPER_MODEL_SIZE,
-    WHISPER_DEVICE, WHISPER_COMPUTE_TYPE
-)
+from app.config import MODELS_DIR, WHISPER_MODEL_SIZE, WHISPER_DEVICE, WHISPER_COMPUTE_TYPE
 from app.system_memory import get_system_memory
 
 
@@ -28,6 +26,7 @@ def _register_cuda_dll_dirs():
         return
     import sys
     import ctypes
+
     sp = Path(sys.prefix) / "Lib" / "site-packages"
     torch_lib = sp / "torch" / "lib"
     candidate_dirs = [torch_lib]
@@ -61,19 +60,12 @@ def _register_cuda_dll_dirs():
             pass
 
 
-def format_hhmmss(seconds: float) -> str:
-    hrs = int(seconds // 3600)
-    mins = int((seconds % 3600) // 60)
-    secs = int(seconds % 60)
-    return f"{hrs:02d}:{mins:02d}:{secs:02d}"
-
-
 def _log_memory_status(prefix: str = "[MEMÓRIA]"):
     try:
         snapshot = get_system_memory()
         if snapshot is None or snapshot.total_phys_bytes <= 0:
             return
-        g = 1024 ** 3
+        g = 1024**3
         if (
             os.name == "nt"
             and snapshot.avail_phys_bytes is not None
@@ -102,6 +94,7 @@ def get_whisper_model():
         _register_cuda_dll_dirs()
         import ctranslate2
         from faster_whisper import WhisperModel
+
         model_dir = MODELS_DIR / "whisper"
         model_dir.mkdir(parents=True, exist_ok=True)
 
@@ -126,10 +119,7 @@ def get_whisper_model():
 
         t0 = time.time()
         _whisper_model = WhisperModel(
-            WHISPER_MODEL_SIZE,
-            device=device,
-            compute_type=compute_type,
-            download_root=str(model_dir)
+            WHISPER_MODEL_SIZE, device=device, compute_type=compute_type, download_root=str(model_dir)
         )
         print(f"[WHISPER] Modelo '{WHISPER_MODEL_SIZE}' pronto em {time.time() - t0:.1f}s!", flush=True)
     return _whisper_model

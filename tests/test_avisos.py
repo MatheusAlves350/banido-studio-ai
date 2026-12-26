@@ -1,4 +1,5 @@
 """Item E4: PC acordado durante o job e avisos ao terminar."""
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -28,6 +29,7 @@ def test_stay_awake_libera_mesmo_com_erro_no_job():
 def test_stay_awake_nao_quebra_se_o_windows_recusar():
     def recusa(_flags):
         raise OSError("sem permissão")
+
     with keep_awake.stay_awake(setter=recusa) as ativo:
         assert ativo is False
 
@@ -74,6 +76,7 @@ def test_notify_envia_ao_discord_so_se_houver_link(monkeypatch):
 def test_falha_do_discord_nao_vaza_o_link(monkeypatch):
     def explode(*a, **k):
         raise OSError(f"falha em {WEBHOOK}")
+
     monkeypatch.setattr(notifications.urllib.request, "urlopen", explode)
     assert notifications.send_discord(WEBHOOK, "oi") is False
 

@@ -1,4 +1,5 @@
 """B11: IA local opcional (Ollama). Usa um servidor falso na própria máquina; sem rede e sem Ollama real."""
+
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -8,13 +9,19 @@ import pytest
 from app.ai import ollama as ol
 
 JSON_OK = {
-    "main_game": "GTA V", "session_summary": "Noite boa.", "title_options": ["GTA V - A"],
-    "chapters": [{"timestamp": "00:00:00", "title": "Início"}], "topics": [], "highlights": [], "speaker_mapping": {},
+    "main_game": "GTA V",
+    "session_summary": "Noite boa.",
+    "title_options": ["GTA V - A"],
+    "chapters": [{"timestamp": "00:00:00", "title": "Início"}],
+    "topics": [],
+    "highlights": [],
+    "speaker_mapping": {},
 }
 
 
 class _Fake:
     """Servidor falso: guarda os pedidos e devolve respostas programadas."""
+
     def __init__(self, replies, tags=None, chat_status=200):
         self.requests = []
         self.replies = list(replies)

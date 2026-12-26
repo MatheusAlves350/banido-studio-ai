@@ -7,9 +7,12 @@ Valida:
 - debounce de 150ms no campo #video-search (events.js)
 - benchmark comparativo antes vs. depois com 500 gravações
 """
+
 import json
 import subprocess
 from pathlib import Path
+
+import pytest
 
 JS_DIR = Path(__file__).resolve().parent.parent / "app" / "static" / "js"
 
@@ -509,7 +512,10 @@ def test_sidebar_in_place_updates_for_selection_and_polling():
     script = (
         _MINI_DOM_JS
         + "\nconst { document, stats, ensureEl } = createMiniDom();\n"
+        + "if (!document.querySelector) document.querySelector = () => null;\n"
         + "global.document = document;\n"
+        + "global.window = global;\n"
+        + "if (typeof global.fetch !== 'function') global.fetch = async () => ({ ok: true, json: async () => ({}) });\n"
         + "let allVideos = [];\n"
         + "let activeVideoId = null;\n"
         + "let pollInterval = null;\n"
@@ -520,6 +526,8 @@ def test_sidebar_in_place_updates_for_selection_and_polling():
         + "function loadGameHistory() {}\n"
         + "function renderCompletedVideo() {}\n"
         + utils_js
+        + "\n"
+        + (JS_DIR / "api.js").read_text(encoding="utf-8")
         + "\n"
         + videos_js
         + r"""
@@ -754,6 +762,7 @@ def test_video_search_input_debounced_150ms():
     assert out["clearCalls"] == 4
 
 
+@pytest.mark.benchmark
 def test_sidebar_500_recordings_before_after_benchmark():
     utils_js = (JS_DIR / "utils.js").read_text(encoding="utf-8")
     videos_js = (JS_DIR / "videos.js").read_text(encoding="utf-8")

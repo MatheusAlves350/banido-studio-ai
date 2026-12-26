@@ -8,7 +8,9 @@ let isBatchAudioRunning = false;
 let wasBatchAudioRunning = false;
 let gameHistory = [];
 let activeSegments = [];
+let activeKnownFriends = [];
 let activePreviewUrls = [];
+let separateTracksServerDefault = null;
 let studioConfig = {
     host_name: "Host",
     group_name: "Banido Studio",
@@ -21,11 +23,14 @@ let studioConfig = {
 };
 
 function revokeAllPreviewUrls() {
+    if (typeof resetTranscriptAudioPlayer === "function") {
+        resetTranscriptAudioPlayer();
+    }
     while (activePreviewUrls.length > 0) {
         const u = activePreviewUrls.pop();
         try {
             URL.revokeObjectURL(u);
-        } catch (_) {}
+        } catch (_) { /* URL já revogada */ }
     }
 }
 
@@ -50,21 +55,64 @@ function fillModelSelect(select, models, selected) {
 async function loadModelCatalog(refresh = false) {
     const q = refresh ? "?refresh=true" : "";
     const [g, n] = await Promise.all([
-        fetch(`/api/models/gemini${q}`).then(r => r.json()).catch(() => null),
-        fetch(`/api/models/nvidia${q}`).then(r => r.json()).catch(() => null)
+        apiJson(`/api/models/gemini${q}`).catch((e) => { console.error("Erro ao carregar modelos Gemini:", e); return null; }),
+        apiJson(`/api/models/nvidia${q}`).catch((e) => { console.error("Erro ao carregar modelos NVIDIA:", e); return null; })
     ]);
+    if (!g && !n && typeof reportLoadError === "function") {
+        reportLoadError("models", "a lista de modelos de IA", () => loadModelCatalog(true));
+    } else if ((g || n) && typeof dismissToast === "function") {
+        dismissToast("load-error-models");
+    }
     if (g && Array.isArray(g.models)) GOOGLE_MODELS = g.models;
     if (n && Array.isArray(n.models)) NVIDIA_MODELS = n.models;
     fillModelSelect(document.getElementById("select-google-default-model"), GOOGLE_MODELS);
     fillModelSelect(document.getElementById("select-nvidia-default-model"), NVIDIA_MODELS);
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-    setupEventListeners();
-    loadSettings(true);
-    loadGameHistory();
-    loadVideos(true);
-    pollServerStatus();
-    statusHeartbeat = setInterval(pollServerStatus, 3000);
-});
+let statusHeartbeatActive = false;
+
+function stopStatusHeartbeat() {
+    if (statusHeartbeat) {
+        clearTimeout(statusHeartbeat);
+        statusHeartbeat = null;
+    }
+}
+
+function scheduleStatusHeartbeat(delayMs = 3000) {
+    stopStatusHeartbeat();
+    if (!statusHeartbeatActive || (typeof document !== "undefined" && document.hidden)) return;
+    statusHeartbeat = setTimeout(runStatusHeartbeat, delayMs);
+}
+
+async function runStatusHeartbeat() {
+    stopStatusHeartbeat();
+    if (!statusHeartbeatActive || (typeof document !== "undefined" && document.hidden)) return;
+    try {
+        await pollServerStatus();
+    } finally {
+        scheduleStatusHeartbeat(3000);
+    }
+}
+
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+        if (!statusHeartbeatActive) return;
+        if (document.hidden) {
+            stopStatusHeartbeat();
+        } else {
+            runStatusHeartbeat();
+        }
+    });
+
+    document.addEventListener("DOMContentLoaded", () => {
+        setupEventListeners();
+        loadSettings(true);
+        loadGameHistory();
+        loadVideos(true);
+        statusHeartbeatActive = true;
+        if (!document.hidden) {
+            runStatusHeartbeat();
+        }
+    });
+}
 

@@ -4,6 +4,7 @@ As edições ficam em um arquivo separado por vídeo (database/transcript_edits/
 com o texto original e a data. Assim dá para desfazer e as correções não se perdem se o
 vídeo for processado de novo.
 """
+
 import difflib
 import json
 import re
@@ -12,15 +13,21 @@ from typing import Any
 from collections.abc import Iterable
 
 from app.config import DATABASE_DIR
+from app.win_fs import safe_replace_windows
 
 EDITS_DIR = DATABASE_DIR / "transcript_edits"
 MAX_TEXT_LEN = 1000
+MAX_SPEAKER_LEN = 80
 START_TOLERANCE_SEC = 0.5
 _WORD_RE = re.compile(r"[\wÀ-ÿ'-]+", re.UNICODE)
 
 
 def clean_text(text: str) -> str:
     return " ".join(str(text or "").split())[:MAX_TEXT_LEN]
+
+
+def clean_speaker(speaker: str | None) -> str:
+    return " ".join(str(speaker or "").split())[:MAX_SPEAKER_LEN]
 
 
 def _edits_path(video_id: int, directory: Path | None = None) -> Path:
@@ -44,7 +51,7 @@ def save_edits(video_id: int, edits: dict[str, dict[str, Any]], directory: Path 
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps({"edits": edits}, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(path)
+    safe_replace_windows(tmp, path)
 
 
 def segment_matches(seg: dict[str, Any], start: float) -> bool:
@@ -88,6 +95,13 @@ def reapply_edits(
         if best_idx is not None:
             seg = segments[best_idx]
             seg["text"] = edit.get("text", seg.get("text", ""))
+            edited_speaker = clean_speaker(edit.get("speaker")) if edit.get("speaker") is not None else ""
+            if edited_speaker:
+                seg["speaker"] = edited_speaker
+                if "multi_speaker" in edit:
+                    seg["multi_speaker"] = bool(edit["multi_speaker"])
+                elif edited_speaker.lower() not in ("vários", "varios") and seg.get("multi_speaker"):
+                    seg["multi_speaker"] = False
             used_indices.add(best_idx)
             new_entry = dict(edit)
             new_entry["start"] = seg.get("start", edit.get("start", 0.0))
@@ -102,14 +116,6 @@ def reapply_edits(
     return applied, updated
 
 
-def apply_edits(segments: list[dict[str, Any]], edits: dict[str, dict[str, Any]]) -> int:
-    """Reaplica as correções salvas depois de uma nova transcrição. Retorna quantas foram aplicadas.
-
-    Cada correção procura a fala com o mesmo instante de início (tolerância de meio segundo)."""
-    applied, _ = reapply_edits(segments, edits)
-    return applied
-
-
 def _words(text: str) -> list[str]:
     return _WORD_RE.findall(text or "")
 
@@ -118,7 +124,9 @@ def corrected_words(original: str, new: str) -> list[str]:
     """Palavras que entraram no lugar de outras (ignora trechos só apagados ou só incluídos)."""
     a, b = _words(original), _words(new)
     out: list[str] = []
-    for tag, _i1, _i2, j1, j2 in difflib.SequenceMatcher(a=[w.lower() for w in a], b=[w.lower() for w in b]).get_opcodes():
+    for tag, _i1, _i2, j1, j2 in difflib.SequenceMatcher(
+        a=[w.lower() for w in a], b=[w.lower() for w in b]
+    ).get_opcodes():
         if tag == "replace":
             out.extend(b[j1:j2])
     return out

@@ -80,8 +80,9 @@
             ? `<p class="obs-warn">O OBS está aberto. Você pode escolher e ver o que mudaria, mas para aplicar é preciso fechar o OBS. O que aparece aqui é o último estado que o OBS salvou.</p>`
             : "";
         body.innerHTML = `
-            <p class="obs-scene">Configuração lida: <code>${escapeHtml(state.scene_name)}</code></p>
+            <p class="obs-scene">Configuração lida: <code>${escapeHtml(state.scene_name)}</code>${state.profile_name ? ` · Perfil ativo: <code>${escapeHtml(state.profile_name)}</code>` : ""}</p>
             ${aviso}
+            <p id="obs-mode-warn" class="obs-warn"${state.simple_mode_warning ? "" : " hidden"}>${escapeHtml(state.simple_mode_warning || "")}</p>
             <h4>1. Quantas faixas de áudio gravar</h4>
             <div class="obs-layouts">${layouts}</div>
             <h4>2. O que é cada fonte de áudio</h4>
@@ -118,6 +119,11 @@
                 const td = document.querySelector(`#obs-body [data-new-for="${escSel(p.key)}"]`);
                 if (td) td.textContent = tracksText(p.tracks_new);
             });
+            const modeWarn = $("obs-mode-warn");
+            if (modeWarn) {
+                modeWarn.textContent = res.simple_mode_warning || "";
+                modeWarn.hidden = !res.simple_mode_warning;
+            }
             const box = $("obs-diff");
             if (!res.diff.length) {
                 box.textContent = "Nada a mudar: o OBS já está assim.";
@@ -130,7 +136,7 @@
         } catch (e) {
             if (seq !== previewSeq) return;
             if (applyBtn) applyBtn.disabled = true;
-            showInlineFeedback("obs-feedback", e.message, "error");
+            showInlineFeedback("obs-feedback", formatApiError(e), "error");
         }
     }
 
@@ -147,7 +153,7 @@
             showInlineFeedback("obs-feedback", res.message + (res.changed ? " Abra o OBS para conferir." : ""), "ok");
             await load();
         } catch (e) {
-            showInlineFeedback("obs-feedback", e.message, "error");
+            showInlineFeedback("obs-feedback", formatApiError(e), "error");
             $("obs-apply").disabled = false;
         }
     }
@@ -164,7 +170,7 @@
             await load();
             showInlineFeedback("obs-feedback", res.message, "ok");
         } catch (e) {
-            showInlineFeedback("obs-feedback", e.message, "error");
+            showInlineFeedback("obs-feedback", formatApiError(e), "error");
         }
     }
 
@@ -175,7 +181,7 @@
         try {
             state = await apiJson("/api/obs/state");
         } catch (e) {
-            state = { found: false, message: e.message, roles: [], layouts: [], sources: [] };
+            state = { found: false, message: formatApiError(e), roles: [], layouts: [], sources: [] };
         }
         renderBody();
         $("obs-undo").hidden = !state.can_undo;

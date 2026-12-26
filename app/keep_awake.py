@@ -7,6 +7,7 @@ nunca é alterado. O monitor pode apagar normalmente; só o sistema fica ativo.
 
 Fora do Windows não faz nada.
 """
+
 import os
 from contextlib import contextmanager
 from collections.abc import Callable
@@ -17,6 +18,7 @@ ES_SYSTEM_REQUIRED = 0x00000001
 
 def _windows_set_state(flags: int) -> int:
     import ctypes
+
     return int(ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(flags)))
 
 

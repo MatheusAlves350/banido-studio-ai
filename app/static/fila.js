@@ -4,10 +4,33 @@
     "use strict";
 
     let snap = null;
-    let timer = null;
+    let pollTimer = null;
+    let pollStarted = false;
+    let refreshInFlight = null;
     const STATE_LABEL = { waiting: "Aguardando", running: "Em andamento", done: "Concluído", failed: "Falhou" };
 
     function $(id) { return document.getElementById(id); }
+
+    function isModalOpen() {
+        return Boolean($("fila-modal")?.open);
+    }
+
+    function currentPollDelay() {
+        return isModalOpen() ? 3000 : 15000;
+    }
+
+    function clearPollTimer() {
+        if (pollTimer) {
+            clearTimeout(pollTimer);
+            pollTimer = null;
+        }
+    }
+
+    function schedulePoll(delayMs = currentPollDelay()) {
+        clearPollTimer();
+        if (!pollStarted || (typeof document !== "undefined" && document.hidden)) return;
+        pollTimer = setTimeout(runPollTick, delayMs);
+    }
 
     function title(filename) {
         return typeof describeRecording === "function" ? describeRecording(filename).title : filename;
@@ -65,8 +88,7 @@
                     <button type="button" id="fila-cancel" class="btn-secondary btn-sm">Tirar da fila o que não começou</button>
                 </div>
             </div>
-            <div class="modal-footer setup-footer">
-                <button type="button" id="fila-close2" class="btn-secondary">Fechar</button>
+            <div class="modal-footer">
                 <button type="button" id="fila-add" class="btn-primary">Adicionar à fila</button>
             </div>`;
         document.body.appendChild(modal);
@@ -107,7 +129,6 @@
         modal.querySelector("#fila-after-slot").replaceWith(afterField.wrapper);
 
         $("fila-close").addEventListener("click", close);
-        $("fila-close2").addEventListener("click", close);
         $("fila-add").addEventListener("click", addToQueue);
         $("fila-clear").addEventListener("click", () => act("/api/queue/clear"));
         $("fila-cancel").addEventListener("click", async () => {
@@ -132,7 +153,7 @@
             if (ev.target.closest("button")) act("/api/queue/cancel-power");
         });
         modal.addEventListener("close", () => {
-            if (timer) { clearInterval(timer); timer = null; }
+            schedulePoll(currentPollDelay());
         });
     }
 
@@ -258,11 +279,35 @@
         }
     }
 
-    async function refresh() {
+    function refresh() {
+        if (refreshInFlight) return refreshInFlight;
+        refreshInFlight = (async () => {
+            try {
+                snap = await apiJson("/api/queue");
+                if (typeof dismissToast === "function") dismissToast("load-error-queue");
+                render();
+            } catch (e) {
+                if ($("fila-modal")?.open) {
+                    showInlineFeedback("fila-feedback", "Não consegui atualizar a fila: " + formatApiError(e), "error");
+                } else if (typeof reportLoadError === "function") {
+                    reportLoadError("queue", "a fila de vídeos", refresh);
+                }
+            }
+            finally {
+                refreshInFlight = null;
+            }
+        })();
+        return refreshInFlight;
+    }
+
+    async function runPollTick() {
+        clearPollTimer();
+        if (!pollStarted || (typeof document !== "undefined" && document.hidden)) return;
         try {
-            snap = await apiJson("/api/queue");
-            render();
-        } catch (_) {}
+            await refresh();
+        } finally {
+            schedulePoll(currentPollDelay());
+        }
     }
 
     async function act(path) {
@@ -271,7 +316,7 @@
             showInlineFeedback("fila-feedback", "");
             render();
         } catch (e) {
-            showInlineFeedback("fila-feedback", e.message, "error");
+            showInlineFeedback("fila-feedback", formatApiError(e), "error");
         }
     }
 
@@ -291,13 +336,15 @@
             });
             if (!confirmPower) return;
         }
-        const sepEl = $("chk-separate-tracks");
+        const separateTracks = typeof getSeparateTracksRequestValue === "function"
+            ? getSeparateTracksRequestValue()
+            : null;
         const body = {
             video_ids: ids,
             engine: $("select-engine")?.value || "gemini",
             custom_model: $("select-active-model")?.value || "",
             normalize_audio: Boolean($("chk-normalize-on-process")?.checked),
-            separate_tracks: sepEl ? Boolean(sepEl.checked) : null,
+            separate_tracks: separateTracks,
             start_time: at ? ($("fila-time").value || "23:00") : "",
             after: after,
             confirm_power: confirmPower,
@@ -311,7 +358,7 @@
             if (typeof loadVideos === "function") loadVideos(false);
             render();
         } catch (e) {
-            showInlineFeedback("fila-feedback", e.message, "error");
+            showInlineFeedback("fila-feedback", formatApiError(e), "error");
         } finally {
             $("fila-add").disabled = false;
         }
@@ -319,16 +366,16 @@
 
     async function open() {
         buildModal();
+        clearPollTimer();
         await refresh();
         openDialogModal($("fila-modal"));
         render();
-        if (timer) clearInterval(timer);
-        timer = setInterval(() => { if ($("fila-modal")?.open) refresh(); }, 3000);
+        schedulePoll(currentPollDelay());
     }
 
     function close() {
         closeDialog($("fila-modal"));
-        if (timer) { clearInterval(timer); timer = null; }
+        schedulePoll(currentPollDelay());
     }
 
     function addOpenButton() {
@@ -344,9 +391,22 @@
         host.parentNode.insertBefore(btn, host.nextSibling);
     }
 
-    document.addEventListener("DOMContentLoaded", () => {
-        addOpenButton();
-        refresh();
-        setInterval(() => { if (!timer) refresh(); }, 15000);  // mantém o contador no botão e o aviso de desligamento
-    });
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+        document.addEventListener("visibilitychange", () => {
+            if (!pollStarted) return;
+            if (document.hidden) {
+                clearPollTimer();
+            } else {
+                runPollTick();
+            }
+        });
+
+        document.addEventListener("DOMContentLoaded", () => {
+            addOpenButton();
+            pollStarted = true;
+            if (!document.hidden) {
+                runPollTick();
+            }
+        });
+    }
 })();

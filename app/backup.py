@@ -10,6 +10,7 @@ Não entram: gravações .mkv, cortes e modelos (grandes e baixáveis de novo).
 Restaurar nunca apaga nada: antes de trocar, cria um backup do estado atual; os arquivos
 de voz do backup são copiados por cima (os que só existem no PC atual continuam lá).
 """
+
 import json
 import re
 import sqlite3
@@ -22,6 +23,7 @@ from typing import Any
 
 from app import config, security
 from app.database import get_setting, save_setting
+from app.win_fs import safe_replace_windows
 
 DB_NAME_IN_ZIP = "banido_studio.db"
 SETTINGS_NAME_IN_ZIP = "settings.json"
@@ -39,6 +41,14 @@ AUTO_EVERY = timedelta(days=7)
 SECRET_WORDS = ("key", "token", "password", "secret", "webhook")
 ALLOWED_VOICE_SUFFIXES = {".wav", ".npy", ".json", ".txt"}
 BACKUP_DIR_SETTING = "backup_dir"
+ALLOWED_RESTORE_SETTING_KEYS: frozenset[str] = frozenset(
+    {
+        "ai_provider",
+        "google_model",
+        "nvidia_model",
+        "ollama_model",
+    }
+)
 _NAME_RE = re.compile(r"^banido-backup[\w\-]*\.zip$")
 
 PRIVACY_NOTICE = (
@@ -57,6 +67,7 @@ def is_secret_key(key: str) -> bool:
 
 
 # ------------------------------------------------------------------ pasta dos backups
+
 
 def default_backup_dir() -> Path:
     return config.BASE_DIR / "backups"
@@ -97,6 +108,7 @@ def resolve_backup_file(name: str) -> Path:
 
 
 # ------------------------------------------------------------------ criar
+
 
 def _copy_db_without_secrets(dest: Path) -> int:
     """Copia o SQLite pela API de backup (consolida o WAL) e apaga as chaves da cópia."""
@@ -156,13 +168,14 @@ def create_backup(prefix: str = MANUAL_PREFIX, folder: Path | None = None) -> Pa
                 zf.writestr(SETTINGS_NAME_IN_ZIP, json.dumps(_settings_without_secrets(), ensure_ascii=False, indent=2))
                 for p in voices:
                     zf.write(p, VOICES_PREFIX + p.relative_to(config.VOICE_BANK_DIR).as_posix())
-            tmp_zip.replace(final)
+            safe_replace_windows(tmp_zip, final)
         finally:
             tmp_zip.unlink(missing_ok=True)
     return final
 
 
 # ------------------------------------------------------------------ listar e verificar
+
 
 def list_backups(folder: Path | None = None) -> list[dict[str, Any]]:
     folder = folder or get_backup_dir()
@@ -171,16 +184,24 @@ def list_backups(folder: Path | None = None) -> list[dict[str, Any]]:
         if not _NAME_RE.match(p.name):
             continue
         st = p.stat()
-        kind = ("auto" if p.name.startswith(AUTO_PREFIX) else
-                "antes_de_restaurar" if p.name.startswith(PRE_RESTORE_PREFIX) else
-                "importado" if p.name.startswith(IMPORT_PREFIX) else "manual")
-        out.append({
-            "name": p.name,
-            "kind": kind,
-            "size_mb": round(st.st_size / (1024 * 1024), 2),
-            "modified": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
-            "_mtime": st.st_mtime,
-        })
+        kind = (
+            "auto"
+            if p.name.startswith(AUTO_PREFIX)
+            else "antes_de_restaurar"
+            if p.name.startswith(PRE_RESTORE_PREFIX)
+            else "importado"
+            if p.name.startswith(IMPORT_PREFIX)
+            else "manual"
+        )
+        out.append(
+            {
+                "name": p.name,
+                "kind": kind,
+                "size_mb": round(st.st_size / (1024 * 1024), 2),
+                "modified": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
+                "_mtime": st.st_mtime,
+            }
+        )
     out.sort(key=lambda d: d["_mtime"], reverse=True)
     for d in out:
         d.pop("_mtime")
@@ -193,7 +214,7 @@ def _safe_member(name: str) -> str | None:
         return name
     if not name.startswith(VOICES_PREFIX):
         return None
-    parts = name[len(VOICES_PREFIX):].split("/")
+    parts = name[len(VOICES_PREFIX) :].split("/")
     if len(parts) < 2 or any(p in ("", ".", "..") or ":" in p or "\\" in p for p in parts):
         return None
     if Path(parts[-1]).suffix.lower() not in ALLOWED_VOICE_SUFFIXES:
@@ -213,23 +234,59 @@ ZIP_READ_CHUNK_BYTES = 64 * 1024
 
 ALLOWED_TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
     "videos": (
-        "id", "filename", "file_path", "size_gb", "duration_sec", "mtime",
-        "status", "progress_msg", "progress_pct", "game_name", "session_context",
-        "chosen_title", "mosaic_path", "srt_path", "audio_normalized",
-        "is_missing", "file_size_bytes", "created_at",
+        "id",
+        "filename",
+        "file_path",
+        "size_gb",
+        "duration_sec",
+        "mtime",
+        "status",
+        "progress_msg",
+        "progress_pct",
+        "game_name",
+        "session_context",
+        "chosen_title",
+        "mosaic_path",
+        "srt_path",
+        "audio_normalized",
+        "is_missing",
+        "file_size_bytes",
+        "created_at",
     ),
     "video_data": ("video_id", "data_json"),
     "settings": ("key", "value"),
     "game_history": ("name", "use_count", "last_used_at", "default_context"),
     "job_history": (
-        "id", "video_id", "filename", "engine", "model", "manual_game",
-        "pid", "status", "last_step", "progress_pct", "started_at",
-        "started_ts", "finished_at", "elapsed_sec", "error_detail", "log_file",
+        "id",
+        "video_id",
+        "filename",
+        "engine",
+        "model",
+        "manual_game",
+        "pid",
+        "status",
+        "last_step",
+        "progress_pct",
+        "started_at",
+        "started_ts",
+        "finished_at",
+        "elapsed_sec",
+        "error_detail",
+        "log_file",
     ),
     "process_queue": (
-        "id", "video_id", "position", "status", "engine", "model",
-        "normalize_audio", "separate_tracks", "job_id", "error",
-        "added_at", "finished_at",
+        "id",
+        "video_id",
+        "position",
+        "status",
+        "engine",
+        "model",
+        "normalize_audio",
+        "separate_tracks",
+        "job_id",
+        "error",
+        "added_at",
+        "finished_at",
     ),
 }
 _ACCEPTED_SCHEMA_TABLES = frozenset(ALLOWED_TABLE_COLUMNS) | {"processing_queue"}
@@ -271,7 +328,11 @@ def _validate_sqlite_schema(conn: sqlite3.Connection) -> None:
             seen_tables.add(obj_name)
         elif kind == "index":
             # Permite apenas índices automáticos criados pelo próprio SQLite para PRIMARY KEY / UNIQUE
-            if table_name not in _ACCEPTED_SCHEMA_TABLES or sql_text != "" or not obj_name.startswith("sqlite_autoindex_"):
+            if (
+                table_name not in _ACCEPTED_SCHEMA_TABLES
+                or sql_text != ""
+                or not obj_name.startswith("sqlite_autoindex_")
+            ):
                 raise BackupError(f"O banco de dados do backup contém índice inesperado ({obj_name}).")
         else:
             raise BackupError(f"O banco de dados do backup contém objeto de esquema inesperado ({kind}: {obj_name}).")
@@ -288,7 +349,7 @@ def _sanitize_mosaic_path(raw: Any) -> str:
         return ""
     mosaics_dir = config.DATABASE_DIR / "mosaics"
     if val.startswith("/mosaics/"):
-        rel = val[len("/mosaics/"):]
+        rel = val[len("/mosaics/") :]
         if not rel or "\\" in rel:
             return ""
         resolved = security.resolve_contained_path(mosaics_dir / rel, mosaics_dir)
@@ -317,10 +378,7 @@ def _sanitize_row_value(table: str, col: str, value: Any) -> Any:
 
 def _extract_allowed_rows(src: sqlite3.Connection) -> dict[str, tuple[list[str], list[tuple[Any, ...]]]]:
     """Extrai somente colunas da allowlist das tabelas conhecidas, sem segredos e com caminhos sanitizados."""
-    existing_tables = {
-        str(r[0])
-        for r in src.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
-    }
+    existing_tables = {str(r[0]) for r in src.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()}
     extracted: dict[str, tuple[list[str], list[tuple[Any, ...]]]] = {}
     for table, allowed_cols in ALLOWED_TABLE_COLUMNS.items():
         if table not in existing_tables:
@@ -336,11 +394,9 @@ def _extract_allowed_rows(src: sqlite3.Connection) -> dict[str, tuple[list[str],
         for row in raw_rows:
             if key_idx >= 0:
                 raw_key = row[key_idx]
-                if raw_key is None or is_secret_key(str(raw_key)):
+                if not isinstance(raw_key, str) or raw_key not in ALLOWED_RESTORE_SETTING_KEYS:
                     continue
-            clean_rows.append(
-                tuple(_sanitize_row_value(table, col, val) for col, val in zip(cols, row))
-            )
+            clean_rows.append(tuple(_sanitize_row_value(table, col, val) for col, val in zip(cols, row)))
         extracted[table] = (cols, clean_rows)
     return extracted
 
@@ -361,9 +417,7 @@ class _DecompressionBudget:
     def consume(self, amount: int) -> None:
         self.total_bytes += amount
         if self.total_bytes > self.max_total_bytes:
-            raise BackupError(
-                "O backup excede o limite total de tamanho descomprimido e foi recusado por segurança."
-            )
+            raise BackupError("O backup excede o limite total de tamanho descomprimido e foi recusado por segurança.")
 
 
 def _member_size_limit(name: str) -> int:
@@ -386,9 +440,7 @@ def _check_compression_ratio(uncompressed_bytes: int, compress_size: int, filena
     if uncompressed_bytes < MIN_RATIO_CHECK_BYTES:
         return
     if compress_size <= 0 or (uncompressed_bytes / compress_size) > MAX_COMPRESSION_RATIO:
-        raise BackupError(
-            f"O backup tem taxa de compressão suspeita em '{filename}' e foi recusado por segurança."
-        )
+        raise BackupError(f"O backup tem taxa de compressão suspeita em '{filename}' e foi recusado por segurança.")
 
 
 def _validate_zip_infolist(zf: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
@@ -410,9 +462,7 @@ def _validate_zip_infolist(zf: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
             raise _member_too_large_error(info.filename)
         total_declared += info.file_size
         if total_declared > MAX_TOTAL_UNCOMPRESSED_BYTES:
-            raise BackupError(
-                "O backup excede o limite total de tamanho descomprimido e foi recusado por segurança."
-            )
+            raise BackupError("O backup excede o limite total de tamanho descomprimido e foi recusado por segurança.")
         _check_compression_ratio(info.file_size, info.compress_size, info.filename)
     return infos
 
@@ -515,7 +565,9 @@ def verify_backup(zip_path: Path) -> dict[str, Any]:
             except Exception:
                 raise BackupError("O backup está sem o registro de conteúdo (manifest) legível.")
             if manifest.get("formato", 0) > FORMAT_VERSION:
-                raise BackupError("Este backup foi feito por uma versão mais nova do programa. Atualize antes de restaurar.")
+                raise BackupError(
+                    "Este backup foi feito por uma versão mais nova do programa. Atualize antes de restaurar."
+                )
             conn = _open_untrusted_db_readonly(db_tmp)
             try:
                 _validate_sqlite_schema(conn)
@@ -527,7 +579,7 @@ def verify_backup(zip_path: Path) -> dict[str, Any]:
             finally:
                 conn.close()
         voice_names = [n for n in names if n.startswith(VOICES_PREFIX) and not n.endswith("/")]
-    overwritten = [n for n in voice_names if (config.VOICE_BANK_DIR / n[len(VOICES_PREFIX):]).exists()]
+    overwritten = [n for n in voice_names if (config.VOICE_BANK_DIR / n[len(VOICES_PREFIX) :]).exists()]
     return {
         "name": zip_path.name,
         "criado_em": manifest.get("criado_em", "desconhecida"),
@@ -537,11 +589,12 @@ def verify_backup(zip_path: Path) -> dict[str, Any]:
         "arquivos_de_voz_que_serao_substituidos": len(overwritten),
         "banco_sera_substituido": True,
         "aviso": "O banco de dados atual será substituído pelo do backup. Um backup do estado atual é criado antes, "
-                 "nenhum arquivo é apagado e suas chaves de API continuam como estão.",
+        "nenhum arquivo é apagado e suas chaves de API continuam como estão.",
     }
 
 
 # ------------------------------------------------------------------ restaurar
+
 
 def _current_preserved_settings() -> dict[str, str]:
     conn = sqlite3.connect(str(config.DB_PATH), timeout=30.0)
@@ -564,14 +617,18 @@ def _rewrite_settings_json() -> None:
 def _migrate_restored_db() -> None:
     """Um backup de versão antiga não tem as colunas/tabelas novas: aplica as migrações na hora (#131).
 
-    Também solta vídeos que estavam 'processando' no momento do backup, já que nenhum worker
-    está rodando agora (a restauração é recusada com processamento ativo).
+    Também solta vídeos e itens da fila que estavam 'processando'/'running' no momento do backup
+    e limpa o estado transitório da fila, já que nenhum worker está rodando agora.
     """
     from app import database, queue_manager
 
+    database.forget_db_state()
+    queue_manager.forget_db_state()
     database.init_db()
     queue_manager.ensure_table()
     database.reset_interrupted_tasks()
+    queue_manager.recover_on_start()
+    queue_manager.clear_transient_state()
 
 
 def restore_backup(zip_path: Path) -> dict[str, Any]:
@@ -598,6 +655,8 @@ def restore_backup(zip_path: Path) -> dict[str, Any]:
 
         # Recria o banco do zero com o esquema limpo da aplicação antes de importar apenas os dados permitidos
         _remove_db_files(config.DB_PATH)
+        database.forget_db_state()
+        queue_manager.forget_db_state()
         database.init_db()
         queue_manager.ensure_table()
 
@@ -620,15 +679,19 @@ def restore_backup(zip_path: Path) -> dict[str, Any]:
             dst.commit()
         finally:
             dst.close()
-        database.reset_interrupted_tasks()
-        _rewrite_settings_json()
         _migrate_restored_db()
+        _rewrite_settings_json()
         for member in infos:
             name = member.filename
-            if not name.startswith(VOICES_PREFIX) or member.is_dir() or name.endswith("/") or _safe_member(name) is None:
+            if (
+                not name.startswith(VOICES_PREFIX)
+                or member.is_dir()
+                or name.endswith("/")
+                or _safe_member(name) is None
+            ):
                 continue
             target = security.resolve_contained_path(
-                config.VOICE_BANK_DIR / name[len(VOICES_PREFIX):],
+                config.VOICE_BANK_DIR / name[len(VOICES_PREFIX) :],
                 config.VOICE_BANK_DIR,
             )
             if target is None:
@@ -637,7 +700,7 @@ def restore_backup(zip_path: Path) -> dict[str, Any]:
             tmp_target = target.with_name(f".{target.name}.parcial")
             try:
                 _stream_member_checked(zf, member, MAX_VOICE_FILE_BYTES, budget, dest=tmp_target)
-                tmp_target.replace(target)
+                safe_replace_windows(tmp_target, target)
             except BaseException:
                 tmp_target.unlink(missing_ok=True)
                 raise
@@ -649,6 +712,7 @@ def restore_backup(zip_path: Path) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------ automático
+
 
 def prune_auto_backups(folder: Path | None = None, keep: int = AUTO_KEEP) -> list[str]:
     """Mantém só os `keep` backups automáticos mais novos. Manuais e de segurança nunca são apagados."""

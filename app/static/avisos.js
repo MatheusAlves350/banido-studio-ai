@@ -5,33 +5,75 @@
 
     function $(id) { return document.getElementById(id); }
 
+    let lastState = null;
+
+    function clearWebhookError() {
+        const input = $("input-discord-webhook");
+        if (input) {
+            input.classList.remove("is-invalid");
+            input.removeAttribute("aria-invalid");
+        }
+    }
+
     function showState(st) {
+        lastState = st || { has_discord_webhook: false, discord_webhook_masked: "" };
         const input = $("input-discord-webhook");
         const fb = $("discord-webhook-feedback");
         const clear = $("btn-clear-discord-webhook");
         if (!input || !fb) return;
         input.value = "";
-        if (st.has_discord_webhook) {
-            input.placeholder = `Link salvo (${st.discord_webhook_masked}). Cole outro para trocar`;
+        clearWebhookError();
+        if (lastState.has_discord_webhook) {
+            input.placeholder = `Link salvo (${lastState.discord_webhook_masked}). Cole outro para trocar`;
             fb.innerHTML = `<span class="text-ok">Link salvo.</span> Os avisos também vão para o Discord.`;
-            clear.style.display = "inline-block";
+            if (clear) clear.style.display = "inline-block";
         } else {
             input.placeholder = "https://discord.com/api/webhooks/...";
             fb.textContent = "No Discord: Editar canal, Integrações, Webhooks, Novo webhook, Copiar URL.";
-            clear.style.display = "none";
+            if (clear) clear.style.display = "none";
         }
     }
 
     async function loadState() {
-        try { showState(await apiJson("/api/notify")); } catch (_) {}
+        try {
+            showState(await apiJson("/api/notify"));
+        } catch (e) {
+            const fb = $("discord-webhook-feedback");
+            if (fb) fb.innerHTML = `<span class="text-error">${escapeHtml(formatApiError(e))}</span>`;
+        }
+        window.BanidoSettings?.updateDirtyState?.();
+    }
+
+    function getDirtyCount() {
+        const input = $("input-discord-webhook");
+        return input && input.value.trim() ? 1 : 0;
+    }
+
+    function resetState() {
+        if (lastState) {
+            showState(lastState);
+        } else {
+            const input = $("input-discord-webhook");
+            if (input) input.value = "";
+            clearWebhookError();
+        }
     }
 
     async function saveWebhook() {
+        const input = $("input-discord-webhook");
         const fb = $("discord-webhook-feedback");
+        if (!input) return { ok: true };
+        const url = input.value.trim();
+        if (!url) return { ok: true };
+        clearWebhookError();
         try {
-            showState(await apiJson("/api/notify/webhook", "POST", { url: $("input-discord-webhook").value }));
+            showState(await apiJson("/api/notify/webhook", "POST", { url }));
+            return { ok: true };
         } catch (e) {
-            fb.innerHTML = `<span class="text-error">${escapeHtml(e.message)}</span>`;
+            input.classList.add("is-invalid");
+            input.setAttribute("aria-invalid", "true");
+            if (fb) fb.innerHTML = `<span class="text-error">${escapeHtml(formatApiError(e))}</span>`;
+            return { ok: false, message: formatApiError(e) };
         }
     }
 
@@ -45,8 +87,9 @@
         if (!ok) return;
         try {
             showState(await apiJson("/api/notify/webhook", "POST", { clear: true }));
+            window.BanidoSettings?.updateDirtyState?.();
         } catch (e) {
-            $("discord-webhook-feedback").innerHTML = `<span class="text-error">${escapeHtml(e.message)}</span>`;
+            $("discord-webhook-feedback").innerHTML = `<span class="text-error">${escapeHtml(formatApiError(e))}</span>`;
         }
     }
 
@@ -60,29 +103,40 @@
             if (r.discord_configured) partes.push(r.discord ? "Discord enviado" : "o Discord não recebeu (confira o link)");
             fb.textContent = partes.join("; ") + ".";
         } catch (e) {
-            fb.innerHTML = `<span class="text-error">${escapeHtml(e.message)}</span>`;
+            fb.innerHTML = `<span class="text-error">${escapeHtml(formatApiError(e))}</span>`;
         }
     }
 
     // Faixa na tela quando um processamento termina (o mesmo aviso, para quem não vê o balão do Windows).
     let wasBusy = false;
-    async function watchJobEnd() {
-        let st;
-        try {
-            const res = await fetch("/api/status");
-            if (!res.ok) return;
-            st = await res.json();
-        } catch (_) { return; }
+    async function handleStatusUpdate(st) {
+        if (!st || typeof st !== "object") return;
         const busy = (st.active_count || 0) > 0;
-        if (wasBusy && !busy) {
+        const justFinished = wasBusy && !busy;
+        wasBusy = busy;
+        if (justFinished) {
             try {
                 const h = await apiJson("/api/history?limit=1");
+                if (typeof dismissToast === "function") dismissToast("load-error-job-end");
                 const j = (h.jobs || [])[0];
                 if (j && j.status === "completed") banner(`Processamento concluído: ${j.filename}`, "ok");
                 else if (j && j.status === "error") banner(`O processamento falhou: ${j.filename}. ${j.error_friendly || ""}`, "error");
-            } catch (_) {}
+            } catch (e) {
+                console.error("Erro ao consultar resultado do processamento:", e);
+                if (typeof reportLoadError === "function") {
+                    reportLoadError("job-end", "o resultado do processamento", () => {
+                        wasBusy = true;
+                        handleStatusUpdate({ active_count: 0 });
+                    });
+                }
+            }
         }
-        wasBusy = busy;
+    }
+
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        window.addEventListener("banido:status", (ev) => {
+            handleStatusUpdate(ev && ev.detail);
+        });
     }
 
     function banner(text, kind) {
@@ -126,11 +180,22 @@
         });
     }
 
+    window.BanidoNotifySettings = {
+        load: loadState,
+        getDirtyCount,
+        hasChanges: () => getDirtyCount() > 0,
+        reset: resetState,
+        save: saveWebhook,
+        clearError: clearWebhookError,
+    };
+
     document.addEventListener("DOMContentLoaded", () => {
-        $("btn-save-discord-webhook")?.addEventListener("click", saveWebhook);
+        $("input-discord-webhook")?.addEventListener("input", () => {
+            clearWebhookError();
+            window.BanidoSettings?.updateDirtyState?.();
+        });
         $("btn-clear-discord-webhook")?.addEventListener("click", clearWebhook);
         $("btn-test-notify")?.addEventListener("click", sendTest);
         $("btn-open-settings")?.addEventListener("click", loadState);
-        setInterval(watchJobEnd, 5000);
     });
 })();

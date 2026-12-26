@@ -1,4 +1,51 @@
-function setupEventListeners() {
+const SEPARATE_TRACKS_OVERRIDE_KEY = "banido_separate_tracks_override";
+
+function _readSeparateTracksOverride() {
+    if (typeof sessionStorage === "undefined") return null;
+    try {
+        const val = sessionStorage.getItem(SEPARATE_TRACKS_OVERRIDE_KEY);
+        if (val === "1") return true;
+        if (val === "0") return false;
+    } catch (_) { /* falha ignorada */ }
+    return null;
+}
+
+function _writeSeparateTracksOverride(value) {
+    if (typeof sessionStorage === "undefined") return;
+    try {
+        if (value === null || value === undefined) {
+            sessionStorage.removeItem(SEPARATE_TRACKS_OVERRIDE_KEY);
+        } else {
+            sessionStorage.setItem(SEPARATE_TRACKS_OVERRIDE_KEY, value ? "1" : "0");
+        }
+    } catch (_) { /* falha ignorada */ }
+}
+
+function syncSeparateTracksCheckbox(serverDefault) {
+    const chk = document.getElementById("chk-separate-tracks");
+    if (!chk) return;
+    const override = _readSeparateTracksOverride();
+    if (override !== null) {
+        chk.checked = override;
+        return;
+    }
+    if (typeof serverDefault === "boolean") {
+        chk.checked = serverDefault;
+    }
+}
+
+function getSeparateTracksRequestValue() {
+    const sepEl = document.getElementById("chk-separate-tracks");
+    if (!sepEl) return null;
+    const checked = Boolean(sepEl.checked);
+    const serverDefault = typeof separateTracksServerDefault === "boolean" ? separateTracksServerDefault : null;
+    if (serverDefault !== null) {
+        return checked === serverDefault ? null : checked;
+    }
+    return _readSeparateTracksOverride();
+}
+
+function _setupSidebarToggle() {
     const appLayout = document.getElementById("app-layout");
     const btnToggleSidebar = document.getElementById("btn-toggle-sidebar");
     if (appLayout && btnToggleSidebar) {
@@ -11,29 +58,54 @@ function setupEventListeners() {
             if (localStorage.getItem("banido_sidebar_collapsed") === "1") {
                 applySidebarState(true);
             }
-        } catch (_) {}
+        } catch (_) { /* armazenamento local indisponível */ }
         btnToggleSidebar.addEventListener("click", () => {
             const nextCollapsed = !appLayout.classList.contains("sidebar-collapsed");
             applySidebarState(nextCollapsed);
             try {
                 localStorage.setItem("banido_sidebar_collapsed", nextCollapsed ? "1" : "0");
-            } catch (_) {}
+            } catch (_) { /* armazenamento local indisponível */ }
         });
     }
+}
 
+function _setupVideoSearch() {
     document.getElementById("btn-refresh").addEventListener("click", () => loadVideos(true));
     const videoSearchInput = document.getElementById("video-search");
+    const btnClearVideoSearch = document.getElementById("btn-clear-video-search");
+    const syncClearSearchBtn = () => {
+        if (btnClearVideoSearch && videoSearchInput) {
+            btnClearVideoSearch.hidden = !videoSearchInput.value;
+        }
+    };
     if (videoSearchInput) {
         let videoSearchTimer = null;
+        syncClearSearchBtn();
         videoSearchInput.addEventListener("input", () => {
+            syncClearSearchBtn();
             clearTimeout(videoSearchTimer);
             videoSearchTimer = setTimeout(() => {
                 videoSearchTimer = null;
                 filterVideos();
             }, 150);
         });
+        if (btnClearVideoSearch) {
+            btnClearVideoSearch.addEventListener("click", () => {
+                clearTimeout(videoSearchTimer);
+                videoSearchTimer = null;
+                videoSearchInput.value = "";
+                syncClearSearchBtn();
+                filterVideos();
+                if (typeof videoSearchInput.focus === "function") videoSearchInput.focus();
+            });
+        }
     }
+    if (typeof setupSidebarFilters === "function") {
+        setupSidebarFilters();
+    }
+}
 
+function _setupGameContextListeners() {
     const gameInput = document.getElementById("custom-game-input");
     const ctxInput = document.getElementById("session-context-input");
 
@@ -73,13 +145,18 @@ function setupEventListeners() {
     if (btnSaveGame) {
         btnSaveGame.addEventListener("click", () => saveVideoGameAndContext(true));
     }
+}
 
+function _setupCutAndTranscriptListeners() {
     // Manual Cut & Transcript Explorer
     const btnManualCut = document.getElementById("btn-manual-cut-export");
     if (btnManualCut) {
         btnManualCut.addEventListener("click", exportManualCut);
     }
 
+    if (typeof setupCutOptions === "function") {
+        setupCutOptions();
+    }
     setupBatchCutBar();
     document.getElementById("btn-manual-cut-preview")?.addEventListener("click", previewManualCut);
 
@@ -105,99 +182,175 @@ function setupEventListeners() {
     }
     const trSpeaker = document.getElementById("transcript-speaker-filter");
     if (trSpeaker) {
-        trSpeaker.addEventListener("change", renderTranscriptResults);
+        trSpeaker.addEventListener("change", () => renderTranscriptResults());
     }
+    document.getElementById("btn-transcript-load-more")?.addEventListener("click", () => {
+        if (typeof loadMoreTranscriptResults === "function") {
+            loadMoreTranscriptResults();
+        }
+    });
+    document.getElementById("btn-download-srt")?.addEventListener("click", () => {
+        if (typeof downloadTranscriptFile === "function") {
+            downloadTranscriptFile("srt");
+        }
+    });
+    document.getElementById("btn-download-txt")?.addEventListener("click", () => {
+        if (typeof downloadTranscriptFile === "function") {
+            downloadTranscriptFile("txt");
+        }
+    });
 
     document.getElementById("select-engine").addEventListener("change", () => {
         updateActiveModelDropdown();
     });
+}
 
+function _setupVoiceListeners() {
     document.getElementById("btn-rebuild-voice-bank")?.addEventListener("click", rebuildVoiceBank);
     document.getElementById("btn-rebuild-voice-bank-sidebar")?.addEventListener("click", rebuildVoiceBank);
+    if (typeof confirmAllSpeakers === "function") {
+        document.getElementById("btn-confirm-all-speakers")?.addEventListener("click", confirmAllSpeakers);
+    }
     document.getElementById("btn-open-voice-cleanup")?.addEventListener("click", openVoiceCleanupModal);
     document.getElementById("btn-open-voice-cleanup-sidebar")?.addEventListener("click", openVoiceCleanupModal);
     document.getElementById("btn-close-voice-cleanup")?.addEventListener("click", closeVoiceCleanupModal);
     document.getElementById("btn-refresh-voice-cleanup")?.addEventListener("click", () => refreshVoiceCleanupPreview());
     document.getElementById("btn-execute-voice-cleanup")?.addEventListener("click", executeFriendVoiceCleanup);
+    if (typeof renameSelectedVoiceProfile === "function") {
+        document.getElementById("btn-rename-voice-profile")?.addEventListener("click", renameSelectedVoiceProfile);
+    }
+    if (typeof mergeSelectedVoiceProfile === "function") {
+        document.getElementById("btn-merge-voice-profile")?.addEventListener("click", mergeSelectedVoiceProfile);
+    }
+    if (typeof deleteSelectedVoiceProfile === "function") {
+        document.getElementById("btn-delete-voice-profile")?.addEventListener("click", deleteSelectedVoiceProfile);
+    }
+}
 
+function _setupProcessingOptions() {
     // Process, Normalize Audio & Cancel/Reset buttons
     const chkNormProcess = document.getElementById("chk-normalize-on-process");
     if (chkNormProcess) {
         try {
             chkNormProcess.checked = localStorage.getItem("banido_normalize_on_process") === "1";
-        } catch (_) {}
+        } catch (_) { /* armazenamento local indisponível */ }
         chkNormProcess.addEventListener("change", () => {
             try {
                 localStorage.setItem("banido_normalize_on_process", chkNormProcess.checked ? "1" : "0");
-            } catch (_) {}
+            } catch (_) { /* armazenamento local indisponível */ }
         });
     }
     const chkSeparateTracks = document.getElementById("chk-separate-tracks");
     if (chkSeparateTracks) {
-        try {
-            const savedSep = localStorage.getItem("banido_separate_tracks");
-            if (savedSep !== null) chkSeparateTracks.checked = savedSep === "1";
-        } catch (_) {}
+        syncSeparateTracksCheckbox(typeof separateTracksServerDefault === "boolean" ? separateTracksServerDefault : undefined);
         chkSeparateTracks.addEventListener("change", () => {
-            try {
-                localStorage.setItem("banido_separate_tracks", chkSeparateTracks.checked ? "1" : "0");
-            } catch (_) {}
+            const checked = Boolean(chkSeparateTracks.checked);
+            if (typeof separateTracksServerDefault === "boolean" && checked === separateTracksServerDefault) {
+                _writeSeparateTracksOverride(null);
+            } else {
+                _writeSeparateTracksOverride(checked);
+            }
         });
     }
     const chkKeepTracks = document.getElementById("chk-keep-all-tracks");
     if (chkKeepTracks) {
         try {
             chkKeepTracks.checked = localStorage.getItem("banido_keep_all_tracks") === "1";
-        } catch (_) {}
+        } catch (_) { /* armazenamento local indisponível */ }
         chkKeepTracks.addEventListener("change", () => {
             try {
                 localStorage.setItem("banido_keep_all_tracks", chkKeepTracks.checked ? "1" : "0");
-            } catch (_) {}
+            } catch (_) { /* armazenamento local indisponível */ }
         });
     }
     const chkExactCut = document.getElementById("chk-exact-cut");
     if (chkExactCut) {
         try {
             chkExactCut.checked = localStorage.getItem("banido_exact_cut") === "1";
-        } catch (_) {}
+        } catch (_) { /* armazenamento local indisponível */ }
         chkExactCut.addEventListener("change", () => {
             try {
                 localStorage.setItem("banido_exact_cut", chkExactCut.checked ? "1" : "0");
-            } catch (_) {}
+            } catch (_) { /* armazenamento local indisponível */ }
         });
     }
+}
 
+function _setupProcessingButtons() {
     document.getElementById("btn-start-process").addEventListener("click", startProcessing);
     document.getElementById("btn-normalize-audio").addEventListener("click", normalizeVideoAudio);
     document.getElementById("btn-remove-audio-backup")?.addEventListener("click", removeVideoAudioBackup);
     document.getElementById("btn-resume-paused")?.addEventListener("click", resumePausedProcessing);
     document.getElementById("btn-normalize-batch").addEventListener("click", toggleBatchAudioNormalize);
     document.getElementById("btn-reanalyze-ai").addEventListener("click", reanalyzeAiOnly);
+    document.getElementById("btn-summary-reanalyze-ai")?.addEventListener("click", reanalyzeAiOnly);
+    document.getElementById("btn-toggle-setup")?.addEventListener("click", () => {
+        if (typeof setSetupExpanded === "function") {
+            const expanded = typeof isSetupExpandedForCompleted !== "undefined" ? isSetupExpandedForCompleted : false;
+            setSetupExpanded(!expanded);
+        }
+    });
+    document.getElementById("btn-summary-view-log")?.addEventListener("click", () => {
+        if (typeof openTechnicalLog === "function") {
+            openTechnicalLog();
+        }
+    });
     document.getElementById("btn-retry-ai-only").addEventListener("click", reanalyzeAiOnly);
     document.getElementById("btn-reset-process").addEventListener("click", resetProcessing);
+    document.getElementById("btn-retry-now")?.addEventListener("click", startProcessing);
     document.getElementById("btn-retry-process").addEventListener("click", () => resetProcessing(true));
     document.getElementById("btn-clear-google-key")?.addEventListener("click", () => clearSavedApiKey("google"));
     document.getElementById("btn-clear-nvidia-key")?.addEventListener("click", () => clearSavedApiKey("nvidia"));
     document.getElementById("btn-show-log-from-err").addEventListener("click", () => {
         const cc = document.getElementById("console-card");
         const co = document.getElementById("console-output");
-        cc.style.display = "block";
-        co.style.display = "block";
-        document.getElementById("btn-toggle-console-body")?.setAttribute("aria-expanded", "true");
-        scrollIntoViewRespectingMotion(cc);
+        if (cc) cc.style.display = "block";
+        if (typeof setConsoleExpanded === "function") {
+            setConsoleExpanded(true);
+        } else {
+            if (co) co.style.display = "block";
+            document.getElementById("btn-toggle-console-body")?.setAttribute("aria-expanded", "true");
+        }
+        if (
+            typeof activeVideoId !== "undefined" &&
+            activeVideoId &&
+            typeof fetchVideoLogs === "function" &&
+            (typeof logsLoadedForVideoId === "undefined" || logsLoadedForVideoId !== activeVideoId)
+        ) {
+            fetchVideoLogs(activeVideoId, { forceLoad: true });
+        }
+        if (cc) scrollIntoViewRespectingMotion(cc);
     });
+}
 
+function _setupConsoleListeners() {
     // Console controls
     document.getElementById("btn-toggle-console-body").addEventListener("click", (e) => {
         const out = document.getElementById("console-output");
-        const opening = out.style.display === "none";
-        out.style.display = opening ? "block" : "none";
-        e.currentTarget.setAttribute("aria-expanded", opening ? "true" : "false");
+        const opening = out ? out.style.display === "none" : true;
+        if (typeof setConsoleExpanded === "function") {
+            setConsoleExpanded(opening);
+        } else {
+            if (out) out.style.display = opening ? "block" : "none";
+            e.currentTarget.setAttribute("aria-expanded", opening ? "true" : "false");
+        }
+        if (
+            opening &&
+            typeof activeVideoId !== "undefined" &&
+            activeVideoId &&
+            typeof fetchVideoLogs === "function" &&
+            (typeof logsLoadedForVideoId === "undefined" || logsLoadedForVideoId !== activeVideoId)
+        ) {
+            if (out) out.textContent = "Carregando log...";
+            fetchVideoLogs(activeVideoId, { forceLoad: true });
+        }
     });
     document.getElementById("btn-copy-log").addEventListener("click", (e) => {
         copyWithFeedback(e.currentTarget, lastRawLogText || "", { okLabel: "Log copiado!" });
     });
+}
 
+function _setupPublishListeners() {
     // Rename, Embed Chapters & YouTube
     document.getElementById("btn-apply-rename").addEventListener("click", applyRename);
     document.getElementById("btn-embed-chapters").addEventListener("click", embedChaptersIntoMkv);
@@ -207,36 +360,34 @@ function setupEventListeners() {
         if (!activeVideoId) return;
         const btn = e.currentTarget;
         try {
-            const res = await fetch(`/api/chapters/text/${activeVideoId}`);
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+            const data = await apiJson(`/api/chapters/text/${activeVideoId}`);
             await copyWithFeedback(btn, data.text, {
                 okLabel: "Capítulos copiados!",
                 extraNote: data.warning ? `Atenção: ${data.warning}` : "",
             });
         } catch (err) {
-            showToast("Não foi possível copiar os capítulos: " + err.message, { kind: "error" });
+            showToast("Não foi possível copiar os capítulos: " + formatApiError(err), { kind: "error" });
         }
     });
     document.getElementById("btn-save-chapters-txt")?.addEventListener("click", async () => {
         if (!activeVideoId) return;
         try {
-            const res = await fetch(`/api/chapters/export/${activeVideoId}`, { method: "POST" });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+            const data = await apiJson(`/api/chapters/export/${activeVideoId}`, { method: "POST" });
             showToast(
                 `Arquivo salvo em: ${data.path}` + (data.warning ? ` — Atenção: ${data.warning}` : ""),
                 { kind: data.warning ? "warn" : "ok", persistent: true }
             );
         } catch (err) {
-            showToast("Não foi possível salvar os capítulos: " + err.message, { kind: "error" });
+            showToast("Não foi possível salvar os capítulos: " + formatApiError(err), { kind: "error" });
         }
     });
 
     // Claude Web
     document.getElementById("btn-copy-claude-prompt").addEventListener("click", copyClaudePrompt);
     document.getElementById("btn-import-claude-response").addEventListener("click", importClaudeResponse);
+}
 
+function _setupHistoryListeners() {
     // History Modal
     const historyModal = document.getElementById("history-modal");
     document.getElementById("btn-open-history").addEventListener("click", openHistoryModal);
@@ -249,17 +400,44 @@ function setupEventListeners() {
         const txt = document.getElementById("history-log-viewer").innerText;
         copyWithFeedback(e.currentTarget, txt, { okLabel: "Copiado!" });
     });
+}
 
+function _setupSettingsListeners() {
     // Settings Modal
     const settingsModal = document.getElementById("settings-modal");
     document.getElementById("btn-open-settings").addEventListener("click", () => {
-        loadSettings(false);
-        openDialogModal(settingsModal);
+        if (typeof openSettingsModal === "function") {
+            openSettingsModal();
+        } else {
+            loadSettings(false);
+            openDialogModal(settingsModal);
+        }
     });
     document.getElementById("btn-close-settings").addEventListener("click", () => {
-        closeDialog(settingsModal);
+        if (typeof requestCloseSettingsModal === "function") {
+            requestCloseSettingsModal();
+        } else {
+            closeDialog(settingsModal);
+        }
+    });
+    document.getElementById("btn-discard-settings")?.addEventListener("click", () => {
+        if (typeof discardSettingsChanges === "function") {
+            discardSettingsChanges();
+        }
     });
     document.getElementById("btn-save-settings").addEventListener("click", saveSettings);
+    if (settingsModal && typeof settingsModal.addEventListener === "function") {
+        settingsModal.addEventListener("cancel", (e) => {
+            if (typeof hasUnsavedSettingsChanges === "function" && hasUnsavedSettingsChanges()) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                requestCloseSettingsModal();
+            }
+        });
+    }
+    if (typeof initSettingsDialog === "function") {
+        initSettingsDialog();
+    }
 
     const bindKeyToggle = (btnId, inputId) => {
         const btn = document.getElementById(btnId);
@@ -278,5 +456,19 @@ function setupEventListeners() {
 
     document.getElementById("btn-test-google-key").addEventListener("click", () => testGoogleKey(true));
     document.getElementById("btn-test-nvidia-key").addEventListener("click", () => testNvidiaKey(true));
+}
+
+function setupEventListeners() {
+    _setupSidebarToggle();
+    _setupVideoSearch();
+    _setupGameContextListeners();
+    _setupCutAndTranscriptListeners();
+    _setupVoiceListeners();
+    _setupProcessingOptions();
+    _setupProcessingButtons();
+    _setupConsoleListeners();
+    _setupPublishListeners();
+    _setupHistoryListeners();
+    _setupSettingsListeners();
 }
 

@@ -1,11 +1,28 @@
 import os
 import sqlite3
 import json
+import threading
 import time
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 from app.config import DB_PATH, SETTINGS_JSON_PATH, LOGS_DIR
+
+
+_wal_lock = threading.Lock()
+_wal_initialized_paths: set[str] = set()
+
+_settings_json_lock = threading.Lock()
+_settings_json_cache: dict[str, tuple[int, int, dict[str, Any]]] = {}
+
+_SETTING_ENV_MAP: dict[str, str] = {
+    "google_api_key": "GOOGLE_API_KEY",
+    "nvidia_api_key": "NVIDIA_API_KEY",
+    "google_model": "BANIDO_GOOGLE_MODEL",
+    "nvidia_model": "BANIDO_NVIDIA_MODEL",
+    "ai_provider": "BANIDO_AI_PROVIDER",
+}
 
 
 def now_str() -> str:
@@ -13,19 +30,31 @@ def now_str() -> str:
 
 
 def get_connection() -> sqlite3.Connection:
+    db_resolved = str(Path(DB_PATH).resolve())
     conn = sqlite3.connect(str(DB_PATH), timeout=30.0)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL;")
-    conn.execute("PRAGMA synchronous=NORMAL;")
-    conn.execute("PRAGMA busy_timeout=30000;")
+    try:
+        with _wal_lock:
+            need_wal = db_resolved not in _wal_initialized_paths
+        if need_wal:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            with _wal_lock:
+                _wal_initialized_paths.add(db_resolved)
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA busy_timeout=30000;")
+    except Exception:
+        conn.close()
+        raise
     return conn
 
 
-DEFAULT_GAMES_HISTORY = [
-    "Overwatch 2",
-    "Forza Horizon 5",
-    "Counter-Strike"
-]
+def forget_db_state() -> None:
+    """Esquece o que já foi preparado no banco (usar quando o arquivo é apagado ou recriado)."""
+    with _wal_lock:
+        _wal_initialized_paths.clear()
+
+
+DEFAULT_GAMES_HISTORY = ["Overwatch 2", "Forza Horizon 5", "Counter-Strike"]
 
 
 def init_db():
@@ -111,7 +140,7 @@ def init_db():
     for g in DEFAULT_GAMES_HISTORY:
         c.execute(
             "INSERT OR IGNORE INTO game_history (name, use_count, last_used_at, default_context) VALUES (?, 1, ?, '')",
-            (g, now)
+            (g, now),
         )
     c.execute("SELECT DISTINCT game_name FROM videos WHERE game_name IS NOT NULL AND TRIM(game_name) != ''")
     for r in c.fetchall():
@@ -119,7 +148,7 @@ def init_db():
         if gn and gn.lower() not in ("gameplay", "videogame"):
             c.execute(
                 "INSERT OR IGNORE INTO game_history (name, use_count, last_used_at, default_context) VALUES (?, 1, ?, '')",
-                (gn, now)
+                (gn, now),
             )
 
     conn.commit()
@@ -137,11 +166,73 @@ def startup_maintenance():
     reset_interrupted_tasks()
 
 
+def _invalidate_settings_json_cache(path: Path | str | None = None) -> None:
+    target = Path(SETTINGS_JSON_PATH if path is None else path)
+    resolved = str(target.resolve())
+    with _settings_json_lock:
+        _settings_json_cache.pop(resolved, None)
+
+
+def _update_settings_json_cache(path: Path | str, data: dict[str, Any]) -> None:
+    target = Path(path)
+    resolved = str(target.resolve())
+    try:
+        st = target.stat()
+    except OSError:
+        with _settings_json_lock:
+            _settings_json_cache.pop(resolved, None)
+        return
+    with _settings_json_lock:
+        _settings_json_cache[resolved] = (st.st_mtime_ns, st.st_size, dict(data))
+
+
+def _load_settings_json_cached() -> dict[str, Any]:
+    path = Path(SETTINGS_JSON_PATH)
+    resolved = str(path.resolve())
+    try:
+        st = path.stat()
+    except OSError:
+        with _settings_json_lock:
+            _settings_json_cache.pop(resolved, None)
+        return {}
+
+    with _settings_json_lock:
+        cached = _settings_json_cache.get(resolved)
+        if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+            return cached[2]
+
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            try:
+                st_after = os.fstat(f.fileno())
+                mtime_ns, size = st_after.st_mtime_ns, st_after.st_size
+            except (OSError, AttributeError, ValueError):
+                mtime_ns, size = st.st_mtime_ns, st.st_size
+    except Exception:
+        with _settings_json_lock:
+            _settings_json_cache.pop(resolved, None)
+        return {}
+
+    if not isinstance(data, dict):
+        with _settings_json_lock:
+            _settings_json_cache.pop(resolved, None)
+        return {}
+
+    with _settings_json_lock:
+        _settings_json_cache[resolved] = (mtime_ns, size, data)
+    return data
+
+
 def sync_settings_from_file():
     if SETTINGS_JSON_PATH.exists():
         try:
             with open(SETTINGS_JSON_PATH, "r", encoding="utf-8") as f:
                 data = json.load(f)
+            if isinstance(data, dict):
+                _update_settings_json_cache(SETTINGS_JSON_PATH, data)
+            else:
+                _invalidate_settings_json_cache(SETTINGS_JSON_PATH)
             conn = get_connection()
             c = conn.cursor()
             for k, v in data.items():
@@ -150,6 +241,7 @@ def sync_settings_from_file():
             conn.commit()
             conn.close()
         except Exception as e:
+            _invalidate_settings_json_cache(SETTINGS_JSON_PATH)
             print(f"Erro ao ler settings.json: {e}")
 
 
@@ -167,43 +259,64 @@ def save_setting(key: str, value: str):
     try:
         with open(SETTINGS_JSON_PATH, "w", encoding="utf-8") as f:
             json.dump(all_settings, f, indent=4, ensure_ascii=False)
+        _update_settings_json_cache(SETTINGS_JSON_PATH, all_settings)
     except Exception as e:
+        _invalidate_settings_json_cache(SETTINGS_JSON_PATH)
         print(f"Erro ao salvar settings.json: {e}")
 
 
+def get_settings(
+    keys: Iterable[str],
+    defaults: Mapping[str, str] | None = None,
+    conn: sqlite3.Connection | None = None,
+) -> dict[str, str]:
+    unique_keys = list(dict.fromkeys(keys))
+    if not unique_keys:
+        return {}
+
+    owns_conn = conn is None
+    active_conn = get_connection() if owns_conn else conn
+    assert active_conn is not None
+    try:
+        placeholders = ",".join("?" for _ in unique_keys)
+        rows = active_conn.execute(
+            f"SELECT key, value FROM settings WHERE key IN ({placeholders})",
+            unique_keys,
+        ).fetchall()
+    finally:
+        if owns_conn:
+            active_conn.close()
+
+    db_values = {r["key"]: r["value"] for r in rows}
+    json_data: dict[str, Any] | None = None
+    result: dict[str, str] = {}
+
+    for key in unique_keys:
+        db_val = db_values.get(key)
+        if db_val:
+            result[key] = db_val
+            continue
+
+        if json_data is None:
+            json_data = _load_settings_json_cached()
+        if key in json_data and json_data[key]:
+            result[key] = json_data[key]
+            continue
+
+        env_name = _SETTING_ENV_MAP.get(key)
+        if env_name:
+            env_val = (os.getenv(env_name) or "").strip()
+            if env_val:
+                result[key] = env_val
+                continue
+
+        result[key] = defaults.get(key, "") if defaults is not None else ""
+
+    return result
+
+
 def get_setting(key: str, default: str = "") -> str:
-    conn = get_connection()
-    c = conn.cursor()
-    c.execute("SELECT value FROM settings WHERE key = ?", (key,))
-    row = c.fetchone()
-    conn.close()
-
-    if row and row["value"]:
-        return row["value"]
-
-    if SETTINGS_JSON_PATH.exists():
-        try:
-            with open(SETTINGS_JSON_PATH, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if key in data and data[key]:
-                return data[key]
-        except Exception:
-            pass
-
-    env_map = {
-        "google_api_key": "GOOGLE_API_KEY",
-        "nvidia_api_key": "NVIDIA_API_KEY",
-        "google_model": "BANIDO_GOOGLE_MODEL",
-        "nvidia_model": "BANIDO_NVIDIA_MODEL",
-        "ai_provider": "BANIDO_AI_PROVIDER",
-    }
-    env_name = env_map.get(key)
-    if env_name:
-        env_val = (os.getenv(env_name) or "").strip()
-        if env_val:
-            return env_val
-
-    return default
+    return get_settings((key,), defaults={key: default})[key]
 
 
 def reset_interrupted_tasks():
@@ -231,21 +344,27 @@ def reset_interrupted_tasks():
                 has_segments = False
 
         if has_segments:
-            c.execute("""
+            c.execute(
+                """
             UPDATE videos
             SET status = 'completed',
                 progress_msg = 'Análise da IA interrompida (transcrição, vozes e .SRT preservados! Clique em Re-analisar só com IA).',
                 progress_pct = 1.0
             WHERE id = ?
-            """, (vid,))
+            """,
+                (vid,),
+            )
         else:
-            c.execute("""
+            c.execute(
+                """
             UPDATE videos
             SET status = 'unprocessed',
                 progress_msg = 'Processamento anterior interrompido (checkpoint em disco preservado). Clique em Processar para retomar.',
                 progress_pct = 0.0
             WHERE id = ?
-            """, (vid,))
+            """,
+                (vid,),
+            )
 
     now = now_str()
     now_epoch = time.time()
@@ -253,14 +372,17 @@ def reset_interrupted_tasks():
     orphan_jobs = c.fetchall()
     for j in orphan_jobs:
         elapsed = round(max(0.0, now_epoch - (j["started_ts"] or now_epoch)), 1)
-        c.execute("""
+        c.execute(
+            """
         UPDATE job_history
         SET status = 'interrupted',
             finished_at = ?,
             elapsed_sec = ?,
             error_detail = 'Servidor foi fechado durante a execução.'
         WHERE id = ?
-        """, (now, elapsed, j["id"]))
+        """,
+            (now, elapsed, j["id"]),
+        )
         if j["log_file"]:
             try:
                 with open(j["log_file"], "a", encoding="utf-8") as lf:
@@ -285,23 +407,37 @@ def reset_video_status(video_id: int, msg: str = "", restore_completed: bool = F
     conn = get_connection()
     c = conn.cursor()
     if restore_completed:
-        c.execute("""
+        c.execute(
+            """
         UPDATE videos
         SET status = 'completed',
             progress_msg = ?,
             progress_pct = 1.0
         WHERE id = ?
-        """, (msg or "Concluído!", video_id))
+        """,
+            (msg or "Concluído!", video_id),
+        )
     else:
-        c.execute("""
+        c.execute(
+            """
         UPDATE videos
         SET status = 'unprocessed',
             progress_msg = ?,
             progress_pct = 0.0
         WHERE id = ?
-        """, (msg, video_id))
+        """,
+            (msg, video_id),
+        )
     conn.commit()
     conn.close()
+
+
+def _is_temp_mkv_file(filename: str) -> bool:
+    """Identifica arquivos MKV temporários (.*_tmp.mkv) gerados por remux ou normalização."""
+    name = filename.lower()
+    return (name.startswith(".") and name.endswith("_tmp.mkv")) or name.endswith(
+        (".audio_norm_tmp.mkv", ".chapters_tmp.mkv", ".strip_backup_tmp.mkv")
+    )
 
 
 def sync_obs_videos(obs_dir: Path, min_stable_age_sec: float = 60.0):
@@ -310,6 +446,7 @@ def sync_obs_videos(obs_dir: Path, min_stable_age_sec: float = 60.0):
     - Marca arquivos ausentes como is_missing=1 (remoção suave, preservando análises/transcrições).
     - Reassocia arquivos renomeados fora do app pelo par (tamanho + mtime).
     - Ignora arquivos recém-modificados (< min_stable_age_sec) para evitar processar gravações ativas do OBS.
+    - Ignora arquivos temporários .*_tmp.mkv gerados por normalização/remux.
     - Atualiza size_gb, file_size_bytes e mtime de arquivos já cadastrados.
     """
     if not obs_dir.exists():
@@ -319,7 +456,7 @@ def sync_obs_videos(obs_dir: Path, min_stable_age_sec: float = 60.0):
     conn = get_connection()
     c = conn.cursor()
 
-    current_files = list(obs_dir.glob("*.mkv"))
+    current_files = [f for f in obs_dir.glob("*.mkv") if not _is_temp_mkv_file(f.name)]
     current_filenames = {f.name: f for f in current_files}
     now_epoch = time.time()
 
@@ -336,7 +473,7 @@ def sync_obs_videos(obs_dir: Path, min_stable_age_sec: float = 60.0):
         try:
             stat = fpath.stat()
             size_bytes = int(stat.st_size)
-            size_gb = round(size_bytes / (1024 ** 3), 2)
+            size_gb = round(size_bytes / (1024**3), 2)
             mtime = float(stat.st_mtime)
         except OSError:
             continue
@@ -348,7 +485,8 @@ def sync_obs_videos(obs_dir: Path, min_stable_age_sec: float = 60.0):
         exists = c.fetchone()
         if exists:
             eff_srt = exists["srt_path"] or srt_str
-            c.execute("""
+            c.execute(
+                """
             UPDATE videos
             SET file_path = ?,
                 size_gb = ?,
@@ -357,7 +495,9 @@ def sync_obs_videos(obs_dir: Path, min_stable_age_sec: float = 60.0):
                 is_missing = 0,
                 srt_path = ?
             WHERE id = ?
-            """, (str(fpath), size_gb, size_bytes, mtime, eff_srt, exists["id"]))
+            """,
+                (str(fpath), size_gb, size_bytes, mtime, eff_srt, exists["id"]),
+            )
             continue
 
         # Ignorar arquivos modificados recentemente (ex.: OBS ainda gravando ou cópia em andamento)
@@ -386,7 +526,8 @@ def sync_obs_videos(obs_dir: Path, min_stable_age_sec: float = 60.0):
                 break
 
         if matched_id is not None:
-            c.execute("""
+            c.execute(
+                """
             UPDATE videos
             SET filename = ?,
                 file_path = ?,
@@ -396,13 +537,18 @@ def sync_obs_videos(obs_dir: Path, min_stable_age_sec: float = 60.0):
                 is_missing = 0,
                 srt_path = CASE WHEN ? != '' THEN ? ELSE srt_path END
             WHERE id = ?
-            """, (name, str(fpath), size_gb, size_bytes, mtime, srt_str, srt_str, matched_id))
+            """,
+                (name, str(fpath), size_gb, size_bytes, mtime, srt_str, srt_str, matched_id),
+            )
             print(f"[SYNC] Arquivo renomeado externamente reassociado ao Vídeo #{matched_id}: {name}")
         else:
-            c.execute("""
+            c.execute(
+                """
             INSERT INTO videos (filename, file_path, size_gb, file_size_bytes, duration_sec, mtime, status, srt_path, is_missing)
             VALUES (?, ?, ?, ?, 0.0, ?, 'unprocessed', ?, 0)
-            """, (name, str(fpath), size_gb, size_bytes, mtime, srt_str))
+            """,
+                (name, str(fpath), size_gb, size_bytes, mtime, srt_str),
+            )
 
     conn.commit()
     conn.close()
@@ -424,13 +570,13 @@ def record_game_history(game_name: str, default_context: str | None = None, incr
         new_ctx = default_context.strip() if default_context is not None else (row["default_context"] or "")
         c.execute(
             "UPDATE game_history SET use_count = ?, last_used_at = ?, default_context = ? WHERE name = ?",
-            (new_count, now, new_ctx, canonical)
+            (new_count, now, new_ctx, canonical),
         )
     else:
         ctx_val = (default_context or "").strip()
         c.execute(
             "INSERT INTO game_history (name, use_count, last_used_at, default_context) VALUES (?, 1, ?, ?)",
-            (clean, now, ctx_val)
+            (clean, now, ctx_val),
         )
     conn.commit()
     conn.close()
@@ -439,12 +585,15 @@ def record_game_history(game_name: str, default_context: str | None = None, incr
 def get_game_history(limit: int = 30) -> list[dict[str, Any]]:
     conn = get_connection()
     c = conn.cursor()
-    c.execute("""
+    c.execute(
+        """
     SELECT name, use_count, last_used_at, default_context
     FROM game_history
     ORDER BY last_used_at DESC, use_count DESC, LOWER(name) ASC
     LIMIT ?
-    """, (limit,))
+    """,
+        (limit,),
+    )
     rows = [dict(r) for r in c.fetchall()]
     conn.close()
     return rows
@@ -464,10 +613,7 @@ def delete_game_from_history(game_name: str) -> bool:
 
 
 def update_video_game_and_context(
-    video_id: int,
-    game_name: str | None = None,
-    session_context: str | None = None,
-    save_default_context: bool = False
+    video_id: int, game_name: str | None = None, session_context: str | None = None, save_default_context: bool = False
 ):
     conn = get_connection()
     c = conn.cursor()
@@ -476,8 +622,7 @@ def update_video_game_and_context(
 
     if clean_game is not None and clean_ctx is not None:
         c.execute(
-            "UPDATE videos SET game_name = ?, session_context = ? WHERE id = ?",
-            (clean_game, clean_ctx, video_id)
+            "UPDATE videos SET game_name = ?, session_context = ? WHERE id = ?", (clean_game, clean_ctx, video_id)
         )
     elif clean_game is not None:
         c.execute("UPDATE videos SET game_name = ? WHERE id = ?", (clean_game, video_id))
@@ -490,7 +635,7 @@ def update_video_game_and_context(
         record_game_history(
             clean_game,
             default_context=clean_ctx if (save_default_context and clean_ctx is not None) else None,
-            increment=True
+            increment=True,
         )
 
 
@@ -500,12 +645,13 @@ def update_video_paths_after_rename(
     new_file_path: str,
     new_srt_path: str | None,
     chosen_title: str = "",
-    game_name: str | None = None
+    game_name: str | None = None,
 ):
     clean_game = " ".join(str(game_name or "").strip().split()) if game_name else ""
     conn = get_connection()
     c = conn.cursor()
-    c.execute("""
+    c.execute(
+        """
     UPDATE videos
     SET filename = ?,
         file_path = ?,
@@ -513,7 +659,9 @@ def update_video_paths_after_rename(
         chosen_title = ?,
         game_name = COALESCE(NULLIF(?, ''), game_name)
     WHERE id = ?
-    """, (new_filename, new_file_path, new_srt_path, chosen_title, clean_game, video_id))
+    """,
+        (new_filename, new_file_path, new_srt_path, chosen_title, clean_game, video_id),
+    )
     conn.commit()
     conn.close()
     if clean_game:
@@ -550,12 +698,15 @@ def get_video_by_id(video_id: int, include_data: bool = True) -> dict[str, Any] 
         res["data"] = None
 
     # Incluir resumo do último job desse vídeo
-    c.execute("""
+    c.execute(
+        """
     SELECT id, status, engine, model, pid, started_at, started_ts, finished_at, elapsed_sec, last_step, error_detail
     FROM job_history
     WHERE video_id = ?
     ORDER BY id DESC LIMIT 1
-    """, (video_id,))
+    """,
+        (video_id,),
+    )
     j_row = c.fetchone()
     if j_row:
         jd = dict(j_row)
@@ -567,6 +718,137 @@ def get_video_by_id(video_id: int, include_data: bool = True) -> dict[str, Any] 
 
     conn.close()
     return res
+
+
+_ALLOWED_VIDEO_DATA_FIELDS = frozenset(
+    {
+        "chapters",
+        "highlights",
+        "thumbnails",
+        "raw_transcript_prompt",
+        "speaker_samples",
+        "segments",
+    }
+)
+
+
+def get_video_data_fields(video_id: int, fields: Sequence[str]) -> dict[str, Any] | None:
+    """Consulta metadados básicos do vídeo e apenas os subcampos pedidos de `video_data.data_json`.
+
+    Usa `json_extract` e `json_type` no SQLite para evitar desserializar arrays grandes
+    (como `segments` e `hype_scores`) e omite a consulta desnecessária a `job_history`.
+    Recorre ao `json.loads` completo se o SQLite levantar `sqlite3.OperationalError`
+    (ex.: ambiente sem extensão JSON1 ou JSON malformado).
+    """
+    if isinstance(fields, str):
+        raise ValueError("`fields` deve ser uma sequência de nomes de campos, não uma string.")
+
+    requested: list[str] = []
+    seen: set[str] = set()
+    for field in fields:
+        if not isinstance(field, str) or field not in _ALLOWED_VIDEO_DATA_FIELDS:
+            raise ValueError(f"Campo não permitido em video_data: {field!r}")
+        if field not in seen:
+            seen.add(field)
+            requested.append(field)
+
+    select_parts = [
+        "v.id",
+        "v.file_path",
+        "v.duration_sec",
+        "v.mtime",
+        """CASE
+                    WHEN vd.data_json IS NOT NULL
+                         AND TRIM(vd.data_json) != ''
+                         AND json_type(vd.data_json) = 'object'
+                    THEN EXISTS (SELECT 1 FROM json_each(vd.data_json))
+                    ELSE 0
+                END AS has_data""",
+    ]
+    for field in requested:
+        select_parts.append(f"json_type(vd.data_json, '$.{field}') AS {field}__type")
+        select_parts.append(f"json_extract(vd.data_json, '$.{field}') AS {field}__val")
+
+    sql = f"""
+            SELECT
+                {", ".join(select_parts)}
+            FROM videos v
+            LEFT JOIN video_data vd ON vd.video_id = v.id
+            WHERE v.id = ?
+            """
+
+    conn = get_connection()
+    c = conn.cursor()
+    try:
+        try:
+            c.execute(sql, (video_id,))
+            row = c.fetchone()
+            if not row:
+                return None
+
+            data: dict[str, Any] = {}
+            for field in requested:
+                field_type = row[f"{field}__type"]
+                if field_type is None:
+                    continue
+                raw_val = row[f"{field}__val"]
+                if field_type == "null":
+                    data[field] = None
+                elif field_type == "true":
+                    data[field] = True
+                elif field_type == "false":
+                    data[field] = False
+                elif field_type in ("array", "object"):
+                    if isinstance(raw_val, str):
+                        data[field] = json.loads(raw_val)
+                    else:
+                        data[field] = raw_val
+                else:
+                    data[field] = raw_val
+
+            return {
+                "id": row["id"],
+                "file_path": row["file_path"],
+                "duration_sec": row["duration_sec"],
+                "mtime": row["mtime"],
+                "has_data": bool(row["has_data"]),
+                "data": data,
+            }
+        except sqlite3.OperationalError:
+            c.execute(
+                """
+            SELECT v.id, v.file_path, v.duration_sec, v.mtime, vd.data_json
+            FROM videos v
+            LEFT JOIN video_data vd ON vd.video_id = v.id
+            WHERE v.id = ?
+            """,
+                (video_id,),
+            )
+            row = c.fetchone()
+            if not row:
+                return None
+
+            full_data: dict[str, Any] = {}
+            raw_json = row["data_json"]
+            if raw_json:
+                try:
+                    loaded = json.loads(raw_json)
+                    if isinstance(loaded, dict):
+                        full_data = loaded
+                except (ValueError, TypeError):
+                    full_data = {}
+
+            data = {field: full_data[field] for field in requested if field in full_data}
+            return {
+                "id": row["id"],
+                "file_path": row["file_path"],
+                "duration_sec": row["duration_sec"],
+                "mtime": row["mtime"],
+                "has_data": bool(full_data),
+                "data": data,
+            }
+    finally:
+        conn.close()
 
 
 _VALIDATION_METADATA_KEYS = (
@@ -590,7 +872,8 @@ def get_video_validation_metadata(video_id: int) -> dict[str, Any] | None:
     c = conn.cursor()
     try:
         try:
-            c.execute("""
+            c.execute(
+                """
             SELECT
                 v.id,
                 v.file_path,
@@ -611,7 +894,9 @@ def get_video_validation_metadata(video_id: int) -> dict[str, Any] | None:
             FROM videos v
             LEFT JOIN video_data vd ON vd.video_id = v.id
             WHERE v.id = ?
-            """, (video_id,))
+            """,
+                (video_id,),
+            )
             row = c.fetchone()
             if not row:
                 return None
@@ -653,12 +938,15 @@ def get_video_validation_metadata(video_id: int) -> dict[str, Any] | None:
                 "data": ai_data,
             }
         except sqlite3.OperationalError:
-            c.execute("""
+            c.execute(
+                """
             SELECT v.id, v.file_path, vd.video_id IS NOT NULL AS has_video_data, vd.data_json
             FROM videos v
             LEFT JOIN video_data vd ON vd.video_id = v.id
             WHERE v.id = ?
-            """, (video_id,))
+            """,
+                (video_id,),
+            )
             row = c.fetchone()
             if not row:
                 return None
@@ -674,9 +962,7 @@ def get_video_validation_metadata(video_id: int) -> dict[str, Any] | None:
                     full_data = {}
 
             ai_data = {
-                k: full_data[k]
-                for k in _VALIDATION_METADATA_KEYS
-                if k in full_data and full_data[k] is not None
+                k: full_data[k] for k in _VALIDATION_METADATA_KEYS if k in full_data and full_data[k] is not None
             }
             return {
                 "id": row["id"],
@@ -698,13 +984,16 @@ def update_video_info(video_id: int, video_info: dict[str, Any]) -> bool:
     c = conn.cursor()
     try:
         try:
-            c.execute("""
+            c.execute(
+                """
             UPDATE video_data
             SET data_json = json_set(data_json, '$.video_info', json(?))
             WHERE video_id = ?
               AND data_json IS NOT NULL
               AND TRIM(data_json) != ''
-            """, (json.dumps(video_info, ensure_ascii=False), video_id))
+            """,
+                (json.dumps(video_info, ensure_ascii=False), video_id),
+            )
             updated = c.rowcount > 0
             if updated:
                 conn.commit()
@@ -735,18 +1024,14 @@ def update_video_progress(video_id: int, msg: str, pct: float, status: str = "pr
     conn = get_connection()
     c = conn.cursor()
     c.execute(
-        "UPDATE videos SET progress_msg = ?, progress_pct = ?, status = ? WHERE id = ?",
-        (msg, pct, status, video_id)
+        "UPDATE videos SET progress_msg = ?, progress_pct = ?, status = ? WHERE id = ?", (msg, pct, status, video_id)
     )
     conn.commit()
     conn.close()
 
 
 def set_video_audio_normalized(
-    video_id: int,
-    normalized: bool = True,
-    size_gb: float | None = None,
-    mtime: float | None = None
+    video_id: int, normalized: bool = True, size_gb: float | None = None, mtime: float | None = None
 ):
     conn = get_connection()
     c = conn.cursor()
@@ -754,18 +1039,12 @@ def set_video_audio_normalized(
     if size_gb is not None and mtime is not None:
         c.execute(
             "UPDATE videos SET audio_normalized = ?, size_gb = ?, mtime = ? WHERE id = ?",
-            (val, size_gb, mtime, video_id)
+            (val, size_gb, mtime, video_id),
         )
     elif size_gb is not None:
-        c.execute(
-            "UPDATE videos SET audio_normalized = ?, size_gb = ? WHERE id = ?",
-            (val, size_gb, video_id)
-        )
+        c.execute("UPDATE videos SET audio_normalized = ?, size_gb = ? WHERE id = ?", (val, size_gb, video_id))
     else:
-        c.execute(
-            "UPDATE videos SET audio_normalized = ? WHERE id = ?",
-            (val, video_id)
-        )
+        c.execute("UPDATE videos SET audio_normalized = ? WHERE id = ?", (val, video_id))
     conn.commit()
     conn.close()
 
@@ -778,7 +1057,7 @@ def save_video_transcription_checkpoint(
     srt_path: str,
     ai_data: dict[str, Any],
     progress_msg: str = "Transcrição e vozes salvas! Consultando IA...",
-    progress_pct: float = 0.90
+    progress_pct: float = 0.90,
 ):
     """
     Persiste imediatamente a transcrição, telemetria, amostras de vozes, mosaico e .SRT
@@ -787,7 +1066,8 @@ def save_video_transcription_checkpoint(
     """
     conn = get_connection()
     c = conn.cursor()
-    c.execute("""
+    c.execute(
+        """
     UPDATE videos SET
         progress_msg = ?,
         progress_pct = ?,
@@ -796,7 +1076,9 @@ def save_video_transcription_checkpoint(
         mosaic_path = ?,
         srt_path = ?
     WHERE id = ?
-    """, (progress_msg, progress_pct, game_name, duration, mosaic_path, srt_path, video_id))
+    """,
+        (progress_msg, progress_pct, game_name, duration, mosaic_path, srt_path, video_id),
+    )
 
     data_str = json.dumps(ai_data, ensure_ascii=False)
     c.execute("INSERT OR REPLACE INTO video_data (video_id, data_json) VALUES (?, ?)", (video_id, data_str))
@@ -805,7 +1087,7 @@ def save_video_transcription_checkpoint(
 
     if game_name:
         record_game_history(game_name, increment=True)
-    for og in (ai_data.get("other_games") or []):
+    for og in ai_data.get("other_games") or []:
         if isinstance(og, str) and og.strip():
             record_game_history(og.strip(), increment=False)
 
@@ -817,11 +1099,12 @@ def save_video_result(
     mosaic_path: str,
     srt_path: str,
     ai_data: dict[str, Any],
-    status_msg: str = "Concluído!"
+    status_msg: str = "Concluído!",
 ):
     conn = get_connection()
     c = conn.cursor()
-    c.execute("""
+    c.execute(
+        """
     UPDATE videos SET
         status = 'completed',
         progress_msg = ?,
@@ -831,7 +1114,9 @@ def save_video_result(
         mosaic_path = ?,
         srt_path = ?
     WHERE id = ?
-    """, (status_msg, game_name, duration, mosaic_path, srt_path, video_id))
+    """,
+        (status_msg, game_name, duration, mosaic_path, srt_path, video_id),
+    )
 
     data_str = json.dumps(ai_data, ensure_ascii=False)
     c.execute("INSERT OR REPLACE INTO video_data (video_id, data_json) VALUES (?, ?)", (video_id, data_str))
@@ -840,7 +1125,7 @@ def save_video_result(
 
     if game_name:
         record_game_history(game_name, increment=True)
-    for og in (ai_data.get("other_games") or []):
+    for og in ai_data.get("other_games") or []:
         if isinstance(og, str) and og.strip():
             record_game_history(og.strip(), increment=False)
 
@@ -849,25 +1134,23 @@ def save_video_result(
 # HISTÓRICO DE EXECUÇÕES E LOGS (job_history)
 # ==============================================================================
 
-def create_job_record(
-    video_id: int,
-    filename: str,
-    engine: str,
-    model: str,
-    manual_game: str = ""
-) -> dict[str, Any]:
+
+def create_job_record(video_id: int, filename: str, engine: str, model: str, manual_game: str = "") -> dict[str, Any]:
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
     started_at = now_str()
     started_ts = time.time()
 
     conn = get_connection()
     c = conn.cursor()
-    c.execute("""
+    c.execute(
+        """
     INSERT INTO job_history (
         video_id, filename, engine, model, manual_game,
         status, last_step, progress_pct, started_at, started_ts
     ) VALUES (?, ?, ?, ?, ?, 'running', 'Inicializando worker...', 0.01, ?, ?)
-    """, (video_id, filename, engine, model, manual_game, started_at, started_ts))
+    """,
+        (video_id, filename, engine, model, manual_game, started_at, started_ts),
+    )
     job_id = c.lastrowid
     log_path = LOGS_DIR / f"job_{job_id}.log"
     c.execute("UPDATE job_history SET log_file = ? WHERE id = ?", (str(log_path), job_id))
@@ -884,11 +1167,7 @@ def create_job_record(
             f.write(f"Jogo inf: {manual_game}\n")
         f.write("========================================================================\n")
 
-    return {
-        "job_id": job_id,
-        "log_file": str(log_path),
-        "started_at": started_at
-    }
+    return {"job_id": job_id, "log_file": str(log_path), "started_at": started_at}
 
 
 def set_job_pid(job_id: int, pid: int):
@@ -905,11 +1184,14 @@ def update_job_step(job_id: int, msg: str, pct: float):
     c.execute("SELECT started_ts FROM job_history WHERE id = ?", (job_id,))
     row = c.fetchone()
     elapsed = round(max(0.0, time.time() - (row["started_ts"] if row and row["started_ts"] else time.time())), 1)
-    c.execute("""
+    c.execute(
+        """
     UPDATE job_history
     SET last_step = ?, progress_pct = ?, elapsed_sec = ?
     WHERE id = ?
-    """, (msg, pct, elapsed, job_id))
+    """,
+        (msg, pct, elapsed, job_id),
+    )
     conn.commit()
     conn.close()
 
@@ -921,7 +1203,8 @@ def finish_job_record(job_id: int, status: str, last_step: str = "", error_detai
     c.execute("SELECT started_ts FROM job_history WHERE id = ?", (job_id,))
     row = c.fetchone()
     elapsed = round(max(0.0, time.time() - (row["started_ts"] if row and row["started_ts"] else time.time())), 1)
-    c.execute("""
+    c.execute(
+        """
     UPDATE job_history
     SET status = ?,
         last_step = COALESCE(NULLIF(?, ''), last_step),
@@ -930,7 +1213,9 @@ def finish_job_record(job_id: int, status: str, last_step: str = "", error_detai
         elapsed_sec = ?,
         error_detail = ?
     WHERE id = ?
-    """, (status, last_step, status, finished_at, elapsed, error_detail, job_id))
+    """,
+        (status, last_step, status, finished_at, elapsed, error_detail, job_id),
+    )
     conn.commit()
     conn.close()
 

@@ -9,9 +9,16 @@
 }
 .setup-inline-card[hidden],
 .how-steps[hidden],
-.welcome-lead[hidden] { display: none; }
+.welcome-lead[hidden],
+.setup-check[hidden] { display: none; }
+.empty-state.is-setup-active {
+    grid-template-columns: minmax(0, 640px);
+    justify-content: center;
+}
 .setup-inline-card h3 {
     margin: 0 0 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--line-soft);
     font-size: 0.9375rem;
     font-weight: 600;
 }
@@ -44,6 +51,8 @@
     align-items: center;
     gap: 10px;
     margin-top: 4px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line-soft);
     flex-wrap: wrap;
 }
 .setup-intro { margin: 0 0 14px; color: var(--text-secondary); font-size: 0.8125rem; line-height: 1.5; text-wrap: pretty; }
@@ -52,7 +61,7 @@
 .setup-sep { margin-top: 18px; border-top: 1px solid var(--border-color); padding-top: 16px; }
 .setup-optional { color: var(--text-secondary, var(--muted)); font-size: 0.75rem; font-weight: 400; }
 .setup-card small { display: block; margin-top: 6px; color: var(--text-secondary); line-height: 1.45; }
-.setup-card input[type="text"], .setup-card input[type="password"] { width: 100%; box-sizing: border-box; }
+.setup-card input[type="text"], .setup-card input[type="password"], .setup-card input[type="number"] { width: 100%; box-sizing: border-box; }
 .setup-feedback { margin: 14px 0 0; font-size: 0.8125rem; line-height: 1.45; }
 .setup-inline-card .setup-feedback { margin: 0; }
 .setup-feedback.is-error { color: var(--danger, var(--err)); }
@@ -61,13 +70,10 @@
 .setup-footer { display: flex; justify-content: space-between; gap: 10px; }
 @media (max-width: 560px) { .setup-row { flex-direction: column; } }
 
-/* Configurações avançadas (edição do .env pelo painel). */
-.env-card { max-width: 640px; }
-.env-card .modal-body { max-height: 70vh; overflow-y: auto; }
-.env-group { margin-top: 18px; border-top: 1px solid var(--border-color); padding-top: 14px; }
+/* Configurações de Pastas e Transcrição (edição do .env na aba de Configurações). */
+.env-group { margin-top: 18px; border-top: 1px solid var(--line-soft); padding-top: 14px; }
 .env-group h4, .env-group summary { margin: 0 0 10px; font-size: 0.875rem; font-weight: 600; cursor: default; }
 .env-group summary { cursor: pointer; }
-.env-card select { width: 100%; box-sizing: border-box; }
 .env-field { margin-bottom: 14px; }
 .env-field-error { display: block; margin-top: 4px; color: var(--danger, var(--err)); font-weight: 500; }
 .env-field-error[hidden] { display: none; }

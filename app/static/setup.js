@@ -6,6 +6,15 @@
     let info = null;
     let pickingFolder = false;
 
+    const SETUP_TEXTS = {
+        intro: "Responda o essencial para o Banido Studio funcionar do seu jeito. Tudo pode ser mudado depois.",
+        obsHelp: "É a pasta onde o OBS salva os vídeos (.mkv). O programa lista e processa o que estiver nela.",
+        hostHelp: "Nome do dono do microfone (Faixa 2). Aparece nas transcrições e nos títulos.",
+        keyHelpBeforeLink: "Gera títulos, capítulos e descrição. É grátis em ",
+        keyHelpLinkLabel: "aistudio.google.com",
+        keyHelpAfterLink: ". Sem a chave, você ainda pode usar o Claude Web.",
+    };
+
     function $(id) { return document.getElementById(id); }
 
     function getCtx(prefix, mode) {
@@ -32,10 +41,10 @@
         modal.innerHTML = `
             <div class="modal-header">
                 <h3 id="setup-title">Configuração inicial</h3>
-                <button id="setup-close" class="btn-close" type="button" aria-label="Fechar">✕</button>
+                <button id="setup-close" class="btn-close" type="button" aria-label="Fechar">Fechar</button>
             </div>
             <div class="modal-body">
-                <p class="setup-intro">Responda o essencial para o Banido Studio funcionar do seu jeito. Tudo pode ser mudado depois.</p>
+                <p class="setup-intro">${escapeHtml(SETUP_TEXTS.intro)}</p>
 
                 <div class="form-group">
                     <label for="setup-obs"><strong>Pasta das gravações do OBS</strong></label>
@@ -43,13 +52,13 @@
                         <input type="text" id="setup-obs" placeholder="Ex.: E:\\Videos\\OBS" autocomplete="off">
                         <button type="button" id="setup-pick" class="btn-secondary ui-nowrap">Escolher pasta...</button>
                     </div>
-                    <small>É a pasta onde o OBS salva os vídeos (.mkv). O programa lista e processa o que estiver nela.</small>
+                    <small>${escapeHtml(SETUP_TEXTS.obsHelp)}</small>
                 </div>
 
                 <div class="form-group setup-sep">
                     <label for="setup-host"><strong>Seu nome nas falas</strong></label>
                     <input type="text" id="setup-host" maxlength="60" placeholder="Ex.: Matheus">
-                    <small>Nome do dono do microfone (Faixa 2). Aparece nas transcrições e nos títulos.</small>
+                    <small>${escapeHtml(SETUP_TEXTS.hostHelp)}</small>
                 </div>
 
                 <div class="form-group setup-sep">
@@ -60,7 +69,7 @@
                 <div class="form-group setup-sep">
                     <label for="setup-key"><strong>Chave do Google Gemini</strong> <span class="setup-optional">(opcional)</span></label>
                     <input type="password" id="setup-key" placeholder="AIzaSy..." autocomplete="off">
-                    <small>Gera títulos, capítulos e descrição. É grátis em <a href="https://aistudio.google.com" target="_blank" rel="noopener">aistudio.google.com</a>. Sem a chave, você ainda pode usar o Claude Web.</small>
+                    <small>${escapeHtml(SETUP_TEXTS.keyHelpBeforeLink)}<a href="https://aistudio.google.com" target="_blank" rel="noopener">${escapeHtml(SETUP_TEXTS.keyHelpLinkLabel)}</a>${escapeHtml(SETUP_TEXTS.keyHelpAfterLink)}</small>
                 </div>
 
                 <p id="setup-feedback" class="setup-feedback" role="status" hidden></p>
@@ -89,11 +98,13 @@
                         <input type="text" id="setup-inline-obs" placeholder="Ex.: E:\\Videos\\OBS" autocomplete="off">
                         <button type="button" id="setup-inline-pick" class="btn-secondary ui-nowrap">Escolher pasta...</button>
                     </div>
+                    <small>${escapeHtml(SETUP_TEXTS.obsHelp)}</small>
                 </div>
 
                 <div class="form-group">
                     <label for="setup-inline-host">Seu nome nas falas</label>
                     <input type="text" id="setup-inline-host" maxlength="60" placeholder="Ex.: Matheus">
+                    <small>${escapeHtml(SETUP_TEXTS.hostHelp)}</small>
                 </div>
 
                 <div class="form-group">
@@ -104,7 +115,7 @@
                 <div class="form-group">
                     <label for="setup-inline-key">Chave do Google Gemini <span class="setup-optional">(opcional)</span></label>
                     <input type="password" id="setup-inline-key" placeholder="AIzaSy..." autocomplete="off">
-                    <small>Gera títulos, capítulos e descrição. É grátis em <a href="https://aistudio.google.com" target="_blank" rel="noopener">aistudio.google.com</a>.</small>
+                    <small>${escapeHtml(SETUP_TEXTS.keyHelpBeforeLink)}<a href="https://aistudio.google.com" target="_blank" rel="noopener">${escapeHtml(SETUP_TEXTS.keyHelpLinkLabel)}</a>${escapeHtml(SETUP_TEXTS.keyHelpAfterLink)}</small>
                 </div>
 
                 <p id="setup-inline-feedback" class="setup-feedback" role="status" hidden></p>
@@ -135,29 +146,47 @@
         showInlineFeedback(ctx.feedback, "");
     }
 
+    function setReadinessCheckVisible(visible) {
+        if (window.BanidoGuide && typeof window.BanidoGuide.setSetupCheckVisible === "function") {
+            window.BanidoGuide.setSetupCheckVisible(visible);
+        } else {
+            const section = $("setup-check") || document.querySelector(".setup-check");
+            if (section) section.hidden = !visible;
+        }
+    }
+
     function showInlineSetup() {
         const card = $("setup-inline-card");
         if (!card || !info) return;
         buildInlineCard();
         populateFields(getCtx("setup-inline", "inline"));
+        const emptyState = $("empty-state");
         const welcomeLead = $("welcome-lead");
         const inlineLead = $("setup-inline-lead");
         const howSteps = $("how-steps");
+        if (emptyState) emptyState.classList.add("is-setup-active");
         if (welcomeLead) welcomeLead.hidden = true;
-        if (inlineLead) inlineLead.hidden = false;
+        if (inlineLead) {
+            inlineLead.textContent = SETUP_TEXTS.intro;
+            inlineLead.hidden = false;
+        }
         if (howSteps) howSteps.hidden = true;
+        setReadinessCheckVisible(false);
         card.hidden = false;
     }
 
     function showWorkflowOverview() {
         const card = $("setup-inline-card");
+        const emptyState = $("empty-state");
         const welcomeLead = $("welcome-lead");
         const inlineLead = $("setup-inline-lead");
         const howSteps = $("how-steps");
         if (card) card.hidden = true;
+        if (emptyState) emptyState.classList.remove("is-setup-active");
         if (inlineLead) inlineLead.hidden = true;
         if (welcomeLead) welcomeLead.hidden = false;
         if (howSteps) howSteps.hidden = false;
+        setReadinessCheckVisible(true);
     }
 
     function refreshReadinessCheck() {
@@ -194,7 +223,7 @@
             if (res.folder) ctx.obs.value = res.folder;
             showInlineFeedback(ctx.feedback, "");
         } catch (e) {
-            showInlineFeedback(ctx.feedback, e.message, "error");
+            showInlineFeedback(ctx.feedback, formatApiError(e), "error");
         } finally {
             pickingFolder = false;
             btn.disabled = false;
@@ -206,7 +235,11 @@
         if (ctx.skip) ctx.skip.disabled = true;
         try {
             await apiJson("/api/setup", "POST", { skip: true });
-        } catch (_) {}
+        } catch (e) {
+            if (typeof showToast === "function") {
+                showToast("Não foi possível salvar a opção de pular o assistente: " + formatApiError(e), { kind: "warn" });
+            }
+        }
         if (ctx.skip) ctx.skip.disabled = false;
         if (info) info.needs_setup = false;
         if (ctx.mode === "modal") close();
@@ -235,7 +268,12 @@
                 }
                 showInlineFeedback(ctx.feedback, "Configuração salva.", "ok");
                 if (ctx.mode === "modal") close();
+                if (typeof showToast === "function") {
+                    showToast("Configuração salva.", { kind: "ok" });
+                }
                 showWorkflowOverview();
+                if (typeof loadSettings === "function") loadSettings(true);
+                if (typeof loadVideos === "function") loadVideos(true);
                 refreshReadinessCheck();
                 btn.disabled = false;
                 return;
@@ -263,7 +301,7 @@
                     return save(ctx, true);
                 }
             }
-            showInlineFeedback(ctx.feedback, e.message, "error");
+            showInlineFeedback(ctx.feedback, formatApiError(e), "error");
             btn.disabled = false;
         }
     }
@@ -277,31 +315,13 @@
         return info;
     }
 
-    // Botão para refazer o assistente, dentro do modal de Configurações.
-    function addReopenButton() {
-        const host = document.getElementById("instance-paths-info");
-        if (!host || document.getElementById("setup-reopen")) return;
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.id = "setup-reopen";
-        btn.className = "btn-secondary";
-        btn.style.marginTop = "10px";
-        btn.textContent = "Abrir assistente de configuração";
-        btn.addEventListener("click", async () => {
-            const settings = document.getElementById("settings-modal");
-            if (settings?.open) {
-                if (typeof closeDialog === "function") closeDialog(settings);
-                else settings.close();
-            }
-            await load();
-            if (info) open();
-        });
-        host.parentNode.appendChild(btn);
-    }
-
     document.addEventListener("DOMContentLoaded", async () => {
-        addReopenButton();
         await load();
-        if (info && info.needs_setup) showInlineSetup();
+        if (info && info.needs_setup) {
+            showInlineSetup();
+        } else {
+            showWorkflowOverview();
+            refreshReadinessCheck();
+        }
     });
 })();

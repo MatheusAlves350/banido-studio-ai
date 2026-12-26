@@ -20,24 +20,67 @@ def test_sanitize_filename_and_unique_path(tmp_path):
 
 
 def test_timestamp_and_chapter_entries():
-    from app.lossless_media import _parse_ts_sec, _build_chapter_entries
+    import pytest
+    from app.lossless_media import _build_chapter_entries
+    from app.timecode import format_seconds_to_hhmmss, parse_timestamp_to_seconds
 
-    assert _parse_ts_sec("00:01:30") == 90.0
-    assert _parse_ts_sec("02:15") == 135.0
-    assert _parse_ts_sec(45.5) == 45.5
-    assert _parse_ts_sec("invalid") is None
+    assert parse_timestamp_to_seconds("00:01:30") == 90.0
+    assert parse_timestamp_to_seconds("02:15") == 135.0
+    assert parse_timestamp_to_seconds(45.5) == 45.5
+    assert parse_timestamp_to_seconds("invalid") is None
+    assert parse_timestamp_to_seconds(float("nan")) is None
+    assert parse_timestamp_to_seconds(float("inf")) is None
+    assert parse_timestamp_to_seconds(float("-inf")) is None
+    assert parse_timestamp_to_seconds("NaN") is None
+    assert parse_timestamp_to_seconds("Infinity") is None
+    assert parse_timestamp_to_seconds("-Infinity") is None
+    assert parse_timestamp_to_seconds("00:nan:00") is None
+    assert parse_timestamp_to_seconds(True) is None
+
+    assert format_seconds_to_hhmmss(59.9, mode="truncate") == "00:00:59"
+    assert format_seconds_to_hhmmss(59.9, mode="round") == "00:01:00"
+    assert format_seconds_to_hhmmss(-10.0, mode="truncate") == "00:00:00"
+    assert format_seconds_to_hhmmss(-10.0, mode="round") == "00:00:00"
+    assert format_seconds_to_hhmmss(float("nan"), mode="truncate") == "00:00:00"
+    with pytest.raises(ValueError):
+        format_seconds_to_hhmmss(10.0, mode="invalid")  # type: ignore[arg-type]
 
     entries = _build_chapter_entries(
         chapters=[{"timestamp": "00:00:00", "title": "Intro"}, {"timestamp": "00:05:00", "title": "Partida"}],
         highlights=[{"start": 120.0, "end": 180.0, "score": 95, "title": "Jogada"}],
         total_duration_sec=600.0,
-        mode="both"
+        mode="both",
     )
     assert len(entries) == 3
     assert entries[0]["start_ms"] == 0
     assert entries[1]["start_ms"] == 120000
     assert entries[1]["end_ms"] == 180000
     assert entries[2]["start_ms"] == 300000
+
+    non_finite_entries = _build_chapter_entries(
+        chapters=[
+            {"timestamp": float("nan"), "title": "NaN float"},
+            {"timestamp": float("inf"), "title": "Inf float"},
+            {"timestamp": float("-inf"), "title": "-Inf float"},
+            {"timestamp": "NaN", "title": "NaN str"},
+            {"timestamp": "Infinity", "title": "Inf str"},
+            {"timestamp": "-Infinity", "title": "-Inf str"},
+            {"timestamp": "00:01:00", "title": "Válido"},
+        ],
+        highlights=[
+            {"start": float("nan"), "end": 30.0, "title": "Start NaN"},
+            {"start": float("inf"), "end": 30.0, "title": "Start Inf"},
+            {"start": "-Infinity", "end": 30.0, "title": "Start -Inf"},
+            {"start": 10.0, "end": float("inf"), "title": "End Inf"},
+            {"start": 20.0, "end": "NaN", "title": "End NaN"},
+        ],
+        total_duration_sec=300.0,
+        mode="both",
+    )
+    assert [e["start_ms"] for e in non_finite_entries] == [10000, 20000, 60000]
+    assert non_finite_entries[0]["end_ms"] == 40000
+    assert non_finite_entries[1]["end_ms"] == 50000
+    assert non_finite_entries[2]["end_ms"] == 300000
 
 
 def test_ai_helpers():
@@ -63,7 +106,6 @@ def test_ai_helpers():
 
     assert _is_non_retryable_ai_error(RuntimeError("401 API_KEY_INVALID")) is True
     assert _is_non_retryable_ai_error(RuntimeError("503 Service Unavailable")) is False
-
 
 
 def test_voice_bank_path_traversal_blocked():
@@ -163,7 +205,7 @@ def test_fastapi_csrf_and_masked_settings(tmp_path, monkeypatch):
     r_save = client.post(
         "/api/settings",
         json={"google_api_key": "fake-demo-secret-1234567890", "ai_provider": "gemini"},
-        headers=headers
+        headers=headers,
     )
     assert r_save.status_code == 200
     body = r_save.json()
@@ -211,6 +253,7 @@ def test_single_pass_filter_graph_and_prep_missing_file(tmp_path):
 
 def _catalog_isolado(tmp_path, monkeypatch):
     import app.model_catalog as mc
+
     monkeypatch.setattr(mc, "CACHE_FILE", tmp_path / "models_cache.json")
     mc.clear_cache()
     return mc
@@ -230,12 +273,14 @@ def test_model_catalog_uses_api_and_filters_fallback(tmp_path, monkeypatch):
 
     def fake_get(url, headers):
         chamadas.append(url)
-        return {"models": [
-            {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]},
-            {"name": "models/gemini-9-novo", "supportedGenerationMethods": ["generateContent"]},
-            {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]},
-            {"name": "models/gemini-embedding-001", "supportedGenerationMethods": ["generateContent"]},
-        ]}
+        return {
+            "models": [
+                {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-9-novo", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]},
+                {"name": "models/gemini-embedding-001", "supportedGenerationMethods": ["generateContent"]},
+            ]
+        }
 
     monkeypatch.setattr(mc, "_http_get_json", fake_get)
     res = mc.list_models("gemini", "chave-x")
@@ -263,9 +308,17 @@ def test_model_catalog_api_failure_falls_back_to_default(tmp_path, monkeypatch):
 
 def test_nvidia_models_filter_non_chat(tmp_path, monkeypatch):
     mc = _catalog_isolado(tmp_path, monkeypatch)
-    monkeypatch.setattr(mc, "_http_get_json", lambda u, h: {"data": [
-        {"id": "z-ai/glm-5.3-flash"}, {"id": "nvidia/nv-embed-v1"}, {"id": "nvidia/rerank-x"},
-    ]})
+    monkeypatch.setattr(
+        mc,
+        "_http_get_json",
+        lambda u, h: {
+            "data": [
+                {"id": "z-ai/glm-5.3-flash"},
+                {"id": "nvidia/nv-embed-v1"},
+                {"id": "nvidia/rerank-x"},
+            ]
+        },
+    )
     ids = [m["value"] for m in mc.list_models("nvidia", "k")["models"]]
     assert ids == ["z-ai/glm-5.3-flash"]
 
@@ -274,6 +327,7 @@ def test_api_models_endpoint_requires_token(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     import app.database as db
     import app.main as m
+
     _catalog_isolado(tmp_path, monkeypatch)
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
     monkeypatch.setattr(db, "SETTINGS_JSON_PATH", tmp_path / "s.json")
@@ -321,17 +375,20 @@ def test_whisper_hallucination_confidence_metrics():
 
 def _fake_seg(start, end, text):
     from types import SimpleNamespace as NS
+
     return NS(start=start, end=end, text=text, words=[], no_speech_prob=0.0, avg_logprob=-0.2, compression_ratio=1.2)
 
 
 class _FakeWhisper:
     """Devolve falas diferentes conforme o áudio recebido (mic = 1.0, discord = 2.0)."""
+
     def __init__(self, by_marker):
         self.by_marker = by_marker
         self.calls = 0
 
     def transcribe(self, audio, **kw):
         import numpy as np
+
         self.calls += 1
         marker = float(np.max(audio))
         return iter(self.by_marker.get(marker, [])), None
@@ -339,6 +396,7 @@ class _FakeWhisper:
 
 def _dyn(has_iso, mic_active=True):
     import numpy as np
+
     n = 100  # 10 s
     mic = np.full(n, -30.0 if mic_active else -90.0)
     disc = np.full(n, -30.0)
@@ -350,10 +408,12 @@ def test_separate_tracks_keep_overlapping_speech():
     from app.config import HOST_SPEAKER_NAME
     from app.transcription.pipeline import _transcribe_block
 
-    model = _FakeWhisper({
-        1.0: [_fake_seg(1.0, 4.0, "eu acho que vai dar certo")],
-        2.0: [_fake_seg(3.0, 6.0, "não cara, vamos pelo outro lado")],
-    })
+    model = _FakeWhisper(
+        {
+            1.0: [_fake_seg(1.0, 4.0, "eu acho que vai dar certo")],
+            2.0: [_fake_seg(3.0, 6.0, "não cara, vamos pelo outro lado")],
+        }
+    )
     mic = np.full(160000, 1.0, dtype=np.float32)
     disc = np.full(160000, 2.0, dtype=np.float32)
     segs = _transcribe_block(model, disc, mic, disc, 10.0, _dyn(True), "")
@@ -397,6 +457,7 @@ def _client_rede(tmp_path, monkeypatch, host="0.0.0.0", password="segredo-forte"
     import app.database as db
     import app.main as m
     from app import security
+
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "net.db")
     monkeypatch.setattr(db, "SETTINGS_JSON_PATH", tmp_path / "net.json")
     db.init_db()
@@ -414,15 +475,21 @@ def test_network_mode_requires_password_and_login(tmp_path, monkeypatch):
     assert c.get("/api/status").status_code == 401
     assert "banido-token" not in c.get("/login").text  # o token não vaza antes do login
 
-    assert c.post("/login", content="password=errada",
-                  headers={"content-type": "application/x-www-form-urlencoded"}).status_code == 401
-    ok = c.post("/login", content="password=segredo-forte",
-                headers={"content-type": "application/x-www-form-urlencoded"})
+    assert (
+        c.post(
+            "/login", content="password=errada", headers={"content-type": "application/x-www-form-urlencoded"}
+        ).status_code
+        == 401
+    )
+    ok = c.post(
+        "/login", content="password=segredo-forte", headers={"content-type": "application/x-www-form-urlencoded"}
+    )
     assert ok.status_code == 303
     set_cookie = ok.headers["set-cookie"].lower()
     assert "httponly" in set_cookie and "samesite=strict" in set_cookie
 
     import app.main as m
+
     assert c.get("/").status_code == 200  # cookie guardado pelo cliente
     assert c.get("/api/status").status_code == 403
     assert c.get("/api/status", headers={"X-Banido-Token": m.API_AUTH_TOKEN}).status_code == 200
@@ -479,6 +546,7 @@ def test_local_mode_unchanged_and_preview_gets_need_token(tmp_path, monkeypatch)
 
 def test_prune_directory_removes_oldest(tmp_path):
     from app.security import prune_directory
+
     for i in range(6):
         f = tmp_path / f"p{i}.wav"
         f.write_bytes(b"x" * 1000)
@@ -490,11 +558,15 @@ def test_prune_directory_removes_oldest(tmp_path):
 
 def test_model_catalog_disk_cache_preserves_other_provider(tmp_path, monkeypatch):
     mc = _catalog_isolado(tmp_path, monkeypatch)
-    monkeypatch.setattr(mc, "_http_get_json", lambda u, h: (
-        {"models": [{"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]}]}
-        if "googleapis" in u
-        else {"data": [{"id": "z-ai/glm-5.3-flash"}]}
-    ))
+    monkeypatch.setattr(
+        mc,
+        "_http_get_json",
+        lambda u, h: (
+            {"models": [{"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]}]}
+            if "googleapis" in u
+            else {"data": [{"id": "z-ai/glm-5.3-flash"}]}
+        ),
+    )
     mc.list_models("gemini", "k-google")
     # Simula reinício do processo (memória limpa, mas disco ainda tem google)
     mc._CACHE.clear()
@@ -505,9 +577,11 @@ def test_model_catalog_disk_cache_preserves_other_provider(tmp_path, monkeypatch
 
 def test_network_mode_logout_clears_session(tmp_path, monkeypatch):
     import app.main as m
+
     c = _client_rede(tmp_path, monkeypatch)
-    ok = c.post("/login", content="password=segredo-forte",
-                headers={"content-type": "application/x-www-form-urlencoded"})
+    ok = c.post(
+        "/login", content="password=segredo-forte", headers={"content-type": "application/x-www-form-urlencoded"}
+    )
     assert ok.status_code == 303
     assert c.get("/").status_code == 200
 
@@ -539,9 +613,17 @@ def test_api_gets_and_logout_csrf_protection(tmp_path, monkeypatch):
 
     side_effects = []
     monkeypatch.setattr(videos_router, "sync_obs_videos", lambda *a, **k: side_effects.append("sync_obs_videos"))
-    monkeypatch.setattr(videos_router, "inspect_mkv_audio_norm", lambda *a, **k: side_effects.append("inspect_mkv_audio_norm") or {})
-    monkeypatch.setattr(ai_validator, "probe_video_format", lambda *a, **k: side_effects.append("probe_video_format") or {})
-    monkeypatch.setattr(ai_ollama, "ollama_status", lambda *a, **k: side_effects.append("ollama_status") or {"running": False, "models": []})
+    monkeypatch.setattr(
+        videos_router, "inspect_mkv_audio_norm", lambda *a, **k: side_effects.append("inspect_mkv_audio_norm") or {}
+    )
+    monkeypatch.setattr(
+        ai_validator, "probe_video_format", lambda *a, **k: side_effects.append("probe_video_format") or {}
+    )
+    monkeypatch.setattr(
+        ai_ollama,
+        "ollama_status",
+        lambda *a, **k: side_effects.append("ollama_status") or {"running": False, "models": []},
+    )
 
     for path in (
         "/api/status",
@@ -571,9 +653,11 @@ def test_api_gets_and_logout_csrf_protection(tmp_path, monkeypatch):
 
 def test_network_mode_distinct_tokens_and_server_side_revocation(tmp_path, monkeypatch):
     from app import security
+
     c1 = _client_rede(tmp_path, monkeypatch)
     from fastapi.testclient import TestClient
     import app.main as m
+
     c2 = TestClient(m.app, follow_redirects=False)
     form = {"content-type": "application/x-www-form-urlencoded"}
     tok_hdr = {"X-Banido-Token": m.API_AUTH_TOKEN}
@@ -596,12 +680,15 @@ def test_network_mode_distinct_tokens_and_server_side_revocation(tmp_path, monke
 
     # Logout sem cookie ou com cookie desconhecido continua redirecionando para /login
     assert c1.post("/logout", headers=tok_hdr).status_code == 303
-    assert c1.post("/logout", headers={**tok_hdr, "Cookie": f"{security.SESSION_COOKIE}=desconhecido"}).status_code == 303
+    assert (
+        c1.post("/logout", headers={**tok_hdr, "Cookie": f"{security.SESSION_COOKIE}=desconhecido"}).status_code == 303
+    )
 
 
 def test_network_mode_session_expiry_and_cap(tmp_path, monkeypatch):
     from app import security
     import app.main as m
+
     c = _client_rede(tmp_path, monkeypatch)
 
     t0 = 1_000_000.0
@@ -612,10 +699,13 @@ def test_network_mode_session_expiry_and_cap(tmp_path, monkeypatch):
 
     # Sessão expirada também é rejeitada com 401 na rota protegida
     expired_tok = security.make_session_value(now=1.0)
-    assert c.get(
-        "/api/status",
-        headers={"X-Banido-Token": m.API_AUTH_TOKEN, "Cookie": f"{security.SESSION_COOKIE}={expired_tok}"},
-    ).status_code == 401
+    assert (
+        c.get(
+            "/api/status",
+            headers={"X-Banido-Token": m.API_AUTH_TOKEN, "Cookie": f"{security.SESSION_COOKIE}={expired_tok}"},
+        ).status_code
+        == 401
+    )
 
     # Limite máximo de sessões descarta as mais antigas
     monkeypatch.setattr(security, "SESSION_MAX_ACTIVE", 3)
@@ -628,6 +718,7 @@ def test_network_mode_session_expiry_and_cap(tmp_path, monkeypatch):
 
 def test_separate_tracks_preserve_short_simultaneous_reactions():
     from app.transcription.audio_tracks import merge_track_segments
+
     host = [{"start": 10.0, "end": 11.2, "text": "Boa!", "speaker": "Host"}]
     disc = [{"start": 10.1, "end": 11.3, "text": "Boa!", "speaker": "Discord"}]
     merged = merge_track_segments(host, disc)
@@ -637,6 +728,7 @@ def test_separate_tracks_preserve_short_simultaneous_reactions():
 
 def test_whisper_hallucination_preserves_high_confidence_laughter():
     from app.transcription.hallucination import _is_whisper_hallucination as h
+
     assert not h("kkkkk corre corre", 1.8, no_speech_prob=0.05, avg_logprob=-0.2, compression_ratio=2.6)
     assert h("kkkkk corre corre", 1.8, no_speech_prob=0.5, avg_logprob=-0.8, compression_ratio=2.6)
 
@@ -652,13 +744,22 @@ def test_transcribe_block_respects_separate_tracks_override_and_callback():
     assert model_single.calls == 1 and len(segs) == 1
 
     labels = []
-    model_dual = _FakeWhisper({
-        1.0: [_fake_seg(1.0, 2.5, "fala host")],
-        2.0: [_fake_seg(2.0, 3.5, "fala discord")],
-    })
+    model_dual = _FakeWhisper(
+        {
+            1.0: [_fake_seg(1.0, 2.5, "fala host")],
+            2.0: [_fake_seg(2.0, 3.5, "fala discord")],
+        }
+    )
     segs2 = _transcribe_block(
-        model_dual, disc, mic, disc, 0.0, _dyn(True), "",
-        separate_tracks=True, track_status_cb=labels.append,
+        model_dual,
+        disc,
+        mic,
+        disc,
+        0.0,
+        _dyn(True),
+        "",
+        separate_tracks=True,
+        track_status_cb=labels.append,
     )
     assert model_dual.calls == 2 and len(segs2) == 2
     assert len(labels) == 2
@@ -673,8 +774,13 @@ def test_export_lossless_highlight_exact_cut_uses_reencode_and_accurate_seek(tmp
     monkeypatch.setattr(lm.subprocess, "run", lambda cmd, **kw: captured.append(cmd))
 
     res = lm.export_lossless_highlight(
-        tmp_path / "2026-11-20 20-00-00.mkv", 100.0, 115.0, "Jogada Insana",
-        boost_discord=True, keep_all_tracks=False, exact_cut=True,
+        tmp_path / "2026-11-20 20-00-00.mkv",
+        100.0,
+        115.0,
+        "Jogada Insana",
+        boost_discord=True,
+        keep_all_tracks=False,
+        exact_cut=True,
     )
     assert res["success"] is True and res["exact_cut"] is True
     cmd = captured[0]
@@ -698,7 +804,8 @@ def test_original_mix_backup_detection_and_finalize(tmp_path, monkeypatch):
         ],
     }
     monkeypatch.setattr(
-        lm.subprocess, "run",
+        lm.subprocess,
+        "run",
         lambda *a, **kw: SimpleNamespace(returncode=0, stdout=json.dumps(fake_probe), stderr=""),
     )
     info = lm.inspect_mkv_audio_norm(tmp_path / "video.mkv")
@@ -729,10 +836,26 @@ def test_remove_original_mix_backup_stream_copy(tmp_path, monkeypatch):
     mkv.write_bytes(b"a" * 2_000_000)
 
     calls = []
-    inspect_seq = iter([
-        {"audio_streams": 4, "video_streams": 1, "duration": 120.0, "is_normalized": True, "has_original_backup": True, "original_backup_index": 3},
-        {"audio_streams": 3, "video_streams": 1, "duration": 120.0, "is_normalized": True, "has_original_backup": False, "original_backup_index": None},
-    ])
+    inspect_seq = iter(
+        [
+            {
+                "audio_streams": 4,
+                "video_streams": 1,
+                "duration": 120.0,
+                "is_normalized": True,
+                "has_original_backup": True,
+                "original_backup_index": 3,
+            },
+            {
+                "audio_streams": 3,
+                "video_streams": 1,
+                "duration": 120.0,
+                "is_normalized": True,
+                "has_original_backup": False,
+                "original_backup_index": None,
+            },
+        ]
+    )
     monkeypatch.setattr(lm, "inspect_mkv_audio_norm", lambda p: next(inspect_seq))
 
     def fake_run(cmd, **kw):
@@ -746,7 +869,3 @@ def test_remove_original_mix_backup_stream_copy(tmp_path, monkeypatch):
     assert res["audio_streams"] == 3
     assert res["freed_mb"] > 0.4
     assert "-0:a:3" in calls[0] and "-c" in calls[0] and "copy" in calls[0]
-
-
-
-

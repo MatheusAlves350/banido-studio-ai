@@ -28,7 +28,7 @@
             b.type = "button";
             b.className = "btn-secondary btn-sm";
             b.textContent = "Relatar um problema";
-            b.title = "Gerar relatório sanitizado desta execução para enviar ao desenvolvedor";
+            b.title = "Gerar relatório sem dados pessoais desta execução para enviar ao suporte";
             b.addEventListener("click", () => openModal({ jobId: typeof activeHistoryJobId !== "undefined" ? activeHistoryJobId : null }));
             copyHistBtn.parentElement.insertBefore(b, copyHistBtn);
         }
@@ -41,7 +41,6 @@
             b.type = "button";
             b.className = "btn-settings";
             b.style.marginTop = "8px";
-            b.style.borderColor = "rgba(245, 158, 11, 0.35)";
             b.textContent = "Relatar um problema";
             b.addEventListener("click", () => openModal({ videoId: typeof activeVideoId !== "undefined" ? activeVideoId : null }));
             const updBtn = $("upd-version-btn");
@@ -59,32 +58,32 @@
             modal.innerHTML = `
                 <div class="modal-header">
                     <h3 id="diag-title">Relatório de diagnóstico</h3>
-                    <button type="button" id="diag-close" class="btn-close" aria-label="Fechar">✕</button>
+                    <button type="button" id="diag-close" class="btn-close" aria-label="Fechar">Fechar</button>
                 </div>
                 <div class="modal-body">
                     <div id="diag-privacy-box" class="diag-privacy-box">
                         <strong>Aviso de privacidade:</strong>
-                        <span id="diag-privacy-text">Chaves de API, tokens, senhas e caminhos de usuário são removidos automaticamente. Revise o conteúdo abaixo antes de enviar e apague qualquer informação pessoal que não queira compartilhar.</span>
+                        <span id="diag-privacy-text">Chaves de acesso, senhas e caminhos pessoais do computador são removidos automaticamente. Revise o conteúdo abaixo antes de enviar e apague qualquer informação pessoal que não queira compartilhar.</span>
                     </div>
                     <div class="diag-options">
                         <label class="diag-option">
                             <input type="checkbox" id="diag-strip-transcripts" checked>
-                            <span>Ocultar falas transcritas (<code>[FALA #...]</code>) — recomendado</span>
+                            <span>Ocultar falas da legenda — recomendado</span>
                         </label>
                         <label class="diag-option">
                             <input type="checkbox" id="diag-redact-filenames">
-                            <span>Ocultar nomes de arquivos (<code>.mkv</code> / <code>.srt</code>)</span>
+                            <span>Ocultar nomes dos arquivos de vídeo e legenda</span>
                         </label>
                     </div>
                     <textarea id="diag-report-text" rows="15" class="diag-report-text" aria-label="Relatório de diagnóstico"></textarea>
                     <p id="diag-feedback" class="inline-feedback" role="status" hidden></p>
                 </div>
                 <div class="modal-footer diag-footer">
-                    <small id="diag-zip-info" class="diag-zip-info">O .zip inclui logs das últimas 24 horas, resultado da verificação, versões, histórico das últimas execuções e relatório de queda (se houver). Nenhum vídeo ou chave de API é incluído.</small>
+                    <small id="diag-zip-info" class="diag-zip-info">O arquivo .zip inclui os registros das últimas 24 horas, o diagnóstico do computador, a versão instalada e o histórico recente. Nenhum vídeo ou chave de acesso é incluído.</small>
                     <button type="button" id="diag-zip-btn" class="btn-primary">Gerar relatório de problema (.zip)</button>
                     <button type="button" id="diag-download-btn" class="btn-secondary">Baixar .txt sem dados pessoais</button>
                     <button type="button" id="diag-copy-btn" class="btn-secondary">Copiar relatório</button>
-                    <button type="button" id="diag-github-btn" class="btn-primary">Abrir issue no GitHub</button>
+                    <button type="button" id="diag-github-btn" class="btn-primary">Enviar relato pelo GitHub</button>
                 </div>`;
             document.body.appendChild(modal);
 
@@ -115,7 +114,7 @@
     async function fetchReport() {
         const box = $("diag-report-text");
         if (!box) return;
-        box.value = "Gerando relatório sanitizado...";
+        box.value = "Preparando relatório sem dados pessoais...";
         const params = new URLSearchParams();
         if (state.jobId) params.set("job_id", String(state.jobId));
         else if (state.videoId) params.set("video_id", String(state.videoId));
@@ -123,14 +122,12 @@
         params.set("redact_filenames", $("diag-redact-filenames").checked ? "true" : "false");
 
         try {
-            const res = await fetch(`/api/diagnostics/report?${params.toString()}`, { cache: "no-store" });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+            const data = await apiJson(`/api/diagnostics/report?${params.toString()}`, { cache: "no-store" });
             state.report = data;
             if (data.privacy_notice) $("diag-privacy-text").textContent = data.privacy_notice;
             box.value = data.report_markdown || "";
         } catch (e) {
-            box.value = `Não foi possível gerar o relatório: ${e.message}`;
+            box.value = `Não foi possível gerar o relatório: ${formatApiError(e)}`;
         }
     }
 
@@ -142,7 +139,7 @@
             : false;
         if (typeof showInlineFeedback === "function") {
             if (ok) {
-                showInlineFeedback("diag-feedback", "Relatório sanitizado copiado! Você pode colar no GitHub ou no Discord.", "ok");
+                showInlineFeedback("diag-feedback", "Relatório copiado! Você pode colar no GitHub ou no Discord.", "ok");
             } else {
                 showInlineFeedback("diag-feedback", "Não foi possível copiar automaticamente. Selecione o texto e pressione Ctrl+C.", "error");
             }
@@ -172,9 +169,7 @@
         try {
             const res = await fetch("/api/diagnostics/package", { cache: "no-store" });
             if (!res.ok) {
-                let detail = `HTTP ${res.status}`;
-                try { detail = (await res.json()).detail || detail; } catch (_) { /* resposta sem JSON */ }
-                throw new Error(detail);
+                throw await apiErrorFromResponse(res);
             }
             const blob = await res.blob();
             const match = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "");
@@ -188,7 +183,7 @@
             setTimeout(() => URL.revokeObjectURL(url), 1000);
         } catch (e) {
             if (typeof showInlineFeedback === "function") {
-                showInlineFeedback("diag-feedback", "Não foi possível gerar o relatório: " + e.message, "error");
+                showInlineFeedback("diag-feedback", "Não foi possível gerar o relatório: " + formatApiError(e), "error");
             }
         } finally {
             btn.disabled = false;

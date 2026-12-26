@@ -5,6 +5,7 @@ as bordas de controles interativos, os indicadores gráficos, os contornos ``:fo
 e a página ``/login`` atinjam pelo menos 3.0:1 de contraste sem alterar divisores estruturais
 nem o modo ``forced-colors: active``.
 """
+
 import re
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from app import security
 STATIC_DIR = Path(__file__).resolve().parent.parent / "app" / "static"
 STYLE_CSS = STATIC_DIR / "style.css"
 UPDATER_CSS = STATIC_DIR / "updater.css"
+DIAGNOSTICS_JS = STATIC_DIR / "diagnostics.js"
 
 
 def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
@@ -116,7 +118,7 @@ def test_interactive_controls_use_line_control_and_solid_err_in_style_css():
     css = STYLE_CSS.read_text(encoding="utf-8")
 
     expected_line_control_selectors = [
-        'input[type="text"], input[type="search"], input[type="password"], select, textarea',
+        'input[type="text"], input[type="search"], input[type="password"], input[type="number"], select, textarea',
         ".btn-primary, .btn-secondary, .btn-settings, .btn-cut, .btn-danger, .btn-close",
         ".btn-chip-wrap",
         ".help",
@@ -141,6 +143,10 @@ def test_interactive_controls_use_line_control_and_solid_err_in_style_css():
     title_hover = _extract_block(css, ".title-option-item:hover")
     assert "border-color: var(--muted);" in title_hover
 
+    fila_time = _extract_block(css, '.fila-card input[type="time"]')
+    assert "color-scheme: dark" not in fila_time
+    assert "color-scheme" not in fila_time
+
 
 def test_clip_preview_speech_opacity_and_contrast():
     css = STYLE_CSS.read_text(encoding="utf-8")
@@ -161,14 +167,19 @@ def test_clip_preview_speech_opacity_and_contrast():
 
 def test_updater_buttons_use_control_border_color_with_fallback():
     css = UPDATER_CSS.read_text(encoding="utf-8")
-    for selector in (".upd-version-btn", ".upd-btn"):
-        block = _extract_block(css, selector)
-        assert "border: 1px solid var(--control-border-color, #828b98);" in block
+    style_css = STYLE_CSS.read_text(encoding="utf-8")
+
+    version_btn = _extract_block(css, ".upd-version-btn")
+    assert "border: 1px solid var(--control-border-color, #828b98);" in version_btn
 
     # Divisores estruturais do atualizador continuam com --border-color
-    for structural in (".upd-banner", "dialog.upd-modal", ".upd-modal-head", ".upd-modal-foot"):
-        block = _extract_block(css, structural)
-        assert "--control-border-color" not in block
+    banner = _extract_block(css, ".upd-banner")
+    assert "--control-border-color" not in banner
+
+    # Classes paralelas de botão e modal removidas em favor do sistema compartilhado
+    for removed in (".upd-btn", "dialog.upd-modal", ".upd-modal-head", ".upd-modal-foot", ".upd-modal-body"):
+        assert removed not in css
+    assert "dialog.upd-dialog" not in style_css
 
 
 def test_structural_borders_and_forced_colors_preserved():
@@ -200,3 +211,43 @@ def test_login_page_html_contrast_focus_visible_and_isolation():
     assert _contrast_ratio(border_rgb, form_rgb) >= 3.0
     assert _contrast_ratio(border_rgb, input_bg_rgb) >= 3.0
     assert _contrast_ratio(focus_rgb, form_rgb) >= 3.0
+
+
+def test_diagnostics_sidebar_button_inherits_btn_settings_border():
+    js = DIAGNOSTICS_JS.read_text(encoding="utf-8")
+    header = re.search(r'if\s*\(\s*footer\s*&&\s*!\$\("btn-open-diagnostics"\)\s*\)\s*\{', js)
+    assert header is not None, "Bloco de criação de #btn-open-diagnostics não encontrado em diagnostics.js"
+
+    depth = 1
+    idx = header.end()
+    while idx < len(js) and depth > 0:
+        if js[idx] == "{":
+            depth += 1
+        elif js[idx] == "}":
+            depth -= 1
+        idx += 1
+    assert depth == 0, "Chaves desbalanceadas no bloco de #btn-open-diagnostics em diagnostics.js"
+    block = js[header.end() : idx - 1]
+
+    assert 'b.id = "btn-open-diagnostics";' in block
+    assert 'b.className = "btn-settings";' in block
+    assert "borderColor" not in block
+    assert "border-color" not in block
+    assert "style.border" not in block
+    assert "rgba(" not in block
+
+    css = STYLE_CSS.read_text(encoding="utf-8")
+    hover_block = _extract_block(
+        css,
+        ".btn-secondary:hover:not(:disabled), .btn-settings:hover, .btn-cut:hover:not(:disabled), .btn-close:hover",
+    )
+    assert "border-color: var(--muted);" in hover_block
+
+    dark_vars, light_vars = _load_theme_vars()
+    for theme_name, theme_vars in (("dark", dark_vars), ("light", light_vars)):
+        muted_rgb = _hex_to_rgb(_resolve_var("--muted", theme_vars))
+        sidebar_rgb = _hex_to_rgb(_resolve_var("--bg-sidebar", theme_vars))
+        ratio_hover = _contrast_ratio(muted_rgb, sidebar_rgb)
+        assert ratio_hover >= 3.0, (
+            f"{theme_name} .btn-settings:hover --muted vs --bg-sidebar: {ratio_hover:.2f}:1 (< 3.0:1)"
+        )

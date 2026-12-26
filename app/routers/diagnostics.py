@@ -1,9 +1,8 @@
 """Rota do relatório de diagnóstico."""
+
 from fastapi import APIRouter, HTTPException, Response
 
-from app.database import (
-    get_job_history, get_job_by_id, get_latest_job_for_video
-)
+from app.database import get_job_history, get_job_by_id, get_latest_job_for_video
 from app.worker_control import (
     reconcile_worker_processes,
 )
@@ -14,6 +13,7 @@ router = APIRouter()
 # ==============================================================================
 # DIAGNÓSTICO / RELATÓRIO DE BUGS (LOGS SANITIZADOS)
 # ==============================================================================
+
 
 @router.get("/api/diagnostics/report")
 def get_diagnostic_report(

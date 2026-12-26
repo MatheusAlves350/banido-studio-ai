@@ -1,4 +1,5 @@
 """Garante que a lista de rotas da API não muda ao reorganizar o código em app/routers/."""
+
 from app.main import app
 
 ROTAS_ESPERADAS = [
@@ -44,10 +45,17 @@ ROTAS_ESPERADAS = [
     ("POST", "/api/chapters/export/{video_id}", "export_chapters_txt"),
     ("GET", "/api/speakers/preview/{video_id}/{speaker_tag:path}", "preview_speaker_audio"),
     ("POST", "/api/speakers/confirm", "confirm_speaker"),
+    ("POST", "/api/speakers/confirm-batch", "confirm_speakers_batch"),
+    ("POST", "/api/speakers/undo", "undo_speaker_confirmation"),
     ("POST", "/api/speakers/harvest-host/{video_id}", "harvest_host_samples"),
     ("POST", "/api/speakers/rebuild-bank", "rebuild_voice_bank"),
     ("GET", "/api/speakers/cleanup-preview", "preview_voice_bank_cleanup"),
     ("POST", "/api/speakers/cleanup", "cleanup_voice_bank_friend"),
+    ("GET", "/api/speakers/bank/{friend_name}/sample/{filename:path}", "get_voice_bank_sample"),
+    ("POST", "/api/speakers/bank/delete-samples", "delete_voice_bank_samples_route"),
+    ("POST", "/api/speakers/profiles/rename", "rename_voice_profile_route"),
+    ("POST", "/api/speakers/profiles/merge", "merge_voice_profiles_route"),
+    ("DELETE", "/api/speakers/profiles/{friend_name:path}", "delete_voice_profile_route"),
     ("GET", "/api/ai/estimate/{video_id}", "estimate_ai_tokens"),
     ("GET", "/api/validate-metadata/{video_id}", "validate_metadata"),
     ("POST", "/api/titles/regenerate/{video_id}", "regenerate_video_title"),
@@ -78,6 +86,7 @@ ROTAS_ESPERADAS = [
     ("POST", "/api/env-settings", "save_env_settings"),
     ("GET", "/api/glossary", "get_glossary"),
     ("POST", "/api/glossary", "update_glossary"),
+    ("GET", "/api/video/{video_id}/transcript/download", "download_transcript"),
     ("POST", "/api/video/{video_id}/transcript/edit", "edit_transcript_segment"),
     ("POST", "/api/video/{video_id}/transcript/undo", "undo_transcript_edit"),
     ("GET", "/api/backup/status", "backup_status"),

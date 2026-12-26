@@ -4,12 +4,13 @@
 (function () {
     "use strict";
 
-    const state = { info: null, pollTimer: null, dismissedSha: null };
+    const state = { info: null, pollTimer: null, reconnectWarnTimer: null, dismissedSha: null };
+    const RECONNECT_WARN_MS = 2 * 60 * 1000;
 
     function fmtDate(iso) {
         if (!iso) return "";
         const d = new Date(iso);
-        if (isNaN(d.getTime())) return iso;
+        if (Number.isNaN(d.getTime())) return iso;
         return d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" }) +
             " " + d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
     }
@@ -53,8 +54,8 @@
                     <span id="upd-banner-detail"></span>
                 </div>
                 <div class="upd-banner-actions">
-                    <button type="button" class="upd-btn upd-btn-primary" id="upd-banner-open">Ver novidades e atualizar</button>
-                    <button type="button" class="upd-btn upd-btn-ghost" id="upd-banner-dismiss" title="Lembrar depois">Agora não</button>
+                    <button type="button" class="btn-primary btn-sm" id="upd-banner-open">Ver novidades e atualizar</button>
+                    <button type="button" class="btn-secondary btn-sm" id="upd-banner-dismiss" title="Lembrar depois">Agora não</button>
                 </div>`;
             main.insertBefore(banner, main.firstChild);
             banner.querySelector("#upd-banner-open").addEventListener("click", openModal);
@@ -62,7 +63,7 @@
                 const key = dismissKey(state.info);
                 state.dismissedSha = key;
                 if (key) {
-                    try { localStorage.setItem("banido-upd-dismissed", key); } catch (_) {}
+                    try { localStorage.setItem("banido-upd-dismissed", key); } catch (_) { /* armazenamento local indisponível */ }
                 }
                 if (typeof removeOrHideWithFocus === "function") {
                     removeOrHideWithFocus(banner, {
@@ -80,18 +81,18 @@
         if (!document.getElementById("upd-modal")) {
             const modal = document.createElement("dialog");
             modal.id = "upd-modal";
-            modal.className = "upd-dialog upd-modal";
+            modal.className = "app-dialog modal-card";
             modal.setAttribute("closedby", "any");
             modal.setAttribute("aria-labelledby", "upd-modal-title");
             modal.innerHTML = `
-                <div class="upd-modal-head">
+                <div class="modal-header">
                     <h3 id="upd-modal-title">Atualizações</h3>
-                    <button type="button" class="upd-btn upd-btn-ghost" id="upd-close" aria-label="Fechar">Fechar</button>
+                    <button type="button" class="btn-close" id="upd-close" aria-label="Fechar">Fechar</button>
                 </div>
-                <div class="upd-modal-body">
+                <div class="modal-body">
                     <dl class="upd-facts">
                         <div><dt>Versão instalada</dt><dd id="upd-local"></dd></div>
-                        <div><dt>Repositório</dt><dd><a id="upd-repo-link" target="_blank" rel="noopener"></a></dd></div>
+                        <div><dt>Página oficial</dt><dd><a id="upd-repo-link" target="_blank" rel="noopener"></a></dd></div>
                         <div><dt>Última verificação</dt><dd id="upd-checked"></dd></div>
                     </dl>
                     <p id="upd-summary" class="upd-summary"></p>
@@ -101,9 +102,9 @@
                         <div id="upd-changes-wrap" hidden>
                             <h4>Lista das mudanças</h4>
                             <ul id="upd-changes" class="upd-changes"></ul>
-                            <p class="upd-note-link"><a id="upd-release-link" target="_blank" rel="noopener">Ver a lista completa no GitHub</a></p>
+                            <p class="upd-note-link"><a id="upd-release-link" target="_blank" rel="noopener">Ver a lista completa de novidades</a></p>
                         </div>
-                        <p id="upd-deps-note" class="upd-note" hidden>Esta atualização instala dependências novas do Python (pode levar alguns minutos).</p>
+                        <p id="upd-deps-note" class="upd-note" hidden>Esta atualização instala componentes adicionais do programa (pode levar alguns minutos).</p>
                     </div>
                     <div id="upd-progress-wrap" hidden>
                         <h4>Andamento</h4>
@@ -111,11 +112,11 @@
                     </div>
                     <p id="upd-feedback" class="upd-feedback inline-feedback" role="status" hidden></p>
                 </div>
-                <div class="upd-modal-foot">
-                    <button type="button" class="upd-btn" id="upd-check">Verificar agora</button>
+                <div class="modal-footer">
+                    <button type="button" class="btn-secondary" id="upd-check">Verificar agora</button>
                     <span class="upd-spacer"></span>
-                    <button type="button" class="upd-btn upd-btn-primary" id="upd-apply" hidden>Atualizar agora</button>
-                    <button type="button" class="upd-btn upd-btn-primary" id="upd-restart" hidden>Reiniciar para concluir</button>
+                    <button type="button" class="btn-primary" id="upd-apply" hidden>Atualizar agora</button>
+                    <button type="button" class="btn-primary" id="upd-restart" hidden>Reiniciar para concluir</button>
                 </div>`;
             document.body.appendChild(modal);
             modal.querySelector("#upd-close").addEventListener("click", closeModal);
@@ -144,7 +145,7 @@
         const installed = local.mode === "installed";
 
         const shaEl = document.getElementById("upd-version-sha");
-        if (shaEl) shaEl.textContent = installed ? `v${local.version}` : (local.mode === "zip" ? "ZIP" : (local.sha || "?"));
+        if (shaEl) shaEl.textContent = installed ? `v${local.version}` : (local.mode === "zip" ? "Manual" : (local.sha || "?"));
         const dot = document.getElementById("upd-version-dot");
         if (dot) dot.hidden = !info.update_available;
 
@@ -153,7 +154,7 @@
         if (banner) {
             const newest = dismissKey(info);
             let dismissed = state.dismissedSha;
-            try { dismissed = dismissed || localStorage.getItem("banido-upd-dismissed"); } catch (_) {}
+            try { dismissed = dismissed || localStorage.getItem("banido-upd-dismissed"); } catch (_) { /* armazenamento local indisponível */ }
             const show = info.update_available && apply.state !== "done" && newest !== dismissed;
             const shouldHide = !show && apply.state !== "done";
             if (shouldHide) {
@@ -192,8 +193,8 @@
         document.getElementById("upd-local").textContent = installed
             ? `Versão ${local.version} (instalada pelo instalador)`
             : (local.mode === "zip"
-                ? "Cópia baixada como ZIP (sem Git)"
-                : `${local.sha || "?"} — ${local.subject || ""} (${fmtDate(local.date)})`);
+                ? "Instalação manual (sem atualização automática)"
+                : `${local.subject || "Versão de desenvolvimento"} (${fmtDate(local.date)})`);
         const link = document.getElementById("upd-repo-link");
         const rawUrl = (installed && info.release_url) || (local.mode === "zip" && info.releases_url) || info.repo_url || "";
         if (typeof rawUrl === "string" && /^https:\/\//i.test(rawUrl)) {
@@ -201,7 +202,7 @@
         } else {
             link.removeAttribute("href");
         }
-        link.textContent = (local.mode === "zip" && info.releases_url) ? `${info.repo || ""} (Releases)` : (info.repo || "");
+        link.textContent = (local.mode === "zip" && info.releases_url) ? `${info.repo || ""} (Downloads)` : (info.repo || "");
         document.getElementById("upd-checked").textContent = info.checked_at || "";
 
         const summary = document.getElementById("upd-summary");
@@ -259,7 +260,7 @@
             state.info = force ? await apiJson("/api/update/check", "POST") : await apiJson("/api/update/status");
             if (state.info.apply && state.info.apply.state === "running" && !state.pollTimer) pollProgress();
         } catch (e) {
-            state.info = { ...(state.info || {}), error: `Não foi possível verificar: ${e.message}` };
+            state.info = { ...(state.info || {}), error: `Não foi possível verificar: ${formatApiError(e)}` };
         } finally {
             if (force && btn) { btn.disabled = false; btn.textContent = "Verificar agora"; }
         }
@@ -298,7 +299,7 @@
             pollProgress();
         } catch (e) {
             state.applying = false;
-            setUpdFeedback(e.message, "error");
+            setUpdFeedback(formatApiError(e), "error");
             render();
         }
     }
@@ -321,8 +322,17 @@
                     if (apply.state === "done" && apply.installer_started) {
                         // O servidor vai fechar; o instalador reabre o painel. Espera até 15 min (downloads grandes).
                         render();
+                        clearTimeout(state.reconnectWarnTimer);
+                        state.reconnectWarnTimer = setTimeout(() => {
+                            const warnMsg = "A atualização está demorando mais que o normal. Se o instalador tiver fechado ou exibido erro, consulte instalacao.log na pasta do Banido Studio (geralmente %LOCALAPPDATA%\\BanidoStudio\\instalacao.log) e reabra o programa pelo atalho da Área de Trabalho.";
+                            const detail = document.getElementById("upd-banner-detail");
+                            if (detail) detail.textContent = warnMsg;
+                            setUpdFeedback(warnMsg, "warn");
+                        }, RECONNECT_WARN_MS);
                         waitForServerAndReload(15 * 60 * 1000, () => {
-                            setUpdFeedback("O servidor não voltou a tempo. Abra o Banido Studio de novo pelo atalho da Área de Trabalho.", "error");
+                            clearTimeout(state.reconnectWarnTimer);
+                            state.reconnectWarnTimer = null;
+                            setUpdFeedback("O servidor não voltou a tempo. Consulte instalacao.log na pasta do Banido Studio e abra o programa de novo pelo atalho da Área de Trabalho.", "error");
                         });
                         return;
                     }
@@ -335,7 +345,7 @@
                 if (errors >= MAX_ERRORS) {
                     clearInterval(state.pollTimer);
                     state.pollTimer = null;
-                    setUpdFeedback(`Não foi possível acompanhar o andamento: ${e.message || "falha de conexão"}`, "error");
+                    setUpdFeedback(`Não foi possível acompanhar o andamento: ${formatApiError(e)}`, "error");
                     const applyBtn = document.getElementById("upd-apply");
                     if (applyBtn) { applyBtn.disabled = false; applyBtn.textContent = "Atualizar agora"; }
                     const checkBtn = document.getElementById("upd-check");
@@ -362,7 +372,7 @@
                 setUpdFeedback("O servidor não voltou a tempo. Abra o Banido Studio de novo pelo atalho da Área de Trabalho.", "error");
             });
         } catch (e) {
-            setUpdFeedback(e.message, "error");
+            setUpdFeedback(formatApiError(e), "error");
         }
     }
 

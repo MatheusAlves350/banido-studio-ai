@@ -6,30 +6,26 @@ async function startProcessing() {
     const engine = document.getElementById("select-engine").value;
     const activeModel = document.getElementById("select-active-model").value;
     const normalizeAudio = Boolean(document.getElementById("chk-normalize-on-process")?.checked);
-    const sepEl = document.getElementById("chk-separate-tracks");
-    const separateTracks = sepEl ? Boolean(sepEl.checked) : true;
+    const separateTracks = typeof getSeparateTracksRequestValue === "function"
+        ? getSeparateTracksRequestValue()
+        : null;
 
     if (!(await confirmTokenLimitIfNeeded(activeVideoId, engine, activeModel))) return;
 
     try {
         lastRawLogText = "";
-        const res = await fetch(`/api/process/${activeVideoId}`, {
+        if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
+        const data = await apiJson(`/api/process/${activeVideoId}`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
+            body: {
                 manual_game: manualGame,
                 extra_context: extraContext,
                 engine: engine,
                 custom_model: activeModel,
                 normalize_audio: normalizeAudio,
                 separate_tracks: separateTracks
-            })
+            }
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-            showToast("Não foi possível iniciar: " + (data.detail || `HTTP ${res.status}`), { kind: "error" });
-            return;
-        }
         if (data.already_running) {
             showToast(data.message, { kind: "info" });
         } else if (data.space_warning) {
@@ -40,7 +36,7 @@ async function startProcessing() {
         await fetchVideoLogs(activeVideoId);
         pollServerStatus();
     } catch (e) {
-        showToast("Erro ao iniciar processamento: " + e, { kind: "error" });
+        showToast("Não foi possível iniciar o processamento: " + formatApiError(e), { kind: "error" });
     }
 }
 
@@ -54,14 +50,14 @@ async function normalizeVideoAudio() {
     const fname = current ? current.filename : `Vídeo #${activeVideoId}`;
     const sizeGb = current ? current.size_gb : "?";
     const ok = await confirmDialog({
-        title: "Normalizar áudio (YouTube Gold)",
+        title: "Ajustar volume para o YouTube",
         message:
-            `Normalizar o áudio de "${fname}" (${sizeGb} GB) no padrão YouTube Gold?\n\n` +
-            `• Vídeo 4K 60fps AV1: 100% lossless (sem re-renderizar)\n` +
-            `• Faixa 1 (Mix Geral / YouTube): Mic + Discord equilibrados em ~-15,5 LUFS\n` +
-            `• Faixas 2–6 originais, capítulos e transcrições: 100% preservados\n` +
-            `• Validação automática com ffprobe antes de substituir o arquivo`,
-        confirmLabel: "Normalizar áudio",
+            `Ajustar o volume de "${fname}" (${sizeGb} GB) para o padrão do YouTube?\n\n` +
+            `• Imagem do vídeo: preservada sem perda de qualidade (sem reprocessar o vídeo)\n` +
+            `• Faixa 1 (áudio principal): sua voz e o Discord equilibrados no volume ideal do YouTube\n` +
+            `• Demais faixas de áudio, capítulos e legendas: 100% preservados\n` +
+            `• Verificação automática do arquivo antes de substituir o original`,
+        confirmLabel: "Ajustar volume",
     });
     if (!ok) {
         return;
@@ -69,12 +65,8 @@ async function normalizeVideoAudio() {
 
     try {
         lastRawLogText = "";
-        const res = await fetch(`/api/normalize-audio/${activeVideoId}`, { method: "POST" });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-            showToast("Não foi possível iniciar: " + (data.detail || `HTTP ${res.status}`), { kind: "error" });
-            return;
-        }
+        if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
+        const data = await apiJson(`/api/normalize-audio/${activeVideoId}`, { method: "POST" });
         if (data.already_running) {
             showToast(data.message, { kind: "info" });
         }
@@ -82,7 +74,7 @@ async function normalizeVideoAudio() {
         await fetchVideoLogs(activeVideoId);
         pollServerStatus();
     } catch (e) {
-        showToast("Erro ao iniciar normalização de áudio: " + e, { kind: "error" });
+        showToast("Não foi possível iniciar a normalização de áudio: " + formatApiError(e), { kind: "error" });
     }
 }
 
@@ -98,17 +90,12 @@ async function toggleBatchAudioNormalize() {
             return;
         }
         try {
-            const res = await fetch("/api/normalize-audio-batch/cancel", { method: "POST" });
-            const d = await res.json().catch(() => ({}));
-            if (!res.ok) {
-                showToast("Erro ao cancelar lote: " + (d.detail || `HTTP ${res.status}`), { kind: "error" });
-                return;
-            }
+            const d = await apiJson("/api/normalize-audio-batch/cancel", { method: "POST" });
             showToast(d.message || "Lote cancelado.", { kind: "info" });
             pollServerStatus();
             loadVideos();
         } catch (e) {
-            showToast("Erro ao cancelar lote: " + e, { kind: "error" });
+            showToast("Erro ao cancelar lote: " + formatApiError(e), { kind: "error" });
         }
         return;
     }
@@ -116,13 +103,13 @@ async function toggleBatchAudioNormalize() {
     const pendingCount = allVideos.filter(v => !v.audio_normalized).length;
     const obsDir = studioConfig.obs_dir || "pasta OBS configurada";
     const ok = await confirmDialog({
-        title: "Normalizar lote (YouTube Gold)",
+        title: "Ajustar volume em lote",
         message:
-            `Iniciar normalização de áudio YouTube Gold em LOTE para todos os vídeos pendentes em ${obsDir} (${pendingCount} vídeo(s))?\n\n` +
+            `Ajustar o volume para o padrão do YouTube em todos os vídeos pendentes (${pendingCount} vídeo(s))?\n\n` +
             `• Processa 1 vídeo por vez (seguro para o espaço livre em disco)\n` +
-            `• Vídeo 4K 60fps AV1: 100% lossless (-c:v copy)\n` +
-            `• Pula automaticamente vídeos que já foram normalizados\n` +
-            `• Você pode acompanhar o log ao vivo no botão "Histórico & Logs" ou cancelar a qualquer momento`,
+            `• Imagem do vídeo: preservada sem perda de qualidade\n` +
+            `• Pula automaticamente vídeos que já estão com o volume ajustado\n` +
+            `• Você pode acompanhar o andamento no botão "Histórico de processamentos" ou cancelar a qualquer momento`,
         confirmLabel: "Iniciar lote",
     });
     if (!ok) {
@@ -130,18 +117,13 @@ async function toggleBatchAudioNormalize() {
     }
 
     try {
-        const res = await fetch("/api/normalize-audio-batch", { method: "POST" });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-            showToast("Não foi possível iniciar o lote: " + (data.detail || `HTTP ${res.status}`), { kind: "error" });
-            return;
-        }
+        const data = await apiJson("/api/normalize-audio-batch", { method: "POST" });
         pollServerStatus();
         if (data.job_id) {
             openHistoryModal();
         }
     } catch (e) {
-        showToast("Erro ao iniciar normalização em lote: " + e, { kind: "error" });
+        showToast("Não foi possível iniciar a normalização em lote: " + formatApiError(e), { kind: "error" });
     }
 }
 
@@ -157,21 +139,16 @@ async function reanalyzeAiOnly() {
 
     try {
         lastRawLogText = "";
-        const res = await fetch(`/api/reanalyze-ai/${activeVideoId}`, {
+        if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
+        const data = await apiJson(`/api/reanalyze-ai/${activeVideoId}`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
+            body: {
                 manual_game: manualGame,
                 extra_context: extraContext,
                 engine: engine,
                 custom_model: activeModel
-            })
+            }
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-            showToast("Não foi possível iniciar reanálise de IA: " + (data.detail || `HTTP ${res.status}`), { kind: "error" });
-            return;
-        }
         if (data.already_running) {
             showToast(data.message, { kind: "info" });
         }
@@ -180,7 +157,7 @@ async function reanalyzeAiOnly() {
         await fetchVideoLogs(activeVideoId);
         pollServerStatus();
     } catch (e) {
-        showToast("Erro ao iniciar reanálise de IA: " + e, { kind: "error" });
+        showToast("Não foi possível iniciar a reanálise de IA: " + formatApiError(e), { kind: "error" });
     }
 }
 
@@ -200,17 +177,15 @@ async function resetProcessing(skipConfirm = false) {
     }
 
     try {
-        await fetch(`/api/reset/${activeVideoId}`, { method: "POST" });
-        if (pollInterval) {
-            clearInterval(pollInterval);
-            pollInterval = null;
-        }
+        if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
+        await apiJson(`/api/reset/${activeVideoId}`, { method: "POST" });
+        stopVideoPolling();
         await fetchVideoDetails(activeVideoId, true);
         await fetchVideoLogs(activeVideoId);
         await loadVideos(true);
         pollServerStatus();
     } catch (e) {
-        showToast("Erro ao resetar/cancelar: " + e, { kind: "error" });
+        showToast("Erro ao resetar/cancelar: " + formatApiError(e), { kind: "error" });
     }
 }
 
@@ -229,27 +204,19 @@ async function applyRename() {
     const gameName = document.getElementById("custom-game-input").value.trim() || (currentVideo ? currentVideo.game_name : "") || "";
 
     try {
-        const res = await fetch(`/api/rename/${activeVideoId}`, {
+        const d = await apiJson(`/api/rename/${activeVideoId}`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ title: title, game_name: gameName })
+            body: { title: title, game_name: gameName }
         });
-        const d = await res.json().catch(() => ({}));
-        if (d.success) {
-            const obsDir = studioConfig.obs_dir || "pasta OBS configurada";
-            const msg = `Arquivo renomeado em ${obsDir} para: ${d.new_name}`;
-            showInlineFeedback("rename-feedback", msg, "ok");
-            showToast(msg, { kind: "ok", persistent: true });
-            await loadGameHistory();
-            await loadVideos(true);
-            await selectVideo(activeVideoId);
-        } else {
-            const err = "Erro ao renomear: " + (d.detail || d.error || "Desconhecido");
-            showInlineFeedback("rename-feedback", err, "error");
-            showToast(err, { kind: "error" });
-        }
+        const obsDir = studioConfig.obs_dir || "pasta OBS configurada";
+        const msg = `Arquivo renomeado em ${obsDir} para: ${d.new_name}`;
+        showInlineFeedback("rename-feedback", msg, "ok");
+        showToast(msg, { kind: "ok", persistent: true });
+        await loadGameHistory();
+        await loadVideos(true);
+        await selectVideo(activeVideoId);
     } catch (e) {
-        const err = "Erro ao renomear: " + e;
+        const err = "Erro ao renomear: " + formatApiError(e);
         showInlineFeedback("rename-feedback", err, "error");
         showToast(err, { kind: "error" });
     }
@@ -259,12 +226,10 @@ async function copyClaudePrompt() {
     if (!activeVideoId) return;
     const btn = document.getElementById("btn-copy-claude-prompt");
     try {
-        const res = await fetch(`/api/claude-prompt/${activeVideoId}`);
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+        const d = await apiJson(`/api/claude-prompt/${activeVideoId}`);
         await copyWithFeedback(btn, d.prompt, { okLabel: "Prompt copiado! Cole no claude.ai (Ctrl+V)." });
     } catch (e) {
-        showToast("Erro ao copiar prompt: " + e, { kind: "error" });
+        showToast("Erro ao copiar prompt: " + formatApiError(e), { kind: "error" });
     }
 }
 
@@ -280,22 +245,15 @@ async function importClaudeResponse() {
     }
 
     try {
-        const res = await fetch(`/api/claude-import/${activeVideoId}`, {
+        await apiJson(`/api/claude-import/${activeVideoId}`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ claude_response: respText })
+            body: { claude_response: respText }
         });
-        const d = await res.json().catch(() => ({}));
-        if (d.success) {
-            showInlineFeedback("claude-import-feedback", "Resposta do Claude aplicada com sucesso!", "ok");
-            showToast("Resposta do Claude aplicada com sucesso no vídeo!", { kind: "ok" });
-            fetchVideoDetails(activeVideoId);
-        } else {
-            const err = "Erro ao interpretar JSON do Claude: " + (d.detail || "Formato inválido");
-            showInlineFeedback("claude-import-feedback", err, "error");
-        }
+        showInlineFeedback("claude-import-feedback", "Resposta do Claude aplicada com sucesso!", "ok");
+        showToast("Resposta do Claude aplicada com sucesso no vídeo!", { kind: "ok" });
+        fetchVideoDetails(activeVideoId);
     } catch (e) {
-        showInlineFeedback("claude-import-feedback", "Erro ao aplicar resposta do Claude: " + e, "error");
+        showInlineFeedback("claude-import-feedback", "Erro ao aplicar resposta do Claude: " + formatApiError(e), "error");
     }
 }
 
