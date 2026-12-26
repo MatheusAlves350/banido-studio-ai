@@ -291,8 +291,18 @@ ALLOWED_TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
 }
 _ACCEPTED_SCHEMA_TABLES = frozenset(ALLOWED_TABLE_COLUMNS) | {"processing_queue"}
 _INTERNAL_SCHEMA_TABLES = frozenset({"sqlite_sequence"})
+_ALLOWED_SCHEMA_INDEXES: dict[str, tuple[str, str]] = {
+    "idx_job_history_video_id_id": (
+        "job_history",
+        "CREATE INDEX idx_job_history_video_id_id ON job_history (video_id, id DESC)",
+    ),
+}
 _VIRTUAL_TABLE_RE = re.compile(r"^\s*CREATE\s+VIRTUAL\s+TABLE\b", re.IGNORECASE)
 _CREATE_TABLE_RE = re.compile(r"^\s*CREATE\s+TABLE\b", re.IGNORECASE)
+
+
+def _normalize_schema_sql(sql_text: str) -> str:
+    return " ".join(sql_text.split())
 
 
 def _open_untrusted_db_readonly(db_path: Path) -> sqlite3.Connection:
@@ -327,12 +337,18 @@ def _validate_sqlite_schema(conn: sqlite3.Connection) -> None:
                 raise BackupError(f"O banco de dados do backup contém definição de tabela inválida ({obj_name}).")
             seen_tables.add(obj_name)
         elif kind == "index":
-            # Permite apenas índices automáticos criados pelo próprio SQLite para PRIMARY KEY / UNIQUE
-            if (
-                table_name not in _ACCEPTED_SCHEMA_TABLES
-                or sql_text != ""
-                or not obj_name.startswith("sqlite_autoindex_")
-            ):
+            # Permite índices automáticos criados pelo SQLite para PRIMARY KEY / UNIQUE
+            # e índices explícitos presentes na allowlist com tabela e SQL exatos.
+            is_autoindex = (
+                table_name in _ACCEPTED_SCHEMA_TABLES and sql_text == "" and obj_name.startswith("sqlite_autoindex_")
+            )
+            allowed_index = _ALLOWED_SCHEMA_INDEXES.get(obj_name)
+            is_allowed_explicit = (
+                allowed_index is not None
+                and table_name == allowed_index[0]
+                and _normalize_schema_sql(sql_text) == allowed_index[1]
+            )
+            if not (is_autoindex or is_allowed_explicit):
                 raise BackupError(f"O banco de dados do backup contém índice inesperado ({obj_name}).")
         else:
             raise BackupError(f"O banco de dados do backup contém objeto de esquema inesperado ({kind}: {obj_name}).")
