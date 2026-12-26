@@ -553,7 +553,7 @@ function renderCompletedVideo() {}
 let batchGetCalls = 0;
 let batchState = "running";
 let pendingResolveVideo1Details = null;
-let pendingResolveVideo1Logs = null;
+const pendingResolveVideo1Logs = [];
 
 global.fetch = (url, opts) => {
     if (url.startsWith("/api/video/1")) {
@@ -566,10 +566,10 @@ global.fetch = (url, opts) => {
     }
     if (url.startsWith("/api/logs/video/1")) {
         return new Promise((resolve) => {
-            pendingResolveVideo1Logs = () => resolve({
+            pendingResolveVideo1Logs.push(() => resolve({
                 ok: true,
                 json: async () => ({ has_job: true, job: { id: 1, status: "running", elapsed_sec: 1, engine: "gemini" }, log_text: "LOG_VIDEO_1" }),
-            });
+            }));
         });
     }
     if (url.startsWith("/api/video/2")) {
@@ -624,7 +624,7 @@ global.fetch = (url, opts) => {
 
     // Agora as respostas atrasadas do vídeo 1 chegam
     pendingResolveVideo1Details();
-    pendingResolveVideo1Logs();
+    pendingResolveVideo1Logs.forEach(fn => fn());
     await p1;
     await p1Logs;
 

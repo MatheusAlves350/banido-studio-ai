@@ -3,6 +3,7 @@ let activeVideoLatestJob = undefined;
 let isSetupExpandedForCompleted = false;
 let isConsoleExpanded = false;
 let logsLoadedForVideoId = null;
+let _mosaicsPrefetchedForVideoId = null;
 
 const SIDEBAR_STORAGE_KEYS = {
     status: "banido_sidebar_status_filter",
@@ -946,10 +947,10 @@ async function runVideoPollTick(videoId, generation) {
     if (videoPollInFlight) return;
     videoPollInFlight = true;
     try {
-        await fetchVideoDetails(videoId, false);
-        if (videoPollTargetId === videoId && videoId === activeVideoId && videoPollGeneration === generation) {
-            await fetchVideoLogs(videoId);
-        }
+        await Promise.allSettled([
+            fetchVideoDetails(videoId, false),
+            fetchVideoLogs(videoId),
+        ]);
     } finally {
         videoPollInFlight = false;
         // Reagenda o alvo atual: se o acompanhamento foi parado e reiniciado durante a consulta,
@@ -1002,11 +1003,29 @@ async function selectVideo(videoId) {
     if (typeof resetBatchCutState === "function") resetBatchCutState();
 
     lastRawLogText = "";
-    await fetchVideoDetails(videoId, true);
+    const initialStatus = matched ? matched.status : null;
+    const shouldPrefetchLogs = initialStatus === "processing" || initialStatus === "error";
+    const shouldPrefetchMosaics = initialStatus === "completed" && typeof refreshMosaicFiles === "function";
+    _mosaicsPrefetchedForVideoId = shouldPrefetchMosaics ? videoId : null;
+
+    const initialWave = [fetchVideoDetails(videoId, true)];
+    if (typeof refreshTokenEstimate === "function") {
+        initialWave.push(refreshTokenEstimate());
+    }
+    if (shouldPrefetchLogs) {
+        initialWave.push(fetchVideoLogs(videoId, { forceLoad: true }));
+    }
+    if (shouldPrefetchMosaics) {
+        initialWave.push(refreshMosaicFiles(videoId));
+    }
+    await Promise.allSettled(initialWave);
+    if (String(_mosaicsPrefetchedForVideoId) === String(videoId)) {
+        _mosaicsPrefetchedForVideoId = null;
+    }
     if (videoId !== activeVideoId) return;
-    await fetchVideoLogs(videoId);
-    if (videoId !== activeVideoId) return;
-    if (typeof refreshTokenEstimate === "function") refreshTokenEstimate();
+    if (!shouldPrefetchLogs) {
+        await fetchVideoLogs(videoId);
+    }
 }
 
 async function fetchVideoLogs(videoId, options = {}) {
@@ -1263,10 +1282,12 @@ function _renderIdleState(v) {
 async function _finishVideoPolling(videoId) {
     if (videoPollTargetId !== null || pollInterval !== null) {
         stopVideoPolling();
-        await fetchVideoLogs(videoId);
+        await Promise.allSettled([
+            fetchVideoLogs(videoId),
+            pollServerStatus(),
+            loadGameHistory(),
+        ]);
         if (videoId !== activeVideoId) return false;
-        pollServerStatus();
-        loadGameHistory();
     }
     return true;
 }
@@ -1401,7 +1422,13 @@ function renderCompletedVideo(v) {
     setupTranscriptExplorer(data.segments || []);
 
     if (typeof refreshMetadataValidation === "function") refreshMetadataValidation(v.id);
-    if (typeof refreshMosaicFiles === "function") refreshMosaicFiles(v.id);
+    if (typeof refreshMosaicFiles === "function") {
+        if (String(_mosaicsPrefetchedForVideoId) === String(v.id)) {
+            _mosaicsPrefetchedForVideoId = null;
+        } else {
+            refreshMosaicFiles(v.id);
+        }
+    }
     if (typeof renderThumbnails === "function") renderThumbnails(data.thumbnails || { frames: [], texts: [] });
     if (typeof renderPublishPack === "function") renderPublishPack(data);
 }
