@@ -582,3 +582,26 @@ def test_restore_preserva_backup_dir_local_quando_ja_configurado(ambiente, tmp_p
 
     assert bk.get_backup_dir() == local_dir
     assert not injected_dir.exists()
+
+
+def test_restauracao_que_falha_no_meio_mantem_biblioteca_e_chaves(ambiente, monkeypatch):
+    z = bk.create_backup()
+
+    def disco_cheio():
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(bk, "_migrate_restored_db", disco_cheio)
+    conn = sqlite3.connect(str(ambiente["db"]))
+    conn.execute("INSERT INTO videos (filename, file_path, size_gb) VALUES ('depois-do-backup.mkv', 'y', 1.0)")
+    conn.commit()
+    conn.close()
+
+    with pytest.raises(bk.BackupError, match="continuam como estavam"):
+        bk.restore_backup(z)
+
+    conn = sqlite3.connect(str(ambiente["db"]))
+    nomes = {r[0] for r in conn.execute("SELECT filename FROM videos")}
+    conn.close()
+    assert nomes == {"a.mkv", "depois-do-backup.mkv"}
+    assert db.get_setting("google_api_key") == CHAVE
+    assert not list(ambiente["db"].parent.glob("*.antes-de-restaurar"))
