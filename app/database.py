@@ -1,3 +1,4 @@
+import math
 import os
 import sqlite3
 import json
@@ -130,10 +131,15 @@ def init_db():
         started_ts REAL DEFAULT 0.0,
         finished_at TEXT DEFAULT '',
         elapsed_sec REAL DEFAULT 0.0,
+        eta_sec REAL DEFAULT NULL,
         error_detail TEXT DEFAULT '',
         log_file TEXT DEFAULT ''
     )
     """)
+    c.execute("PRAGMA table_info(job_history)")
+    existing_job_cols = {row["name"] for row in c.fetchall()}
+    if "eta_sec" not in existing_job_cols:
+        c.execute("ALTER TABLE job_history ADD COLUMN eta_sec REAL DEFAULT NULL")
 
     # Popular histórico de jogos com padrões + jogos já presentes na tabela videos
     now = now_str()
@@ -700,7 +706,7 @@ def get_video_by_id(video_id: int, include_data: bool = True) -> dict[str, Any] 
     # Incluir resumo do último job desse vídeo
     c.execute(
         """
-    SELECT id, status, engine, model, pid, started_at, started_ts, finished_at, elapsed_sec, last_step, error_detail
+    SELECT id, status, engine, model, pid, started_at, started_ts, finished_at, elapsed_sec, eta_sec, last_step, error_detail
     FROM job_history
     WHERE video_id = ?
     ORDER BY id DESC LIMIT 1
@@ -1178,19 +1184,22 @@ def set_job_pid(job_id: int, pid: int):
     conn.close()
 
 
-def update_job_step(job_id: int, msg: str, pct: float):
+def update_job_step(job_id: int, msg: str, pct: float, eta_sec: float | None = None):
     conn = get_connection()
     c = conn.cursor()
     c.execute("SELECT started_ts FROM job_history WHERE id = ?", (job_id,))
     row = c.fetchone()
     elapsed = round(max(0.0, time.time() - (row["started_ts"] if row and row["started_ts"] else time.time())), 1)
+    eta_val: float | None = None
+    if eta_sec is not None and math.isfinite(eta_sec) and eta_sec > 0:
+        eta_val = round(float(eta_sec), 1)
     c.execute(
         """
     UPDATE job_history
-    SET last_step = ?, progress_pct = ?, elapsed_sec = ?
+    SET last_step = ?, progress_pct = ?, elapsed_sec = ?, eta_sec = ?
     WHERE id = ?
     """,
-        (msg, pct, elapsed, job_id),
+        (msg, pct, elapsed, eta_val, job_id),
     )
     conn.commit()
     conn.close()
@@ -1211,6 +1220,7 @@ def finish_job_record(job_id: int, status: str, last_step: str = "", error_detai
         progress_pct = CASE WHEN ? = 'completed' THEN 1.0 ELSE progress_pct END,
         finished_at = ?,
         elapsed_sec = ?,
+        eta_sec = NULL,
         error_detail = ?
     WHERE id = ?
     """,

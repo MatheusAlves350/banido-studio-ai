@@ -1161,9 +1161,14 @@ function _renderProgressDetails(v) {
 
     const progressMeta = document.getElementById("progress-meta");
     if (progressMeta) {
-        progressMeta.innerText = v.latest_job
-            ? `(Execução #${v.latest_job.id} • Tempo: ${formatDuration(v.latest_job.elapsed_sec)})`
-            : "";
+        if (v.latest_job) {
+            const isPaused = pMsg.startsWith("⏸️ Pausado");
+            const etaText = !isPaused && typeof formatEta === "function" ? formatEta(v.latest_job.eta_sec) : "";
+            const etaSuffix = etaText ? ` • Restam ${etaText}` : "";
+            progressMeta.innerText = `(Execução #${v.latest_job.id} • Tempo: ${formatDuration(v.latest_job.elapsed_sec)}${etaSuffix})`;
+        } else {
+            progressMeta.innerText = "";
+        }
     }
 }
 

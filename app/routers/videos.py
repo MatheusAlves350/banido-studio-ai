@@ -69,6 +69,7 @@ def server_status():
                 "last_step": job["last_step"],
                 "progress_pct": job["progress_pct"],
                 "elapsed_sec": job["elapsed_sec"],
+                "eta_sec": job.get("eta_sec"),
             }
             active_jobs.append(entry)
             if vid == 0 and info.get("mode") == "normalize_batch":

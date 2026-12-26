@@ -585,6 +585,7 @@ button:disabled { cursor: default; opacity: 0.5; }
     background: var(--panel);
     color: var(--text);
     font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
 }
 
 .main-content { flex: 1; display: flex; flex-direction: column; min-width: 0; }
@@ -604,6 +605,7 @@ button:disabled { cursor: default; opacity: 0.5; }
 .active-video-meta { display: flex; align-items: center; gap: 8px; margin-top: 3px; font-size: 0.78125rem; color: var(--muted); flex-wrap: wrap; }
 .topbar-right { display: flex; align-items: center; gap: 14px; flex-shrink: 0; }
 .status-indicator { display: flex; align-items: center; gap: 7px; font-size: 0.78125rem; color: var(--muted); }
+#connection-status { font-variant-numeric: tabular-nums; }
 .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
 
 .content-scroll { flex: 1; overflow-y: auto; padding: 24px 28px 48px; }

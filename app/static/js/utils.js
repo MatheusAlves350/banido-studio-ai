@@ -8,6 +8,16 @@ function formatDuration(sec) {
     return `${rem}s`;
 }
 
+function formatEta(sec) {
+    if (typeof sec !== "number" || !Number.isFinite(sec) || sec <= 0) return "";
+    if (sec < 60) return "menos de 1 min";
+    const totalMins = Math.round(sec / 60);
+    if (totalMins < 60) return `~${totalMins}m`;
+    const hrs = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
+    return `~${hrs}h ${mins}m`;
+}
+
 function parseTimestampToSeconds(val) {
     if (typeof val === "number" && !Number.isNaN(val)) return val;
     if (typeof val !== "string") return NaN;

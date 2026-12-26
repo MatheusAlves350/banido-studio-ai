@@ -1,6 +1,7 @@
 import argparse
 from collections.abc import Callable
 from datetime import datetime
+import math
 import os
 from pathlib import Path
 import shutil
@@ -158,7 +159,111 @@ def _run_normalize_audio(job_id: int, video_id: int, t_start: float, report: Rep
     print("========================================================================", flush=True)
 
 
-def _normalize_batch_item(job_id: int, idx: int, total: int, video: dict[str, Any]) -> tuple[str, str | None]:
+_ETA_MIN_ELAPSED_SEC = 15.0
+_ETA_MIN_PROGRESS_DELTA = 0.02
+_ETA_EMA_ALPHA = 0.25
+_ETA_MAX_SEC = 24.0 * 3600.0
+_ETA_STALL_TIMEOUT_SEC = 90.0
+
+
+class _EtaEstimator:
+    """Estima tempo restante (em segundos) a partir de amostras (timestamp, pct) com suavização EMA."""
+
+    def __init__(
+        self,
+        *,
+        alpha: float = _ETA_EMA_ALPHA,
+        min_elapsed_sec: float = _ETA_MIN_ELAPSED_SEC,
+        min_progress_delta: float = _ETA_MIN_PROGRESS_DELTA,
+        max_eta_sec: float = _ETA_MAX_SEC,
+        stall_timeout_sec: float = _ETA_STALL_TIMEOUT_SEC,
+    ):
+        self._alpha = alpha
+        self._min_elapsed_sec = min_elapsed_sec
+        self._min_progress_delta = min_progress_delta
+        self._max_eta_sec = max_eta_sec
+        self._stall_timeout_sec = stall_timeout_sec
+        self.reset()
+
+    def reset(self) -> None:
+        self._window_start: float | None = None
+        self._base_pct: float | None = None
+        self._last_ts: float | None = None
+        self._last_pct: float | None = None
+        self._last_advance_ts: float | None = None
+        self._ema_rate: float | None = None
+
+    def update(self, pct: float, msg: str = "", *, now: float | None = None) -> float | None:
+        if (msg or "").startswith("⏸️ Pausado"):
+            self.reset()
+            return None
+
+        if not isinstance(pct, (int, float)) or not math.isfinite(pct):
+            return None
+
+        pct_val = max(0.0, float(pct))
+        if pct_val >= 1.0:
+            return None
+
+        ts = time.monotonic() if now is None else float(now)
+
+        if self._window_start is None or self._base_pct is None or pct_val < self._base_pct:
+            self._window_start = ts
+            self._base_pct = pct_val
+            self._last_ts = ts
+            self._last_pct = pct_val
+            self._last_advance_ts = ts
+            self._ema_rate = None
+            return None
+
+        assert self._last_ts is not None
+        assert self._last_pct is not None
+        assert self._last_advance_ts is not None
+
+        if pct_val > self._last_pct:
+            dt = ts - self._last_ts
+            if dt > 0:
+                inst_rate = (pct_val - self._last_pct) / dt
+                if self._ema_rate is None:
+                    elapsed_win = ts - self._window_start
+                    self._ema_rate = (pct_val - self._base_pct) / elapsed_win if elapsed_win > 0 else inst_rate
+                else:
+                    self._ema_rate = self._alpha * inst_rate + (1.0 - self._alpha) * self._ema_rate
+                self._last_ts = ts
+            self._last_pct = pct_val
+            self._last_advance_ts = ts
+
+        if (ts - self._last_advance_ts) > self._stall_timeout_sec:
+            self._ema_rate = None
+            return None
+
+        if (ts - self._window_start) < self._min_elapsed_sec:
+            return None
+
+        if (pct_val - self._base_pct) < self._min_progress_delta:
+            return None
+
+        if self._ema_rate is None or self._ema_rate <= 0:
+            return None
+
+        eta = min((1.0 - pct_val) / self._ema_rate, self._max_eta_sec)
+        return round(eta, 1) if eta > 0 else None
+
+
+def _persist_job_step(job_id: int, msg: str, pct: float, eta_sec: float | None) -> None:
+    if eta_sec is None:
+        update_job_step(job_id, msg, pct)
+    else:
+        update_job_step(job_id, msg, pct, eta_sec=eta_sec)
+
+
+def _normalize_batch_item(
+    job_id: int,
+    idx: int,
+    total: int,
+    video: dict[str, Any],
+    eta_estimator: _EtaEstimator | None = None,
+) -> tuple[str, str | None]:
     vid = video["id"]
     vpath = Path(video["file_path"])
     vname = video["filename"]
@@ -180,7 +285,10 @@ def _normalize_batch_item(job_id: int, idx: int, total: int, video: dict[str, An
     if info.get("is_normalized"):
         set_video_audio_normalized(vid, normalized=True)
         print(f"[AUDIO LOTE] ({idx}/{total}) ✅ Já normalizado, pulando: {vname}", flush=True)
-        update_job_step(job_id, f"[{idx}/{total}] Já normalizado: {vname}", min(0.99, idx / float(total)))
+        step_msg = f"[{idx}/{total}] Já normalizado: {vname}"
+        step_pct = min(0.99, idx / float(total))
+        eta_sec = eta_estimator.update(step_pct, step_msg) if eta_estimator else None
+        _persist_job_step(job_id, step_msg, step_pct, eta_sec)
         return "skipped", None
 
     had_data = has_video_data(vid)
@@ -189,7 +297,10 @@ def _normalize_batch_item(job_id: int, idx: int, total: int, video: dict[str, An
 
     def batch_cb(sub_msg: str, sub_pct: float, _vid=vid, _idx=idx, _vname=vname, _base=base_pct, _span=span_pct):
         update_video_progress(_vid, f"Lote [{_idx}/{total}]: {sub_msg}", sub_pct, "processing")
-        update_job_step(job_id, f"[{_idx}/{total}] {_vname} — {sub_msg}", min(0.99, _base + sub_pct * _span))
+        step_msg = f"[{_idx}/{total}] {_vname} — {sub_msg}"
+        step_pct = min(0.99, _base + sub_pct * _span)
+        eta_sec = eta_estimator.update(step_pct, step_msg) if eta_estimator else None
+        _persist_job_step(job_id, step_msg, step_pct, eta_sec)
 
     res = normalize_mkv_audio_lossless(vpath, progress_callback=batch_cb, force=False)
     if res.get("success"):
@@ -215,9 +326,10 @@ def _run_normalize_batch(job_id: int, t_start: float) -> None:
     ok_count = 0
     skipped_count = 0
     err_list: list[str] = []
+    eta_estimator = _EtaEstimator()
 
     for idx, video in enumerate(videos, 1):
-        status, err_msg = _normalize_batch_item(job_id, idx, total, video)
+        status, err_msg = _normalize_batch_item(job_id, idx, total, video, eta_estimator=eta_estimator)
         if status == "ok":
             ok_count += 1
         elif status == "skipped":
@@ -736,11 +848,14 @@ def run_worker(
     job_succeeded = False
     handled_failure = False  # erro tratado (o traceback já está no log): dispensa o relatório de queda
 
+    eta_estimator = _EtaEstimator()
+
     def report(msg: str, pct: float):
         crash_capture.set_stage(msg)
+        eta_sec = eta_estimator.update(pct, msg)
         if video_id > 0:
             update_video_progress(video_id, msg, pct, "processing")
-        update_job_step(job_id, msg, pct)
+        _persist_job_step(job_id, msg, pct, eta_sec)
 
     try:
         t_start = time.time()
