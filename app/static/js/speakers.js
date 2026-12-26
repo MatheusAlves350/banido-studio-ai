@@ -73,6 +73,7 @@ function createVoicePreviewControl(videoId, tag, candidatesOrStart, quoteEl = nu
     bar.className = "voice-preview-bar";
 
     let clipIndex = 0;
+    let previewRequestSeq = 0;
     const loadedBlobs = new Map();
 
     const getClipTsLabel = () => {
@@ -122,8 +123,15 @@ function createVoicePreviewControl(videoId, tag, candidatesOrStart, quoteEl = nu
         }
     };
 
+    const isVideoStale = () => (
+        typeof activeVideoId !== "undefined"
+        && String(activeVideoId) !== String(videoId)
+    );
+
     const loadAndPlayCurrentClip = async () => {
-        const cachedUrl = loadedBlobs.get(clipIndex);
+        const targetIndex = clipIndex;
+        const reqSeq = ++previewRequestSeq;
+        const cachedUrl = loadedBlobs.get(targetIndex);
         if (cachedUrl) {
             if (audioEl.src !== cachedUrl) {
                 audioEl.src = cachedUrl;
@@ -134,37 +142,44 @@ function createVoicePreviewControl(videoId, tag, candidatesOrStart, quoteEl = nu
             await audioEl.play().catch(() => { /* falha ignorada */ });
             return;
         }
-        const origTxt = btnPlay.textContent;
         btnPlay.disabled = true;
         btnPlay.textContent = "Carregando trecho...";
         try {
-            const url = `/api/speakers/preview/${videoId}/${encodeURIComponent(tag)}?clip_index=${clipIndex}&t=${Date.now()}`;
+            const url = `/api/speakers/preview/${videoId}/${encodeURIComponent(tag)}?clip_index=${targetIndex}&t=${Date.now()}`;
             const res = await fetch(url);
             if (!res.ok) {
                 throw await apiErrorFromResponse(res);
             }
             const blob = await res.blob();
+            if (reqSeq !== previewRequestSeq || isVideoStale()) {
+                return;
+            }
             const objUrl = URL.createObjectURL(blob);
             activePreviewUrls.push(objUrl);
-            loadedBlobs.set(clipIndex, objUrl);
+            loadedBlobs.set(targetIndex, objUrl);
             audioEl.src = objUrl;
             audioEl.dataset.loaded = "1";
             audioEl.style.display = "block";
             syncClipUi();
             await audioEl.play().catch(() => { /* falha ignorada */ });
         } catch (e) {
+            if (reqSeq !== previewRequestSeq || isVideoStale()) return;
             showToast("Não foi possível carregar o áudio deste trecho: " + formatApiError(e), { kind: "error" });
-            btnPlay.textContent = origTxt;
+            syncClipUi();
         } finally {
-            btnPlay.disabled = false;
+            if (reqSeq === previewRequestSeq) {
+                btnPlay.disabled = false;
+            }
         }
     };
 
     const switchClip = (delta) => {
         if (candidates.length <= 1) return;
+        previewRequestSeq += 1;
         const wasVisible = audioEl.style.display === "block";
         audioEl.pause();
         clipIndex = (clipIndex + delta + candidates.length) % candidates.length;
+        btnPlay.disabled = false;
         syncClipUi();
         if (loadedBlobs.has(clipIndex)) {
             audioEl.src = loadedBlobs.get(clipIndex);
@@ -582,6 +597,8 @@ let voiceCleanupSelectedFriend = null;
 let voiceBankSampleAudio = null;
 let voiceBankPlayingBtn = null;
 let voiceBankPlayingKey = "";
+let voiceBankRequestSeq = 0;
+let voiceBankLoadingBtn = null;
 
 function _formatCleanupSize(bytes) {
     const n = Number(bytes) || 0;
@@ -591,13 +608,21 @@ function _formatCleanupSize(bytes) {
 }
 
 function stopVoiceBankSamplePlayback() {
+    voiceBankRequestSeq += 1;
     if (voiceBankSampleAudio) {
         try {
             voiceBankSampleAudio.pause();
             voiceBankSampleAudio.src = "";
         } catch (_) { /* falha ignorada */ }
     }
+    if (voiceBankLoadingBtn) {
+        voiceBankLoadingBtn.disabled = false;
+        voiceBankLoadingBtn.textContent = "Ouvir";
+        voiceBankLoadingBtn.classList.remove("is-playing");
+        voiceBankLoadingBtn = null;
+    }
     if (voiceBankPlayingBtn) {
+        voiceBankPlayingBtn.disabled = false;
         voiceBankPlayingBtn.textContent = "Ouvir";
         voiceBankPlayingBtn.classList.remove("is-playing");
         voiceBankPlayingBtn = null;
@@ -612,10 +637,12 @@ async function playVoiceBankSample(friendName, filename, btnEl) {
         return;
     }
     stopVoiceBankSamplePlayback();
+    const reqSeq = ++voiceBankRequestSeq;
 
     const origText = btnEl ? btnEl.textContent : "Ouvir";
     try {
         if (btnEl) {
+            voiceBankLoadingBtn = btnEl;
             btnEl.disabled = true;
             btnEl.textContent = "Carregando...";
         }
@@ -626,11 +653,17 @@ async function playVoiceBankSample(friendName, filename, btnEl) {
             throw new Error(err.detail || formatHttpStatus(res.status));
         }
         const blob = await res.blob();
+        if (reqSeq !== voiceBankRequestSeq) {
+            return;
+        }
         const objUrl = URL.createObjectURL(blob);
         activePreviewUrls.push(objUrl);
 
         if (!voiceBankSampleAudio) {
             voiceBankSampleAudio = new Audio();
+        }
+        if (voiceBankLoadingBtn === btnEl) {
+            voiceBankLoadingBtn = null;
         }
         voiceBankSampleAudio.src = objUrl;
         voiceBankPlayingKey = key;
@@ -645,6 +678,9 @@ async function playVoiceBankSample(friendName, filename, btnEl) {
         };
         await voiceBankSampleAudio.play().catch(() => { /* falha ignorada */ });
     } catch (e) {
+        if (reqSeq !== voiceBankRequestSeq) {
+            return;
+        }
         stopVoiceBankSamplePlayback();
         if (btnEl) {
             btnEl.disabled = false;
