@@ -289,7 +289,7 @@ def test_clip_preview_loadseq_descarta_resposta_antiga_e_libera_video():
             const dlg = bodyChildren[0];
             const modalBody = dlg.children[1];
             const video = modalBody.children[0];
-            const loadRow = modalBody.children[5];
+            const loadRow = modalBody.children.find(el => el.className.includes("clip-preview-load-row"));
             const btnTestStart = loadRow.children[0];
 
             // Dispara uma segunda prévia antes da primeira responder
