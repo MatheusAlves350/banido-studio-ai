@@ -216,8 +216,88 @@ VALID_ORIENTATIONS = ("16_9", "9_16")
 VALID_CONTAINERS = ("mkv", "mp4")
 VALID_VERTICAL_LAYOUTS = ("center_crop", "blur_pad", "split_screen")
 VALID_CAM_CORNERS = ("top_left", "top_right", "bottom_left", "bottom_right")
+VALID_NAME_PATTERNS = ("padrao", "titulo_primeiro", "titulo_tempo")
 
 _VERTICAL_TARGET_SIZE = (1080, 1920)
+_CLIP_COLLISION_RESERVE = len(" (99)")
+
+
+def _has_usable_filename_chars(raw: str) -> bool:
+    return bool(re.sub(r'[\x00-\x1f\\/*?:"<>|.\-\s]+', "", raw))
+
+
+def build_clip_output_path(
+    mkv_path: Path,
+    clip_title: str,
+    *,
+    start_sec: float = 0.0,
+    container: str = "mkv",
+    name_pattern: str = "padrao",
+    group_by_source: bool = False,
+    clips_dir: Path | None = None,
+) -> Path:
+    """Monta o caminho de saída seguro de um corte dentro de CLIPS_DIR."""
+    base_dir = clips_dir if clips_dir is not None else CLIPS_DIR
+    base_dir.mkdir(parents=True, exist_ok=True)
+    base_root = base_dir.resolve()
+
+    safe_container = container if container in VALID_CONTAINERS else "mkv"
+    ext = ".mp4" if safe_container == "mp4" else ".mkv"
+    pattern = name_pattern if name_pattern in VALID_NAME_PATTERNS else "padrao"
+
+    target_dir = base_dir
+    if group_by_source:
+        base_len = len(str(base_dir).rstrip("\\/"))
+        max_folder_len = min(
+            60,
+            max(8, WINDOWS_MAX_PATH_LEN - base_len - 1 - 1 - len(ext) - _CLIP_COLLISION_RESERVE - 24),
+        )
+        raw_stem = str(mkv_path.stem or "")
+        if _has_usable_filename_chars(raw_stem):
+            folder_name = sanitize_filename(raw_stem, max_len=max_folder_len) or "Gravacao"
+        else:
+            folder_name = "Gravacao"
+        candidate_dir = base_dir / folder_name
+        resolved_dir = candidate_dir.resolve()
+        if resolved_dir == base_root or not resolved_dir.is_relative_to(base_root):
+            raise ValueError("Subpasta de saída fora da pasta de cortes permitida.")
+        candidate_dir.mkdir(parents=True, exist_ok=True)
+        target_dir = candidate_dir
+
+    raw_title = str(clip_title or "").strip()
+    if raw_title and _has_usable_filename_chars(raw_title):
+        clean_clip_name = sanitize_filename(raw_title, max_len=80) or "Corte"
+    else:
+        clean_clip_name = "Corte"
+
+    # Evitar estouro do limite MAX_PATH (260 chars) no Windows usando prefixo compacto do vídeo
+    match_date = re.match(r"^(\d{4}-\d{2}-\d{2}\s+\d{2}-\d{2}-\d{2})", mkv_path.stem)
+    source_prefix = match_date.group(1) if match_date else sanitize_filename(mkv_path.stem, max_len=45)
+
+    if pattern == "titulo_primeiro":
+        raw_file_stem = f"{clean_clip_name} - {source_prefix}"
+    elif pattern == "titulo_tempo":
+        start_tag = format_seconds_to_hhmmss(max(0.0, float(start_sec))).replace(":", "-")
+        raw_file_stem = f"{clean_clip_name} ({start_tag})"
+    else:
+        raw_file_stem = f"{source_prefix} - Corte - {clean_clip_name}"
+
+    target_dir_len = len(str(target_dir).rstrip("\\/"))
+    max_stem_len = max(1, WINDOWS_MAX_PATH_LEN - target_dir_len - 1 - len(ext) - _CLIP_COLLISION_RESERVE)
+    stem = raw_file_stem[:max_stem_len].rstrip(" .-")
+    if not stem:
+        stem = "Corte"[:max_stem_len]
+
+    head = stem.split(".", 1)[0].rstrip(" ").upper()
+    if head in _WINDOWS_RESERVED_NAMES:
+        stem = f"_{stem}"[:max_stem_len].rstrip(" .-") or ("_" if max_stem_len == 1 else "_c"[:max_stem_len])
+
+    candidate = target_dir / f"{stem}{ext}"
+    resolved_candidate = candidate.resolve()
+    if resolved_candidate == base_root or not resolved_candidate.is_relative_to(base_root):
+        raise ValueError("Caminho de saída do corte fora da pasta de cortes permitida.")
+
+    return _unique_path(candidate)
 
 
 def build_vertical_video_filter(
@@ -279,23 +359,26 @@ def export_lossless_highlight(
     container: str = "mkv",
     vertical_layout: str = "center_crop",
     cam_corner: str = "top_left",
+    name_pattern: str = "padrao",
+    group_by_source: bool = False,
 ) -> dict[str, Any]:
     orientation = orientation if orientation in VALID_ORIENTATIONS else "16_9"
     container = container if container in VALID_CONTAINERS else "mkv"
     vertical_layout = vertical_layout if vertical_layout in VALID_VERTICAL_LAYOUTS else "center_crop"
     cam_corner = cam_corner if cam_corner in VALID_CAM_CORNERS else "top_left"
-
-    CLIPS_DIR.mkdir(parents=True, exist_ok=True)
-    clean_clip_name = sanitize_filename(clip_title, max_len=80) or "Highlight"
-
-    # Evitar estouro do limite MAX_PATH (260 chars) no Windows usando prefixo compacto do vídeo
-    match_date = re.match(r"^(\d{4}-\d{2}-\d{2}\s+\d{2}-\d{2}-\d{2})", mkv_path.stem)
-    source_prefix = match_date.group(1) if match_date else sanitize_filename(mkv_path.stem, max_len=45)
-    ext = ".mp4" if container == "mp4" else ".mkv"
-    output_clip_path = _unique_path(CLIPS_DIR / f"{source_prefix} - Corte - {clean_clip_name}{ext}")
+    name_pattern = name_pattern if name_pattern in VALID_NAME_PATTERNS else "padrao"
 
     dur = max(1.0, float(end_sec) - float(start_sec))
     start_sec = max(0.0, float(start_sec))
+
+    output_clip_path = build_clip_output_path(
+        mkv_path,
+        clip_title,
+        start_sec=start_sec,
+        container=container,
+        name_pattern=name_pattern,
+        group_by_source=bool(group_by_source),
+    )
 
     already_normalized = False
     source_duration = 0.0

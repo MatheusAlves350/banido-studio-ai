@@ -54,9 +54,13 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
     });
 }
 
-// Chamado por renderHighlights para cada card: `getRange` devolve o início e o fim atuais do card.
-function registerBatchCard(checkbox, getRange, title) {
-    batchCards.push({ checkbox, getRange, title });
+// Chamado por renderHighlights para cada card: `getRange` devolve o início e o fim atuais do card
+// e `titleOrGetter` (função ou texto) devolve o título atual editado no card.
+function registerBatchCard(checkbox, getRange, titleOrGetter) {
+    const getTitle = typeof titleOrGetter === "function"
+        ? titleOrGetter
+        : () => String(titleOrGetter || "").trim() || "Corte";
+    batchCards.push({ checkbox, getRange, getTitle });
     checkbox.addEventListener("change", updateBatchButton);
 }
 
@@ -89,7 +93,8 @@ async function startBatchCut() {
     if (picked.length === 0) return;
     const items = picked.map(c => {
         const r = c.getRange();
-        return { start_sec: r.startSec, end_sec: r.endSec, title: c.title };
+        const title = (typeof c.getTitle === "function" ? c.getTitle() : c.title) || "Corte";
+        return { start_sec: r.startSec, end_sec: r.endSec, title };
     });
     try {
         const cutOpts = typeof getCutExportOptions === "function"
@@ -101,6 +106,8 @@ async function startBatchCut() {
                 cam_corner: "top_left",
                 keep_all_tracks: Boolean(document.getElementById("chk-keep-all-tracks")?.checked),
                 exact_cut: Boolean(document.getElementById("chk-exact-cut")?.checked),
+                name_pattern: document.getElementById("select-name-pattern")?.value || "padrao",
+                group_by_source: Boolean(document.getElementById("chk-group-subfolder")?.checked),
             };
         const data = await apiJson("/api/cut/batch", {
             method: "POST",
@@ -113,7 +120,9 @@ async function startBatchCut() {
                 orientation: cutOpts.orientation,
                 container: cutOpts.container,
                 vertical_layout: cutOpts.vertical_layout,
-                cam_corner: cutOpts.cam_corner
+                cam_corner: cutOpts.cam_corner,
+                name_pattern: cutOpts.name_pattern || "padrao",
+                group_by_source: Boolean(cutOpts.group_by_source)
             }
         });
         if (reqVideoId !== activeVideoId) return;

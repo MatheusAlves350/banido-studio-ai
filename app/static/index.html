@@ -429,6 +429,22 @@
                                             </select>
                                         </div>
                                     </div>
+                                    <div class="cut-naming-row">
+                                        <label class="cut-pattern-field" for="select-name-pattern">
+                                            <span>Padrão de nome</span>
+                                            <select id="select-name-pattern">
+                                                <option value="padrao" selected>Data - Corte - Título</option>
+                                                <option value="titulo_primeiro">Título - Data</option>
+                                                <option value="titulo_tempo">Título (início)</option>
+                                            </select>
+                                        </label>
+                                        <div class="check-line" id="group-subfolder-line">
+                                            <label class="check-row" for="chk-group-subfolder">
+                                                <input type="checkbox" id="chk-group-subfolder">
+                                                <span>Organizar em subpasta da gravação</span>
+                                            </label>
+                                        </div>
+                                    </div>
                                     <div class="cut-checks-row">
                                         <div class="check-line" id="keep-all-tracks-line">
                                             <label class="check-row" for="chk-keep-all-tracks">
@@ -447,6 +463,7 @@
                                             <div id="help-exact-cut" class="help-popover" popover="hint" role="tooltip">Refaz a imagem do corte para começar exatamente no segundo escolhido. Em 16:9, deixar desmarcado mantém a qualidade original sem recodificar (-c:v copy). Em 9:16, o corte exato é aplicado automaticamente.</div>
                                         </div>
                                     </div>
+                                    <div class="cut-filename-preview" id="cut-filename-preview" aria-live="polite"></div>
                                     <span class="field-hint" id="cut-options-hint">Em 16:9 MKV sem corte exato, o vídeo é copiado sem perda de qualidade e pode começar 1 ou 2 segundos antes (no quadro-chave anterior).</span>
                                 </div>
                                 <div class="manual-cut-bar batch-cut-bar">

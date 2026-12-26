@@ -1316,6 +1316,30 @@ progress.progress-bar::-moz-progress-bar {
 }
 .cam-corner-field[hidden] { display: none; }
 .cam-corner-field select { width: auto; min-width: 185px; }
+.cut-naming-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 18px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line-soft);
+}
+.cut-pattern-field {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--text);
+}
+.cut-pattern-field select {
+    width: auto;
+    min-width: 195px;
+    padding: 5px 10px;
+    font-size: 0.8125rem;
+    font-weight: 400;
+}
 .cut-checks-row {
     display: flex;
     flex-wrap: wrap;
@@ -1323,6 +1347,15 @@ progress.progress-bar::-moz-progress-bar {
     gap: 8px 18px;
     padding-top: 8px;
     border-top: 1px solid var(--line-soft);
+}
+.cut-filename-preview {
+    padding-top: 8px;
+    border-top: 1px solid var(--line-soft);
+    font-family: var(--font-data);
+    font-size: 0.75rem;
+    line-height: 1.45;
+    color: var(--muted);
+    overflow-wrap: anywhere;
 }
 .check-line.is-disabled .check-row { opacity: 0.6; cursor: not-allowed; }
 .cut-opt-note { color: var(--muted); font-size: 0.75rem; }
@@ -1344,6 +1377,29 @@ progress.progress-bar::-moz-progress-bar {
 .highlight-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-family: var(--font-data); font-size: 0.78125rem; color: var(--accent); }
 .score-badge { font-family: var(--font-ui); font-size: 0.75rem; font-weight: 600; color: var(--text); padding: 1px 7px; border: 1px solid var(--line); border-radius: var(--r-tag); }
 .highlight-title { font-weight: 600; font-size: 0.9375rem; }
+.highlight-title-input {
+    width: 100%;
+    margin-top: 6px;
+    margin-bottom: 4px;
+    padding: 6px 9px;
+    font-weight: 600;
+    font-size: 0.9375rem;
+    line-height: 1.35;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--line-control);
+    border-radius: var(--r-ctrl);
+}
+.highlight-title-input:hover { border-color: var(--muted); }
+.highlight-title-input:focus {
+    border-color: var(--accent);
+    background: var(--bg);
+    outline: none;
+}
+.highlight-title-input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
 .highlight-reason { font-size: 0.8125rem; color: var(--muted); }
 .highlight-tweak-row { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 0.75rem; color: var(--muted); }
 .tweak-group { display: inline-flex; align-items: center; gap: 4px; }
@@ -2408,6 +2464,21 @@ dialog.tour-card:is(:popover-open, .\:popover-open, [open]) { display: block; }
     }
     .status-indicator-icon {
         color: CanvasText;
+    }
+    .highlight-title-input,
+    .cut-pattern-field select {
+        background: Field;
+        color: FieldText;
+        border-color: ButtonBorder;
+    }
+    .highlight-title-input:focus,
+    .cut-pattern-field select:focus {
+        outline: 2px solid Highlight;
+        outline-offset: 1px;
+    }
+    .cut-filename-preview {
+        color: CanvasText;
+        border-top-color: CanvasText;
     }
 }
 .backup-preview {
