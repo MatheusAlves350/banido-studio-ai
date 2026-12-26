@@ -300,21 +300,31 @@ def _norm_path_text(texto: str) -> str:
     return texto.replace("\\\\", "/").replace("\\", "/").rstrip("/").lower()
 
 
-def _drive_prefix(path: Path) -> str:
+def _drive_prefix(path: Path | str) -> str:
     s = str(path)
     if len(s) >= 2 and s[1] == ":" and s[0].isalpha():
         return f"{s[0].upper()}:"
     return ""
 
 
-def _identificar_pasta_disco(tecnico: str) -> Path:
+def _garantir_path(valor: Any) -> Path | str:
+    if isinstance(valor, Path):
+        return valor
+    try:
+        return Path(valor)
+    except NotImplementedError:
+        return str(valor)
+
+
+def _identificar_pasta_disco(tecnico: str) -> Path | str:
     """
     Identifica qual pasta de trabalho (OBS_RECORDINGS_DIR, CLIPS_DIR ou TEMP_DIR)
     corresponde ao erro de espaço em disco, mantendo TEMP_DIR como fallback padrão.
     """
-    candidatos = [Path(OBS_RECORDINGS_DIR), Path(CLIPS_DIR), Path(TEMP_DIR)]
+    temp_dir = _garantir_path(TEMP_DIR)
+    candidatos = [_garantir_path(OBS_RECORDINGS_DIR), _garantir_path(CLIPS_DIR), temp_dir]
     if not tecnico:
-        return Path(TEMP_DIR)
+        return temp_dir
 
     tecnico_norm = _norm_path_text(tecnico)
     ordenados = sorted(candidatos, key=lambda p: len(_norm_path_text(str(p))), reverse=True)
@@ -335,7 +345,7 @@ def _identificar_pasta_disco(tecnico: str) -> Path:
             if _drive_prefix(cand) == drive:
                 return cand
 
-    return Path(TEMP_DIR)
+    return temp_dir
 
 
 def _dados_disco(tecnico: str = "") -> dict[str, str]:
@@ -351,9 +361,10 @@ def _dados_disco(tecnico: str = "") -> dict[str, str]:
 def explain(raw: str | None) -> dict[str, Any]:
     """Traduz o texto de um erro. Sempre devolve o texto original em "technical"."""
     tecnico = _limpar(raw or "")
-    dados = _dados_disco(tecnico)
     for cod, pads, o_que, fazer, ajuda in _COMPILADAS:
         if any(p.search(tecnico) for p in pads):
+            precisa_disco = "{pasta}" in o_que or "{livre}" in o_que or "{pasta}" in fazer or "{livre}" in fazer
+            dados = _dados_disco(tecnico) if precisa_disco else {"porta": str(SERVER_PORT)}
             return {
                 "known": True,
                 "code": cod,

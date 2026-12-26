@@ -242,3 +242,16 @@ def test_reset_video_com_erro_sem_video_data_volta_para_unprocessed(tmp_path):
     assert atual["status"] == "unprocessed"
     assert atual["progress_pct"] == 0.0
     assert has_video_data(vid) is False
+
+
+def test_explain_nao_falha_quando_os_name_simulado_como_nt(monkeypatch, tmp_path):
+    import os
+
+    temp_simulado = str(tmp_path / "banido_temp_simulado")
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(friendly_errors, "TEMP_DIR", temp_simulado)
+    info_generico = explain("Já existe uma janela de seleção de pasta aberta.")
+    assert info_generico["known"] is False
+    info_disco = explain("OSError: [Errno 28] No space left on device")
+    assert info_disco["code"] == "sem_espaco_disco"
+    assert temp_simulado in info_disco["todo"]
