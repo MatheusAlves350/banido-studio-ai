@@ -139,20 +139,9 @@
 
     async function download(name) {
         try {
-            const res = await fetch("/api/backup/download", {
-                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
-            });
-            if (!res.ok) {
-                throw await apiErrorFromResponse(res);
-            }
-            const url = URL.createObjectURL(await res.blob());
-            const a = document.createElement("a");
-            a.href = url;
-            a.download = name;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            const { blob, contentDisposition } = await apiBlob("/api/backup/download", "POST", { name });
+            const filename = parseDownloadFilename(contentDisposition, name);
+            triggerBlobDownload(blob, filename);
         } catch (e) {
             setMsg("Não foi possível baixar: " + formatApiError(e), true);
         }

@@ -139,13 +139,8 @@ function createVoicePreviewControl(videoId, tag, candidatesOrStart, quoteEl = nu
         btnPlay.textContent = "Carregando trecho...";
         try {
             const url = `/api/speakers/preview/${videoId}/${encodeURIComponent(tag)}?clip_index=${clipIndex}&t=${Date.now()}`;
-            const res = await fetch(url);
-            if (!res.ok) {
-                throw await apiErrorFromResponse(res);
-            }
-            const blob = await res.blob();
-            const objUrl = URL.createObjectURL(blob);
-            activePreviewUrls.push(objUrl);
+            const { blob } = await apiBlob(url);
+            const objUrl = registerPreviewBlobUrl(blob);
             loadedBlobs.set(clipIndex, objUrl);
             audioEl.src = objUrl;
             audioEl.dataset.loaded = "1";
@@ -620,14 +615,8 @@ async function playVoiceBankSample(friendName, filename, btnEl) {
             btnEl.textContent = "Carregando...";
         }
         const url = `/api/speakers/bank/${encodeURIComponent(friendName)}/sample/${encodeURIComponent(filename)}?t=${Date.now()}`;
-        const res = await fetch(url);
-        if (!res.ok) {
-            const err = await res.json().catch(() => ({}));
-            throw new Error(err.detail || formatHttpStatus(res.status));
-        }
-        const blob = await res.blob();
-        const objUrl = URL.createObjectURL(blob);
-        activePreviewUrls.push(objUrl);
+        const { blob } = await apiBlob(url);
+        const objUrl = registerPreviewBlobUrl(blob);
 
         if (!voiceBankSampleAudio) {
             voiceBankSampleAudio = new Audio();
@@ -650,7 +639,7 @@ async function playVoiceBankSample(friendName, filename, btnEl) {
             btnEl.disabled = false;
             btnEl.textContent = origText;
         }
-        showInlineFeedback("voice-cleanup-feedback", "Não foi possível reproduzir a amostra: " + (e.message || e), "error");
+        showInlineFeedback("voice-cleanup-feedback", "Não foi possível reproduzir a amostra: " + formatApiError(e), "error");
     }
 }
 

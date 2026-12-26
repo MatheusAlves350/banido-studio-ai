@@ -289,13 +289,8 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 
             btnPrev.textContent = "Carregando prévia...";
             try {
                 const url = `/api/audio/preview/${videoId}?start=${startSec.toFixed(1)}&end=${endSec.toFixed(1)}&t=${Date.now()}`;
-                const res = await fetch(url);
-                if (!res.ok) {
-                    throw await apiErrorFromResponse(res);
-                }
-                const blob = await res.blob();
-                const objUrl = URL.createObjectURL(blob);
-                activePreviewUrls.push(objUrl);
+                const { blob } = await apiBlob(url);
+                const objUrl = registerPreviewBlobUrl(blob);
                 audioPrev.src = objUrl;
                 audioPrev.dataset.loadedKey = key;
                 audioPrev.style.display = "block";

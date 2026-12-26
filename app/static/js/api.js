@@ -147,7 +147,7 @@ function formatApiError(err, fallback = "Algo deu errado. Tente de novo.") {
     return fallback;
 }
 
-async function apiJson(path, methodOrInit = "GET", body = undefined, options = {}) {
+async function _apiRequest(path, methodOrInit = "GET", body = undefined, options = {}) {
     let baseOpts;
     let method;
     let payload;
@@ -206,8 +206,26 @@ async function apiJson(path, methodOrInit = "GET", body = undefined, options = {
         throw await apiErrorFromResponse(res);
     }
 
+    return res;
+}
+
+async function apiJson(path, methodOrInit = "GET", body = undefined, options = {}) {
+    const res = await _apiRequest(path, methodOrInit, body, options);
     let data = {};
     try { data = await res.json(); } catch (_) { /* falha ignorada */ }
     return data;
+}
+
+async function apiBlob(path, methodOrInit = "GET", body = undefined, options = {}) {
+    const res = await _apiRequest(path, methodOrInit, body, options);
+    const blob = await res.blob();
+    return {
+        blob,
+        response: res,
+        headers: res.headers || null,
+        contentDisposition: res.headers && typeof res.headers.get === "function"
+            ? (res.headers.get("Content-Disposition") || "")
+            : "",
+    };
 }
 

@@ -312,19 +312,11 @@ async function playTranscriptSegment(seg, idx) {
 
     try {
         const url = `/api/audio/preview/${currentVideoId}?start=${startSec.toFixed(2)}&end=${endSec.toFixed(2)}`;
-        const res = await fetch(url);
-        if (!res.ok) {
-            const err = await res.json().catch(() => ({}));
-            throw new Error(err.detail || (typeof formatHttpStatus === "function" ? formatHttpStatus(res.status) : "Não foi possível concluir o pedido."));
-        }
-        const blob = await res.blob();
+        const { blob } = await apiBlob(url);
         if (reqSeq !== transcriptAudioRequestSeq || currentVideoId !== activeVideoId) {
             return;
         }
-        const objUrl = URL.createObjectURL(blob);
-        if (typeof activePreviewUrls !== "undefined" && Array.isArray(activePreviewUrls)) {
-            activePreviewUrls.push(objUrl);
-        }
+        const objUrl = registerPreviewBlobUrl(blob);
         transcriptAudioUrlCache.set(cacheKey, objUrl);
         activeTranscriptAudioLoadingIdx = null;
         activeTranscriptAudioIdx = idx;
@@ -338,24 +330,9 @@ async function playTranscriptSegment(seg, idx) {
         activeTranscriptAudioLoadingIdx = null;
         syncTranscriptAudioRowsUI();
         if (typeof showToast === "function") {
-            showToast("Não foi possível carregar o áudio desta fala: " + (err?.message || err), { kind: "error" });
+            showToast("Não foi possível carregar o áudio desta fala: " + formatApiError(err), { kind: "error" });
         }
     }
-}
-
-function _parseDownloadFilename(disposition, fallbackName) {
-    if (!disposition) return fallbackName;
-    const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
-    if (utf8Match && utf8Match[1]) {
-        try {
-            return decodeURIComponent(utf8Match[1].trim());
-        } catch (_) { /* falha ignorada */ }
-    }
-    const plainMatch = disposition.match(/filename="([^"]+)"/i) || disposition.match(/filename=([^;]+)/i);
-    if (plainMatch && plainMatch[1]) {
-        return plainMatch[1].trim().replace(/^"|"$/g, "");
-    }
-    return fallbackName;
 }
 
 async function downloadTranscriptFile(format = "srt") {
@@ -369,30 +346,12 @@ async function downloadTranscriptFile(format = "srt") {
         btn.textContent = "Baixando...";
     }
     try {
-        const res = await fetch(`/api/video/${currentVideoId}/transcript/download?format=${fmt}`);
-        if (!res.ok) {
-            const err = await res.json().catch(() => ({}));
-            throw new Error(err.detail || (typeof formatHttpStatus === "function" ? formatHttpStatus(res.status) : "Não foi possível concluir o pedido."));
-        }
-        const blob = await res.blob();
-        const filename = _parseDownloadFilename(
-            res.headers && typeof res.headers.get === "function" ? res.headers.get("Content-Disposition") : "",
-            `legenda-${currentVideoId}.${fmt}`
-        );
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = filename;
-        link.style.display = "none";
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        setTimeout(() => {
-            try { URL.revokeObjectURL(url); } catch (_) { /* falha ignorada */ }
-        }, 1000);
+        const { blob, contentDisposition } = await apiBlob(`/api/video/${currentVideoId}/transcript/download?format=${fmt}`);
+        const filename = parseDownloadFilename(contentDisposition, `legenda-${currentVideoId}.${fmt}`);
+        triggerBlobDownload(blob, filename);
     } catch (err) {
         if (typeof showToast === "function") {
-            showToast("Não foi possível baixar a legenda: " + (err?.message || err), { kind: "error" });
+            showToast("Não foi possível baixar a legenda: " + formatApiError(err), { kind: "error" });
         }
     } finally {
         if (btn) {
