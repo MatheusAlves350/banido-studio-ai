@@ -37,6 +37,7 @@ python -c "import ast, pathlib; [ast.parse(f.read_text(encoding='utf-8'), filena
 find app/static -name '*.js' -print0 | xargs -0 -n1 node --check
 biome lint app/static                          # binário único (versão fixada em biome.json / ci.yml)
 ruff check app tests
+ruff format --check app tests                  # formatar localmente: ruff format app tests
 coverage run -m pytest -q -m "not benchmark" && coverage report   # piso: 55%
 ```
 
@@ -91,12 +92,8 @@ Get-ChildItem installer -Filter '*.ps1' | ForEach-Object {
 ```
 
 - **Biome local (sem `node_modules`):** baixe o binário da versão fixada em `biome.json` (ex.: `curl -sSL -o /tmp/biome https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.12/biome-linux-x64 && chmod +x /tmp/biome`) e execute `/tmp/biome lint app/static` (ou `biome lint app/static` se estiver no `PATH`).
-ruff format --check app tests                  # formatar localmente: ruff format app tests
-pytest -q
-coverage run -m pytest -q && coverage report   # piso: 55%
-```
 
-- **Pre-commit local:** `.pre-commit-config.yaml` executa `ruff check` e `ruff format --check` usando o ambiente Python ativo (`pre-commit install` / `pre-commit run --all-files`).
+- **Pre-commit local:** `.pre-commit-config.yaml` executa os hooks locais `ruff-check`, `ruff-format-check`, `mypy` (`mypy app`), `js-syntax-check` (`node --check` em cada `.js` alterado de `app/static/`) e `biome-lint` (`biome lint`) usando as ferramentas do ambiente ativo (`pre-commit install` / `pre-commit run --all-files`).
 
 - **Rodar o painel:** `python -m app.main` (ou `Iniciar_Banido_Studio.bat`), em `http://127.0.0.1:8765`.
 - **Instalação completa:** `requirements.txt`, com PyTorch CUDA instalado antes. Ver `README.md`.
