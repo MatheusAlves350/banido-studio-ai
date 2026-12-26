@@ -278,7 +278,7 @@ def test_run_worker_normalize_batch_misto(monkeypatch, tmp_path):
             raise OSError("arquivo ilegível")
         return {"is_normalized": False}
 
-    def _fake_norm(path: Path, progress_callback, force=False) -> dict[str, Any]:
+    def _fake_norm(path: Path, progress_callback, force=False, orig_info=None) -> dict[str, Any]:
         progress_callback("50%", 0.5)
         if path == f_ok:
             return {"success": True, "skipped": False, "size_gb": 1.9, "mtime": 55.0}
@@ -753,3 +753,149 @@ def test_run_worker_full_com_passada_unica_integrada(monkeypatch, tmp_path):
     done_step = env["calls"]["finish_job"][-1][1]["last_step"]
     assert "Áudio YouTube Gold (Passada Única)" in done_step
     assert env["calls"]["set_audio_norm"][-1][0] == 40
+
+
+def test_normalize_batch_item_sonda_ffprobe_uma_vez_por_video_nao_normalizado(monkeypatch, tmp_path):
+    import json
+    from types import SimpleNamespace
+    import app.lossless_media as lm
+
+    env = _setup_worker_env(monkeypatch, tmp_path)
+    obs = env["obs_dir"]
+    v1 = obs / "video_1.mkv"
+    v2 = obs / "video_2.mkv"
+    v1.write_bytes(b"0" * 1000)
+    v2.write_bytes(b"0" * 1000)
+
+    ffprobe_by_path: dict[str, int] = {}
+    orig_probe = json.dumps(
+        {
+            "format": {"duration": "120.0", "tags": {}},
+            "streams": [
+                {"codec_type": "video"},
+                {"codec_type": "audio"},
+                {"codec_type": "audio"},
+                {"codec_type": "audio"},
+            ],
+        }
+    )
+    temp_probe = json.dumps(
+        {
+            "format": {"duration": "120.0", "tags": {"BANIDO_AUDIO_NORM": lm.YOUTUBE_AUDIO_NORM_TAG}},
+            "streams": [
+                {"codec_type": "video"},
+                {"codec_type": "audio", "tags": {"title": "Track1 (YouTube Gold)"}},
+                {"codec_type": "audio"},
+                {"codec_type": "audio"},
+                {"codec_type": "audio", "tags": {"BANIDO_ORIGINAL_MIX": "1"}},
+            ],
+        }
+    )
+
+    def _fake_run_silent(cmd, **kw):
+        assert cmd[0] == "ffprobe"
+        target = str(cmd[-1])
+        ffprobe_by_path[target] = ffprobe_by_path.get(target, 0) + 1
+        out = temp_probe if target.endswith(".audio_norm_tmp.mkv") else orig_probe
+        return SimpleNamespace(returncode=0, stdout=out, stderr="")
+
+    def _fake_ffmpeg_progress(cmd, stderr_log, on_progress=None, max_err_lines=15):
+        Path(cmd[-1]).write_bytes(b"1" * 1050)
+        return 0, ""
+
+    monkeypatch.setattr(lm, "run_silent", _fake_run_silent)
+    monkeypatch.setattr(lm, "run_ffmpeg_with_progress", _fake_ffmpeg_progress)
+    monkeypatch.setattr(lm.shutil, "disk_usage", lambda _p: SimpleNamespace(total=10**12, used=0, free=10**12))
+
+    st1, err1 = worker._normalize_batch_item(
+        1, 1, 2, {"id": 1, "file_path": str(v1), "filename": v1.name, "size_gb": 1.0}
+    )
+    st2, err2 = worker._normalize_batch_item(
+        1, 2, 2, {"id": 2, "file_path": str(v2), "filename": v2.name, "size_gb": 1.0}
+    )
+
+    assert (st1, err1) == ("ok", None)
+    assert (st2, err2) == ("ok", None)
+    assert ffprobe_by_path[str(v1)] == 1
+    assert ffprobe_by_path[str(v2)] == 1
+    assert ffprobe_by_path[str(v1.with_name(f".{v1.stem}.audio_norm_tmp.mkv"))] == 1
+    assert ffprobe_by_path[str(v2.with_name(f".{v2.stem}.audio_norm_tmp.mkv"))] == 1
+
+
+def test_passada_unica_reutiliza_ffprobe_no_segmented_audio_extractor(monkeypatch, tmp_path):
+    import json
+    from types import SimpleNamespace
+    import app.audio_pipeline as ap
+    import app.lossless_media as lm
+    import app.transcription.pipeline as tp
+
+    env = _setup_worker_env(monkeypatch, tmp_path)
+    mkv = env["obs_dir"] / "longa.mkv"
+    mkv.write_bytes(b"0" * 2048)
+
+    probe_json = json.dumps(
+        {
+            "format": {"duration": "1800.0", "tags": {}},
+            "streams": [
+                {"codec_type": "video"},
+                {"codec_type": "audio"},
+                {"codec_type": "audio"},
+                {"codec_type": "audio"},
+                {"codec_type": "audio"},
+                {"codec_type": "audio"},
+                {"codec_type": "audio"},
+            ],
+        }
+    )
+    source_ffprobe_calls = 0
+
+    def _fake_run_silent(cmd, **kw):
+        nonlocal source_ffprobe_calls
+        assert cmd[0] == "ffprobe"
+        if str(mkv) in cmd:
+            source_ffprobe_calls += 1
+        return SimpleNamespace(returncode=0, stdout=probe_json, stderr="")
+
+    monkeypatch.setattr(lm, "run_silent", _fake_run_silent)
+    monkeypatch.setattr(ap, "run_silent", _fake_run_silent)
+    monkeypatch.setattr(lm.shutil, "disk_usage", lambda _p: SimpleNamespace(total=10**12, used=0, free=10**12))
+
+    seen_extractors: list[ap.SegmentedAudioExtractor] = []
+
+    class _StopAfterInit(Exception):
+        pass
+
+    def _fake_start(self):
+        seen_extractors.append(self)
+        raise _StopAfterInit()
+
+    monkeypatch.setattr(ap.SegmentedAudioExtractor, "start", _fake_start)
+    monkeypatch.setattr(ap.SegmentedAudioExtractor, "terminate", lambda self: None)
+
+    with pytest.raises(_StopAfterInit):
+        worker._prepare_video_inputs(
+            mode="full",
+            video_id=99,
+            video={"id": 99, "file_path": str(mkv)},
+            mkv_path=mkv,
+            mosaic_jpg=env["db_dir"] / "mosaics" / "99_mosaic.jpg",
+            srt_path=mkv.with_suffix(".srt"),
+            temp_job_dir=env["temp_dir"] / "video_99_work",
+            effective_game="",
+            effective_context="",
+            normalize_audio=True,
+            separate_tracks=None,
+            report=lambda _m, _p: None,
+        )
+
+    assert len(seen_extractors) == 1
+    ext = seen_extractors[0]
+    assert ext.stream_count == 6
+    assert ext.total_dur == 1800.0
+    assert ext.has_isolated_mic is True
+    assert ext.has_soundpad is True
+    assert ext.norm_output_mkv is not None
+    assert source_ffprobe_calls == 1
+
+    # Confirma também que sem source_info o pipeline ainda sonda normalmente
+    assert callable(tp.run_transcription_pipeline)

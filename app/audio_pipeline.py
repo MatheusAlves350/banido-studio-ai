@@ -488,12 +488,24 @@ class SegmentedAudioExtractor:
     ativos (garantindo que o FFmpeg já fechou k) ou quando o FFmpeg terminou com sucesso.
     """
 
-    def __init__(self, mkv_path: Path, seg_dir: Path, segment_sec: int = 300, norm_output_mkv: Path | None = None):
+    def __init__(
+        self,
+        mkv_path: Path,
+        seg_dir: Path,
+        segment_sec: int = 300,
+        norm_output_mkv: Path | None = None,
+        stream_count: int | None = None,
+        total_dur: float | None = None,
+    ):
         self.mkv_path = mkv_path
         self.seg_dir = seg_dir
         self.segment_sec = int(segment_sec)
         self.norm_output_mkv: Path | None = Path(norm_output_mkv) if norm_output_mkv else None
-        self.stream_count, self.total_dur = get_audio_stream_count_and_duration(mkv_path)
+        if stream_count is not None and total_dur is not None:
+            self.stream_count = int(stream_count)
+            self.total_dur = float(total_dur)
+        else:
+            self.stream_count, self.total_dur = get_audio_stream_count_and_duration(mkv_path)
         if self.stream_count == 0:
             raise RuntimeError(f"O vídeo '{mkv_path.name}' não possui nenhuma faixa de áudio.")
 

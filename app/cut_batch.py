@@ -16,7 +16,7 @@ from typing import Any
 
 from app.config import CLIPS_DIR
 from app.disk_space import free_bytes
-from app.lossless_media import export_lossless_highlight
+from app.lossless_media import export_lossless_highlight, inspect_mkv_audio_norm
 
 # Margem de segurança de espaço livre na pasta de cortes.
 MIN_FREE_BYTES = 1 * 1024**3
@@ -132,6 +132,11 @@ def start_batch(
 
 def _run(job: dict[str, Any], mkv_path: Path, options: dict[str, Any], busy_check) -> None:
     try:
+        source_info: dict[str, Any] | None = None
+        try:
+            source_info = inspect_mkv_audio_norm(mkv_path)
+        except Exception:
+            source_info = None
         for item in job["items"]:
             if job["cancel"]:
                 item["status"] = "skipped"
@@ -161,6 +166,7 @@ def _run(job: dict[str, Any], mkv_path: Path, options: dict[str, Any], busy_chec
                     container=str(options.get("container") or "mkv"),
                     vertical_layout=str(options.get("vertical_layout") or "center_crop"),
                     cam_corner=str(options.get("cam_corner") or "top_left"),
+                    source_info=source_info,
                 )
             except Exception as e:
                 res = {"success": False, "error": str(e)}

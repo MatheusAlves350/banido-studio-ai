@@ -191,7 +191,7 @@ def _normalize_batch_item(job_id: int, idx: int, total: int, video: dict[str, An
         update_video_progress(_vid, f"Lote [{_idx}/{total}]: {sub_msg}", sub_pct, "processing")
         update_job_step(job_id, f"[{_idx}/{total}] {_vname} — {sub_msg}", min(0.99, _base + sub_pct * _span))
 
-    res = normalize_mkv_audio_lossless(vpath, progress_callback=batch_cb, force=False)
+    res = normalize_mkv_audio_lossless(vpath, progress_callback=batch_cb, force=False, orig_info=info)
     if res.get("success"):
         set_video_audio_normalized(vid, normalized=True, size_gb=res.get("size_gb"), mtime=res.get("mtime"))
         reset_video_status(vid, "Áudio YouTube Gold normalizado (100% lossless)!", restore_completed=had_data)
@@ -332,6 +332,7 @@ def _prepare_video_inputs(
 
     # 2. Transcrição Completa + Telemetria + Vozes (+ Normalização em Passada Única se ativa)
     temp_job_dir.mkdir(parents=True, exist_ok=True)
+    source_info = single_pass_prep.get("orig_info") if isinstance(single_pass_prep, dict) else None
     trans_res = run_transcription_pipeline(
         mkv_path,
         temp_job_dir,
@@ -341,6 +342,7 @@ def _prepare_video_inputs(
         extra_context=effective_context,
         norm_output_mkv=norm_output_target,
         separate_tracks=separate_tracks,
+        source_info=source_info,
     )
     segments = trans_res["segments"]
     _reapply_manual_subtitle_edits(video_id, segments, srt_path)
