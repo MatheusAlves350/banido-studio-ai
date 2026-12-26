@@ -15,6 +15,15 @@ router = APIRouter()
 # ==============================================================================
 
 
+def _resolve_diagnostic_job(job_id: int | None = None, video_id: int | None = None):
+    if job_id is not None:
+        return get_job_by_id(job_id)
+    if video_id is not None:
+        return get_latest_job_for_video(video_id)
+    recent = get_job_history(limit=1)
+    return recent[0] if recent else None
+
+
 @router.get("/api/diagnostics/report")
 def get_diagnostic_report(
     job_id: int | None = None,
@@ -26,14 +35,7 @@ def get_diagnostic_report(
     from app.diagnostics import build_diagnostic_report
 
     reconcile_worker_processes()
-    job = None
-    if job_id is not None:
-        job = get_job_by_id(job_id)
-    elif video_id is not None:
-        job = get_latest_job_for_video(video_id)
-    else:
-        recent = get_job_history(limit=1)
-        job = recent[0] if recent else None
+    job = _resolve_diagnostic_job(job_id=job_id, video_id=video_id)
 
     return build_diagnostic_report(
         job=job,
@@ -43,13 +45,17 @@ def get_diagnostic_report(
 
 
 @router.get("/api/diagnostics/package")
-def download_problem_package():
+def download_problem_package(
+    job_id: int | None = None,
+    video_id: int | None = None,
+):
     """F3: gera o .zip "relatório de problema" (sem chaves, vídeos ou caminhos completos)."""
     from app.problem_report import ReportBlocked, build_problem_zip
 
     reconcile_worker_processes()
+    job = _resolve_diagnostic_job(job_id=job_id, video_id=video_id)
     try:
-        data, filename = build_problem_zip()
+        data, filename = build_problem_zip(job=job)
     except ReportBlocked as e:
         raise HTTPException(status_code=500, detail=str(e))
     return Response(
