@@ -46,12 +46,18 @@ def save_notify_webhook(req: WebhookModel):
 @router.post("/api/notify/test")
 def notify_test():
     """Manda um aviso de teste pelos canais ligados, para o usuário conferir se aparece."""
-    result = notifications.notify(
-        "Banido Studio: aviso de teste", "Se você leu isto, os avisos de fim de processamento estão funcionando."
-    )
+    title = "Banido Studio: aviso de teste"
+    text = "Se você leu isto, os avisos de fim de processamento estão funcionando."
+    win_result = notifications.send_windows_toast_result(title, text)
+    win_status = win_result["status"]
+    win_error = win_result.get("error", "")
+    hook = get_setting(notifications.WEBHOOK_SETTING, "")
+    discord_ok = notifications.send_discord(hook, f"**{title}**\n{text}") if hook else False
     return {
         "success": True,
-        "windows": result["windows"],
-        "discord": result["discord"],
-        "discord_configured": bool(get_setting(notifications.WEBHOOK_SETTING, "")),
+        "windows": win_status == "sent",
+        "windows_status": win_status,
+        "windows_error": win_error,
+        "discord": discord_ok,
+        "discord_configured": bool(hook),
     }
