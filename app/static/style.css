@@ -420,14 +420,10 @@ button:disabled { cursor: default; opacity: 0.5; }
 }
 .status-filter-pills {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 5px;
-    overflow-x: auto;
-    scrollbar-width: none;
     padding: 1px 0 2px;
-}
-.status-filter-pills::-webkit-scrollbar {
-    display: none;
 }
 .filter-pill {
     flex-shrink: 0;
