@@ -95,3 +95,18 @@ def test_botao_de_destaque_passa_a_sugestao_para_a_previa():
         encoding="utf-8"
     )
     assert "suggestion: h.suggestion" in js
+
+
+def test_check_highlights_ignora_tipos_estranhos():
+    segments = [{"start": 0.0, "end": 30.0, "text": "oi"}]
+    for data in (
+        {"segments": segments, "highlights": 5},
+        {"segments": 5, "highlights": [_h(1, 20)]},
+        {"segments": segments, "highlights": [3]},
+        {"segments": segments, "highlights": [_h(1, 20)], "hype_scores": 7},
+    ):
+        check_highlights(data)
+
+    misto = {"segments": segments, "highlights": [3, _h(1, 20)]}
+    check_highlights(misto)
+    assert len(misto["highlights"]) == 1
