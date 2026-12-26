@@ -172,6 +172,95 @@ def _build_sample_wav_path(friend_dir: Path, batch_ts: int, ts_tag: int, video_i
     return friend_dir / f"{prefix}{batch_ts}_{ts_tag}s_{idx}.wav"
 
 
+def _harvest_voice_samples_from_mkv(
+    mkv_path: Path,
+    segments: list[dict],
+    *,
+    clean_name: str,
+    speaker_tag: str,
+    friend_name: str,
+    preferred_map: str,
+    min_streams: int,
+    tmp_prefix: str,
+    audio_filter: str | None = None,
+    max_samples: int = 3,
+    video_id: int | None = None,
+) -> dict[str, Any]:
+    friend_dir = vb.VOICE_BANK_DIR / clean_name
+    friend_dir.mkdir(parents=True, exist_ok=True)
+
+    selected = _select_candidate_segments(segments, speaker_tag, friend_name, max_samples=max_samples)
+    if not selected:
+        return {"friend": clean_name, "samples_saved": [], "profile_path": str(friend_dir / "embedding.npy")}
+
+    stream_count, _ = get_audio_stream_count_and_duration(mkv_path)
+    map_spec = preferred_map if stream_count >= min_streams else "0:a:0"
+
+    classifier = vb.get_classifier()
+    saved_files = []
+    collected_embs = []
+    batch_ts = int(time.time())
+    tmp_dir = Path(tempfile.mkdtemp(prefix=tmp_prefix))
+
+    try:
+        for idx, seg in enumerate(selected):
+            dur = max(1.0, float(seg["end"]) - float(seg["start"]))
+            ts_tag = int(seg["start"])
+            out_wav = _build_sample_wav_path(friend_dir, batch_ts, ts_tag, video_id, idx)
+            tmp_wav = tmp_dir / f"clip_{idx}.wav"
+
+            cmd = [
+                "ffmpeg",
+                "-y",
+                "-ss",
+                f"{float(seg['start']):.2f}",
+                "-t",
+                f"{dur:.2f}",
+                "-i",
+                str(mkv_path),
+                "-map",
+                map_spec,
+                "-vn",
+            ]
+            if audio_filter:
+                cmd.extend(["-af", audio_filter])
+            cmd.extend(
+                [
+                    "-ac",
+                    "1",
+                    "-ar",
+                    "16000",
+                    "-c:a",
+                    "pcm_s16le",
+                    str(tmp_wav),
+                ]
+            )
+            try:
+                res = run_silent(cmd, capture_output=True, timeout=60)
+            except subprocess.TimeoutExpired:
+                tmp_wav.unlink(missing_ok=True)
+                continue
+            if res.returncode != 0 or not tmp_wav.exists():
+                continue
+
+            chunk, sr = sf.read(str(tmp_wav), dtype="float32")
+            if len(chunk) < sr * 1.0:
+                continue
+
+            shutil.copyfile(str(tmp_wav), str(out_wav))
+            saved_files.append(str(out_wav.name))
+
+            emb = extract_embedding_for_segment(classifier, chunk, sr)
+            if emb is not None:
+                collected_embs.append(emb)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    _save_embeddings_to_bank(friend_dir, clean_name, collected_embs, saved_files)
+
+    return {"friend": clean_name, "samples_saved": saved_files, "profile_path": str(friend_dir / "embedding.npy")}
+
+
 def harvest_friend_voice_samples_from_mkv(
     mkv_path: Path,
     segments: list[dict],
@@ -188,75 +277,19 @@ def harvest_friend_voice_samples_from_mkv(
     clean_name = resolve_canonical_friend_name(friend_name)
     if not clean_name:
         return {"friend": "", "samples_saved": [], "profile_path": ""}
-    friend_dir = vb.VOICE_BANK_DIR / clean_name
-    friend_dir.mkdir(parents=True, exist_ok=True)
-
-    selected = _select_candidate_segments(segments, speaker_tag, friend_name, max_samples=max_samples)
-    if not selected:
-        return {"friend": clean_name, "samples_saved": [], "profile_path": str(friend_dir / "embedding.npy")}
-
-    stream_count, _ = get_audio_stream_count_and_duration(mkv_path)
-    map_spec = "0:a:2" if stream_count >= 3 else "0:a:0"
-
-    classifier = vb.get_classifier()
-    saved_files = []
-    collected_embs = []
-    batch_ts = int(time.time())
-    tmp_dir = Path(tempfile.mkdtemp(prefix="banido_harvest_"))
-
-    try:
-        for idx, seg in enumerate(selected):
-            dur = max(1.0, float(seg["end"]) - float(seg["start"]))
-            ts_tag = int(seg["start"])
-            out_wav = _build_sample_wav_path(friend_dir, batch_ts, ts_tag, video_id, idx)
-            tmp_wav = tmp_dir / f"clip_{idx}.wav"
-
-            cmd = [
-                "ffmpeg",
-                "-y",
-                "-ss",
-                f"{float(seg['start']):.2f}",
-                "-t",
-                f"{dur:.2f}",
-                "-i",
-                str(mkv_path),
-                "-map",
-                map_spec,
-                "-vn",
-                "-af",
-                DISCORD_NORM_FILTER,
-                "-ac",
-                "1",
-                "-ar",
-                "16000",
-                "-c:a",
-                "pcm_s16le",
-                str(tmp_wav),
-            ]
-            try:
-                res = run_silent(cmd, capture_output=True, timeout=60)
-            except subprocess.TimeoutExpired:
-                tmp_wav.unlink(missing_ok=True)
-                continue
-            if res.returncode != 0 or not tmp_wav.exists():
-                continue
-
-            chunk, sr = sf.read(str(tmp_wav), dtype="float32")
-            if len(chunk) < sr * 1.0:
-                continue
-
-            shutil.copyfile(str(tmp_wav), str(out_wav))
-            saved_files.append(str(out_wav.name))
-
-            emb = extract_embedding_for_segment(classifier, chunk, sr)
-            if emb is not None:
-                collected_embs.append(emb)
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-
-    _save_embeddings_to_bank(friend_dir, clean_name, collected_embs, saved_files)
-
-    return {"friend": clean_name, "samples_saved": saved_files, "profile_path": str(friend_dir / "embedding.npy")}
+    return _harvest_voice_samples_from_mkv(
+        mkv_path,
+        segments,
+        clean_name=clean_name,
+        speaker_tag=speaker_tag,
+        friend_name=friend_name,
+        preferred_map="0:a:2",
+        min_streams=3,
+        tmp_prefix="banido_harvest_",
+        audio_filter=DISCORD_NORM_FILTER,
+        max_samples=max_samples,
+        video_id=video_id,
+    )
 
 
 def harvest_host_voice_samples_from_mkv(
@@ -269,73 +302,19 @@ def harvest_host_voice_samples_from_mkv(
     Versão ultrarrápida para salvar amostras da voz do anfitrião direto da Faixa 2 do MKV (0:a:1).
     """
     clean_name = resolve_canonical_friend_name(HOST_SPEAKER_NAME) or HOST_SPEAKER_NAME
-    friend_dir = vb.VOICE_BANK_DIR / clean_name
-    friend_dir.mkdir(parents=True, exist_ok=True)
-
-    selected = _select_candidate_segments(segments, HOST_SPEAKER_NAME, clean_name, max_samples=max_samples)
-    if not selected:
-        return {"friend": clean_name, "samples_saved": [], "profile_path": str(friend_dir / "embedding.npy")}
-
-    stream_count, _ = get_audio_stream_count_and_duration(mkv_path)
-    map_spec = "0:a:1" if stream_count >= 2 else "0:a:0"
-
-    classifier = vb.get_classifier()
-    saved_files = []
-    collected_embs = []
-    batch_ts = int(time.time())
-    tmp_dir = Path(tempfile.mkdtemp(prefix="banido_harvest_host_"))
-
-    try:
-        for idx, seg in enumerate(selected):
-            dur = max(1.0, float(seg["end"]) - float(seg["start"]))
-            ts_tag = int(seg["start"])
-            out_wav = _build_sample_wav_path(friend_dir, batch_ts, ts_tag, video_id, idx)
-            tmp_wav = tmp_dir / f"clip_{idx}.wav"
-
-            cmd = [
-                "ffmpeg",
-                "-y",
-                "-ss",
-                f"{float(seg['start']):.2f}",
-                "-t",
-                f"{dur:.2f}",
-                "-i",
-                str(mkv_path),
-                "-map",
-                map_spec,
-                "-vn",
-                "-ac",
-                "1",
-                "-ar",
-                "16000",
-                "-c:a",
-                "pcm_s16le",
-                str(tmp_wav),
-            ]
-            try:
-                res = run_silent(cmd, capture_output=True, timeout=60)
-            except subprocess.TimeoutExpired:
-                tmp_wav.unlink(missing_ok=True)
-                continue
-            if res.returncode != 0 or not tmp_wav.exists():
-                continue
-
-            chunk, sr = sf.read(str(tmp_wav), dtype="float32")
-            if len(chunk) < sr * 1.0:
-                continue
-
-            shutil.copyfile(str(tmp_wav), str(out_wav))
-            saved_files.append(str(out_wav.name))
-
-            emb = extract_embedding_for_segment(classifier, chunk, sr)
-            if emb is not None:
-                collected_embs.append(emb)
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-
-    _save_embeddings_to_bank(friend_dir, clean_name, collected_embs, saved_files)
-
-    return {"friend": clean_name, "samples_saved": saved_files, "profile_path": str(friend_dir / "embedding.npy")}
+    return _harvest_voice_samples_from_mkv(
+        mkv_path,
+        segments,
+        clean_name=clean_name,
+        speaker_tag=HOST_SPEAKER_NAME,
+        friend_name=clean_name,
+        preferred_map="0:a:1",
+        min_streams=2,
+        tmp_prefix="banido_harvest_host_",
+        audio_filter=None,
+        max_samples=max_samples,
+        video_id=video_id,
+    )
 
 
 def rebuild_voice_bank_from_folders(friend_name: str | None = None) -> dict[str, Any]:

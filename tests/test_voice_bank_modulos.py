@@ -198,3 +198,263 @@ def test_cluster_4000_segmentos_detecta_locutor_tardio_classifica_todos_e_limita
     peak_500_mib = peak_500 / (1024 * 1024)
     assert peak_4k_mib < 15.0, f"pico tracemalloc alto demais: {peak_4k_mib:.2f} MiB (500={peak_500_mib:.2f} MiB)"
     assert dt_4k < max(1.0, dt_500 * 15.0), f"tempo 4k alto demais: {dt_4k:.3f}s (500={dt_500:.3f}s)"
+
+
+def test_harvest_friend_mkv_usa_faixa_discord_filtro_e_limpa_temporario(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from app import voice_bank as vb
+    from app import voice_bank_samples as vbs
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes")
+    monkeypatch.setattr(vbs, "get_audio_stream_count_and_duration", lambda p: (3, 120.0))
+    monkeypatch.setattr(vb, "get_classifier", lambda: object())
+    monkeypatch.setattr(
+        vbs,
+        "extract_embedding_for_segment",
+        lambda clf, chunk, sr: _unit_vec(16, {0: 1.0}),
+    )
+
+    cmds: list[list[str]] = []
+    tmp_dirs: list[Path] = []
+
+    def fake_run_silent(cmd, capture_output=True, timeout=None):
+        cmds.append(list(cmd))
+        out_wav = Path(cmd[-1])
+        tmp_dirs.append(out_wav.parent)
+        out_wav.write_bytes(b"RIFF-fake-wav")
+        return type("Res", (), {"returncode": 0, "stdout": b"", "stderr": b""})()
+
+    monkeypatch.setattr(vbs, "run_silent", fake_run_silent)
+    monkeypatch.setattr(vbs.sf, "read", lambda path, dtype="float32": (np.ones(32000, dtype=np.float32), 16000))
+
+    mkv = tmp_path / "gravacao.mkv"
+    mkv.write_bytes(b"mkv")
+    segs = [{"start": 10.0, "end": 13.5, "speaker": "Voz_1", "cluster_tag": "Voz_1", "text": "fala do amigo"}]
+
+    res = vbs.harvest_friend_voice_samples_from_mkv(mkv, segs, "Voz_1", "Kaio", max_samples=2, video_id=7)
+
+    assert res["friend"] == "Kaio"
+    assert len(res["samples_saved"]) == 1
+    assert res["samples_saved"][0].startswith("amostra_v7_")
+    assert (vb.VOICE_BANK_DIR / "Kaio" / res["samples_saved"][0]).is_file()
+    assert (vb.VOICE_BANK_DIR / "Kaio" / "embedding.npy").is_file()
+    assert (vb.VOICE_BANK_DIR / "Kaio" / "embeddings_bank.npy").is_file()
+    assert (vb.VOICE_BANK_DIR / "Kaio" / "profile_meta.json").is_file()
+
+    assert len(cmds) == 1
+    cmd = cmds[0]
+    assert cmd[cmd.index("-map") + 1] == "0:a:2"
+    assert "-af" in cmd
+    assert cmd[cmd.index("-af") + 1] == vbs.DISCORD_NORM_FILTER
+    assert tmp_dirs[0].name.startswith("banido_harvest_")
+    assert not tmp_dirs[0].exists()
+
+
+def test_harvest_host_mkv_usa_faixa_host_sem_filtro_e_limpa_temporario(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from app import voice_bank as vb
+    from app import voice_bank_samples as vbs
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes")
+    monkeypatch.setattr(vbs, "get_audio_stream_count_and_duration", lambda p: (2, 90.0))
+    monkeypatch.setattr(vb, "get_classifier", lambda: object())
+    monkeypatch.setattr(
+        vbs,
+        "extract_embedding_for_segment",
+        lambda clf, chunk, sr: _unit_vec(16, {1: 1.0}),
+    )
+
+    cmds: list[list[str]] = []
+    tmp_dirs: list[Path] = []
+
+    def fake_run_silent(cmd, capture_output=True, timeout=None):
+        cmds.append(list(cmd))
+        out_wav = Path(cmd[-1])
+        tmp_dirs.append(out_wav.parent)
+        out_wav.write_bytes(b"RIFF-fake-host-wav")
+        return type("Res", (), {"returncode": 0, "stdout": b"", "stderr": b""})()
+
+    monkeypatch.setattr(vbs, "run_silent", fake_run_silent)
+    monkeypatch.setattr(vbs.sf, "read", lambda path, dtype="float32": (np.ones(32000, dtype=np.float32), 16000))
+
+    mkv = tmp_path / "gravacao.mkv"
+    mkv.write_bytes(b"mkv")
+    segs = [{"start": 5.0, "end": 8.5, "speaker": vbs.HOST_SPEAKER_NAME, "text": "fala do host"}]
+
+    res = vbs.harvest_host_voice_samples_from_mkv(mkv, segs, max_samples=2)
+
+    assert res["friend"] == vbs.HOST_SPEAKER_NAME
+    assert len(res["samples_saved"]) == 1
+    assert (vb.VOICE_BANK_DIR / res["friend"] / res["samples_saved"][0]).is_file()
+    assert (vb.VOICE_BANK_DIR / res["friend"] / "embedding.npy").is_file()
+
+    assert len(cmds) == 1
+    cmd = cmds[0]
+    assert cmd[cmd.index("-map") + 1] == "0:a:1"
+    assert "-af" not in cmd
+    assert tmp_dirs[0].name.startswith("banido_harvest_host_")
+    assert not tmp_dirs[0].exists()
+
+
+@pytest.mark.parametrize(
+    ("mode", "stream_count", "expected_map"),
+    [
+        ("friend", 2, "0:a:0"),
+        ("host", 1, "0:a:0"),
+    ],
+)
+def test_harvest_mkv_fallback_de_stream_para_0_a_0(tmp_path, monkeypatch, mode, stream_count, expected_map):
+    from pathlib import Path
+
+    from app import voice_bank as vb
+    from app import voice_bank_samples as vbs
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes")
+    monkeypatch.setattr(vbs, "get_audio_stream_count_and_duration", lambda p: (stream_count, 60.0))
+    monkeypatch.setattr(vb, "get_classifier", lambda: object())
+    monkeypatch.setattr(vbs, "extract_embedding_for_segment", lambda clf, chunk, sr: _unit_vec(16, {0: 1.0}))
+
+    captured_maps: list[str] = []
+
+    def fake_run_silent(cmd, capture_output=True, timeout=None):
+        captured_maps.append(cmd[cmd.index("-map") + 1])
+        Path(cmd[-1]).write_bytes(b"RIFF")
+        return type("Res", (), {"returncode": 0, "stdout": b"", "stderr": b""})()
+
+    monkeypatch.setattr(vbs, "run_silent", fake_run_silent)
+    monkeypatch.setattr(vbs.sf, "read", lambda path, dtype="float32": (np.ones(24000, dtype=np.float32), 16000))
+
+    mkv = tmp_path / "gravacao.mkv"
+    mkv.write_bytes(b"mkv")
+    if mode == "friend":
+        segs = [{"start": 1.0, "end": 4.0, "speaker": "Voz_1", "text": "fala"}]
+        res = vbs.harvest_friend_voice_samples_from_mkv(mkv, segs, "Voz_1", "Kaio", max_samples=1)
+    else:
+        segs = [{"start": 1.0, "end": 4.0, "speaker": vbs.HOST_SPEAKER_NAME, "text": "fala"}]
+        res = vbs.harvest_host_voice_samples_from_mkv(mkv, segs, max_samples=1)
+
+    assert captured_maps == [expected_map]
+    assert len(res["samples_saved"]) == 1
+
+
+def test_harvest_mkv_pula_clipes_curtos_e_falhas_ffmpeg(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from app import voice_bank as vb
+    from app import voice_bank_samples as vbs
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes")
+    monkeypatch.setattr(vbs, "get_audio_stream_count_and_duration", lambda p: (3, 120.0))
+    monkeypatch.setattr(vb, "get_classifier", lambda: object())
+
+    emb_calls = []
+    monkeypatch.setattr(
+        vbs,
+        "extract_embedding_for_segment",
+        lambda clf, chunk, sr: emb_calls.append(len(chunk)) or _unit_vec(16, {2: 1.0}),
+    )
+
+    call_idx = {"n": 0}
+
+    def fake_run_silent(cmd, capture_output=True, timeout=None):
+        idx = call_idx["n"]
+        call_idx["n"] += 1
+        if idx == 0:
+            # Simula falha do ffmpeg
+            return type("Res", (), {"returncode": 1, "stdout": b"", "stderr": b"err"})()
+        Path(cmd[-1]).write_bytes(b"RIFF")
+        return type("Res", (), {"returncode": 0, "stdout": b"", "stderr": b""})()
+
+    read_idx = {"n": 0}
+
+    def fake_sf_read(path, dtype="float32"):
+        idx = read_idx["n"]
+        read_idx["n"] += 1
+        if idx == 0:
+            # Clipe curto (< 1.0s)
+            return np.ones(8000, dtype=np.float32), 16000
+        # Clipe válido (2.0s)
+        return np.ones(32000, dtype=np.float32), 16000
+
+    monkeypatch.setattr(vbs, "run_silent", fake_run_silent)
+    monkeypatch.setattr(vbs.sf, "read", fake_sf_read)
+
+    mkv = tmp_path / "gravacao.mkv"
+    mkv.write_bytes(b"mkv")
+    segs = [
+        {"start": 1.0, "end": 5.0, "speaker": "Voz_1", "text": "a"},
+        {"start": 10.0, "end": 14.0, "speaker": "Voz_1", "text": "b"},
+        {"start": 20.0, "end": 24.0, "speaker": "Voz_1", "text": "c"},
+    ]
+
+    res = vbs.harvest_friend_voice_samples_from_mkv(mkv, segs, "Voz_1", "Kaio", max_samples=3)
+    assert len(res["samples_saved"]) == 1
+    assert emb_calls == [32000]
+
+
+def test_harvest_mkv_nome_vazio_e_sem_segmentos_retornam_antecipadamente(tmp_path, monkeypatch):
+    from app import voice_bank as vb
+    from app import voice_bank_samples as vbs
+
+    bank_dir = tmp_path / "vozes"
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", bank_dir)
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("Não deve consultar stream nem classificador quando retorna antecipadamente")
+
+    monkeypatch.setattr(vbs, "get_audio_stream_count_and_duration", _boom)
+    monkeypatch.setattr(vb, "get_classifier", _boom)
+
+    mkv = tmp_path / "gravacao.mkv"
+    mkv.write_bytes(b"mkv")
+
+    res_empty = vbs.harvest_friend_voice_samples_from_mkv(mkv, [], "Voz_1", "   ")
+    assert res_empty == {"friend": "", "samples_saved": [], "profile_path": ""}
+    assert not bank_dir.exists()
+
+    res_no_seg_friend = vbs.harvest_friend_voice_samples_from_mkv(mkv, [], "Voz_1", "Kaio")
+    assert res_no_seg_friend["friend"] == "Kaio"
+    assert res_no_seg_friend["samples_saved"] == []
+    assert (bank_dir / "Kaio").is_dir()
+
+    res_no_seg_host = vbs.harvest_host_voice_samples_from_mkv(mkv, [])
+    assert res_no_seg_host["friend"] == vbs.HOST_SPEAKER_NAME
+    assert res_no_seg_host["samples_saved"] == []
+    assert (bank_dir / vbs.HOST_SPEAKER_NAME).is_dir()
+
+
+def test_harvest_mkv_limpa_temporario_mesmo_quando_leitura_lanca_excecao(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from app import voice_bank as vb
+    from app import voice_bank_samples as vbs
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes")
+    monkeypatch.setattr(vbs, "get_audio_stream_count_and_duration", lambda p: (2, 60.0))
+    monkeypatch.setattr(vb, "get_classifier", lambda: object())
+
+    created_tmp_dirs: list[Path] = []
+
+    def fake_run_silent(cmd, capture_output=True, timeout=None):
+        out_wav = Path(cmd[-1])
+        created_tmp_dirs.append(out_wav.parent)
+        out_wav.write_bytes(b"RIFF")
+        return type("Res", (), {"returncode": 0, "stdout": b"", "stderr": b""})()
+
+    def fake_sf_read(path, dtype="float32"):
+        raise RuntimeError("falha simulada na leitura do wav")
+
+    monkeypatch.setattr(vbs, "run_silent", fake_run_silent)
+    monkeypatch.setattr(vbs.sf, "read", fake_sf_read)
+
+    mkv = tmp_path / "gravacao.mkv"
+    mkv.write_bytes(b"mkv")
+    segs = [{"start": 2.0, "end": 6.0, "speaker": vbs.HOST_SPEAKER_NAME, "text": "fala do host"}]
+
+    with pytest.raises(RuntimeError, match="falha simulada"):
+        vbs.harvest_host_voice_samples_from_mkv(mkv, segs, max_samples=1)
+
+    assert len(created_tmp_dirs) == 1
+    assert not created_tmp_dirs[0].exists()
