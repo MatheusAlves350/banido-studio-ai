@@ -222,14 +222,8 @@ def _resolve_video_paths(video: dict[str, Any]) -> tuple[Path, Path]:
     return mkv_path, srt_path
 
 
-def _apply_speaker_assignments(
-    video_id: int,
-    raw_assignments: list[tuple[str, str]],
-) -> dict[str, Any]:
-    """
-    Aplica uma ou mais confirmações de falantes em uma única operação,
-    exportando .srt, regenerando prompts/descrição e gravando recibo de desfazer uma única vez.
-    """
+def _validate_speaker_assignments(raw_assignments: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Valida os pares (speaker_tag, friend_name) e resolve os nomes canônicos."""
     if not raw_assignments:
         raise HTTPException(status_code=400, detail="Informe ao menos um falante para confirmar.")
 
@@ -242,7 +236,278 @@ def _apply_speaker_assignments(
         if not clean_name:
             raise HTTPException(status_code=400, detail="Informe um nome válido para o participante.")
         validated.append((tag, clean_name))
+    return validated
 
+
+def _harvest_speaker_samples(
+    validated: list[tuple[str, str]],
+    mkv_path: Path,
+    snapshot_segments: list[dict[str, Any]],
+    video_id: int,
+) -> list[tuple[dict[str, Any], dict[str, Any] | None]]:
+    """Executa a coleta isolada de amostras de voz para cada falante validado."""
+    harvests: list[tuple[dict[str, Any], dict[str, Any] | None]] = []
+    for speaker_tag, clean_name in validated:
+        res: dict[str, Any] = {}
+        error: dict[str, Any] | None = None
+        try:
+            res = _run_voice_harvest_subprocess(
+                mode="friend",
+                mkv_path=mkv_path,
+                segments=snapshot_segments,
+                speaker_tag=speaker_tag,
+                friend_name=clean_name,
+                max_samples=3,
+                video_id=video_id,
+            )
+        except Exception as e:
+            print(f"[VOZES] Erro no harvest manual isolado: {e}")
+            raw_err = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+            info = explain(raw_err)
+            if not info["known"]:
+                info = explain(f"Erro ao salvar amostras de voz: {raw_err}")
+                info["technical"] = raw_err
+            error = info
+        harvests.append((res, error))
+    return harvests
+
+
+def _rename_matching_segments(
+    segments: list[dict[str, Any]],
+    speaker_tag: str,
+    clean_name: str,
+    previous_segments_map: dict[int, dict[str, Any]],
+) -> int:
+    """Atualiza o falante dos segmentos correspondentes e registra snapshot anterior."""
+    tag_lower = speaker_tag.lower()
+    updated_count = 0
+    for seg_idx, seg in enumerate(segments):
+        c_tag = str(seg.get("cluster_tag", "")).strip().lower()
+        spk = str(seg.get("speaker", "")).strip().lower()
+        if c_tag == tag_lower or spk == tag_lower:
+            if seg_idx not in previous_segments_map:
+                previous_segments_map[seg_idx] = {
+                    "index": seg_idx,
+                    "speaker": seg.get("speaker"),
+                    "cluster_tag": seg.get("cluster_tag"),
+                }
+            if not seg.get("cluster_tag"):
+                seg["cluster_tag"] = speaker_tag
+            seg["speaker"] = clean_name
+            updated_count += 1
+    return updated_count
+
+
+def _mark_speaker_sample_confirmed(samples_dict: Any, speaker_tag: str, clean_name: str) -> None:
+    """Marca os metadados da amostra do falante como confirmados manualmente."""
+    if isinstance(samples_dict, dict) and isinstance(samples_dict.get(speaker_tag), dict):
+        samples_dict[speaker_tag]["known"] = True
+        samples_dict[speaker_tag]["confirmed_manually"] = True
+        samples_dict[speaker_tag]["confirmed_name"] = clean_name
+        samples_dict[speaker_tag]["avg_confidence"] = 1.0
+
+
+def _mutate_video_for_confirmations(
+    ai_data: dict[str, Any],
+    validated: list[tuple[str, str]],
+    harvests: list[tuple[dict[str, Any], dict[str, Any] | None]],
+) -> tuple[dict[str, Any], list[dict[str, Any]], int, int]:
+    """Atualiza segmentos e metadados do vídeo e registra o recibo de desfazimento."""
+    segments = ai_data.get("segments", [])
+    if not isinstance(ai_data.get("speaker_mapping"), dict):
+        ai_data["speaker_mapping"] = {}
+    speaker_mapping = ai_data["speaker_mapping"]
+    samples_dict = ai_data.get("speaker_samples")
+
+    previous_segments_map: dict[int, dict[str, Any]] = {}
+    previous_speaker_samples: dict[str, Any] = {}
+    previous_speaker_mapping: dict[str, Any] = {}
+    saved_files_records: list[dict[str, Any]] = []
+    confirmed_items: list[dict[str, Any]] = []
+    total_updated_segments = 0
+    total_samples_saved = 0
+
+    for (speaker_tag, clean_name), (harvest_res, harvest_error) in zip(validated, harvests, strict=True):
+        if speaker_tag not in previous_speaker_mapping:
+            previous_speaker_mapping[speaker_tag] = copy.deepcopy(speaker_mapping.get(speaker_tag, _MISSING_SENTINEL))
+        if isinstance(samples_dict, dict) and speaker_tag not in previous_speaker_samples:
+            previous_speaker_samples[speaker_tag] = copy.deepcopy(samples_dict.get(speaker_tag, _MISSING_SENTINEL))
+
+        updated_count = _rename_matching_segments(segments, speaker_tag, clean_name, previous_segments_map)
+        saved_list = list(harvest_res.get("samples_saved") or []) if isinstance(harvest_res, dict) else []
+        if saved_list:
+            saved_files_records.append(
+                {
+                    "friend_name": str(harvest_res.get("friend") or clean_name),
+                    "filenames": saved_list,
+                }
+            )
+            total_samples_saved += len(saved_list)
+
+        speaker_mapping[speaker_tag] = f"{clean_name} (Confirmado manualmente)"
+        _mark_speaker_sample_confirmed(samples_dict, speaker_tag, clean_name)
+
+        total_updated_segments += updated_count
+        confirmed_items.append(
+            {
+                "speaker_tag": speaker_tag,
+                "friend_name": clean_name,
+                "updated_segments": updated_count,
+                "harvest": harvest_res,
+                "harvest_ok": harvest_error is None,
+                "harvest_error": harvest_error,
+            }
+        )
+
+    receipt = {
+        "id": uuid.uuid4().hex[:12],
+        "created_at": int(time.time()),
+        "assignments": [{"speaker_tag": t, "friend_name": n} for t, n in validated],
+        "previous_segments": [previous_segments_map[k] for k in sorted(previous_segments_map.keys())],
+        "previous_speaker_samples": previous_speaker_samples,
+        "previous_speaker_mapping": previous_speaker_mapping,
+        "saved_files": saved_files_records,
+    }
+    history = ai_data.get("speaker_confirm_history")
+    if not isinstance(history, list):
+        history = []
+    history.append(receipt)
+    ai_data["speaker_confirm_history"] = history[-MAX_CONFIRM_HISTORY:]
+
+    return receipt, confirmed_items, total_updated_segments, total_samples_saved
+
+
+def _persist_video_speaker_changes(
+    video_id: int,
+    video: dict[str, Any],
+    srt_path: Path,
+    busy_action_desc: str | None = None,
+) -> None:
+    """Reexporta legenda .srt, regenera prompt/descrição e persiste o resultado no banco."""
+    ai_data = video["data"]
+    segments = ai_data.get("segments", [])
+
+    export_srt_file(segments, srt_path)
+    ai_data["raw_transcript_prompt"] = format_transcript_for_ai(
+        segments,
+        ai_data.get("hype_scores", []),
+        manual_game=ai_data.get("main_game", video.get("game_name", "")),
+        known_friends=list_known_voice_names(exclude_host=False),
+        extra_context=video.get("session_context", ""),
+    )
+    ai_data["youtube_description"] = build_youtube_description(ai_data)
+
+    if busy_action_desc:
+        _ensure_not_busy(video_id, busy_action_desc)
+    save_video_result(
+        video_id=video_id,
+        game_name=video.get("game_name", ""),
+        duration=video.get("duration_sec", 0.0),
+        mosaic_path=video.get("mosaic_path", ""),
+        srt_path=str(srt_path),
+        ai_data=ai_data,
+    )
+
+
+def _find_confirm_receipt_index(history: list[Any], receipt_id: str | None) -> int:
+    """Localiza o índice do recibo solicitado ou do recibo mais recente no histórico."""
+    if not receipt_id:
+        return len(history) - 1
+    for idx in range(len(history) - 1, -1, -1):
+        if isinstance(history[idx], dict) and history[idx].get("id") == receipt_id:
+            return idx
+    raise HTTPException(status_code=404, detail="Recibo de confirmação não encontrado.")
+
+
+def _restore_dict_snapshot(target: Any, snapshot: dict[str, Any] | None) -> None:
+    """Restaura um dicionário a partir de um snapshot que usa `_MISSING_SENTINEL`."""
+    if not isinstance(target, dict):
+        return
+    for tag, prev_val in (snapshot or {}).items():
+        if prev_val == _MISSING_SENTINEL:
+            target.pop(tag, None)
+        else:
+            target[tag] = prev_val
+
+
+def _pop_and_restore_confirm_receipt(ai_data: dict[str, Any], receipt_id: str | None) -> tuple[dict[str, Any], int]:
+    """Remove o recibo do histórico e restaura segmentos, speaker_samples e speaker_mapping."""
+    history = ai_data.get("speaker_confirm_history")
+    if not isinstance(history, list) or not history:
+        raise HTTPException(status_code=404, detail="Nenhuma confirmação recente para desfazer.")
+
+    receipt_idx = _find_confirm_receipt_index(history, receipt_id)
+    receipt = history.pop(receipt_idx)
+    segments = ai_data.get("segments", [])
+
+    restored_segments = 0
+    for prev in receipt.get("previous_segments") or []:
+        idx = prev.get("index")
+        if isinstance(idx, int) and 0 <= idx < len(segments):
+            if prev.get("speaker") is None:
+                segments[idx].pop("speaker", None)
+            else:
+                segments[idx]["speaker"] = prev["speaker"]
+            if prev.get("cluster_tag") is None:
+                segments[idx].pop("cluster_tag", None)
+            else:
+                segments[idx]["cluster_tag"] = prev["cluster_tag"]
+            restored_segments += 1
+
+    _restore_dict_snapshot(ai_data.get("speaker_samples"), receipt.get("previous_speaker_samples"))
+    _restore_dict_snapshot(ai_data.get("speaker_mapping"), receipt.get("previous_speaker_mapping"))
+    return receipt, restored_segments
+
+
+def _cleanup_and_rebuild_undone_samples(
+    saved_files: list[dict[str, Any]] | None,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Exclui amostras .wav da confirmação desfeita e reconstrói embeddings dos perfis afetados."""
+    removed_files: list[dict[str, Any]] = []
+    affected_friends_to_rebuild: list[str] = []
+    seen_friends: set[str] = set()
+
+    for rec in saved_files or []:
+        raw_friend = str(rec.get("friend_name") or "")
+        fnames = [str(f) for f in (rec.get("filenames") or []) if f]
+        clean_friend = resolve_canonical_friend_name(raw_friend)
+        if not clean_friend or not fnames:
+            continue
+        try:
+            del_res = delete_voice_bank_samples(clean_friend, fnames)
+        except (FileNotFoundError, ValueError):
+            continue
+        if del_res["deleted_files"]:
+            removed_files.append(
+                {
+                    "friend_name": del_res["friend"],
+                    "filenames": del_res["deleted_files"],
+                }
+            )
+        if del_res["remaining_wavs"] > 0 and del_res["friend"] not in seen_friends:
+            seen_friends.add(del_res["friend"])
+            affected_friends_to_rebuild.append(del_res["friend"])
+
+    rebuilt_friends: list[str] = []
+    for friend in affected_friends_to_rebuild:
+        try:
+            _run_voice_rebuild_subprocess(friend_name=friend)
+            rebuilt_friends.append(friend)
+        except Exception as e:
+            print(f"[VOZES] Aviso ao reconstruir embeddings após desfazer ({friend}): {e}")
+
+    return removed_files, rebuilt_friends
+
+
+def _apply_speaker_assignments(
+    video_id: int,
+    raw_assignments: list[tuple[str, str]],
+) -> dict[str, Any]:
+    """
+    Aplica uma ou mais confirmações de falantes em uma única operação,
+    exportando .srt, regenerando prompts/descrição e gravando recibo de desfazer uma única vez.
+    """
+    validated = _validate_speaker_assignments(raw_assignments)
     _ensure_not_busy(video_id, "confirmar vozes neste vídeo")
 
     # Três fases sob RESTORE_RWLOCK compartilhado para nunca segurar o lock por vídeo
@@ -258,30 +523,8 @@ def _apply_speaker_assignments(
             snapshot_segments = [dict(seg) for seg in video["data"].get("segments", [])]
 
         # Fase 2: coleta as amostras de voz sem bloquear edições de transcrição
-        harvests: list[tuple[dict[str, Any], dict[str, Any] | None]] = []
         with VOICE_BANK_LOCK:
-            for speaker_tag, clean_name in validated:
-                res: dict[str, Any] = {}
-                error: dict[str, Any] | None = None
-                try:
-                    res = _run_voice_harvest_subprocess(
-                        mode="friend",
-                        mkv_path=mkv_path,
-                        segments=snapshot_segments,
-                        speaker_tag=speaker_tag,
-                        friend_name=clean_name,
-                        max_samples=3,
-                        video_id=video_id,
-                    )
-                except Exception as e:
-                    print(f"[VOZES] Erro no harvest manual isolado: {e}")
-                    raw_err = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
-                    info = explain(raw_err)
-                    if not info["known"]:
-                        info = explain(f"Erro ao salvar amostras de voz: {raw_err}")
-                        info["technical"] = raw_err
-                    error = info
-                harvests.append((res, error))
+            harvests = _harvest_speaker_samples(validated, mkv_path, snapshot_segments, video_id)
 
         # Fase 3: recarrega o estado atual e aplica a renomeação
         with get_video_lock(video_id):
@@ -290,121 +533,15 @@ def _apply_speaker_assignments(
             if not video or "data" not in video:
                 raise HTTPException(status_code=404, detail="Vídeo não encontrado")
 
-            ai_data = video["data"]
-            segments = ai_data.get("segments", [])
-
-            mkv_path, srt_path = _resolve_video_paths(video)
-
-            if not isinstance(ai_data.get("speaker_mapping"), dict):
-                ai_data["speaker_mapping"] = {}
-            samples_dict = ai_data.get("speaker_samples")
-
-            previous_segments_map: dict[int, dict[str, Any]] = {}
-            previous_speaker_samples: dict[str, Any] = {}
-            previous_speaker_mapping: dict[str, Any] = {}
-            saved_files_records: list[dict[str, Any]] = []
-            confirmed_items: list[dict[str, Any]] = []
-            total_updated_segments = 0
-            total_samples_saved = 0
-
-            for (speaker_tag, clean_name), (harvest_res, harvest_error) in zip(validated, harvests, strict=True):
-                tag_lower = speaker_tag.lower()
-                updated_count = 0
-
-                if speaker_tag not in previous_speaker_mapping:
-                    previous_speaker_mapping[speaker_tag] = (
-                        copy.deepcopy(ai_data["speaker_mapping"][speaker_tag])
-                        if speaker_tag in ai_data["speaker_mapping"]
-                        else _MISSING_SENTINEL
-                    )
-                if isinstance(samples_dict, dict) and speaker_tag not in previous_speaker_samples:
-                    previous_speaker_samples[speaker_tag] = (
-                        copy.deepcopy(samples_dict[speaker_tag]) if speaker_tag in samples_dict else _MISSING_SENTINEL
-                    )
-
-                for seg_idx, seg in enumerate(segments):
-                    c_tag = str(seg.get("cluster_tag", "")).strip().lower()
-                    spk = str(seg.get("speaker", "")).strip().lower()
-                    if c_tag == tag_lower or spk == tag_lower:
-                        if seg_idx not in previous_segments_map:
-                            previous_segments_map[seg_idx] = {
-                                "index": seg_idx,
-                                "speaker": seg.get("speaker"),
-                                "cluster_tag": seg.get("cluster_tag"),
-                            }
-                        if not seg.get("cluster_tag"):
-                            seg["cluster_tag"] = speaker_tag
-                        seg["speaker"] = clean_name
-                        updated_count += 1
-
-                saved_list = list(harvest_res.get("samples_saved") or []) if isinstance(harvest_res, dict) else []
-                if saved_list:
-                    saved_files_records.append(
-                        {
-                            "friend_name": str(harvest_res.get("friend") or clean_name),
-                            "filenames": saved_list,
-                        }
-                    )
-                    total_samples_saved += len(saved_list)
-
-                ai_data["speaker_mapping"][speaker_tag] = f"{clean_name} (Confirmado manualmente)"
-
-                if (
-                    isinstance(samples_dict, dict)
-                    and speaker_tag in samples_dict
-                    and isinstance(samples_dict[speaker_tag], dict)
-                ):
-                    samples_dict[speaker_tag]["known"] = True
-                    samples_dict[speaker_tag]["confirmed_manually"] = True
-                    samples_dict[speaker_tag]["confirmed_name"] = clean_name
-                    samples_dict[speaker_tag]["avg_confidence"] = 1.0
-
-                total_updated_segments += updated_count
-                confirmed_items.append(
-                    {
-                        "speaker_tag": speaker_tag,
-                        "friend_name": clean_name,
-                        "updated_segments": updated_count,
-                        "harvest": harvest_res,
-                        "harvest_ok": harvest_error is None,
-                        "harvest_error": harvest_error,
-                    }
-                )
-
-            export_srt_file(segments, srt_path)
-
-            receipt = {
-                "id": uuid.uuid4().hex[:12],
-                "created_at": int(time.time()),
-                "assignments": [{"speaker_tag": t, "friend_name": n} for t, n in validated],
-                "previous_segments": [previous_segments_map[k] for k in sorted(previous_segments_map.keys())],
-                "previous_speaker_samples": previous_speaker_samples,
-                "previous_speaker_mapping": previous_speaker_mapping,
-                "saved_files": saved_files_records,
-            }
-            history = ai_data.get("speaker_confirm_history")
-            if not isinstance(history, list):
-                history = []
-            history.append(receipt)
-            ai_data["speaker_confirm_history"] = history[-MAX_CONFIRM_HISTORY:]
-
-            ai_data["raw_transcript_prompt"] = format_transcript_for_ai(
-                segments,
-                ai_data.get("hype_scores", []),
-                manual_game=ai_data.get("main_game", video.get("game_name", "")),
-                known_friends=list_known_voice_names(exclude_host=False),
-                extra_context=video.get("session_context", ""),
+            _, srt_path = _resolve_video_paths(video)
+            receipt, confirmed_items, total_updated_segments, total_samples_saved = _mutate_video_for_confirmations(
+                video["data"], validated, harvests
             )
-            ai_data["youtube_description"] = build_youtube_description(ai_data)
-
-            _ensure_not_busy(video_id, "confirmar vozes neste vídeo")
-            save_video_result(
+            _persist_video_speaker_changes(
                 video_id=video_id,
-                game_name=video.get("game_name", ""),
-                duration=video.get("duration_sec", 0.0),
-                mosaic_path=video.get("mosaic_path", ""),
-                srt_path=str(srt_path),
-                ai_data=ai_data,
+                video=video,
+                srt_path=srt_path,
+                busy_action_desc="confirmar vozes neste vídeo",
             )
 
     return {
@@ -459,110 +596,12 @@ def undo_speaker_confirmation(req: SpeakerUndoRequest):
         if not video or "data" not in video:
             raise HTTPException(status_code=404, detail="Vídeo não encontrado")
 
-        ai_data = video["data"]
-        history = ai_data.get("speaker_confirm_history")
-        if not isinstance(history, list) or not history:
-            raise HTTPException(status_code=404, detail="Nenhuma confirmação recente para desfazer.")
-
-        receipt_idx = None
-        if req.receipt_id:
-            for idx in range(len(history) - 1, -1, -1):
-                if isinstance(history[idx], dict) and history[idx].get("id") == req.receipt_id:
-                    receipt_idx = idx
-                    break
-            if receipt_idx is None:
-                raise HTTPException(status_code=404, detail="Recibo de confirmação não encontrado.")
-        else:
-            receipt_idx = len(history) - 1
-
-        receipt = history.pop(receipt_idx)
-        segments = ai_data.get("segments", [])
-
-        restored_segments = 0
-        for prev in receipt.get("previous_segments") or []:
-            idx = prev.get("index")
-            if isinstance(idx, int) and 0 <= idx < len(segments):
-                if prev.get("speaker") is None:
-                    segments[idx].pop("speaker", None)
-                else:
-                    segments[idx]["speaker"] = prev["speaker"]
-                if prev.get("cluster_tag") is None:
-                    segments[idx].pop("cluster_tag", None)
-                else:
-                    segments[idx]["cluster_tag"] = prev["cluster_tag"]
-                restored_segments += 1
-
-        samples_dict = ai_data.get("speaker_samples")
-        if isinstance(samples_dict, dict):
-            for tag, prev_val in (receipt.get("previous_speaker_samples") or {}).items():
-                if prev_val == _MISSING_SENTINEL:
-                    samples_dict.pop(tag, None)
-                else:
-                    samples_dict[tag] = prev_val
-
-        mapping_dict = ai_data.get("speaker_mapping")
-        if isinstance(mapping_dict, dict):
-            for tag, prev_val in (receipt.get("previous_speaker_mapping") or {}).items():
-                if prev_val == _MISSING_SENTINEL:
-                    mapping_dict.pop(tag, None)
-                else:
-                    mapping_dict[tag] = prev_val
-
+        receipt, restored_segments = _pop_and_restore_confirm_receipt(video["data"], req.receipt_id)
         _, srt_path = _resolve_video_paths(video)
-
-        export_srt_file(segments, srt_path)
-        ai_data["raw_transcript_prompt"] = format_transcript_for_ai(
-            segments,
-            ai_data.get("hype_scores", []),
-            manual_game=ai_data.get("main_game", video.get("game_name", "")),
-            known_friends=list_known_voice_names(exclude_host=False),
-            extra_context=video.get("session_context", ""),
-        )
-        ai_data["youtube_description"] = build_youtube_description(ai_data)
-
-        save_video_result(
-            video_id=req.video_id,
-            game_name=video.get("game_name", ""),
-            duration=video.get("duration_sec", 0.0),
-            mosaic_path=video.get("mosaic_path", ""),
-            srt_path=str(srt_path),
-            ai_data=ai_data,
-        )
+        _persist_video_speaker_changes(video_id=req.video_id, video=video, srt_path=srt_path)
 
     with RESTORE_RWLOCK.read_lock(), VOICE_BANK_LOCK:
-        # Remover arquivos .wav recém-coletados e reconstruir embeddings dos amigos afetados
-        removed_files: list[dict[str, Any]] = []
-        affected_friends_to_rebuild: list[str] = []
-        seen_friends: set[str] = set()
-
-        for rec in receipt.get("saved_files") or []:
-            raw_friend = str(rec.get("friend_name") or "")
-            fnames = [str(f) for f in (rec.get("filenames") or []) if f]
-            clean_friend = resolve_canonical_friend_name(raw_friend)
-            if not clean_friend or not fnames:
-                continue
-            try:
-                del_res = delete_voice_bank_samples(clean_friend, fnames)
-                if del_res["deleted_files"]:
-                    removed_files.append(
-                        {
-                            "friend_name": del_res["friend"],
-                            "filenames": del_res["deleted_files"],
-                        }
-                    )
-                if del_res["remaining_wavs"] > 0 and del_res["friend"] not in seen_friends:
-                    seen_friends.add(del_res["friend"])
-                    affected_friends_to_rebuild.append(del_res["friend"])
-            except (FileNotFoundError, ValueError):
-                continue
-
-        rebuilt_friends: list[str] = []
-        for friend in affected_friends_to_rebuild:
-            try:
-                _run_voice_rebuild_subprocess(friend_name=friend)
-                rebuilt_friends.append(friend)
-            except Exception as e:
-                print(f"[VOZES] Aviso ao reconstruir embeddings após desfazer ({friend}): {e}")
+        removed_files, rebuilt_friends = _cleanup_and_rebuild_undone_samples(receipt.get("saved_files"))
 
     return {
         "success": True,
