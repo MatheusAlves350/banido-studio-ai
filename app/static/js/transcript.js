@@ -146,6 +146,13 @@ function formatAudioClock(sec) {
     return `${m}:${String(r).padStart(2, "0")}`;
 }
 
+function _transcriptA11yLabel(visibleLabel, contextText) {
+    if (typeof composeAccessibleLabel === "function") {
+        return composeAccessibleLabel(visibleLabel, contextText);
+    }
+    return `${String(visibleLabel ?? "").trim()} ${String(contextText ?? "").trim()}`.trim();
+}
+
 function syncTranscriptAudioRowsUI() {
     const list = document.getElementById("transcript-results-list");
     if (!list || typeof list.querySelectorAll !== "function") return;
@@ -158,6 +165,7 @@ function syncTranscriptAudioRowsUI() {
         row.classList.toggle("is-playing", isCurrent && isActuallyPlaying);
         const playBtn = row.querySelector('[data-act="play"]');
         if (playBtn) {
+            const playContext = playBtn.dataset?.a11yContext || "";
             if (isLoading) {
                 playBtn.textContent = "Carregando...";
                 playBtn.disabled = true;
@@ -170,6 +178,9 @@ function syncTranscriptAudioRowsUI() {
                 playBtn.textContent = "Ouvir";
                 playBtn.disabled = false;
                 playBtn.setAttribute("aria-pressed", "false");
+            }
+            if (playContext) {
+                playBtn.setAttribute("aria-label", _transcriptA11yLabel(playBtn.textContent, playContext));
             }
         }
     });
@@ -507,13 +518,17 @@ function _buildTranscriptRowElement(entry) {
         row.classList.add("is-playing");
     }
 
+    const speechStartContext = `fala de ${speaker} em ${tsStart}`;
+    const playVisibleText = isCurrentLoading ? "Carregando..." : (isCurrentPlaying ? "Ouvindo" : "Ouvir");
     const btnPlay = document.createElement("button");
     btnPlay.type = "button";
     btnPlay.className = "btn-tweak transcript-play-btn";
     btnPlay.dataset.act = "play";
-    btnPlay.textContent = isCurrentLoading ? "Carregando..." : (isCurrentPlaying ? "Ouvindo" : "Ouvir");
+    btnPlay.dataset.a11yContext = speechStartContext;
+    btnPlay.textContent = playVisibleText;
     btnPlay.disabled = isCurrentLoading;
     btnPlay.title = "Ouvir o áudio desta fala";
+    btnPlay.setAttribute("aria-label", _transcriptA11yLabel(playVisibleText, speechStartContext));
     btnPlay.setAttribute("aria-pressed", isCurrentPlaying ? "true" : "false");
     btnPlay.addEventListener("click", () => playTranscriptSegment(safeSeg, idx));
 
@@ -522,6 +537,7 @@ function _buildTranscriptRowElement(entry) {
     btnSetStart.className = "btn-tweak";
     btnSetStart.textContent = "Início";
     btnSetStart.title = "Definir este instante como início do Corte Manual";
+    btnSetStart.setAttribute("aria-label", _transcriptA11yLabel("Início", `do corte manual na fala de ${speaker} em ${tsStart}`));
     btnSetStart.addEventListener("click", () => {
         const startInp = document.getElementById("manual-cut-start");
         const endInp = document.getElementById("manual-cut-end");
@@ -542,6 +558,7 @@ function _buildTranscriptRowElement(entry) {
     btnSetEnd.className = "btn-tweak";
     btnSetEnd.textContent = "Fim";
     btnSetEnd.title = `Definir ${tsEnd} como fim do Corte Manual`;
+    btnSetEnd.setAttribute("aria-label", _transcriptA11yLabel("Fim", `do corte manual na fala de ${speaker} em ${tsEnd}`));
     btnSetEnd.addEventListener("click", () => {
         const endInp = document.getElementById("manual-cut-end");
         const endFormatted = formatSecondsToHHMMSS((safeSeg.end || safeSeg.start || 0) + 2);
@@ -580,6 +597,7 @@ function _buildTranscriptRowElement(entry) {
     btnEdit.dataset.act = "edit";
     btnEdit.textContent = "Editar";
     btnEdit.title = "Corrigir texto ou locutor desta fala";
+    btnEdit.setAttribute("aria-label", _transcriptA11yLabel("Editar", speechStartContext));
     btnEdit.addEventListener("click", () => startTranscriptEdit(row, safeSeg, idx));
 
     actions.appendChild(btnPlay);

@@ -1313,5 +1313,57 @@ function updateStatusBadge(el, { status = "", text = "", statusLabel = "" } = {}
     el.replaceChildren(...nodes);
 }
 
+function composeAccessibleLabel(visibleLabel, context = "") {
+    const visible = String(visibleLabel ?? "").trim();
+    const suffix = String(context ?? "").trim();
+    if (!visible) return suffix;
+    if (!suffix) return visible;
+    return `${visible} ${suffix}`;
+}
+
+function createAdjustmentGroup({
+    tag = "div",
+    className = "",
+    groupLabel = "",
+    visibleLabel = "",
+    labelClass = "",
+    buttonContext = "",
+    defaultButtonClass = "btn-tweak",
+    buttons = [],
+} = {}) {
+    if (typeof document === "undefined") return null;
+    const group = document.createElement(tag);
+    if (className) group.className = className;
+    group.setAttribute("role", "group");
+    if (groupLabel) group.setAttribute("aria-label", groupLabel);
+
+    if (visibleLabel) {
+        const labelEl = document.createElement("span");
+        if (labelClass) labelEl.className = labelClass;
+        labelEl.setAttribute("aria-hidden", "true");
+        labelEl.textContent = visibleLabel;
+        group.appendChild(labelEl);
+    }
+
+    for (const item of buttons || []) {
+        if (!item) continue;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = item.className || defaultButtonClass;
+        btn.textContent = item.label || "";
+        const contextText = item.context !== undefined ? item.context : buttonContext;
+        const accessibleName = composeAccessibleLabel(item.label || "", contextText);
+        if (accessibleName) btn.setAttribute("aria-label", accessibleName);
+        if (item.title) btn.title = item.title;
+        if (typeof item.onClick === "function") {
+            btn.addEventListener("click", item.onClick);
+        }
+        group.appendChild(btn);
+    }
+
+    return group;
+}
+
+
 
 

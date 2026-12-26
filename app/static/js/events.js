@@ -439,20 +439,30 @@ function _setupSettingsListeners() {
         initSettingsDialog();
     }
 
-    const bindKeyToggle = (btnId, inputId) => {
+    const bindKeyToggle = (btnId, inputId, resourceLabel = "") => {
         const btn = document.getElementById(btnId);
         const inp = document.getElementById(inputId);
         if (!btn || !inp) return;
-        btn.setAttribute("aria-pressed", inp.type === "text" ? "true" : "false");
+        const syncToggleState = (shown) => {
+            const visibleText = shown ? "Esconder" : "Mostrar";
+            btn.textContent = visibleText;
+            btn.setAttribute("aria-pressed", shown ? "true" : "false");
+            if (resourceLabel) {
+                const label = typeof composeAccessibleLabel === "function"
+                    ? composeAccessibleLabel(visibleText, resourceLabel)
+                    : `${visibleText} ${resourceLabel}`.trim();
+                btn.setAttribute("aria-label", label);
+            }
+        };
+        syncToggleState(inp.type === "text");
         btn.addEventListener("click", () => {
             const show = inp.type === "password";
             inp.type = show ? "text" : "password";
-            btn.textContent = show ? "Esconder" : "Mostrar";
-            btn.setAttribute("aria-pressed", show ? "true" : "false");
+            syncToggleState(show);
         });
     };
-    bindKeyToggle("btn-toggle-google-key", "input-google-key");
-    bindKeyToggle("btn-toggle-nvidia-key", "input-nvidia-key");
+    bindKeyToggle("btn-toggle-google-key", "input-google-key", "chave do Google Gemini");
+    bindKeyToggle("btn-toggle-nvidia-key", "input-nvidia-key", "chave da NVIDIA NIM");
 
     document.getElementById("btn-test-google-key").addEventListener("click", () => testGoogleKey(true));
     document.getElementById("btn-test-nvidia-key").addEventListener("click", () => testNvidiaKey(true));
