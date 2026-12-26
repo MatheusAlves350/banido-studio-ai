@@ -206,7 +206,8 @@ def _shutdown_executable() -> str:
 
 
 def _execute_shutdown(timeout: float = SHUTDOWN_TIMEOUT_SEC) -> PowerActionResult:
-    cmd = [_shutdown_executable(), "/s", "/f", "/t", "0"]
+    # Sem /f: o Windows não fecha à força programas com trabalho não salvo.
+    cmd = [_shutdown_executable(), "/s", "/t", "0"]
     try:
         proc = run_silent(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
