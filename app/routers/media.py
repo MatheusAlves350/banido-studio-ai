@@ -252,6 +252,22 @@ def start_cut_batch(req: CutBatchRequest):
     return cut_batch.get_job(job_id)
 
 
+@router.get("/api/cut/batch/active")
+def get_active_cut_batch():
+    """Retorna o payload completo da fila de cortes ativa, ou {'active': None}."""
+    job_id = cut_batch.running_job_id()
+    if not job_id:
+        return {"active": None}
+    job = cut_batch.get_job(job_id)
+    if not job or job.get("state") != "running":
+        return {"active": None}
+    video = get_video_by_id(job["video_id"], include_data=False)
+    if video:
+        job["video_filename"] = video.get("filename") or ""
+        job["video_game_name"] = video.get("game_name") or ""
+    return job
+
+
 @router.get("/api/cut/batch/{job_id}")
 def get_cut_batch(job_id: str):
     job = cut_batch.get_job(job_id)

@@ -81,6 +81,15 @@ def get_job(job_id: str) -> dict[str, Any] | None:
         return public_view(job) if job else None
 
 
+def running_job_id() -> str | None:
+    """Retorna o job_id da fila em execução no momento, ou None se não houver."""
+    with _LOCK:
+        for job_id, job in _JOBS.items():
+            if job["state"] == "running":
+                return job_id
+        return None
+
+
 def cancel_job(job_id: str) -> bool:
     with _LOCK:
         job = _JOBS.get(job_id)

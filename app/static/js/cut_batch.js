@@ -4,6 +4,8 @@ let batchJobId = null;
 let batchPoll = null;
 let batchPollActive = false;
 let batchPollInFlight = false;
+let batchActiveOtherVideoId = null;
+let _syncActiveBatchSeq = 0;
 
 function clearBatchPollTimer() {
     if (batchPoll) {
@@ -30,10 +32,48 @@ function resetBatchCards() {
     updateBatchButton();
 }
 
+function hideBatchOtherVideoNotice() {
+    const notice = document.getElementById("batch-active-notice");
+    const noticeText = document.getElementById("batch-active-notice-text");
+    if (notice) notice.hidden = true;
+    if (noticeText) noticeText.textContent = "";
+}
+
+function _resolveBatchVideoLabel(data) {
+    const targetId = data ? data.video_id : null;
+    const list = typeof allVideos !== "undefined" && Array.isArray(allVideos) ? allVideos : [];
+    const matched = list.find(v => String(v.id) === String(targetId));
+    const filename = (matched && matched.filename) || (data && data.video_filename) || "";
+    if (filename) {
+        if (typeof describeRecording === "function") {
+            const desc = describeRecording(filename);
+            if (desc && desc.title) return desc.title;
+        }
+        return filename;
+    }
+    const gameName = (matched && matched.game_name) || (data && data.video_game_name) || "";
+    if (gameName) return gameName;
+    return `Gravação #${targetId}`;
+}
+
+function showBatchOtherVideoNotice(data) {
+    const notice = document.getElementById("batch-active-notice");
+    const noticeText = document.getElementById("batch-active-notice-text");
+    if (!notice || !noticeText) return;
+    const label = _resolveBatchVideoLabel(data);
+    const finished = Number(data.finished) || 0;
+    const total = Number(data.total) || 0;
+    noticeText.textContent = `Fila em andamento em outra gravação (${label} · ${finished} de ${total} cortes)`;
+    notice.hidden = false;
+}
+
 function resetBatchCutState() {
     stopBatchCutPolling();
+    _syncActiveBatchSeq += 1;
     batchJobId = null;
+    batchActiveOtherVideoId = null;
     batchCards = [];
+    hideBatchOtherVideoNotice();
     const box = document.getElementById("batch-cut-status");
     const list = document.getElementById("batch-cut-list");
     const cancel = document.getElementById("btn-batch-cancel");
@@ -55,8 +95,8 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
 }
 
 // Chamado por renderHighlights para cada card: `getRange` devolve o início e o fim atuais do card.
-function registerBatchCard(checkbox, getRange, title) {
-    batchCards.push({ checkbox, getRange, title });
+function registerBatchCard(checkbox, getRange, title, onToggle = null) {
+    batchCards.push({ checkbox, getRange, title, onToggle });
     checkbox.addEventListener("change", updateBatchButton);
 }
 
@@ -69,17 +109,66 @@ function updateBatchButton() {
     if (!btn) return;
     const n = selectedBatchCards().length;
     btn.textContent = `Exportar selecionados (${n})`;
-    btn.disabled = n === 0 || batchPollActive;
+    btn.disabled = n === 0 || batchPollActive || batchActiveOtherVideoId !== null;
 }
 
 function setupBatchCutBar() {
     document.getElementById("btn-batch-select-all")?.addEventListener("click", () => {
         const all = batchCards.length > 0 && batchCards.every(c => c.checkbox.checked);
-        batchCards.forEach(c => { c.checkbox.checked = !all; });
+        batchCards.forEach(c => {
+            c.checkbox.checked = !all;
+            if (typeof c.onToggle === "function") c.onToggle(c.checkbox.checked);
+        });
         updateBatchButton();
     });
     document.getElementById("btn-batch-export")?.addEventListener("click", startBatchCut);
     document.getElementById("btn-batch-cancel")?.addEventListener("click", cancelBatchCut);
+    document.getElementById("btn-batch-goto-video")?.addEventListener("click", async () => {
+        if (batchActiveOtherVideoId !== null && typeof selectVideo === "function") {
+            const targetId = batchActiveOtherVideoId;
+            await selectVideo(targetId);
+            document.getElementById("tab-btn-momentos")?.click();
+        }
+    });
+}
+
+async function syncActiveBatchCut() {
+    const seq = ++_syncActiveBatchSeq;
+    const reqVideoId = activeVideoId;
+    try {
+        const data = await apiJson("/api/cut/batch/active");
+        if (seq !== _syncActiveBatchSeq || reqVideoId !== activeVideoId) return null;
+        if (!data || !data.job_id || data.state !== "running") {
+            batchActiveOtherVideoId = null;
+            hideBatchOtherVideoNotice();
+            updateBatchButton();
+            return null;
+        }
+        if (reqVideoId !== null && reqVideoId !== undefined && String(data.video_id) === String(reqVideoId)) {
+            batchActiveOtherVideoId = null;
+            hideBatchOtherVideoNotice();
+            batchJobId = data.job_id;
+            renderBatchStatus(data);
+            batchPollActive = true;
+            scheduleBatchCutPoll(2000);
+            updateBatchButton();
+            return data;
+        }
+        stopBatchCutPolling();
+        batchJobId = null;
+        batchActiveOtherVideoId = data.video_id;
+        const box = document.getElementById("batch-cut-status");
+        const list = document.getElementById("batch-cut-list");
+        const cancel = document.getElementById("btn-batch-cancel");
+        if (box) box.textContent = "";
+        if (list) list.replaceChildren();
+        if (cancel) cancel.hidden = true;
+        showBatchOtherVideoNotice(data);
+        updateBatchButton();
+        return data;
+    } catch (_) {
+        return null;
+    }
 }
 
 async function startBatchCut() {
@@ -117,6 +206,8 @@ async function startBatchCut() {
             }
         });
         if (reqVideoId !== activeVideoId) return;
+        batchActiveOtherVideoId = null;
+        hideBatchOtherVideoNotice();
         batchJobId = data.job_id;
         renderBatchStatus(data);
         if (data.state === "running") {
@@ -127,6 +218,18 @@ async function startBatchCut() {
         }
         updateBatchButton();
     } catch (e) {
+        if (e && e.status === 409) {
+            const active = await syncActiveBatchCut();
+            if (active) {
+                showToast(
+                    String(active.video_id) === String(activeVideoId)
+                        ? "Já existe uma fila em andamento neste vídeo. Progresso reconectado."
+                        : "Já existe uma fila em andamento em outra gravação.",
+                    { kind: "info" }
+                );
+                return;
+            }
+        }
         showToast("Não foi possível iniciar a fila de cortes: " + formatApiError(e), { kind: "error" });
     }
 }
@@ -170,6 +273,11 @@ async function cancelBatchCut() {
 
 const BATCH_STATUS_LABEL = { pending: "Aguardando", running: "Exportando...", done: "Pronto", error: "Falhou", skipped: "Cancelado" };
 
+function _formatBatchRangeTime(sec) {
+    if (typeof formatSecondsPrecise === "function") return formatSecondsPrecise(sec);
+    return formatSecondsToHHMMSS(sec);
+}
+
 function renderBatchStatus(data) {
     const box = document.getElementById("batch-cut-status");
     const list = document.getElementById("batch-cut-list");
@@ -182,7 +290,7 @@ function renderBatchStatus(data) {
     list.replaceChildren();
     data.items.forEach(it => {
         const li = document.createElement("li");
-        let text = `${formatSecondsToHHMMSS(it.start_sec)} até ${formatSecondsToHHMMSS(it.end_sec)} - ${it.title}: ${BATCH_STATUS_LABEL[it.status] || it.status}`;
+        let text = `${_formatBatchRangeTime(it.start_sec)} até ${_formatBatchRangeTime(it.end_sec)} - ${it.title}: ${BATCH_STATUS_LABEL[it.status] || it.status}`;
         if (it.status === "done" && it.result) {
             text += ` (${it.result.filename})${describeCutVerification(it.result.verification).replace(/\n+/g, " ")}`;
         }

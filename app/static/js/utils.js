@@ -22,6 +22,20 @@ function parseTimestampToSeconds(val) {
     return NaN;
 }
 
+function formatSecondsPrecise(sec) {
+    const num = Number(sec);
+    const safe = Math.max(0, Number.isFinite(num) ? num : 0);
+    const totalHundredths = Math.round(safe * 100);
+    const hundredths = totalHundredths % 100;
+    const totalSec = Math.floor(totalHundredths / 100);
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const base = [hrs, mins, secs].map(v => String(v).padStart(2, "0")).join(":");
+    if (hundredths === 0) return base;
+    return `${base}.${String(hundredths).padStart(2, "0")}`;
+}
+
 function escapeHtml(str) {
     return String(str == null ? "" : str)
         .replace(/&/g, "&amp;")
