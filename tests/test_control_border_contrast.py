@@ -251,3 +251,29 @@ def test_diagnostics_sidebar_button_inherits_btn_settings_border():
         assert ratio_hover >= 3.0, (
             f"{theme_name} .btn-settings:hover --muted vs --bg-sidebar: {ratio_hover:.2f}:1 (< 3.0:1)"
         )
+
+
+def test_btn_settings_state_borders_are_solid_and_meet_non_text_contrast():
+    css = STYLE_CSS.read_text(encoding="utf-8")
+    dark_vars, light_vars = _load_theme_vars()
+
+    state_tokens = (
+        (".btn-settings.is-error", "--err"),
+        (".btn-settings.is-ok", "--ok"),
+        (".btn-settings.is-warn", "--warn"),
+        (".btn-settings.is-accent", "--accent"),
+    )
+
+    for selector, token in state_tokens:
+        block = _extract_block(css, selector)
+        assert f"border-color: var({token});" in block, (
+            f"Seletor {selector} deve usar border-color: var({token}); sólido"
+        )
+        assert "color-mix(" not in block, f"Seletor {selector} não deve usar color-mix() na borda"
+
+        for theme_name, theme_vars in (("dark", dark_vars), ("light", light_vars)):
+            border_rgb = _hex_to_rgb(_resolve_var(token, theme_vars))
+            for surface in ("--bg-sidebar", "--panel"):
+                surface_rgb = _hex_to_rgb(_resolve_var(surface, theme_vars))
+                ratio = _contrast_ratio(border_rgb, surface_rgb)
+                assert ratio >= 3.0, f"{theme_name} {selector} ({token}) vs {surface}: {ratio:.2f}:1 (< 3.0:1)"

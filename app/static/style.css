@@ -2354,10 +2354,10 @@ dialog.tour-card:is(:popover-open, .\:popover-open, [open]) { display: block; }
 .backup-msg.is-warn { color: var(--warn); }
 .backup-msg.is-accent { color: var(--accent); }
 
-.btn-settings.is-error { color: var(--err); border-color: color-mix(in oklab, var(--err) 55%, transparent); }
-.btn-settings.is-ok { color: var(--ok); border-color: color-mix(in oklab, var(--ok) 45%, transparent); }
-.btn-settings.is-warn { color: var(--warn); border-color: color-mix(in oklab, var(--warn) 50%, transparent); }
-.btn-settings.is-accent { color: var(--accent); border-color: color-mix(in oklab, var(--accent) 50%, transparent); }
+.btn-settings.is-error { color: var(--err); border-color: var(--err); }
+.btn-settings.is-ok { color: var(--ok); border-color: var(--ok); }
+.btn-settings.is-warn { color: var(--warn); border-color: var(--warn); }
+.btn-settings.is-accent { color: var(--accent); border-color: var(--accent); }
 
 .tag-badge.is-error {
     color: var(--err);
