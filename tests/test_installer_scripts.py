@@ -450,18 +450,55 @@ def test_inno_setup_limpa_pasta_fonte_com_install_delete():
 
 def test_robocopy_usa_mir_com_guarda_de_destino_e_protecao_de_dados():
     ps1 = (RAIZ / "installer" / "Instalar.ps1").read_text(encoding="ascii")
-    m_guarda = re.search(r"function ValidarDestinoEspelho\b.*?\n\}", ps1, re.DOTALL)
+
+    m_norm = re.search(r"function NormalizarCaminho\b.*?\r?\n\}", ps1, re.DOTALL)
+    assert m_norm, "function NormalizarCaminho nao encontrada"
+    assert "[IO.Path]::GetFullPath" in m_norm.group(0)
+    assert "[IO.Path]::GetPathRoot" in m_norm.group(0)
+
+    m_res = re.search(r"function ResolverCaminhoEnv\b.*?\r?\n\}", ps1, re.DOTALL)
+    assert m_res, "function ResolverCaminhoEnv nao encontrada"
+    corpo_res = m_res.group(0)
+    assert "UserProfile" in corpo_res
+    assert "Replace('/', '\\')" in corpo_res
+    assert "NormalizarCaminho (Join-Path $dirBase $bruto)" in corpo_res
+
+    m_ler = re.search(r"function LerEnv\b.*?\r?\n\}", ps1, re.DOTALL)
+    assert m_ler, "function LerEnv nao encontrada"
+    assert "export\\s+" in m_ler.group(0)
+
+    m_guarda = re.search(r"function ValidarDestinoEspelho\b.*?\r?\n\}", ps1, re.DOTALL)
     assert m_guarda, "function ValidarDestinoEspelho nao encontrada"
     corpo = m_guarda.group(0)
     assert "GetPathRoot" in corpo
     assert "$InstallDir" in corpo
     assert "$DadosDir" in corpo
-    assert "BANIDO_BASE_DIR" in corpo
+    for chave in (
+        "BANIDO_BASE_DIR",
+        "BANIDO_OBS_DIR",
+        "BANIDO_CLIPS_DIR",
+        "BANIDO_VOICE_BANK_DIR",
+        "BANIDO_MODELS_DIR",
+    ):
+        assert chave in corpo, f"Chave ausente em ValidarDestinoEspelho: {chave}"
+    assert "ResolverCaminhoEnv $cand $destNorm" in corpo
+    assert "-not [IO.Path]::IsPathRooted($cand)" not in corpo
+    assert "$extrasXd -notcontains $dadosNorm" in corpo
     assert "throw " in corpo
 
     idx_guarda = ps1.index("ValidarDestinoEspelho $CodigoDir")
     idx_robo = ps1.index("& robocopy $FonteDir $CodigoDir")
     assert idx_guarda < idx_robo
+
+    # Etapa 1b: registra $envJaExistia antes de copiar .env.example e resolve caminhos relativos contra $CodigoDir.
+    idx_env_existia = ps1.index("$envJaExistia = Test-Path -LiteralPath $envFile")
+    idx_copy_example = ps1.index("Copy-Item -LiteralPath (Join-Path $CodigoDir '.env.example') -Destination $envFile")
+    assert idx_env_existia < idx_copy_example
+    assert "$jaEscolhida = ($envJaExistia -and -not [string]::IsNullOrWhiteSpace($baseAtual))" in ps1
+    assert "[IO.Path]::IsPathRooted($baseAtual)" not in ps1
+    assert "ResolverCaminhoEnv $baseAtual $CodigoDir" in ps1
+    assert "ResolverCaminhoEnv $modelosAtual $CodigoDir" in ps1
+    assert "[IO.Path]::IsPathRooted($modelosAtual)" not in ps1
 
     m_robo = re.search(r"& robocopy \$FonteDir \$CodigoDir[^\r\n]+", ps1)
     assert m_robo
@@ -482,6 +519,132 @@ def test_robocopy_usa_mir_com_guarda_de_destino_e_protecao_de_dados():
     ):
         assert pasta in cmd, f"Pasta protegida ausente em /XD: {pasta}"
     assert "/XF .env" in cmd
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or shutil.which("pwsh") is None,
+    reason="Execucao real dos helpers PowerShell requer Windows com pwsh",
+)
+def test_instalar_ps1_helpers_comportamento_windows(tmp_path):
+    ps1 = (RAIZ / "installer" / "Instalar.ps1").read_text(encoding="ascii")
+    blocos = []
+    for nome in (
+        "NormalizarCaminho",
+        "ResolverCaminhoEnv",
+        "LerEnv",
+        "ValidarDestinoEspelho",
+    ):
+        m = re.search(rf"function {nome}\b.*?\r?\n\}}", ps1, re.DOTALL)
+        assert m, f"function {nome} nao encontrada"
+        blocos.append(m.group(0))
+
+    helpers_ps1 = tmp_path / "helpers_instalar.ps1"
+    helpers_ps1.write_text("\n\n".join(blocos), encoding="ascii")
+
+    # Cenario 1: caminhos relativos, export, duplicata, data/models e pasta externa
+    inst1 = tmp_path / "inst_rel"
+    cod1 = inst1 / "codigo"
+    cod1.mkdir(parents=True)
+    (cod1 / ".env").write_text(
+        "\n".join(
+            [
+                'export BANIDO_BASE_DIR="./meus_dados"',
+                "BANIDO_OBS_DIR=gravacoes_obs",
+                "BANIDO_CLIPS_DIR=meus_dados",
+                "BANIDO_VOICE_BANK_DIR=../dados",
+                "BANIDO_MODELS_DIR=data/models",
+                "# BANIDO_TEMP_DIR=ignorado",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # Cenario 2: BANIDO_BASE_DIR = . (coincide com codigo -> deve lancar erro)
+    inst2 = tmp_path / "inst_ponto"
+    cod2 = inst2 / "codigo"
+    cod2.mkdir(parents=True)
+    (cod2 / ".env").write_text("BANIDO_BASE_DIR=.\n", encoding="utf-8")
+
+    # Cenario 3: BANIDO_OBS_DIR = ./ (coincide com codigo -> deve lancar erro)
+    inst3 = tmp_path / "inst_obs_ponto"
+    cod3 = inst3 / "codigo"
+    cod3.mkdir(parents=True)
+    (cod3 / ".env").write_text("BANIDO_BASE_DIR=./meus_dados\nBANIDO_OBS_DIR=./\n", encoding="utf-8")
+
+    def _ps_quote(p: Path) -> str:
+        return "'" + str(p).replace("'", "''") + "'"
+
+    driver = tmp_path / "run_instalar_checks.ps1"
+    driver.write_text(
+        f""". {_ps_quote(helpers_ps1)}
+$InstallDir = {_ps_quote(inst1)}
+$DadosDir = ''
+$extras1 = @(ValidarDestinoEspelho {_ps_quote(cod1)})
+
+$InstallDir = {_ps_quote(inst2)}
+$DadosDir = ''
+$falhouPonto = $false
+try {{
+    $null = ValidarDestinoEspelho {_ps_quote(cod2)}
+}} catch {{
+    $falhouPonto = $true
+}}
+
+$InstallDir = {_ps_quote(inst3)}
+$DadosDir = ''
+$falhouObsPonto = $false
+try {{
+    $null = ValidarDestinoEspelho {_ps_quote(cod3)}
+}} catch {{
+    $falhouObsPonto = $true
+}}
+
+$userProfile = NormalizarCaminho ([Environment]::GetFolderPath('UserProfile'))
+$res = @{{
+    ler_export = LerEnv {_ps_quote(cod1 / ".env")} 'BANIDO_BASE_DIR'
+    ler_obs = LerEnv {_ps_quote(cod1 / ".env")} 'BANIDO_OBS_DIR'
+    ler_comentado = LerEnv {_ps_quote(cod1 / ".env")} 'BANIDO_TEMP_DIR'
+    res_vazio = ResolverCaminhoEnv '' {_ps_quote(cod1)}
+    res_rel = ResolverCaminhoEnv 'meus_dados' {_ps_quote(cod1)}
+    res_dot_rel = ResolverCaminhoEnv './meus_dados' {_ps_quote(cod1)}
+    res_ponto = ResolverCaminhoEnv '.' {_ps_quote(cod1)}
+    res_irmao = ResolverCaminhoEnv '../dados' {_ps_quote(cod1)}
+    res_tilde = ResolverCaminhoEnv '~' {_ps_quote(cod1)}
+    res_tilde_sub = ResolverCaminhoEnv '~/banido_dados' {_ps_quote(cod1)}
+    res_abs = ResolverCaminhoEnv 'E:/BanidoStudio/data' {_ps_quote(cod1)}
+    user_profile = $userProfile
+    extras1 = $extras1
+    falhou_ponto = $falhouPonto
+    falhou_obs_ponto = $falhouObsPonto
+}}
+$res | ConvertTo-Json -Compress
+""",
+        encoding="utf-8",
+    )
+
+    proc = subprocess.run(
+        ["pwsh", "-NoProfile", "-File", str(driver)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    out = json.loads(proc.stdout.strip())
+    assert out["ler_export"] == "./meus_dados"
+    assert out["ler_obs"] == "gravacoes_obs"
+    assert out["ler_comentado"] is None
+    assert out["res_vazio"] is None
+    assert out["res_rel"] == str(cod1 / "meus_dados")
+    assert out["res_dot_rel"] == str(cod1 / "meus_dados")
+    assert out["res_ponto"] == str(cod1)
+    assert out["res_irmao"] == str(inst1 / "dados")
+    assert out["res_tilde"] == out["user_profile"]
+    assert out["res_tilde_sub"] == str(Path(out["user_profile"]) / "banido_dados")
+    assert out["res_abs"] == "E:\\BanidoStudio\\data"
+    assert out["extras1"] == [str(cod1 / "meus_dados"), str(cod1 / "gravacoes_obs")]
+    assert out["falhou_ponto"] is True
+    assert out["falhou_obs_ponto"] is True
 
 
 def test_sugestao_pasta_dados_usa_localappdata_para_disco_do_sistema_e_testa_escrita():
