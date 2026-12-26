@@ -118,40 +118,6 @@ em { font-style: italic; }
 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-@media (forced-colors: active) {
-    .btn-primary,
-    .flow-step.is-current,
-    .filter-pill[aria-pressed="true"] {
-        background: Highlight;
-        color: HighlightText;
-        border-color: Highlight;
-    }
-    .video-item.active,
-    .history-item.active,
-    .btn-chip-wrap.selected,
-    .title-option-item:has(input:checked),
-    .tour-destaque {
-        outline: 2px solid Highlight;
-        outline-offset: -2px;
-    }
-    .tab[aria-selected="true"]::after {
-        border-block-end-color: Highlight;
-    }
-    .status-badge,
-    .tag-badge,
-    .video-item-game,
-    .filter-pill,
-    .card,
-    .setup-check,
-    .modal-card {
-        border-color: CanvasText;
-    }
-    .pulse-dot,
-    .brand-tally {
-        forced-color-adjust: none;
-    }
-}
-
 @media (prefers-reduced-motion: no-preference) {
     .content-scroll { scroll-behavior: smooth; }
     .btn-primary, .btn-secondary, .btn-settings, .btn-cut, .btn-danger, .btn-close, .btn-tweak {
@@ -444,8 +410,9 @@ button:disabled { cursor: default; opacity: 0.5; }
 .filter-pill.is-active,
 .filter-pill[aria-pressed="true"] {
     border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
     background: var(--accent-soft);
-    color: var(--accent);
+    color: var(--text);
     font-weight: 600;
 }
 .sidebar-select-row {
@@ -1247,7 +1214,8 @@ progress.progress-bar::-moz-progress-bar {
 .cut-seg-btn.is-active {
     background: var(--accent-soft);
     border-color: var(--accent);
-    color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+    color: var(--text);
     font-weight: 600;
 }
 .vertical-layout-options {
@@ -2384,32 +2352,6 @@ dialog.tour-card:is(:popover-open, .\:popover-open, [open]) { display: block; }
     border-color: color-mix(in oklab, var(--accent) 40%, transparent);
 }
 
-@media (forced-colors: active) {
-    .status-indicator,
-    .tag-badge.has-status {
-        color: CanvasText;
-        background: Canvas;
-        border-color: CanvasText;
-    }
-    .status-indicator.is-ok,
-    .tag-badge.is-ok {
-        border-style: dotted;
-        border-width: 1px;
-    }
-    .status-indicator.is-warn,
-    .tag-badge.is-warn {
-        border-style: dashed;
-        border-width: 1px;
-    }
-    .status-indicator.is-error,
-    .tag-badge.is-error {
-        border-style: solid;
-        border-width: 2px;
-    }
-    .status-indicator-icon {
-        color: CanvasText;
-    }
-}
 .backup-preview {
     display: none;
     margin-top: 14px;
@@ -2474,3 +2416,89 @@ dialog.tour-card:is(:popover-open, .\:popover-open, [open]) { display: block; }
 .app-layout { --content-max: 1180px; }
 .app-layout.sidebar-collapsed { --content-max: 1680px; }
 .empty-state, .flow-steps, .video-workspace { max-width: var(--content-max); }
+
+/* ---------- Preferência de mais contraste e Tema de Alto Contraste ---------- */
+
+@media (prefers-contrast: more) {
+    .filter-pill.is-active,
+    .filter-pill[aria-pressed="true"],
+    .cut-seg-btn.is-active,
+    .vertical-preset-btn.is-active,
+    .settings-nav-item[aria-selected="true"] {
+        border: 2px solid var(--accent);
+    }
+}
+
+@media (forced-colors: active) {
+    .status-badge,
+    .tag-badge,
+    .video-item-game,
+    .filter-pill,
+    .card,
+    .setup-check,
+    .modal-card {
+        border-color: CanvasText;
+    }
+    .status-indicator,
+    .tag-badge.has-status {
+        color: CanvasText;
+        background: Canvas;
+        border-color: CanvasText;
+    }
+    .status-indicator.is-ok,
+    .tag-badge.is-ok {
+        border-style: dotted;
+        border-width: 1px;
+    }
+    .status-indicator.is-warn,
+    .tag-badge.is-warn {
+        border-style: dashed;
+        border-width: 1px;
+    }
+    .status-indicator.is-error,
+    .tag-badge.is-error {
+        border-style: solid;
+        border-width: 2px;
+    }
+    .status-indicator-icon {
+        color: CanvasText;
+    }
+    .btn-primary,
+    .flow-step.is-current,
+    .filter-pill.is-active,
+    .filter-pill[aria-pressed="true"],
+    .cut-seg-btn.is-active,
+    .vertical-preset-btn.is-active,
+    .settings-nav-item[aria-selected="true"] {
+        forced-color-adjust: none;
+        background: Highlight;
+        color: HighlightText;
+        border-color: Highlight;
+        box-shadow: none;
+    }
+    .settings-nav-item[aria-selected="true"] .settings-nav-dirty {
+        color: HighlightText;
+    }
+    .vertical-preset-btn.is-active .preset-icon {
+        border-color: HighlightText;
+    }
+    .vertical-preset-btn.is-active .preset-icon > span {
+        background: HighlightText;
+        opacity: 1;
+    }
+    .video-item.active,
+    .history-item.active,
+    .btn-chip-wrap.selected,
+    .title-option-item:has(input:checked),
+    .tour-destaque {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
+    }
+    .tab[aria-selected="true"]::after {
+        border-block-end-color: Highlight;
+    }
+    .pulse-dot,
+    .brand-tally {
+        forced-color-adjust: none;
+    }
+}
