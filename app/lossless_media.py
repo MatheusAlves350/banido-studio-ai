@@ -548,23 +548,22 @@ def embed_chapters_into_mkv(
                 "error": f"FFmpeg falhou ao embutir capítulos: {res.stderr.decode('utf-8', errors='ignore')[-400:]}"
             }
 
-        # Verificação de integridade antes de substituir o arquivo original
-        orig_size = mkv_path.stat().st_size
-        new_size = temp_mkv.stat().st_size
-        if new_size < orig_size * 0.90:
-            temp_mkv.unlink(missing_ok=True)
-            return {"success": False, "error": "Verificação de integridade falhou (arquivo resultante menor que o esperado). Original preservado."}
-
-        new_streams, _ = get_audio_stream_count_and_duration(temp_mkv)
-        if new_streams != orig_streams:
-            temp_mkv.unlink(missing_ok=True)
-            return {"success": False, "error": "Contagem de faixas de áudio divergiu após remux. Original preservado."}
-
-        os.replace(str(temp_mkv), str(mkv_path))
-        try:
-            os.utime(str(mkv_path), (orig_atime, orig_mtime))
-        except Exception:
-            pass
+        # Verificação completa de integridade (tamanho, faixas e duração) antes de substituir o original
+        new_streams, new_dur = get_audio_stream_count_and_duration(temp_mkv)
+        rep = replace_mkv_safely(
+            mkv_path=mkv_path,
+            temp_mkv=temp_mkv,
+            orig_size=orig_stat.st_size,
+            orig_duration=total_dur,
+            allowed_audio_streams=(orig_streams,),
+            min_size_ratio=0.90,
+            require_video_stream=False,
+            new_info={"audio_streams": new_streams, "video_streams": 1, "duration": new_dur},
+            orig_atime=orig_atime,
+            orig_mtime=orig_mtime,
+        )
+        if not rep["success"]:
+            return rep
 
         elapsed = round(time.time() - t0, 2)
         return {
@@ -576,6 +575,87 @@ def embed_chapters_into_mkv(
         }
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def replace_mkv_safely(
+    mkv_path: Path,
+    temp_mkv: Path,
+    *,
+    orig_size: int,
+    orig_duration: float,
+    allowed_audio_streams: tuple[int, ...],
+    min_size_ratio: float = 0.90,
+    require_video_stream: bool = True,
+    new_info: dict[str, Any] | None = None,
+    orig_atime: float | None = None,
+    orig_mtime: float | None = None,
+    on_before_replace: Callable[[], None] | None = None,
+) -> dict[str, Any]:
+    """
+    Substitui um arquivo MKV original por um temporário somente após validar tamanho mínimo,
+    contagem de streams e duração via ffprobe. Se qualquer verificação falhar, descarta temp_mkv
+    e preserva o arquivo original intacto.
+    """
+    replaced = False
+    try:
+        if not temp_mkv.exists():
+            return {"success": False, "error": f"Arquivo temporário não encontrado: {temp_mkv.name}"}
+
+        new_size = temp_mkv.stat().st_size
+        if new_size <= 0 or (orig_size > 0 and new_size < orig_size * min_size_ratio):
+            return {
+                "success": False,
+                "error": (
+                    f"Verificação de integridade falhou (arquivo resultante {new_size / (1024**3):.2f} GB "
+                    f"menor que {int(min_size_ratio * 100)}% do original {orig_size / (1024**3):.2f} GB). "
+                    "Original preservado!"
+                ),
+            }
+
+        probed = new_info if new_info is not None else inspect_mkv_audio_norm(temp_mkv)
+        video_streams = int(probed.get("video_streams", 0) or 0)
+        audio_streams = int(probed.get("audio_streams", -1))
+        if (require_video_stream and video_streams < 1) or audio_streams not in allowed_audio_streams:
+            esperado = "/".join(str(x) for x in allowed_audio_streams)
+            return {
+                "success": False,
+                "error": (
+                    f"Contagem de streams divergiu após remux (vídeo={video_streams}, "
+                    f"áudio={audio_streams} vs esperado {esperado}). Original preservado!"
+                ),
+            }
+
+        new_dur = float(probed.get("duration") or 0.0)
+        dur_tol = max(3.0, orig_duration * 0.01)
+        if orig_duration > 0 and (new_dur <= 0 or abs(new_dur - orig_duration) > dur_tol):
+            return {
+                "success": False,
+                "error": (
+                    f"Duração divergiu após remux ({new_dur:.1f}s vs {orig_duration:.1f}s). "
+                    "Original preservado!"
+                ),
+            }
+
+        if on_before_replace:
+            on_before_replace()
+
+        os.replace(str(temp_mkv), str(mkv_path))
+        replaced = True
+        if orig_atime is not None and orig_mtime is not None:
+            try:
+                os.utime(str(mkv_path), (orig_atime, orig_mtime))
+            except Exception:
+                pass
+
+        return {"success": True, "new_size": new_size, "new_info": probed}
+    except Exception as e:
+        return {"success": False, "error": f"Erro ao validar/substituir MKV: {e}"}
+    finally:
+        if not replaced and temp_mkv.exists():
+            try:
+                temp_mkv.unlink()
+            except Exception:
+                pass
 
 
 def _fmt_hhmmss(sec: float) -> str:
@@ -677,46 +757,26 @@ def finalize_normalized_mkv(
         if progress_callback:
             progress_callback("Validando integridade do MKV normalizado com ffprobe...", 0.94)
 
-        new_size = temp_mkv.stat().st_size
-        if new_size < orig_size * 0.90:
-            return {
-                "success": False,
-                "error": (
-                    f"Verificação de integridade falhou (arquivo resultante {new_size / (1024**3):.2f} GB "
-                    f"menor que 90% do original {orig_size / (1024**3):.2f} GB). Original preservado!"
-                )
-            }
-
-        new_info = inspect_mkv_audio_norm(temp_mkv)
         expected_audio = orig_audio + (0 if orig_info.get("has_original_backup") else 1)
-        if new_info["video_streams"] < 1 or new_info["audio_streams"] not in (orig_audio, expected_audio):
-            return {
-                "success": False,
-                "error": (
-                    f"Contagem de streams divergiu após remux (vídeo={new_info['video_streams']}, "
-                    f"áudio={new_info['audio_streams']} vs esperado {expected_audio}). Original preservado!"
-                )
-            }
-
-        dur_tol = max(3.0, total_dur * 0.01)
-        if total_dur > 0 and abs(new_info["duration"] - total_dur) > dur_tol:
-            return {
-                "success": False,
-                "error": (
-                    f"Duração divergiu após remux ({new_info['duration']:.1f}s vs {total_dur:.1f}s). "
-                    f"Original preservado!"
-                )
-            }
-
-        if progress_callback:
-            progress_callback("Substituindo arquivo original com segurança...", 0.98)
-
-        os.replace(str(temp_mkv), str(mkv_path))
+        rep = replace_mkv_safely(
+            mkv_path=mkv_path,
+            temp_mkv=temp_mkv,
+            orig_size=orig_size,
+            orig_duration=total_dur,
+            allowed_audio_streams=(orig_audio, expected_audio),
+            min_size_ratio=0.90,
+            orig_atime=orig_atime,
+            orig_mtime=orig_mtime,
+            on_before_replace=(
+                (lambda: progress_callback("Substituindo arquivo original com segurança...", 0.98))
+                if progress_callback
+                else None
+            ),
+        )
+        if not rep["success"]:
+            return rep
         replaced = True
-        try:
-            os.utime(str(mkv_path), (orig_atime, orig_mtime))
-        except Exception:
-            pass
+        new_info = rep["new_info"]
 
         elapsed = round(time.time() - t0, 1)
         final_size_gb = round(mkv_path.stat().st_size / (1024 ** 3), 2)
@@ -978,24 +1038,22 @@ def remove_original_mix_backup(mkv_path: Path) -> dict[str, Any]:
             err = (res.stderr or b"").decode("utf-8", errors="ignore")[-400:]
             return {"success": False, "error": f"FFmpeg falhou ao remover backup: {err}"}
 
-        new_info = inspect_mkv_audio_norm(temp_mkv)
-        if new_info["video_streams"] < 1 or new_info["audio_streams"] != orig_audio - 1:
-            return {
-                "success": False,
-                "error": (
-                    f"Contagem de streams divergiu ao remover backup "
-                    f"(áudio={new_info['audio_streams']} vs esperado {orig_audio - 1}). Original preservado!"
-                ),
-            }
-
-        new_size = temp_mkv.stat().st_size
-        freed_mb = round(max(0, orig_size - new_size) / (1024 ** 2), 1)
-        os.replace(str(temp_mkv), str(mkv_path))
+        rep = replace_mkv_safely(
+            mkv_path=mkv_path,
+            temp_mkv=temp_mkv,
+            orig_size=orig_size,
+            orig_duration=float(info.get("duration") or 0.0),
+            allowed_audio_streams=(orig_audio - 1,),
+            min_size_ratio=0.50,
+            orig_atime=orig_atime,
+            orig_mtime=orig_mtime,
+        )
+        if not rep["success"]:
+            return rep
         replaced = True
-        try:
-            os.utime(str(mkv_path), (orig_atime, orig_mtime))
-        except Exception:
-            pass
+        new_info = rep["new_info"]
+        new_size = rep["new_size"]
+        freed_mb = round(max(0, orig_size - new_size) / (1024 ** 2), 1)
         return {
             "success": True,
             "skipped": False,

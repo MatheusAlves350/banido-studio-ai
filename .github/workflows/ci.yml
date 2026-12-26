@@ -19,6 +19,30 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+
+      - name: Check branch name and commit attribution hygiene
+        env:
+          HEAD_REF: ${{ github.head_ref || github.ref_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess, sys
+          branch = (os.environ.get("HEAD_REF") or "").strip()
+          if branch.startswith("claude/"):
+              sys.exit(f"Prefixo de branch proibido: {branch!r}")
+          base = (os.environ.get("BASE_SHA") or "").strip()
+          rev = f"{base}..HEAD" if base and not set(base) <= {"0"} else "-n 1"
+          cmd = ["git", "log", "--format=%H %B", *rev.split()]
+          res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+          if res.returncode != 0:
+              res = subprocess.run(["git", "log", "-n", "1", "--format=%H %B"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
+          bad = re.compile(r"(Co-Authored-By:|Generated with |Requested by:)", re.IGNORECASE)
+          m = bad.search(res.stdout)
+          if m:
+              sys.exit(f"Atribuição proibida encontrada na mensagem de commit: {m.group(0)!r}")
+          PY
 
       - uses: actions/setup-python@v5
         with:
