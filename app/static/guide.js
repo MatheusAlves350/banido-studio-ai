@@ -36,7 +36,7 @@
         if (item.status === "ok" || !item.action) return null;
         const defaultLabels = {
             "open-settings": "Abrir configurações",
-            "open-env-settings": "Abrir configurações avançadas",
+            "open-env-settings": "Abrir Pastas e Transcrição",
             "open-installer": "Baixar instalador oficial",
         };
         const label = item.action_label || defaultLabels[item.action] || "Abrir configurações";
@@ -59,8 +59,9 @@
             btn.dataset.action = item.action;
             btn.textContent = label;
             btn.addEventListener("click", () => {
-                if (item.action === "open-env-settings" && window.BanidoEnvSettings && typeof window.BanidoEnvSettings.open === "function") {
-                    window.BanidoEnvSettings.open();
+                const targetTab = item.action === "open-env-settings" ? "env" : "general";
+                if (typeof window.BanidoSettings?.open === "function") {
+                    window.BanidoSettings.open(targetTab);
                 } else {
                     $("btn-open-settings")?.click();
                 }
