@@ -34,6 +34,47 @@ def test_stay_awake_nao_quebra_se_o_windows_recusar():
         assert ativo is False
 
 
+def test_keep_awake_delega_para_win_power_com_windll_e_tipagem_uint32(monkeypatch):
+    import ctypes
+    import types
+
+    from app import win_power
+
+    loaded_dlls: list[tuple[str, bool]] = []
+    received_flags: list[int] = []
+
+    class FakeSetExecState:
+        def __init__(self) -> None:
+            self.argtypes = None
+            self.restype = None
+
+        def __call__(self, flags: int) -> int:
+            received_flags.append(flags)
+            return flags
+
+    fake_fn = FakeSetExecState()
+    fake_k32 = types.SimpleNamespace(SetThreadExecutionState=fake_fn)
+
+    def fake_win_dll(name: str, use_last_error: bool = False):
+        loaded_dlls.append((name, use_last_error))
+        return fake_k32
+
+    monkeypatch.setattr(keep_awake.os, "name", "nt")
+    monkeypatch.setattr(win_power.os, "name", "nt")
+    monkeypatch.setattr(win_power.ctypes, "WinDLL", fake_win_dll, raising=False)
+    monkeypatch.setattr(win_power.ctypes, "windll", None, raising=False)
+
+    with keep_awake.stay_awake() as ativo:
+        assert ativo is True
+
+    expected_acquire = keep_awake.ES_CONTINUOUS | keep_awake.ES_SYSTEM_REQUIRED
+    assert received_flags == [expected_acquire, keep_awake.ES_CONTINUOUS]
+    assert loaded_dlls == [("kernel32", True), ("kernel32", True)]
+    assert fake_fn.argtypes == [ctypes.c_uint32]
+    assert fake_fn.restype is ctypes.c_uint32
+    assert keep_awake._windows_set_state(expected_acquire) == expected_acquire
+
+
 def test_webhook_so_aceita_links_do_discord():
     assert notifications.is_valid_webhook(WEBHOOK)
     assert not notifications.is_valid_webhook("https://exemplo.com/api/webhooks/1/abc")
