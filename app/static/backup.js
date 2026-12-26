@@ -87,7 +87,7 @@
             box.innerHTML = "<em>Nenhum backup ainda. Clique em “Fazer backup agora”.</em>";
             return;
         }
-        box.innerHTML = `<table class="ui-table">
+        box.innerHTML = `<div class="ui-table-wrap" tabindex="0" role="region" aria-label="Lista de backups"><table class="ui-table">
             <thead><tr><th>Data</th><th>Tipo</th><th>Tamanho</th><th></th></tr></thead>
             <tbody>${items.map(b => `
                 <tr data-name="${escapeHtml(b.name)}">
@@ -96,7 +96,7 @@
                         <button type="button" class="btn-secondary btn-sm" data-act="download">Baixar</button>
                         <button type="button" class="btn-secondary btn-sm" data-act="restore">Restaurar...</button>
                     </td>
-                </tr>`).join("")}</tbody></table>`;
+                </tr>`).join("")}</tbody></table></div>`;
         box.querySelectorAll("button[data-act]").forEach(btn => {
             const name = btn.closest("tr").dataset.name;
             btn.addEventListener("click", () => (btn.dataset.act === "download" ? download(name) : preview(name)));
