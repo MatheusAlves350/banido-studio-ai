@@ -677,6 +677,12 @@ def _run_video_pipeline(
     # Recalcular descrição final do YouTube já com os integrantes finais (segments + speaker_mapping) e ffprobe
     ai_data["youtube_description"] = build_youtube_description(ai_data)
 
+    # Preservar sobrescritas manuais salvas pelo criador para que reanalisar com a IA não as apague silenciosamente
+    existing_data = video.get("data") if isinstance(video, dict) else None
+    if isinstance(existing_data, dict) and isinstance(existing_data.get("youtube_overrides"), dict):
+        if existing_data["youtube_overrides"]:
+            ai_data["youtube_overrides"] = dict(existing_data["youtube_overrides"])
+
     # Persistir resultado completo no SQLite ANTES da etapa opcional de normalização de áudio
     # (garante que a transcrição, vozes e análise da IA fiquem 100% salvas mesmo se faltar espaço em disco)
     save_video_result(

@@ -728,6 +728,7 @@ _ALLOWED_VIDEO_DATA_FIELDS = frozenset(
         "raw_transcript_prompt",
         "speaker_samples",
         "segments",
+        "youtube_overrides",
     }
 )
 
@@ -858,6 +859,7 @@ _VALIDATION_METADATA_KEYS = (
     "session_summary",
     "youtube_tags_csv",
     "chapters",
+    "youtube_overrides",
 )
 
 
@@ -890,7 +892,8 @@ def get_video_validation_metadata(video_id: int) -> dict[str, Any] | None:
                 json_extract(vd.data_json, '$.youtube_description') AS youtube_description,
                 json_extract(vd.data_json, '$.session_summary') AS session_summary,
                 json_extract(vd.data_json, '$.youtube_tags_csv') AS youtube_tags_csv,
-                json_extract(vd.data_json, '$.chapters') AS chapters_json
+                json_extract(vd.data_json, '$.chapters') AS chapters_json,
+                json_extract(vd.data_json, '$.youtube_overrides') AS youtube_overrides_json
             FROM videos v
             LEFT JOIN video_data vd ON vd.video_id = v.id
             WHERE v.id = ?
@@ -927,6 +930,18 @@ def get_video_validation_metadata(video_id: int) -> dict[str, Any] | None:
                     )
                     if isinstance(parsed_chapters, list):
                         ai_data["chapters"] = parsed_chapters
+                except (ValueError, TypeError):
+                    pass
+
+            if row["youtube_overrides_json"] is not None:
+                try:
+                    parsed_overrides = (
+                        json.loads(row["youtube_overrides_json"])
+                        if isinstance(row["youtube_overrides_json"], str)
+                        else row["youtube_overrides_json"]
+                    )
+                    if isinstance(parsed_overrides, dict):
+                        ai_data["youtube_overrides"] = parsed_overrides
                 except (ValueError, TypeError):
                     pass
 
@@ -1010,6 +1025,90 @@ def update_video_info(video_id: int, video_info: dict[str, Any]) -> bool:
             if not isinstance(loaded, dict):
                 return False
             loaded["video_info"] = dict(video_info)
+            c.execute(
+                "UPDATE video_data SET data_json = ? WHERE video_id = ?",
+                (json.dumps(loaded, ensure_ascii=False), video_id),
+            )
+            conn.commit()
+            return c.rowcount > 0
+    finally:
+        conn.close()
+
+
+def update_video_youtube_overrides(video_id: int, overrides: dict[str, Any]) -> bool:
+    """Persiste `youtube_overrides` em `video_data.data_json` preservando os campos originais da IA."""
+    conn = get_connection()
+    c = conn.cursor()
+    try:
+        try:
+            c.execute(
+                """
+            UPDATE video_data
+            SET data_json = json_set(data_json, '$.youtube_overrides', json(?))
+            WHERE video_id = ?
+              AND data_json IS NOT NULL
+              AND TRIM(data_json) != ''
+            """,
+                (json.dumps(overrides, ensure_ascii=False), video_id),
+            )
+            updated = c.rowcount > 0
+            if updated:
+                conn.commit()
+            return updated
+        except sqlite3.OperationalError:
+            c.execute("SELECT data_json FROM video_data WHERE video_id = ?", (video_id,))
+            row = c.fetchone()
+            if not row or not row["data_json"]:
+                return False
+            try:
+                loaded = json.loads(row["data_json"])
+            except (ValueError, TypeError):
+                return False
+            if not isinstance(loaded, dict):
+                return False
+            loaded["youtube_overrides"] = dict(overrides)
+            c.execute(
+                "UPDATE video_data SET data_json = ? WHERE video_id = ?",
+                (json.dumps(loaded, ensure_ascii=False), video_id),
+            )
+            conn.commit()
+            return c.rowcount > 0
+    finally:
+        conn.close()
+
+
+def clear_video_youtube_overrides(video_id: int) -> bool:
+    """Remove a chave `youtube_overrides` de `video_data.data_json`, restaurando os dados originais da IA."""
+    conn = get_connection()
+    c = conn.cursor()
+    try:
+        try:
+            c.execute(
+                """
+            UPDATE video_data
+            SET data_json = json_remove(data_json, '$.youtube_overrides')
+            WHERE video_id = ?
+              AND data_json IS NOT NULL
+              AND TRIM(data_json) != ''
+            """,
+                (video_id,),
+            )
+            updated = c.rowcount > 0
+            if updated:
+                conn.commit()
+            return updated
+        except sqlite3.OperationalError:
+            c.execute("SELECT data_json FROM video_data WHERE video_id = ?", (video_id,))
+            row = c.fetchone()
+            if not row or not row["data_json"]:
+                return False
+            try:
+                loaded = json.loads(row["data_json"])
+            except (ValueError, TypeError):
+                return False
+            if not isinstance(loaded, dict):
+                return False
+            loaded.pop("youtube_overrides", None)
             c.execute(
                 "UPDATE video_data SET data_json = ? WHERE video_id = ?",
                 (json.dumps(loaded, ensure_ascii=False), video_id),

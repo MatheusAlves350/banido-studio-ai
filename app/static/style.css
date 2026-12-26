@@ -2095,7 +2095,79 @@ button[hidden] { display: none !important; }
 .fila-card input[type="time"] { background: var(--panel-2); color: var(--text); border: 1px solid var(--line-control); border-radius: var(--r-ctrl); padding: 3px 6px; }
 
 /* ---------- Pacote de publicação (E2) ---------- */
-.pack-block textarea, .pack-block input[type="text"] { width: 100%; box-sizing: border-box; }
+.pack-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.pack-save-status {
+    font-size: 0.78rem;
+    font-weight: 500;
+    color: var(--muted);
+    white-space: nowrap;
+}
+.pack-save-status[hidden] { display: none; }
+.pack-save-status.is-dirty { color: var(--warn); }
+.pack-save-status.is-saved { color: var(--ok); }
+.pack-save-status.is-custom { color: var(--accent); }
+.pack-save-status.is-saving { color: var(--muted); }
+
+.btn-ghost {
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid transparent;
+    border-radius: var(--r-ctrl);
+    padding: 6px 10px;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+.btn-ghost:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--panel-2);
+    border-color: var(--line);
+}
+.btn-ghost:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.pack-heading-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.pack-edited-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: var(--r-ctrl);
+    border: 1px solid var(--line-control);
+    background: var(--panel-2);
+    color: var(--text);
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+}
+.pack-edited-badge[hidden] { display: none; }
+
+.pack-block textarea, .pack-block input[type="text"] {
+    width: 100%;
+    box-sizing: border-box;
+    font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+}
+.pack-block textarea {
+    resize: vertical;
+    line-height: 1.5;
+}
+.pack-block textarea:focus, .pack-block input[type="text"]:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 28%, transparent);
+    outline: none;
+}
 .pack-title-editor { margin-top: 8px; }
 .pack-actions { margin-top: 10px; margin-bottom: 0; justify-content: flex-end; }
 .pack-row { display: flex; gap: 8px; }
@@ -2408,6 +2480,11 @@ dialog.tour-card:is(:popover-open, .\:popover-open, [open]) { display: block; }
     }
     .status-indicator-icon {
         color: CanvasText;
+    }
+    .pack-edited-badge,
+    .pack-save-status {
+        color: CanvasText;
+        border-color: CanvasText;
     }
 }
 .backup-preview {
