@@ -573,3 +573,41 @@ def test_ci_e_release_compartilham_build_installer_e_ci_executa_psscriptanalyzer
     assert "./installer/build_installer.ps1 -Version $v -InstallInnoSetup" in release
     assert "BanidoStudio-Setup.exe" in release
     assert "BanidoStudio-Setup.exe.sha256" in release
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="roda o desinstalador de verdade; só no Windows")
+def test_desinstalar_apagando_dados_mantem_arquivos_que_nao_sao_do_programa(tmp_path):
+    instalacao = tmp_path / "instalacao"
+    codigo = instalacao / "codigo"
+    dados = tmp_path / "Videos"  # pasta que o usuário já usava para outras coisas
+    codigo.mkdir(parents=True)
+    for sub in ("database", "vozes_amigos", "Cortes"):
+        (dados / sub).mkdir(parents=True)
+        (dados / sub / "x.bin").write_bytes(b"x")
+    (dados / "ferias.mp4").write_bytes(b"video pessoal")
+    (codigo / ".env").write_text(f'BANIDO_BASE_DIR="{dados.as_posix()}"\n', encoding="utf-8")
+
+    res = subprocess.run(
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(RAIZ / "installer" / "Desinstalar.ps1"),
+            "-InstallDir",
+            str(instalacao),
+            "-DaTemp",
+        ],
+        input="S\nAPAGAR\n",
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=120,
+    )
+
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert (dados / "ferias.mp4").read_bytes() == b"video pessoal"
+    assert not (dados / "database").exists(), res.stdout
+    assert not (dados / "Cortes").exists()
+    assert not codigo.exists()

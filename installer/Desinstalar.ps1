@@ -190,10 +190,20 @@ try {
         if ((EhRaizDeUnidade $dados) -or $dados.Length -lt 8) {
             Write-Host "Por seguranca, nao apago $dados (parece uma pasta raiz). Apague manualmente se quiser." -ForegroundColor Yellow
         } else {
-            Write-Host "Apagando dados em $dados ..."
-            Remover $dados
+            # A pasta de dados e escolhida pelo usuario e pode ter outras coisas (ex.: E:\Videos):
+            # apaga so o que o programa cria e remove a pasta apenas se ficar vazia.
+            Write-Host "Apagando dados do Banido Studio em $dados ..."
+            foreach ($sub in 'database', 'obs_recordings', 'models', 'vozes_amigos', 'Cortes', 'temp', 'backups', 'obs_backups') {
+                Remover (Join-Path $dados $sub)
+            }
+            if (Test-Path -LiteralPath $dados) {
+                if (-not (Get-ChildItem -LiteralPath $dados -Force)) { Remover $dados }
+                else { Write-Host "    $dados foi mantida porque tem arquivos que nao sao do programa." -ForegroundColor Yellow }
+            }
         }
-        Remover $codigo
+        if (CaminhosIguais $dados $codigo) { Remover (Join-Path $codigo '.env') }
+        elseif ((CaminhoDentroDe $dados $codigo) -and (Test-Path -LiteralPath $dados)) { LimparCodigoPreservandoDados $codigo $codigo $dados }
+        else { Remover $codigo }
     } else {
         # Mantem o .env (aponta para a pasta de dados) e a pasta de dados se estiver dentro da instalacao.
         if (Test-Path -LiteralPath $codigo) {
