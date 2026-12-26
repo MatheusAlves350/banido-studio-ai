@@ -13,19 +13,19 @@
         const id = "env-" + key;
         if (f.kind === "choice") {
             const opts = f.options.map(([v, l]) => `<option value="${escapeHtml(v)}"${v === value ? " selected" : ""}>${escapeHtml(l)}</option>`).join("");
-            return `<select id="${id}" data-key="${key}">${opts}</select>`;
+            return `<select id="${id}" data-key="${key}"${f.help ? ` aria-describedby="${id}-help"` : ""}>${opts}</select>`;
         }
         if (f.kind === "bool") {
-            return `<select id="${id}" data-key="${key}">
+            return `<select id="${id}" data-key="${key}"${f.help ? ` aria-describedby="${id}-help"` : ""}>
                 <option value="1"${value === "1" ? " selected" : ""}>Ligado</option>
                 <option value="0"${value === "0" ? " selected" : ""}>Desligado</option></select>`;
         }
         if (f.kind === "number") {
             const step = f.integer ? "1" : "any";
-            return `<input type="number" id="${id}" data-key="${key}" value="${escapeHtml(value)}" min="${escapeHtml(f.minimum)}" max="${escapeHtml(f.maximum)}" step="${escapeHtml(step)}" inputmode="${f.integer ? "numeric" : "decimal"}" autocomplete="off">`;
+            return `<input type="number" id="${id}" data-key="${key}" value="${escapeHtml(value)}" min="${escapeHtml(f.minimum)}" max="${escapeHtml(f.maximum)}" step="${escapeHtml(step)}" inputmode="${f.integer ? "numeric" : "decimal"}" autocomplete="off"${f.help ? ` aria-describedby="${id}-help"` : ""}>`;
         }
         const ph = f.default ? ` placeholder="${escapeHtml(f.default)}"` : "";
-        const input = `<input type="text" id="${id}" data-key="${key}" value="${escapeHtml(value)}"${ph} autocomplete="off">`;
+        const input = `<input type="text" id="${id}" data-key="${key}" value="${escapeHtml(value)}"${ph} autocomplete="off"${f.help ? ` aria-describedby="${id}-help"` : ""}>`;
         if (f.kind === "folder") {
             const pick = info.can_pick_folder
                 ? `<button type="button" class="btn-secondary env-pick" data-target="${id}" data-title="${escapeHtml(f.label)}">Escolher pasta...</button>` : "";
@@ -36,9 +36,9 @@
 
     function fieldHtml(f, value) {
         const key = escapeHtml(f.key);
-        const help = f.help ? `<small>${escapeHtml(f.help)}</small>` : "";
+        const help = f.help ? `<small id="env-${key}-help">${escapeHtml(f.help)}</small>` : "";
         const opt = f.optional ? ` <span class="setup-optional">(opcional)</span>` : "";
-        return `<div class="form-group env-field"><label for="env-${key}"><strong>${escapeHtml(f.label)}</strong>${opt}</label>${controlHtml(f, value)}<small class="env-field-error" data-error-for="${key}" role="alert" hidden></small>${help}</div>`;
+        return `<div class="form-group env-field"><label for="env-${key}"><strong>${escapeHtml(f.label)}</strong>${opt}</label>${controlHtml(f, value)}<small id="env-${key}-error" class="env-field-error" data-error-for="${key}" hidden></small>${help}</div>`;
     }
 
     function bodyHtml() {
@@ -78,29 +78,38 @@
         body.addEventListener("change", onEdit);
     }
 
+    function findFieldErrorEl(key) {
+        if (!key) return null;
+        return $("env-" + key + "-error")
+            || Array.from(document.querySelectorAll("#env-body .env-field-error")).find(el => el.dataset.errorFor === key)
+            || null;
+    }
+
     function clearFieldError(key) {
+        const errorEl = findFieldErrorEl(key);
+        let clearedControl = false;
         document.querySelectorAll("#env-body [data-key]").forEach(el => {
             if (el.dataset.key === key) {
-                el.classList.remove("is-invalid");
-                el.removeAttribute("aria-invalid");
+                clearFieldErrorState(el, errorEl);
+                clearedControl = true;
             }
         });
-        document.querySelectorAll("#env-body .env-field-error").forEach(el => {
-            if (el.dataset.errorFor === key) {
-                el.textContent = "";
-                el.hidden = true;
-            }
-        });
+        if (!clearedControl && errorEl) {
+            clearFieldErrorState(null, errorEl);
+        }
     }
 
     function clearFieldErrors() {
+        const handledErrors = new Set();
         document.querySelectorAll("#env-body [data-key]").forEach(el => {
-            el.classList.remove("is-invalid");
-            el.removeAttribute("aria-invalid");
+            const errorEl = findFieldErrorEl(el.dataset.key);
+            clearFieldErrorState(el, errorEl);
+            if (errorEl) handledErrors.add(errorEl);
         });
         document.querySelectorAll("#env-body .env-field-error").forEach(el => {
-            el.textContent = "";
-            el.hidden = true;
+            if (!handledErrors.has(el)) {
+                clearFieldErrorState(null, el);
+            }
         });
     }
 
@@ -108,20 +117,23 @@
         clearFieldErrors();
         const keys = Object.keys(errors || {});
         let firstInput = null;
+        const handledErrors = new Set();
         document.querySelectorAll("#env-body [data-key]").forEach(el => {
-            const msg = errors[el.dataset.key];
+            const key = el.dataset.key;
+            const msg = errors[key];
             if (!msg) return;
-            el.classList.add("is-invalid");
-            el.setAttribute("aria-invalid", "true");
+            const errorEl = findFieldErrorEl(key);
+            setFieldError(el, errorEl, msg);
+            if (errorEl) handledErrors.add(errorEl);
             const group = el.closest("details.env-group");
             if (group) group.open = true;
             if (!firstInput) firstInput = el;
         });
         document.querySelectorAll("#env-body .env-field-error").forEach(el => {
+            if (handledErrors.has(el)) return;
             const msg = errors[el.dataset.errorFor];
             if (!msg) return;
-            el.textContent = msg;
-            el.hidden = false;
+            setFieldError(null, el, msg);
         });
         if (firstInput) {
             scrollIntoViewRespectingMotion(firstInput, { block: "center" });

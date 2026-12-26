@@ -88,7 +88,7 @@
             return;
         }
         box.innerHTML = `<table class="ui-table">
-            <thead><tr><th>Data</th><th>Tipo</th><th>Tamanho</th><th></th></tr></thead>
+            <thead><tr><th scope="col">Data</th><th scope="col">Tipo</th><th scope="col">Tamanho</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
             <tbody>${items.map(b => `
                 <tr data-name="${escapeHtml(b.name)}">
                     <td>${escapeHtml(b.modified)}</td><td>${escapeHtml(KIND_LABEL[b.kind] || b.kind)}</td><td>${escapeHtml(b.size_mb)} MB</td>
