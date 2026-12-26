@@ -1313,5 +1313,114 @@ function updateStatusBadge(el, { status = "", text = "", statusLabel = "" } = {}
     el.replaceChildren(...nodes);
 }
 
+const _busyButtons = new WeakSet();
+
+function _resolveBusyButton(item) {
+    if (!item) return null;
+    if (typeof item === "string") {
+        if (typeof document === "undefined") return null;
+        if (item.startsWith("#") && !/[\s.[,:>~+]/.test(item.slice(1))) {
+            return document.getElementById(item.slice(1));
+        }
+        return document.getElementById(item) || (typeof document.querySelector === "function" ? document.querySelector(item) : null);
+    }
+    if (typeof item === "object") return item;
+    return null;
+}
+
+function _collectBusyButtons(source, out, seen) {
+    if (!source) return;
+    const isList = Array.isArray(source) || (typeof source !== "string" && typeof source[Symbol.iterator] === "function");
+    if (isList) {
+        for (const entry of source) {
+            _collectBusyButtons(entry, out, seen);
+        }
+        return;
+    }
+    const el = _resolveBusyButton(source);
+    if (el && !seen.has(el)) {
+        seen.add(el);
+        out.push(el);
+    }
+}
+
+async function withButtonBusy(target, fn, options = {}) {
+    if (typeof fn !== "function") return undefined;
+    const opts = options && typeof options === "object" ? options : {};
+    const buttons = [];
+    const seen = new Set();
+    _collectBusyButtons(target, buttons, seen);
+    const primary = buttons[0] || null;
+    if (opts.relatedButtons) {
+        _collectBusyButtons(opts.relatedButtons, buttons, seen);
+    }
+
+    if (buttons.length === 0) {
+        return await fn();
+    }
+
+    const isAlreadyBusy = buttons.some(
+        (btn) => _busyButtons.has(btn) || (typeof btn.getAttribute === "function" && btn.getAttribute("aria-busy") === "true")
+    );
+    if (isAlreadyBusy) {
+        return undefined;
+    }
+
+    const busyLabel = typeof opts.label === "string" && opts.label.length > 0 ? opts.label : null;
+    const states = buttons.map((btn) => {
+        _busyButtons.add(btn);
+        const state = {
+            el: btn,
+            isPrimary: btn === primary,
+            wasDisabled: Boolean(btn.disabled),
+            originalText: btn.textContent,
+            prevAriaBusy: typeof btn.getAttribute === "function" ? btn.getAttribute("aria-busy") : null,
+        };
+        btn.disabled = true;
+        if (typeof btn.setAttribute === "function") {
+            btn.setAttribute("aria-busy", "true");
+        }
+        if (state.isPrimary && busyLabel !== null) {
+            btn.textContent = busyLabel;
+        }
+        return state;
+    });
+
+    try {
+        return await fn();
+    } finally {
+        for (const state of states) {
+            const btn = state.el;
+            _busyButtons.delete(btn);
+            if (!btn || btn.isConnected === false) continue;
+
+            if (state.prevAriaBusy === null || state.prevAriaBusy === undefined) {
+                if (typeof btn.removeAttribute === "function") {
+                    btn.removeAttribute("aria-busy");
+                }
+            } else if (typeof btn.setAttribute === "function") {
+                btn.setAttribute("aria-busy", state.prevAriaBusy);
+            }
+
+            if (state.isPrimary && busyLabel !== null) {
+                const shouldRestoreLabel = typeof opts.shouldRestoreLabel === "function"
+                    ? Boolean(opts.shouldRestoreLabel(btn, state))
+                    : btn.textContent === busyLabel;
+                if (shouldRestoreLabel) {
+                    btn.textContent = state.originalText;
+                }
+            }
+
+            const shouldRestoreDisabled = typeof opts.shouldRestoreDisabled === "function"
+                ? Boolean(opts.shouldRestoreDisabled(btn, state))
+                : opts.restoreDisabled !== false;
+            if (shouldRestoreDisabled) {
+                btn.disabled = state.wasDisabled;
+            }
+        }
+    }
+}
+
+
 
 

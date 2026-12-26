@@ -102,60 +102,69 @@ function startTranscriptEdit(row, seg, idx) {
     };
 
     box.addEventListener("click", async (ev) => {
-        const act = ev.target?.closest?.("[data-act]")?.dataset?.act || ev.target?.dataset?.act;
+        const triggerBtn = ev.target?.closest?.("[data-act]") || (ev.target?.dataset?.act ? ev.target : null);
+        const act = triggerBtn?.dataset?.act;
         if (!act) return;
         if (act === "cancel") { rebuildWithFocus(); return; }
-        const reqVideoId = activeVideoId;
-        const url = `/api/video/${reqVideoId}/transcript/${act === "save" ? "edit" : "undo"}`;
-        const payload = { index: idx, start: seg.start };
-        if (act === "save") {
-            payload.text = area.value;
-            if (speakerSelect && speakerSelect.value) {
-                payload.speaker = speakerSelect.value;
-            }
-        }
-        msg.textContent = "Salvando...";
-        try {
-            const data = await apiJson(url, {
-                method: "POST",
-                body: payload
-            });
-            if (reqVideoId !== activeVideoId) return;
-            transcriptEdits = data.edits || {};
-            const e = getSegmentEdit(seg, idx);
-            seg.text = typeof data.text === "string" ? data.text : (e ? e.text : (edit ? edit.original : area.value));
-            if (typeof data.speaker === "string" && data.speaker) {
-                seg.speaker = data.speaker;
-                if (seg.speaker.toLowerCase() !== "vários" && seg.speaker.toLowerCase() !== "varios") {
-                    seg.multi_speaker = false;
-                }
-            } else if (act === "save" && speakerSelect && speakerSelect.value) {
-                seg.speaker = speakerSelect.value;
-            } else if (act === "undo" && edit && edit.original_speaker) {
-                seg.speaker = edit.original_speaker;
-            }
-            if (typeof updateTranscriptSegmentIndex === "function") {
-                updateTranscriptSegmentIndex(idx);
-            }
-            if (typeof refreshTranscriptSpeakerFilter === "function") {
-                refreshTranscriptSpeakerFilter();
-            }
-            if (typeof data.youtube_description === "string") {
-                const ytDesc = data.youtube_description;
-                const cur = allVideos.find(v => v.id === reqVideoId);
-                if (cur && cur.data) cur.data.youtube_description = ytDesc;
-                if (typeof updatePublishPackDescription === "function") {
-                    updatePublishPackDescription(ytDesc);
-                }
-                if (typeof refreshMetadataValidation === "function") {
-                    refreshMetadataValidation(reqVideoId);
+        const actionButtons = typeof box.querySelectorAll === "function"
+            ? Array.from(box.querySelectorAll(".transcript-edit-actions button"))
+            : [];
+        await withButtonBusy(triggerBtn, async () => {
+            const reqVideoId = activeVideoId;
+            const url = `/api/video/${reqVideoId}/transcript/${act === "save" ? "edit" : "undo"}`;
+            const payload = { index: idx, start: seg.start };
+            if (act === "save") {
+                payload.text = area.value;
+                if (speakerSelect && speakerSelect.value) {
+                    payload.speaker = speakerSelect.value;
                 }
             }
-            rebuildWithFocus();
-            showGlossarySuggestions(data.glossary_suggestions || []);
-        } catch (err) {
-            if (reqVideoId === activeVideoId) msg.textContent = "Erro: " + formatApiError(err);
-        }
+            msg.textContent = act === "save" ? "Salvando..." : "Restaurando...";
+            try {
+                const data = await apiJson(url, {
+                    method: "POST",
+                    body: payload
+                });
+                if (reqVideoId !== activeVideoId) return;
+                transcriptEdits = data.edits || {};
+                const e = getSegmentEdit(seg, idx);
+                seg.text = typeof data.text === "string" ? data.text : (e ? e.text : (edit ? edit.original : area.value));
+                if (typeof data.speaker === "string" && data.speaker) {
+                    seg.speaker = data.speaker;
+                    if (seg.speaker.toLowerCase() !== "vários" && seg.speaker.toLowerCase() !== "varios") {
+                        seg.multi_speaker = false;
+                    }
+                } else if (act === "save" && speakerSelect && speakerSelect.value) {
+                    seg.speaker = speakerSelect.value;
+                } else if (act === "undo" && edit && edit.original_speaker) {
+                    seg.speaker = edit.original_speaker;
+                }
+                if (typeof updateTranscriptSegmentIndex === "function") {
+                    updateTranscriptSegmentIndex(idx);
+                }
+                if (typeof refreshTranscriptSpeakerFilter === "function") {
+                    refreshTranscriptSpeakerFilter();
+                }
+                if (typeof data.youtube_description === "string") {
+                    const ytDesc = data.youtube_description;
+                    const cur = allVideos.find(v => v.id === reqVideoId);
+                    if (cur && cur.data) cur.data.youtube_description = ytDesc;
+                    if (typeof updatePublishPackDescription === "function") {
+                        updatePublishPackDescription(ytDesc);
+                    }
+                    if (typeof refreshMetadataValidation === "function") {
+                        refreshMetadataValidation(reqVideoId);
+                    }
+                }
+                rebuildWithFocus();
+                showGlossarySuggestions(data.glossary_suggestions || []);
+            } catch (err) {
+                if (reqVideoId === activeVideoId) msg.textContent = "Erro: " + formatApiError(err);
+            }
+        }, {
+            label: act === "save" ? "Salvando..." : "Restaurando...",
+            relatedButtons: actionButtons,
+        });
     });
 }
 

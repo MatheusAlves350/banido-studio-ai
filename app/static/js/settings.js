@@ -275,45 +275,49 @@ async function loadSettings(applyToActionBar = false) {
 }
 
 async function testGoogleKey(_showAlert = true) {
-    const key = document.getElementById("input-google-key").value.trim();
-    const model = document.getElementById("select-google-default-model").value;
-    const feedback = document.getElementById("google-key-feedback");
-    feedback.textContent = `Testando a chave no modelo ${model}...`;
+    await withButtonBusy("#btn-test-google-key", async () => {
+        const key = document.getElementById("input-google-key").value.trim();
+        const model = document.getElementById("select-google-default-model").value;
+        const feedback = document.getElementById("google-key-feedback");
+        feedback.textContent = `Testando a chave no modelo ${model}...`;
 
-    try {
-        const data = await apiJson("/api/test-google-key", {
-            method: "POST",
-            body: { key: key, model: model }
-        });
-        if (data.success) {
-            feedback.innerHTML = `<span class="text-ok">A chave funciona (modelo ${escapeHtml(data.model)}).</span>`;
-        } else {
-            feedback.innerHTML = `<span class="text-error">A chave não funcionou no modelo ${escapeHtml(data.model)}: ${escapeHtml(data.error)}</span>`;
+        try {
+            const data = await apiJson("/api/test-google-key", {
+                method: "POST",
+                body: { key: key, model: model }
+            });
+            if (data.success) {
+                feedback.innerHTML = `<span class="text-ok">A chave funciona (modelo ${escapeHtml(data.model)}).</span>`;
+            } else {
+                feedback.innerHTML = `<span class="text-error">A chave não funcionou no modelo ${escapeHtml(data.model)}: ${escapeHtml(data.error)}</span>`;
+            }
+        } catch (e) {
+            feedback.innerHTML = `<span class="text-error">Erro ao testar: ${escapeHtml(formatApiError(e))}</span>`;
         }
-    } catch (e) {
-        feedback.innerHTML = `<span class="text-error">Erro ao testar: ${escapeHtml(formatApiError(e))}</span>`;
-    }
+    }, { label: "Testando..." });
 }
 
 async function testNvidiaKey(_showAlert = true) {
-    const key = document.getElementById("input-nvidia-key").value.trim();
-    const model = document.getElementById("select-nvidia-default-model").value;
-    const feedback = document.getElementById("nvidia-key-feedback");
-    feedback.textContent = `Testando a chave no modelo ${model}...`;
+    await withButtonBusy("#btn-test-nvidia-key", async () => {
+        const key = document.getElementById("input-nvidia-key").value.trim();
+        const model = document.getElementById("select-nvidia-default-model").value;
+        const feedback = document.getElementById("nvidia-key-feedback");
+        feedback.textContent = `Testando a chave no modelo ${model}...`;
 
-    try {
-        const data = await apiJson("/api/test-nvidia-key", {
-            method: "POST",
-            body: { key: key, model: model }
-        });
-        if (data.success) {
-            feedback.innerHTML = `<span class="text-ok">A chave funciona (modelo ${escapeHtml(data.model)}).</span>`;
-        } else {
-            feedback.innerHTML = `<span class="text-error">A chave não funcionou no modelo ${escapeHtml(data.model)}: ${escapeHtml(data.error)}</span>`;
+        try {
+            const data = await apiJson("/api/test-nvidia-key", {
+                method: "POST",
+                body: { key: key, model: model }
+            });
+            if (data.success) {
+                feedback.innerHTML = `<span class="text-ok">A chave funciona (modelo ${escapeHtml(data.model)}).</span>`;
+            } else {
+                feedback.innerHTML = `<span class="text-error">A chave não funcionou no modelo ${escapeHtml(data.model)}: ${escapeHtml(data.error)}</span>`;
+            }
+        } catch (e) {
+            feedback.innerHTML = `<span class="text-error">Erro ao testar: ${escapeHtml(formatApiError(e))}</span>`;
         }
-    } catch (e) {
-        feedback.innerHTML = `<span class="text-error">Erro ao testar: ${escapeHtml(formatApiError(e))}</span>`;
-    }
+    }, { label: "Testando..." });
 }
 
 async function clearSavedApiKey(provider) {
@@ -324,30 +328,37 @@ async function clearSavedApiKey(provider) {
         confirmLabel: "Remover",
         danger: true,
     }))) return;
-    const googleModel = document.getElementById("select-google-default-model").value;
-    const nvidiaModel = document.getElementById("select-nvidia-default-model").value;
-    const aiProvider = document.getElementById("select-engine").value || "gemini";
-    showInlineFeedback("settings-global-feedback", "");
-    try {
-        await apiJson("/api/settings", {
-            method: "POST",
-            body: {
-                clear_google_key: provider === "google",
-                clear_nvidia_key: provider === "nvidia",
-                ai_provider: aiProvider,
-                google_model: googleModel,
-                nvidia_model: nvidiaModel
-            }
-        });
-        await loadModelCatalog(true);
-        await loadSettings(false);
-        const fbId = provider === "google" ? "google-key-feedback" : "nvidia-key-feedback";
-        const fb = document.getElementById(fbId);
-        if (fb) fb.innerHTML = `<span class="text-ok">Chave do ${escapeHtml(label)} removida com sucesso.</span>`;
-        showInlineFeedback("settings-global-feedback", `Chave do ${label} removida com sucesso.`, "ok");
-    } catch (e) {
-        showInlineFeedback("settings-global-feedback", "Erro ao remover chave: " + formatApiError(e), "error");
-    }
+    const clearBtnSelector = provider === "google" ? "#btn-clear-google-key" : "#btn-clear-nvidia-key";
+    const testBtnSelector = provider === "google" ? "#btn-test-google-key" : "#btn-test-nvidia-key";
+    await withButtonBusy(clearBtnSelector, async () => {
+        const googleModel = document.getElementById("select-google-default-model").value;
+        const nvidiaModel = document.getElementById("select-nvidia-default-model").value;
+        const aiProvider = document.getElementById("select-engine").value || "gemini";
+        showInlineFeedback("settings-global-feedback", "");
+        try {
+            await apiJson("/api/settings", {
+                method: "POST",
+                body: {
+                    clear_google_key: provider === "google",
+                    clear_nvidia_key: provider === "nvidia",
+                    ai_provider: aiProvider,
+                    google_model: googleModel,
+                    nvidia_model: nvidiaModel
+                }
+            });
+            await loadModelCatalog(true);
+            await loadSettings(false);
+            const fbId = provider === "google" ? "google-key-feedback" : "nvidia-key-feedback";
+            const fb = document.getElementById(fbId);
+            if (fb) fb.innerHTML = `<span class="text-ok">Chave do ${escapeHtml(label)} removida com sucesso.</span>`;
+            showInlineFeedback("settings-global-feedback", `Chave do ${label} removida com sucesso.`, "ok");
+        } catch (e) {
+            showInlineFeedback("settings-global-feedback", "Erro ao remover chave: " + formatApiError(e), "error");
+        }
+    }, {
+        label: "Removendo...",
+        relatedButtons: [testBtnSelector],
+    });
 }
 
 async function _saveGeneralSettingsSection() {

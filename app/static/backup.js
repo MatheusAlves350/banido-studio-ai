@@ -99,7 +99,7 @@
                 </tr>`).join("")}</tbody></table>`;
         box.querySelectorAll("button[data-act]").forEach(btn => {
             const name = btn.closest("tr").dataset.name;
-            btn.addEventListener("click", () => (btn.dataset.act === "download" ? download(name) : preview(name)));
+            btn.addEventListener("click", () => (btn.dataset.act === "download" ? download(name, btn) : preview(name, btn)));
         });
     }
 
@@ -137,25 +137,27 @@
         }
     }
 
-    async function download(name) {
-        try {
-            const res = await fetch("/api/backup/download", {
-                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
-            });
-            if (!res.ok) {
-                throw await apiErrorFromResponse(res);
+    async function download(name, triggerBtn) {
+        await withButtonBusy(triggerBtn, async () => {
+            try {
+                const res = await fetch("/api/backup/download", {
+                    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
+                });
+                if (!res.ok) {
+                    throw await apiErrorFromResponse(res);
+                }
+                const url = URL.createObjectURL(await res.blob());
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = name;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            } catch (e) {
+                setMsg("Não foi possível baixar: " + formatApiError(e), true);
             }
-            const url = URL.createObjectURL(await res.blob());
-            const a = document.createElement("a");
-            a.href = url;
-            a.download = name;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
-        } catch (e) {
-            setMsg("Não foi possível baixar: " + formatApiError(e), true);
-        }
+        }, { label: "Baixando..." });
     }
 
     async function importFile() {
@@ -163,26 +165,30 @@
         const file = input.files && input.files[0];
         input.value = "";
         if (!file) return;
-        setMsg(`Importando ${file.name}...`);
-        try {
-            const info = await apiJson("/api/backup/import", "POST", file, { cache: "no-store", headers: { "Content-Type": "application/zip" } });
-            setMsg("Backup importado e verificado. Confira o resumo abaixo antes de restaurar.");
-            await refresh();
-            showPreview(info);
-        } catch (e) {
-            setMsg("Não foi possível importar: " + e.message, true);
-        }
+        await withButtonBusy($("backup-import-btn"), async () => {
+            setMsg(`Importando ${file.name}...`);
+            try {
+                const info = await apiJson("/api/backup/import", "POST", file, { cache: "no-store", headers: { "Content-Type": "application/zip" } });
+                setMsg("Backup importado e verificado. Confira o resumo abaixo antes de restaurar.");
+                await refresh();
+                showPreview(info);
+            } catch (e) {
+                setMsg("Não foi possível importar: " + e.message, true);
+            }
+        }, { label: "Importando..." });
     }
 
-    async function preview(name) {
-        setMsg("Verificando o backup...");
-        try {
-            const info = await post("/api/backup/preview", { name });
-            setMsg("");
-            showPreview(info);
-        } catch (e) {
-            setMsg("Backup com problema: " + e.message, true);
-        }
+    async function preview(name, triggerBtn) {
+        await withButtonBusy(triggerBtn, async () => {
+            setMsg("Verificando o backup...");
+            try {
+                const info = await post("/api/backup/preview", { name });
+                setMsg("");
+                showPreview(info);
+            } catch (e) {
+                setMsg("Backup com problema: " + e.message, true);
+            }
+        }, { label: "Verificando..." });
     }
 
     function showPreview(info) {

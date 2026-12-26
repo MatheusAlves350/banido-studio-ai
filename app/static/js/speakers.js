@@ -917,6 +917,12 @@ async function executeFriendVoiceCleanup() {
     }
 }
 
+const _VOICE_PROFILE_BUTTONS = [
+    "#btn-rename-voice-profile",
+    "#btn-merge-voice-profile",
+    "#btn-delete-voice-profile",
+];
+
 async function renameSelectedVoiceProfile() {
     if (!voiceCleanupSelectedFriend) return;
     const oldName = voiceCleanupSelectedFriend;
@@ -930,27 +936,35 @@ async function renameSelectedVoiceProfile() {
     });
     if (!newName || newName === oldName) return;
 
-    try {
-        stopVoiceBankSamplePlayback();
-        const data = await apiJson("/api/speakers/profiles/rename", "POST", { old_name: oldName, new_name: newName });
-        if (!data.success) {
-            throw new Error(data.detail || "Não foi possível concluir a ação.");
+    let didRenderModal = false;
+    await withButtonBusy("#btn-rename-voice-profile", async () => {
+        try {
+            stopVoiceBankSamplePlayback();
+            const data = await apiJson("/api/speakers/profiles/rename", "POST", { old_name: oldName, new_name: newName });
+            if (!data.success) {
+                throw new Error(data.detail || "Não foi possível concluir a ação.");
+            }
+            const finalName = (data.profile && data.profile.new_name) || newName;
+            voiceCleanupSelectedFriend = finalName;
+            showInlineFeedback("voice-cleanup-feedback", `Perfil "${oldName}" renomeado para "${finalName}".`, "ok");
+            if (data.plan) {
+                voiceCleanupPlan = data.plan;
+                renderVoiceCleanupModal();
+            } else {
+                await refreshVoiceCleanupPreview(finalName);
+            }
+            didRenderModal = true;
+            if (typeof activeVideoId !== "undefined" && activeVideoId) {
+                fetchVideoDetails(activeVideoId, true);
+            }
+        } catch (e) {
+            showInlineFeedback("voice-cleanup-feedback", "Erro ao renomear perfil: " + (e.message || e), "error");
         }
-        const finalName = (data.profile && data.profile.new_name) || newName;
-        voiceCleanupSelectedFriend = finalName;
-        showInlineFeedback("voice-cleanup-feedback", `Perfil "${oldName}" renomeado para "${finalName}".`, "ok");
-        if (data.plan) {
-            voiceCleanupPlan = data.plan;
-            renderVoiceCleanupModal();
-        } else {
-            await refreshVoiceCleanupPreview(finalName);
-        }
-        if (typeof activeVideoId !== "undefined" && activeVideoId) {
-            fetchVideoDetails(activeVideoId, true);
-        }
-    } catch (e) {
-        showInlineFeedback("voice-cleanup-feedback", "Erro ao renomear perfil: " + (e.message || e), "error");
-    }
+    }, {
+        label: "Renomeando...",
+        relatedButtons: _VOICE_PROFILE_BUTTONS,
+        shouldRestoreDisabled: () => !didRenderModal,
+    });
 }
 
 async function mergeSelectedVoiceProfile() {
@@ -982,31 +996,39 @@ async function mergeSelectedVoiceProfile() {
     });
     if (!confirmed) return;
 
-    try {
-        stopVoiceBankSamplePlayback();
-        const data = await apiJson("/api/speakers/profiles/merge", "POST", { source_name: sourceName, target_name: targetName });
-        if (!data.success) {
-            throw new Error(data.detail || "Não foi possível concluir a ação.");
+    let didRenderModal = false;
+    await withButtonBusy("#btn-merge-voice-profile", async () => {
+        try {
+            stopVoiceBankSamplePlayback();
+            const data = await apiJson("/api/speakers/profiles/merge", "POST", { source_name: sourceName, target_name: targetName });
+            if (!data.success) {
+                throw new Error(data.detail || "Não foi possível concluir a ação.");
+            }
+            const m = data.merge || {};
+            voiceCleanupSelectedFriend = m.target_name || targetName;
+            showInlineFeedback(
+                "voice-cleanup-feedback",
+                `Perfil "${sourceName}" mesclado em "${voiceCleanupSelectedFriend}" (${m.moved_count || 0} amostra(s) movida(s), reconhecimento recalculado).`,
+                "ok"
+            );
+            if (data.plan) {
+                voiceCleanupPlan = data.plan;
+                renderVoiceCleanupModal();
+            } else {
+                await refreshVoiceCleanupPreview(voiceCleanupSelectedFriend);
+            }
+            didRenderModal = true;
+            if (typeof activeVideoId !== "undefined" && activeVideoId) {
+                fetchVideoDetails(activeVideoId, true);
+            }
+        } catch (e) {
+            showInlineFeedback("voice-cleanup-feedback", "Erro ao mesclar perfis: " + (e.message || e), "error");
         }
-        const m = data.merge || {};
-        voiceCleanupSelectedFriend = m.target_name || targetName;
-        showInlineFeedback(
-            "voice-cleanup-feedback",
-            `Perfil "${sourceName}" mesclado em "${voiceCleanupSelectedFriend}" (${m.moved_count || 0} amostra(s) movida(s), reconhecimento recalculado).`,
-            "ok"
-        );
-        if (data.plan) {
-            voiceCleanupPlan = data.plan;
-            renderVoiceCleanupModal();
-        } else {
-            await refreshVoiceCleanupPreview(voiceCleanupSelectedFriend);
-        }
-        if (typeof activeVideoId !== "undefined" && activeVideoId) {
-            fetchVideoDetails(activeVideoId, true);
-        }
-    } catch (e) {
-        showInlineFeedback("voice-cleanup-feedback", "Erro ao mesclar perfis: " + (e.message || e), "error");
-    }
+    }, {
+        label: "Mesclando...",
+        relatedButtons: _VOICE_PROFILE_BUTTONS,
+        shouldRestoreDisabled: () => !didRenderModal,
+    });
 }
 
 async function deleteSelectedVoiceProfile() {
@@ -1024,27 +1046,35 @@ async function deleteSelectedVoiceProfile() {
     });
     if (!confirmed) return;
 
-    try {
-        stopVoiceBankSamplePlayback();
-        const data = await apiJson(`/api/speakers/profiles/${encodeURIComponent(friend)}`, "DELETE");
-        if (!data.success) {
-            throw new Error(data.detail || "Não foi possível concluir a ação.");
+    let didRenderModal = false;
+    await withButtonBusy("#btn-delete-voice-profile", async () => {
+        try {
+            stopVoiceBankSamplePlayback();
+            const data = await apiJson(`/api/speakers/profiles/${encodeURIComponent(friend)}`, "DELETE");
+            if (!data.success) {
+                throw new Error(data.detail || "Não foi possível concluir a ação.");
+            }
+            showInlineFeedback("voice-cleanup-feedback", `Perfil "${friend}" excluído definitivamente.`, "ok");
+            if (data.plan) {
+                voiceCleanupPlan = data.plan;
+                const remaining = Array.isArray(data.plan.friends) ? data.plan.friends : [];
+                voiceCleanupSelectedFriend = remaining.length ? remaining[0].friend : null;
+                renderVoiceCleanupModal();
+            } else {
+                await refreshVoiceCleanupPreview();
+            }
+            didRenderModal = true;
+            if (typeof activeVideoId !== "undefined" && activeVideoId) {
+                fetchVideoDetails(activeVideoId, true);
+            }
+        } catch (e) {
+            showInlineFeedback("voice-cleanup-feedback", "Erro ao excluir perfil: " + (e.message || e), "error");
         }
-        showInlineFeedback("voice-cleanup-feedback", `Perfil "${friend}" excluído definitivamente.`, "ok");
-        if (data.plan) {
-            voiceCleanupPlan = data.plan;
-            const remaining = Array.isArray(data.plan.friends) ? data.plan.friends : [];
-            voiceCleanupSelectedFriend = remaining.length ? remaining[0].friend : null;
-            renderVoiceCleanupModal();
-        } else {
-            await refreshVoiceCleanupPreview();
-        }
-        if (typeof activeVideoId !== "undefined" && activeVideoId) {
-            fetchVideoDetails(activeVideoId, true);
-        }
-    } catch (e) {
-        showInlineFeedback("voice-cleanup-feedback", "Erro ao excluir perfil: " + (e.message || e), "error");
-    }
+    }, {
+        label: "Excluindo...",
+        relatedButtons: _VOICE_PROFILE_BUTTONS,
+        shouldRestoreDisabled: () => !didRenderModal,
+    });
 }
 
 
