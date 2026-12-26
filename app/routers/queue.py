@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app import queue_manager
+from app.database import get_setting
 
 router = APIRouter()
 
@@ -14,8 +15,8 @@ class QueueAddRequest(BaseModel):
     custom_model: str | None = ""
     normalize_audio: bool = False
     separate_tracks: bool | None = None
-    start_time: str | None = None  # "23:00"; vazio = começar agora
-    after: str = "none"  # none | sleep | shutdown
+    start_time: str | None = None  # "23:00"; "" = começar agora; omitido/None = preservar se fila ativa
+    after: str | None = None  # none | sleep | shutdown; omitido/None = preservar se fila ativa
     confirm_power: bool = False
 
 
@@ -32,11 +33,12 @@ def add_queue(req: QueueAddRequest):
         model=req.custom_model or "",
         normalize_audio=req.normalize_audio,
         separate_tracks=req.separate_tracks,
-        start_time=(req.start_time or "").strip() or None,
+        start_time=None if req.start_time is None else req.start_time.strip(),
         after=req.after,
         confirm_power=req.confirm_power,
     )
-    if res["added"] and not res["start_at"]:
+    persisted_start_at = get_setting(queue_manager.K_START_AT, "")
+    if res["added"] and not persisted_start_at:
         queue_manager.tick()  # começa na hora, sem esperar o próximo ciclo do agendador
     return {**res, **queue_manager.snapshot()}
 

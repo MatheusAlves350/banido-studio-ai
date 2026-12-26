@@ -206,22 +206,27 @@ def add_to_queue(
     normalize_audio: bool = False,
     separate_tracks: bool | None = None,
     start_time: str | None = None,
-    after: str = "none",
+    after: str | None = None,
     confirm_power: bool = False,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     ensure_table()
     if not video_ids:
         raise HTTPException(status_code=400, detail="Marque pelo menos uma gravação.")
-    if after not in POWER_ACTIONS:
-        raise HTTPException(status_code=400, detail="Escolha nada, suspender ou desligar.")
-    if after != "none" and not confirm_power and get_setting(K_POWER_OK, "") != "1":
-        raise HTTPException(
-            status_code=400, detail="Para suspender ou desligar o PC no fim da fila, confirme que entendeu o aviso."
-        )
-    start_at = ""
-    if start_time:
-        start_at = next_start_datetime(start_time, now).strftime("%Y-%m-%d %H:%M")
+    if after is not None:
+        if after not in POWER_ACTIONS:
+            raise HTTPException(status_code=400, detail="Escolha nada, suspender ou desligar.")
+        if after != "none" and not confirm_power and get_setting(K_POWER_OK, "") != "1":
+            raise HTTPException(
+                status_code=400, detail="Para suspender ou desligar o PC no fim da fila, confirme que entendeu o aviso."
+            )
+    parsed_start_at: str | None = None
+    if start_time is not None:
+        cleaned_start = start_time.strip()
+        if cleaned_start:
+            parsed_start_at = next_start_datetime(cleaned_start, now).strftime("%Y-%m-%d %H:%M")
+        else:
+            parsed_start_at = ""
 
     with _lock:
         conn = get_connection()
@@ -231,6 +236,7 @@ def add_to_queue(
                 "SELECT video_id FROM process_queue WHERE status IN (?, ?)", (WAITING, RUNNING)
             ).fetchall()
         }
+        had_active_items = bool(ja_na_fila)
         pos = conn.execute("SELECT COALESCE(MAX(position), 0) FROM process_queue").fetchone()[0] or 0
         added, skipped = [], []
         for vid in video_ids:
@@ -261,16 +267,32 @@ def add_to_queue(
         conn.commit()
         conn.close()
 
+    effective_start_at = ""
     if added:
-        save_setting(K_START_AT, start_at)
-        save_setting(K_AFTER, after)
+        if parsed_start_at is not None:
+            effective_start_at = parsed_start_at
+        elif had_active_items:
+            effective_start_at = get_setting(K_START_AT, "")
+        else:
+            effective_start_at = ""
+
+        if after is not None:
+            effective_after = after
+        elif had_active_items:
+            existing_after = get_setting(K_AFTER, "none")
+            effective_after = existing_after if existing_after in POWER_ACTIONS else "none"
+        else:
+            effective_after = "none"
+
+        save_setting(K_START_AT, effective_start_at)
+        save_setting(K_AFTER, effective_after)
         save_setting(K_POWER_ERROR, "")
-        if after != "none":
+        if effective_after != "none":
             save_setting(K_POWER_OK, "1")
         if get_setting(K_ACTIVE, "") != "1":
             save_setting(K_ROUND_START, now_str())
         save_setting(K_ACTIVE, "1")
-    return {"success": True, "added": added, "skipped": skipped, "start_at": start_at if added else ""}
+    return {"success": True, "added": added, "skipped": skipped, "start_at": effective_start_at if added else ""}
 
 
 def remove_item(item_id: int) -> bool:
