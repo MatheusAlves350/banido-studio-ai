@@ -683,3 +683,336 @@ global.fetch = (url, opts) => {
     assert out["batchCallsDuringHidden"] == 0
     assert out["batchCallsAfterResume"] == 1
     assert out["disabledAfterDone"] is False
+
+
+def test_cut_batch_poll_retries_transient_errors_and_stops_on_limit_or_404():
+    api_js = (JS_DIR / "api.js").read_text(encoding="utf-8")
+    utils_js = (JS_DIR / "utils.js").read_text(encoding="utf-8")
+    cut_batch_js = (JS_DIR / "cut_batch.js").read_text(encoding="utf-8")
+
+    script = (
+        _FAKE_CLOCK_AND_DOM_JS
+        + r"""
+const env = createFakeEnv();
+const toasts = [];
+let activeVideoId = 1;
+
+function describeCutVerification() { return ""; }
+
+let currentJobSeq = 0;
+let pollCalls = 0;
+let pollPlan = [];
+let pendingRejectStale = null;
+
+global.fetch = (url, opts) => {
+    if (url === "/api/cut/batch" && opts && opts.method === "POST") {
+        currentJobSeq += 1;
+        const jobId = `job-${currentJobSeq}`;
+        return Promise.resolve({
+            ok: true,
+            status: 200,
+            headers: { get: () => "application/json" },
+            json: async () => ({
+                job_id: jobId,
+                state: "running",
+                finished: 0,
+                total: 2,
+                ok: 0,
+                failed: 0,
+                items: [],
+            }),
+        });
+    }
+    if (url.startsWith("/api/cut/batch/")) {
+        pollCalls += 1;
+        const step = pollPlan.shift() || { type: "running" };
+        if (step.type === "network") {
+            return Promise.reject(new TypeError("Failed to fetch"));
+        }
+        if (step.type === "http") {
+            return Promise.resolve({
+                ok: false,
+                status: step.status,
+                headers: { get: () => "application/json" },
+                json: async () => ({ detail: step.detail || `HTTP ${step.status}` }),
+            });
+        }
+        if (step.type === "pending_error") {
+            return new Promise((_, reject) => {
+                pendingRejectStale = () => reject(new TypeError("stale network error"));
+            });
+        }
+        const jobId = url.split("/").pop();
+        return Promise.resolve({
+            ok: true,
+            status: 200,
+            headers: { get: () => "application/json" },
+            json: async () => ({
+                job_id: jobId,
+                state: step.state || "running",
+                finished: step.state === "done" ? 2 : 1,
+                total: 2,
+                ok: step.state === "done" ? 2 : 1,
+                failed: 0,
+                items: [],
+            }),
+        });
+    }
+    return Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({}) });
+};
+"""
+        + "\n"
+        + api_js
+        + "\n"
+        + utils_js
+        + "\n"
+        + cut_batch_js
+        + r"""
+(async () => {
+    showToast = (text, opts) => { toasts.push({ text, opts }); };
+    const btn = env.document.getElementById("btn-batch-export");
+    const cb = { checked: true, addEventListener() {} };
+    registerBatchCard(cb, () => ({ startSec: 0, endSec: 15 }), "Corte 1");
+
+    // 1. 4 falhas transitórias consecutivas -> continua ativo e botão desabilitado; 5ª resposta ok recupera e zera contador
+    pollPlan = [
+        { type: "network" },
+        { type: "http", status: 503, detail: "Temporariamente indisponível" },
+        { type: "network" },
+        { type: "http", status: 500, detail: "Erro temporário" },
+        { type: "running" },
+        // Depois do sucesso, tolera mais 4 falhas transitórias e só encerra na 5ª consecutiva
+        { type: "network" },
+        { type: "network" },
+        { type: "http", status: 502 },
+        { type: "network" },
+        { type: "http", status: 503 },
+    ];
+    await startBatchCut();
+    await env.advanceBy(8000); // 4 polls falhando (2s, 4s, 6s, 8s)
+    const after4Failures = {
+        pollCalls,
+        active: batchPollActive,
+        disabled: btn.disabled,
+        toastCount: toasts.length,
+    };
+
+    await env.advanceBy(2000); // 5º poll com sucesso (10s)
+    const afterRecovery = {
+        pollCalls,
+        active: batchPollActive,
+        disabled: btn.disabled,
+        toastCount: toasts.length,
+    };
+
+    await env.advanceBy(8000); // mais 4 falhas consecutivas após recuperação (12s..18s)
+    const after4MoreFailures = {
+        pollCalls,
+        active: batchPollActive,
+        disabled: btn.disabled,
+        toastCount: toasts.length,
+    };
+
+    await env.advanceBy(2000); // 5ª falha consecutiva (20s) -> encerra
+    const callsAt5thFailure = pollCalls;
+    await env.advanceBy(10000); // não deve mais fazer polling
+    const after5thFailure = {
+        pollCalls,
+        stoppedPolling: pollCalls === callsAt5thFailure,
+        active: batchPollActive,
+        disabled: btn.disabled,
+        toastCount: toasts.length,
+        lastToast: toasts[toasts.length - 1]?.text || "",
+    };
+
+    // 2. Erro HTTP 404 encerra imediatamente na 1ª tentativa
+    pollCalls = 0;
+    pollPlan = [{ type: "http", status: 404, detail: "Lote não encontrado" }];
+    await startBatchCut();
+    await env.advanceBy(2000);
+    const callsAfter404 = pollCalls;
+    await env.advanceBy(10000);
+    const after404 = {
+        pollCalls,
+        stoppedImmediately: callsAfter404 === 1 && pollCalls === 1,
+        active: batchPollActive,
+        disabled: btn.disabled,
+        toastCount: toasts.length,
+        lastToast: toasts[toasts.length - 1]?.text || "",
+    };
+
+    // 3. Erro atrasado após resetBatchCutState é descartado sem toast
+    pollCalls = 0;
+    pollPlan = [{ type: "pending_error" }];
+    await startBatchCut();
+    await env.advanceBy(2000);
+    resetBatchCutState();
+    pendingRejectStale();
+    await env.flushMicrotasks();
+    await env.advanceBy(6000);
+    const afterStaleError = {
+        toastCount: toasts.length,
+        active: batchPollActive,
+        pendingTimers: env.getStats().pendingTimers,
+    };
+
+    console.log(JSON.stringify({
+        setIntervalCalls: env.getStats().setIntervalCalls,
+        after4Failures,
+        afterRecovery,
+        after4MoreFailures,
+        after5thFailure,
+        after404,
+        afterStaleError,
+    }));
+})();
+"""
+    )
+
+    out = _run_node(script)
+    assert out["setIntervalCalls"] == 0
+
+    assert out["after4Failures"]["pollCalls"] == 4
+    assert out["after4Failures"]["active"] is True
+    assert out["after4Failures"]["disabled"] is True
+    assert out["after4Failures"]["toastCount"] == 0
+
+    assert out["afterRecovery"]["pollCalls"] == 5
+    assert out["afterRecovery"]["active"] is True
+    assert out["afterRecovery"]["disabled"] is True
+    assert out["afterRecovery"]["toastCount"] == 0
+
+    assert out["after4MoreFailures"]["pollCalls"] == 9
+    assert out["after4MoreFailures"]["active"] is True
+    assert out["after4MoreFailures"]["disabled"] is True
+    assert out["after4MoreFailures"]["toastCount"] == 0
+
+    assert out["after5thFailure"]["pollCalls"] == 10
+    assert out["after5thFailure"]["stoppedPolling"] is True
+    assert out["after5thFailure"]["active"] is False
+    assert out["after5thFailure"]["disabled"] is False
+    assert out["after5thFailure"]["toastCount"] == 1
+    assert "Erro ao acompanhar a fila de cortes:" in out["after5thFailure"]["lastToast"]
+
+    assert out["after404"]["stoppedImmediately"] is True
+    assert out["after404"]["active"] is False
+    assert out["after404"]["disabled"] is False
+    assert out["after404"]["toastCount"] == 2
+    assert "Erro ao acompanhar a fila de cortes:" in out["after404"]["lastToast"]
+
+    assert out["afterStaleError"]["toastCount"] == 2
+    assert out["afterStaleError"]["active"] is False
+    assert out["afterStaleError"]["pendingTimers"] == 0
+
+
+def test_wait_for_server_and_reload_single_flight_and_single_terminal_callback():
+    utils_js = (JS_DIR / "utils.js").read_text(encoding="utf-8")
+
+    script = (
+        _FAKE_CLOCK_AND_DOM_JS
+        + r"""
+const env = createFakeEnv();
+Date.now = () => env.getStats().now;
+
+let reloadCalls = 0;
+global.location = {
+    reload() {
+        reloadCalls += 1;
+    },
+};
+
+let inFlight = 0;
+let maxInFlight = 0;
+let totalCalls = 0;
+let responsePlan = [];
+
+global.fetch = (url) => {
+    if (url !== "/api/status") {
+        return Promise.resolve({ ok: true, status: 200 });
+    }
+    inFlight += 1;
+    totalCalls += 1;
+    if (inFlight > maxInFlight) maxInFlight = inFlight;
+    const step = responsePlan.shift() || { ok: false, error: true, delayMs: 2500 };
+    return new Promise((resolve, reject) => {
+        setTimeout(() => {
+            inFlight -= 1;
+            if (step.error) {
+                reject(new TypeError("connection refused"));
+            } else {
+                resolve({ ok: Boolean(step.ok), status: step.status || (step.ok ? 200 : 500) });
+            }
+        }, step.delayMs ?? 2500);
+    });
+};
+"""
+        + "\n"
+        + utils_js
+        + r"""
+(async () => {
+    // Cenário 1: servidor cai e volta com /api/status lento (2500ms) -> reload único, concorrência máxima 1
+    let timeoutCalls1 = 0;
+    responsePlan = [
+        { error: true, delayMs: 2500 },
+        { ok: true, status: 200, delayMs: 2500 },
+        { ok: true, status: 200, delayMs: 2500 },
+    ];
+    waitForServerAndReload(15000, () => {
+        timeoutCalls1 += 1;
+    });
+    await env.advanceBy(20000);
+    const reloadScenario = {
+        totalCalls,
+        maxInFlight,
+        reloadCalls,
+        timeoutCalls: timeoutCalls1,
+        pendingTimers: env.getStats().pendingTimers,
+        setIntervalCalls: env.getStats().setIntervalCalls,
+    };
+
+    // Cenário 2: servidor nunca volta com /api/status lento (2500ms) -> onTimeout único, zero reload
+    inFlight = 0;
+    maxInFlight = 0;
+    totalCalls = 0;
+    reloadCalls = 0;
+    let timeoutCalls2 = 0;
+    responsePlan = [
+        { error: true, delayMs: 2500 },
+        { error: true, delayMs: 2500 },
+        { error: true, delayMs: 2500 },
+    ];
+    waitForServerAndReload(5000, () => {
+        timeoutCalls2 += 1;
+    });
+    await env.advanceBy(20000);
+    const timeoutScenario = {
+        totalCalls,
+        maxInFlight,
+        reloadCalls,
+        timeoutCalls: timeoutCalls2,
+        pendingTimers: env.getStats().pendingTimers,
+        setIntervalCalls: env.getStats().setIntervalCalls,
+    };
+
+    console.log(JSON.stringify({ reloadScenario, timeoutScenario }));
+})();
+"""
+    )
+
+    out = _run_node(script)
+
+    r = out["reloadScenario"]
+    assert r["setIntervalCalls"] == 0
+    assert r["maxInFlight"] == 1
+    assert r["totalCalls"] == 2
+    assert r["reloadCalls"] == 1
+    assert r["timeoutCalls"] == 0
+    assert r["pendingTimers"] == 0
+
+    t = out["timeoutScenario"]
+    assert t["setIntervalCalls"] == 0
+    assert t["maxInFlight"] == 1
+    assert t["totalCalls"] == 2
+    assert t["reloadCalls"] == 0
+    assert t["timeoutCalls"] == 1
+    assert t["pendingTimers"] == 0

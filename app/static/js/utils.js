@@ -1059,24 +1059,55 @@ async function copyWithFeedback(button, text, {
 
 function waitForServerAndReload(timeoutMs, onTimeout) {
     let wentDown = false;
+    let inFlight = false;
+    let stopped = false;
+    let timer = null;
     const started = Date.now();
-    const timer = setInterval(async () => {
+
+    function stop() {
+        stopped = true;
+        if (timer !== null) {
+            clearTimeout(timer);
+            timer = null;
+        }
+    }
+
+    function scheduleNext() {
+        if (stopped) return;
+        if (timer !== null) {
+            clearTimeout(timer);
+        }
+        timer = setTimeout(check, 1000);
+    }
+
+    async function check() {
+        timer = null;
+        if (stopped || inFlight) return;
+        inFlight = true;
         try {
             const r = await fetch("/api/status", { cache: "no-store" });
+            if (stopped) return;
             if ((r.ok || r.status === 401 || r.status === 403) && (wentDown || Date.now() - started > 6000)) {
-                clearInterval(timer);
+                stop();
                 location.reload();
                 return;
             }
         } catch (_) {
             wentDown = true;
+        } finally {
+            inFlight = false;
         }
+        if (stopped) return;
         if (Date.now() - started > timeoutMs) {
-            clearInterval(timer);
+            stop();
             if (typeof onTimeout === "function") onTimeout();
+            return;
         }
-    }, 1000);
-    return timer;
+        scheduleNext();
+    }
+
+    scheduleNext();
+    return stop;
 }
 
 
