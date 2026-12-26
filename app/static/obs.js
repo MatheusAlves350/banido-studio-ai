@@ -88,7 +88,7 @@
             <h4>2. O que é cada fonte de áudio</h4>
             <p class="obs-help">Escolha a função de cada fonte. O programa coloca cada uma na faixa certa. Em “Não mexer nesta fonte” nada é alterado.</p>
             <div class="obs-table-wrap"><table class="obs-table">
-                <thead><tr><th>Fonte no OBS</th><th>Faixas hoje</th><th>Função</th><th>Ficará em</th></tr></thead>
+                <thead><tr><th scope="col">Fonte no OBS</th><th scope="col">Faixas hoje</th><th scope="col">Função</th><th scope="col">Ficará em</th></tr></thead>
                 <tbody>${rows}</tbody></table></div>
             <h4>3. Melhorar a voz</h4>
             <label class="check-row"><input type="checkbox" id="obs-filters" checked>

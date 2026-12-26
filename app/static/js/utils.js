@@ -1080,6 +1080,76 @@ function waitForServerAndReload(timeoutMs, onTimeout) {
 }
 
 
+function _normalizeAriaIdTokens(value) {
+    if (!value) return [];
+    const list = Array.isArray(value) ? value : String(value).split(/\s+/);
+    const tokens = [];
+    for (const item of list) {
+        const clean = String(item || "").trim();
+        if (clean && !tokens.includes(clean)) tokens.push(clean);
+    }
+    return tokens;
+}
+
+function addDescribedBy(el, ids) {
+    if (!el) return [];
+    const tokens = _normalizeAriaIdTokens(el.getAttribute("aria-describedby"));
+    for (const token of _normalizeAriaIdTokens(ids)) {
+        if (!tokens.includes(token)) tokens.push(token);
+    }
+    if (tokens.length > 0) {
+        el.setAttribute("aria-describedby", tokens.join(" "));
+    }
+    return tokens;
+}
+
+function removeDescribedBy(el, ids) {
+    if (!el) return [];
+    const toRemove = new Set(_normalizeAriaIdTokens(ids));
+    const current = _normalizeAriaIdTokens(el.getAttribute("aria-describedby"));
+    if (toRemove.size === 0) return current;
+    const remaining = current.filter(token => !toRemove.has(token));
+    if (remaining.length > 0) {
+        el.setAttribute("aria-describedby", remaining.join(" "));
+    } else {
+        el.removeAttribute("aria-describedby");
+    }
+    return remaining;
+}
+
+function clearFieldErrorState(control, errorEl) {
+    if (control) {
+        control.classList.remove("is-invalid");
+        control.removeAttribute("aria-invalid");
+        if (errorEl && errorEl.id) {
+            removeDescribedBy(control, errorEl.id);
+        }
+    }
+    if (errorEl) {
+        errorEl.textContent = "";
+        errorEl.hidden = true;
+    }
+}
+
+function setFieldError(control, errorEl, message) {
+    const text = message == null ? "" : String(message).trim();
+    if (!text) {
+        clearFieldErrorState(control, errorEl);
+        return;
+    }
+    if (control) {
+        control.classList.add("is-invalid");
+        control.setAttribute("aria-invalid", "true");
+        if (errorEl && errorEl.id) {
+            addDescribedBy(control, errorEl.id);
+        }
+    }
+    if (errorEl) {
+        errorEl.textContent = text;
+        errorEl.hidden = false;
+    }
+}
+
 let _fieldIdSeq = 0;
 
 function createLabeledField({
@@ -1116,17 +1186,7 @@ function createLabeledField({
     wrapper.appendChild(labelEl);
     wrapper.appendChild(control);
 
-    const describedIds = [];
-    const pushIds = (val) => {
-        if (!val) return;
-        const list = Array.isArray(val) ? val : String(val).split(/\s+/);
-        for (const item of list) {
-            const clean = String(item || "").trim();
-            if (clean && !describedIds.includes(clean)) describedIds.push(clean);
-        }
-    };
-    pushIds(control.getAttribute("aria-describedby"));
-    pushIds(describedBy);
+    addDescribedBy(control, describedBy);
 
     let hintEl = null;
     if (hint) {
@@ -1136,11 +1196,7 @@ function createLabeledField({
         hintEl.id = resolvedHintId;
         hintEl.textContent = hint;
         wrapper.appendChild(hintEl);
-        pushIds(resolvedHintId);
-    }
-
-    if (describedIds.length > 0) {
-        control.setAttribute("aria-describedby", describedIds.join(" "));
+        addDescribedBy(control, resolvedHintId);
     }
 
     return { wrapper, label: labelEl, control, hint: hintEl, id: controlId };
