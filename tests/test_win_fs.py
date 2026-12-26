@@ -237,6 +237,82 @@ def test_finalize_normalized_mkv_preserva_temp_em_bloqueio_e_apaga_em_validacao_
     assert not temp_small.exists(), "temp_mkv inválido deve ser removido no finally"
 
 
+def test_finalize_normalized_mkv_rejeita_temporario_vazio_antes_do_ffprobe(tmp_path, monkeypatch):
+    import app.lossless_media as lm
+
+    orig = tmp_path / "vazio.mkv"
+    temp = tmp_path / ".vazio.audio_norm_tmp.mkv"
+    orig.write_bytes(b"")
+    temp.write_bytes(b"")
+
+    inspect_calls = {"n": 0}
+    replace_calls = {"n": 0}
+
+    def fake_inspect(p):
+        inspect_calls["n"] += 1
+        return {
+            "audio_streams": 4,
+            "video_streams": 1,
+            "duration": 120.0,
+            "is_normalized": True,
+            "has_original_backup": True,
+        }
+
+    def fake_replace(*a, **kw):
+        replace_calls["n"] += 1
+
+    monkeypatch.setattr(lm, "inspect_mkv_audio_norm", fake_inspect)
+    monkeypatch.setattr(lm, "safe_replace_windows", fake_replace)
+
+    res = lm.finalize_normalized_mkv(
+        mkv_path=orig,
+        temp_mkv=temp,
+        orig_info={"audio_streams": 3, "video_streams": 1, "duration": 120.0, "has_original_backup": False},
+        orig_size=0,
+        orig_atime=orig.stat().st_atime,
+        orig_mtime=orig.stat().st_mtime,
+    )
+    assert res["success"] is False
+    assert not res.get("resumable")
+    assert inspect_calls["n"] == 0, "Temporário de 0 bytes deve ser rejeitado antes do ffprobe"
+    assert replace_calls["n"] == 0, "Original não pode ser substituído quando temp_mkv tem 0 bytes"
+    assert not temp.exists(), "Temporário de 0 bytes deve ser removido no finally"
+    assert orig.exists() and orig.read_bytes() == b"", "Original deve permanecer preservado"
+
+
+def test_finalize_normalized_mkv_rejeita_temporario_truncado_por_duracao_e_preserva_original(tmp_path, monkeypatch):
+    import app.lossless_media as lm
+
+    orig = tmp_path / "gravacao_60s.mkv"
+    temp = tmp_path / ".gravacao_60s.audio_norm_tmp.mkv"
+    orig_bytes = b"O" * 2000
+    orig.write_bytes(orig_bytes)
+    temp.write_bytes(b"T" * 1900)  # >= 90% para isolar a validação de duração (60s -> 5s)
+
+    monkeypatch.setattr(
+        lm,
+        "inspect_mkv_audio_norm",
+        lambda p: {
+            "audio_streams": 4,
+            "video_streams": 1,
+            "duration": 5.0,
+            "is_normalized": True,
+            "has_original_backup": True,
+        },
+    )
+
+    res = lm.finalize_normalized_mkv(
+        mkv_path=orig,
+        temp_mkv=temp,
+        orig_info={"audio_streams": 3, "video_streams": 1, "duration": 60.0, "has_original_backup": False},
+    )
+    assert res["success"] is False
+    assert not res.get("resumable")
+    assert "Duração divergiu" in res["error"]
+    assert not temp.exists(), "Temporário truncado por duração deve ser removido no finally"
+    assert orig.read_bytes() == orig_bytes, "Vídeo original deve permanecer intacto"
+
+
 def test_normalize_mkv_audio_lossless_preserva_e_retoma_sem_ffmpeg(tmp_path, monkeypatch):
     import app.lossless_media as lm
 
