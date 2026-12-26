@@ -476,3 +476,424 @@ def test_static_ui_exposes_multi_clip_batch_undo_and_manager_controls():
     assert "mergeSelectedVoiceProfile" in events_js
     assert "deleteSelectedVoiceProfile" in events_js
     assert os.linesep in ("\n", "\r\n")
+
+
+def test_confirm_batch_e_undo_cinco_amigos_usam_um_unico_subprocesso_e_gravam_segmentos_uma_vez(tmp_path, monkeypatch):
+    import subprocess
+    import app.worker_control as wc
+
+    obs_dir = tmp_path / "obs"
+    obs_dir.mkdir(parents=True)
+    mkv_file = obs_dir / "sessao_longa.mkv"
+    mkv_file.write_bytes(b"mkv")
+    srt_file = obs_dir / "sessao_longa.srt"
+
+    bank_dir = tmp_path / "vozes_amigos"
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", bank_dir)
+    monkeypatch.setattr(app_config, "OBS_RECORDINGS_DIR", obs_dir)
+    monkeypatch.setattr(voices_router, "ACTIVE_PROCESSES", {})
+    monkeypatch.setattr(voices_router, "reconcile_worker_processes", lambda: None)
+
+    friends = ["Kaio", "Rafa", "Léo", "Bia", "Duda"]
+    for friend in friends:
+        _write_wav(bank_dir / friend / "antiga.wav", seconds=2.0)
+
+    segments = [
+        {
+            "start": float(i * 10 + 1),
+            "end": float(i * 10 + 5),
+            "text": f"Fala {i + 1}",
+            "speaker": f"Voz_{i + 1}",
+            "cluster_tag": f"Voz_{i + 1}",
+        }
+        for i in range(len(friends))
+    ]
+    speaker_samples = {
+        f"Voz_{i + 1}": {
+            "start": float(i * 10 + 1),
+            "end": float(i * 10 + 5),
+            "text": f"Fala {i + 1}",
+            "known": False,
+            "avg_confidence": 0.6,
+            "segment_count": 1,
+        }
+        for i in range(len(friends))
+    }
+
+    state: dict[str, Any] = {
+        "id": 99,
+        "file_path": str(mkv_file),
+        "srt_path": str(srt_file),
+        "game_name": "Valorant",
+        "duration_sec": 7200.0,
+        "mosaic_path": "",
+        "session_context": "",
+        "data": {
+            "segments": segments,
+            "speaker_samples": speaker_samples,
+            "speaker_mapping": {},
+            "hype_scores": [],
+        },
+    }
+
+    monkeypatch.setattr(voices_router, "get_video_by_id", lambda vid: state if vid == 99 else None)
+    monkeypatch.setattr(voices_router, "format_transcript_for_ai", lambda *a, **k: "prompt")
+    monkeypatch.setattr(voices_router, "build_youtube_description", lambda *a, **k: "desc")
+    monkeypatch.setattr(
+        voices_router,
+        "save_video_result",
+        lambda video_id, game_name, duration, mosaic_path, srt_path, ai_data: state.__setitem__("data", ai_data),
+    )
+
+    subproc_calls: list[tuple[list[str], dict[str, Any], dict[str, Any] | None]] = []
+
+    def fake_run_silent_tree(cmd, **kwargs):
+        mode = cmd[cmd.index("--mode") + 1]
+        if mode == "friend-batch":
+            in_path = Path(cmd[cmd.index("--input-json") + 1])
+            out_path = Path(cmd[cmd.index("--output-json") + 1])
+            payload = json.loads(in_path.read_text(encoding="utf-8"))
+            subproc_calls.append((list(cmd), dict(kwargs), payload))
+            items = []
+            for idx, item in enumerate(payload["assignments"]):
+                fname = f"amostra_v{payload['video_id']}_999_{idx + 1}s.wav"
+                _write_wav(bank_dir / item["friend_name"] / fname, seconds=2.0)
+                items.append(
+                    {
+                        "speaker_tag": item["speaker_tag"],
+                        "friend_name": item["friend_name"],
+                        "ok": True,
+                        "result": {"friend": item["friend_name"], "samples_saved": [fname]},
+                        "error": None,
+                    }
+                )
+            out_path.write_text(json.dumps({"items": items}, ensure_ascii=False), encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        if mode == "rebuild":
+            subproc_calls.append((list(cmd), dict(kwargs), None))
+            req_names = [cmd[i + 1] for i, tok in enumerate(cmd) if tok == "--friend-name" and i + 1 < len(cmd)]
+            out_payload = {"rebuilt_friends": req_names, "skipped_friends": [], "details": []}
+            return subprocess.CompletedProcess(
+                cmd, 0, "BANIDO_HARVEST_JSON:" + json.dumps(out_payload, ensure_ascii=False) + "\n", ""
+            )
+
+        raise AssertionError(f"Modo inesperado no subprocesso: {mode}")
+
+    monkeypatch.setattr(wc, "run_silent_tree", fake_run_silent_tree)
+
+    client = TestClient(app_main.app, headers={"X-Banido-Token": app_main.API_AUTH_TOKEN})
+
+    res = client.post(
+        "/api/speakers/confirm-batch",
+        json={
+            "video_id": 99,
+            "assignments": [{"speaker_tag": f"Voz_{i + 1}", "friend_name": name} for i, name in enumerate(friends)],
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["success"] is True
+    assert len(body["confirmed"]) == 5
+    assert body["total_samples_saved"] == 5
+    assert [s["speaker"] for s in state["data"]["segments"]] == friends
+
+    # Exatamente 1 subprocesso para os 5 amigos e 1 payload contendo os segmentos
+    assert len(subproc_calls) == 1
+    harvest_cmd, harvest_kwargs, harvest_payload = subproc_calls[0]
+    assert "--mode" in harvest_cmd and harvest_cmd[harvest_cmd.index("--mode") + 1] == "friend-batch"
+    assert harvest_kwargs["timeout"] == 480
+    assert harvest_payload is not None
+    assert len(harvest_payload["segments"]) == 5
+    assert len(harvest_payload["assignments"]) == 5
+
+    # Desfazer o lote com 5 amigos afetados -> exatamente 1 subprocesso de rebuild
+    subproc_calls.clear()
+    undo_res = client.post(
+        "/api/speakers/undo",
+        json={"video_id": 99, "receipt_id": body["receipt_id"]},
+    )
+    assert undo_res.status_code == 200
+    undo_body = undo_res.json()
+    assert undo_body["success"] is True
+    assert undo_body["restored_segments"] == 5
+    assert undo_body["rebuilt_friends"] == friends
+    assert [s["speaker"] for s in state["data"]["segments"]] == [f"Voz_{i + 1}" for i in range(5)]
+
+    assert len(subproc_calls) == 1
+    rebuild_cmd, rebuild_kwargs, _ = subproc_calls[0]
+    assert rebuild_cmd[rebuild_cmd.index("--mode") + 1] == "rebuild"
+    assert rebuild_kwargs["timeout"] == 600
+    passed_friends = [
+        rebuild_cmd[i + 1] for i, tok in enumerate(rebuild_cmd) if tok == "--friend-name" and i + 1 < len(rebuild_cmd)
+    ]
+    assert passed_friends == friends
+    for friend in friends:
+        assert (bank_dir / friend / "antiga.wav").is_file()
+        assert len(list((bank_dir / friend).glob("amostra_v99_*.wav"))) == 0
+
+
+def test_harvest_friends_batch_from_mkv_inspeciona_uma_vez_e_isola_falha_parcial(tmp_path, monkeypatch):
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
+
+    probe_calls = 0
+    clf_calls = 0
+
+    def fake_probe(path):
+        nonlocal probe_calls
+        probe_calls += 1
+        return (3, 180.0)
+
+    def fake_clf():
+        nonlocal clf_calls
+        clf_calls += 1
+        return object()
+
+    monkeypatch.setattr(vb_samples, "get_audio_stream_count_and_duration", fake_probe)
+    monkeypatch.setattr(vb, "get_classifier", fake_clf)
+    monkeypatch.setattr(
+        vb_samples,
+        "extract_embedding_for_segment",
+        lambda clf, chunk, sr: np.ones(16, dtype=np.float32),
+    )
+
+    def fake_run_silent(cmd, capture_output=True, timeout=None):
+        ss_val = cmd[cmd.index("-ss") + 1]
+        if ss_val == "20.00":
+            raise RuntimeError("falha simulada no ffmpeg para Voz_2")
+        out_path = Path(cmd[-1])
+        _write_wav(out_path, seconds=2.5)
+        return type("Res", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    monkeypatch.setattr(vb_samples, "run_silent", fake_run_silent)
+
+    mkv_path = tmp_path / "video.mkv"
+    mkv_path.write_bytes(b"mkv")
+    segs = [
+        {"start": 10.0, "end": 14.0, "speaker": "Voz_1", "cluster_tag": "Voz_1", "text": "Fala 1"},
+        {"start": 20.0, "end": 24.0, "speaker": "Voz_2", "cluster_tag": "Voz_2", "text": "Fala 2"},
+        {"start": 30.0, "end": 34.0, "speaker": "Voz_3", "cluster_tag": "Voz_3", "text": "Fala 3"},
+    ]
+
+    items = vb_samples.harvest_friends_batch_from_mkv(
+        mkv_path=mkv_path,
+        segments=segs,
+        assignments=[("Voz_1", "Kaio"), ("Voz_2", "Rafa"), ("Voz_3", "Léo")],
+        max_samples=2,
+        video_id=12,
+    )
+
+    assert probe_calls == 1
+    assert clf_calls == 1
+    assert len(items) == 3
+
+    assert items[0]["ok"] is True
+    assert items[0]["error"] is None
+    assert len(items[0]["result"]["samples_saved"]) == 1
+
+    assert items[1]["ok"] is False
+    assert "falha simulada no ffmpeg para Voz_2" in str(items[1]["error"])
+    assert items[1]["result"] == {}
+
+    assert items[2]["ok"] is True
+    assert items[2]["error"] is None
+    assert len(items[2]["result"]["samples_saved"]) == 1
+
+
+def test_confirm_batch_retorna_erro_explicado_apenas_para_participante_que_falhou(tmp_path, monkeypatch):
+    import subprocess
+    import app.worker_control as wc
+
+    obs_dir = tmp_path / "obs"
+    obs_dir.mkdir(parents=True)
+    mkv_file = obs_dir / "sessao.mkv"
+    mkv_file.write_bytes(b"mkv")
+    srt_file = obs_dir / "sessao.srt"
+
+    bank_dir = tmp_path / "vozes_amigos"
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", bank_dir)
+    monkeypatch.setattr(app_config, "OBS_RECORDINGS_DIR", obs_dir)
+    monkeypatch.setattr(voices_router, "ACTIVE_PROCESSES", {})
+    monkeypatch.setattr(voices_router, "reconcile_worker_processes", lambda: None)
+
+    state: dict[str, Any] = {
+        "id": 77,
+        "file_path": str(mkv_file),
+        "srt_path": str(srt_file),
+        "game_name": "CS2",
+        "duration_sec": 300.0,
+        "mosaic_path": "",
+        "session_context": "",
+        "data": {
+            "segments": [
+                {"start": 1.0, "end": 4.0, "text": "Oi", "speaker": "Voz_1", "cluster_tag": "Voz_1"},
+                {"start": 6.0, "end": 9.0, "text": "Bora", "speaker": "Voz_2", "cluster_tag": "Voz_2"},
+            ],
+            "speaker_samples": {},
+            "speaker_mapping": {},
+            "hype_scores": [],
+        },
+    }
+    monkeypatch.setattr(voices_router, "get_video_by_id", lambda vid: state if vid == 77 else None)
+    monkeypatch.setattr(voices_router, "format_transcript_for_ai", lambda *a, **k: "prompt")
+    monkeypatch.setattr(voices_router, "build_youtube_description", lambda *a, **k: "desc")
+    monkeypatch.setattr(
+        voices_router,
+        "save_video_result",
+        lambda video_id, game_name, duration, mosaic_path, srt_path, ai_data: state.__setitem__("data", ai_data),
+    )
+
+    def fake_run_silent_tree(cmd, **kwargs):
+        out_path = Path(cmd[cmd.index("--output-json") + 1])
+        out_path.write_text(
+            json.dumps(
+                {
+                    "items": [
+                        {
+                            "speaker_tag": "Voz_1",
+                            "friend_name": "Kaio",
+                            "ok": True,
+                            "result": {"friend": "Kaio", "samples_saved": ["amostra_v77_1.wav"]},
+                            "error": None,
+                        },
+                        {
+                            "speaker_tag": "Voz_2",
+                            "friend_name": "Rafa",
+                            "ok": False,
+                            "result": {},
+                            "error": "RuntimeError: erro ao decodificar audio",
+                        },
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(wc, "run_silent_tree", fake_run_silent_tree)
+
+    client = TestClient(app_main.app, headers={"X-Banido-Token": app_main.API_AUTH_TOKEN})
+    res = client.post(
+        "/api/speakers/confirm-batch",
+        json={
+            "video_id": 77,
+            "assignments": [
+                {"speaker_tag": "Voz_1", "friend_name": "Kaio"},
+                {"speaker_tag": "Voz_2", "friend_name": "Rafa"},
+            ],
+        },
+    )
+    assert res.status_code == 200
+    confirmed = res.json()["confirmed"]
+    assert confirmed[0]["harvest_ok"] is True
+    assert confirmed[0]["harvest_error"] is None
+    assert confirmed[1]["harvest_ok"] is False
+    assert isinstance(confirmed[1]["harvest_error"], dict)
+    assert "erro ao decodificar audio" in confirmed[1]["harvest_error"].get("technical", "")
+
+
+def test_rebuild_voice_bank_from_folders_aceita_friend_names_e_carrega_classificador_uma_vez(tmp_path, monkeypatch):
+    bank_dir = tmp_path / "vozes_amigos"
+    for name in ("Kaio", "Rafa", "Outro"):
+        _write_wav(bank_dir / name / "a1.wav", seconds=2.0)
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", bank_dir)
+    clf_calls = 0
+
+    def fake_clf():
+        nonlocal clf_calls
+        clf_calls += 1
+        return object()
+
+    monkeypatch.setattr(vb, "get_classifier", fake_clf)
+    monkeypatch.setattr(
+        vb,
+        "extract_embeddings_batch",
+        lambda clf, items, sample_rate=16000, batch_size=12, min_sec=1.0: {
+            idx: np.ones(16, dtype=np.float32) for idx, _ in items
+        },
+    )
+
+    res = vb_samples.rebuild_voice_bank_from_folders(friend_names=["Kaio", "Rafa"])
+    assert clf_calls == 1
+    assert res["rebuilt_friends"] == ["Kaio", "Rafa"]
+    assert (bank_dir / "Kaio" / "embedding.npy").is_file()
+    assert (bank_dir / "Rafa" / "embedding.npy").is_file()
+    assert not (bank_dir / "Outro" / "embedding.npy").exists()
+
+    # Lista vazia explícita não deve reconstruir o banco inteiro
+    clf_calls = 0
+    empty_res = vb_samples.rebuild_voice_bank_from_folders(friend_names=[])
+    assert clf_calls == 0
+    assert empty_res["rebuilt_friends"] == []
+
+
+def test_cli_main_suporta_friend_batch_e_rebuild_multi_amigo(tmp_path, monkeypatch):
+    import io
+    import sys
+
+    in_batch = tmp_path / "batch_in.json"
+    out_batch = tmp_path / "batch_out.json"
+    in_batch.write_text(
+        json.dumps(
+            {
+                "mkv_path": str(tmp_path / "video.mkv"),
+                "segments": [{"start": 1.0, "end": 4.0, "speaker": "Voz_1"}],
+                "assignments": [{"speaker_tag": "Voz_1", "friend_name": "Kaio"}],
+                "max_samples": 2,
+                "video_id": 5,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    captured_batch: list[dict[str, Any]] = []
+
+    def fake_batch(**kwargs):
+        captured_batch.append(kwargs)
+        return [
+            {"speaker_tag": "Voz_1", "friend_name": "Kaio", "ok": True, "result": {"samples_saved": []}, "error": None}
+        ]
+
+    monkeypatch.setattr(vb_samples, "harvest_friends_batch_from_mkv", fake_batch)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["voice_bank", "--mode", "friend-batch", "--input-json", str(in_batch), "--output-json", str(out_batch)],
+    )
+    vb._cli_main()
+
+    assert len(captured_batch) == 1
+    assert captured_batch[0]["assignments"] == [("Voz_1", "Kaio")]
+    assert captured_batch[0]["max_samples"] == 2
+    assert captured_batch[0]["video_id"] == 5
+    out_data = json.loads(out_batch.read_text(encoding="utf-8"))
+    assert len(out_data["items"]) == 1
+
+    # Modo rebuild com múltiplos --friend-name
+    captured_rebuild: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        vb_samples,
+        "rebuild_voice_bank_from_folders",
+        lambda friend_name=None, friend_names=None: (
+            captured_rebuild.append({"friend_name": friend_name, "friend_names": friend_names})
+            or {"rebuilt_friends": friend_names or [], "skipped_friends": [], "details": []}
+        ),
+    )
+    fake_out = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", fake_out)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["voice_bank", "--mode", "rebuild", "--friend-name", "Kaio", "--friend-name", "Rafa"],
+    )
+    vb._cli_main()
+    assert captured_rebuild[-1] == {"friend_name": None, "friend_names": ["Kaio", "Rafa"]}
+
+    # Modo rebuild com --input-json contendo friend_names
+    rebuild_in = tmp_path / "rebuild_in.json"
+    rebuild_in.write_text(json.dumps({"friend_names": ["Bia", "Duda"]}), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["voice_bank", "--mode", "rebuild", "--input-json", str(rebuild_in)])
+    vb._cli_main()
+    assert captured_rebuild[-1] == {"friend_name": None, "friend_names": ["Bia", "Duda"]}

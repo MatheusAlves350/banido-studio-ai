@@ -232,6 +232,45 @@ def test_voice_harvest_e_rebuild_usam_run_silent_tree_e_limpam_tmp_em_timeout(tm
         wc._run_voice_rebuild_subprocess(friend_name="Joao", timeout=15)
 
 
+def test_voice_harvest_batch_e_rebuild_multi_usam_run_silent_tree_timeout_proporcional_e_limpam_tmp(
+    tmp_path, monkeypatch
+):
+    assert wc._compute_voice_batch_timeout(1, base_timeout=240, per_item_sec=60, max_timeout=900) == 240
+    assert wc._compute_voice_batch_timeout(5, base_timeout=240, per_item_sec=60, max_timeout=900) == 480
+    assert wc._compute_voice_batch_timeout(20, base_timeout=240, per_item_sec=60, max_timeout=900) == 900
+
+    tmp_parent = tmp_path / "harvest_batch_tmp"
+    tmp_parent.mkdir()
+    monkeypatch.setattr(wc.tempfile, "tempdir", str(tmp_parent))
+
+    seen_timeouts: list[int] = []
+    seen_cmds: list[list[str]] = []
+
+    def _raise_timeout(cmd, **kwargs):
+        seen_cmds.append(list(cmd))
+        seen_timeouts.append(int(kwargs.get("timeout", 0)))
+        raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout", 1))
+
+    monkeypatch.setattr(wc, "run_silent_tree", _raise_timeout)
+
+    assignments = [(f"Voz_{i}", f"Amigo_{i}") for i in range(5)]
+    with pytest.raises(subprocess.TimeoutExpired):
+        wc._run_voice_harvest_batch_subprocess(
+            tmp_path / "v.mkv",
+            [{"start": 0, "end": 2}],
+            assignments,
+            video_id=10,
+        )
+    assert list(tmp_parent.glob("banido_harvest_batch_ipc_*")) == []
+    assert seen_timeouts[-1] == 480
+    assert "--mode" in seen_cmds[-1] and seen_cmds[-1][seen_cmds[-1].index("--mode") + 1] == "friend-batch"
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        wc._run_voice_rebuild_subprocess(friend_names=["Kaio", "Rafa", "Léo", "Bia", "Duda"])
+    assert seen_timeouts[-1] == 600
+    assert seen_cmds[-1].count("--friend-name") == 5
+
+
 # ------------------------------------------------------------------ 3. --context-file (> 40.000 chars)
 
 
