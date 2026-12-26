@@ -596,6 +596,20 @@ def verify_backup(zip_path: Path) -> dict[str, Any]:
 # ------------------------------------------------------------------ restaurar
 
 
+def _snapshot_db(dest: Path) -> None:
+    """Cópia fiel do banco atual (inclui o que ainda está no WAL)."""
+    dest.unlink(missing_ok=True)
+    src = sqlite3.connect(str(config.DB_PATH), timeout=30.0)
+    try:
+        dst = sqlite3.connect(str(dest))
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+    finally:
+        src.close()
+
+
 def _current_preserved_settings() -> dict[str, str]:
     conn = sqlite3.connect(str(config.DB_PATH), timeout=30.0)
     try:
@@ -653,34 +667,48 @@ def restore_backup(zip_path: Path) -> dict[str, Any]:
         finally:
             src.close()
 
-        # Recria o banco do zero com o esquema limpo da aplicação antes de importar apenas os dados permitidos
-        _remove_db_files(config.DB_PATH)
-        database.forget_db_state()
-        queue_manager.forget_db_state()
-        database.init_db()
-        queue_manager.ensure_table()
-
-        dst = sqlite3.connect(str(config.DB_PATH), timeout=30.0)
+        # Guarda o banco atual: se a importação falhar (disco cheio, linha inválida), ele volta como estava.
+        anterior = config.DB_PATH.with_name(config.DB_PATH.name + ".antes-de-restaurar")
+        _snapshot_db(anterior)
         try:
-            for table in ALLOWED_TABLE_COLUMNS:
-                if table not in extracted:
-                    continue
-                cols, rows = extracted[table]
-                if not rows:
-                    continue
-                col_sql = ", ".join(f'"{c}"' for c in cols)
-                placeholders = ", ".join("?" for _ in cols)
-                dst.executemany(
-                    f'INSERT OR REPLACE INTO "{table}" ({col_sql}) VALUES ({placeholders})',
-                    rows,
-                )
-            for k, v in preserved.items():
-                dst.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, v))
-            dst.commit()
+            # Recria o banco do zero com o esquema limpo da aplicação antes de importar apenas os dados permitidos
+            _remove_db_files(config.DB_PATH)
+            database.forget_db_state()
+            queue_manager.forget_db_state()
+            database.init_db()
+            queue_manager.ensure_table()
+
+            dst = sqlite3.connect(str(config.DB_PATH), timeout=30.0)
+            try:
+                for table in ALLOWED_TABLE_COLUMNS:
+                    if table not in extracted:
+                        continue
+                    cols, rows = extracted[table]
+                    if not rows:
+                        continue
+                    col_sql = ", ".join(f'"{c}"' for c in cols)
+                    placeholders = ", ".join("?" for _ in cols)
+                    dst.executemany(
+                        f'INSERT OR REPLACE INTO "{table}" ({col_sql}) VALUES ({placeholders})',
+                        rows,
+                    )
+                for k, v in preserved.items():
+                    dst.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, v))
+                dst.commit()
+            finally:
+                dst.close()
+            _migrate_restored_db()
+            _rewrite_settings_json()
+        except Exception as e:
+            _remove_db_files(config.DB_PATH)
+            safe_replace_windows(anterior, config.DB_PATH)
+            database.forget_db_state()
+            queue_manager.forget_db_state()
+            raise BackupError(
+                f"Não consegui restaurar o backup. Seus dados continuam como estavam. Detalhe: {e}"
+            ) from e
         finally:
-            dst.close()
-        _migrate_restored_db()
-        _rewrite_settings_json()
+            anterior.unlink(missing_ok=True)
         for member in infos:
             name = member.filename
             if (
