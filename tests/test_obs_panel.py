@@ -37,6 +37,7 @@ def obs_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(obs_fixer, "OBS_USER_INI", tmp_path / "nao_existe.ini")
     monkeypatch.setattr(obs_fixer, "OBS_BACKUP_DIR", tmp_path / "backups")
     monkeypatch.setattr(obs_fixer, "_is_obs_running", lambda: False)
+    monkeypatch.setattr(obs_panel, "_is_obs_running", lambda: False)
     return scenes / "Cenas_Teste.json"
 
 
@@ -109,10 +110,13 @@ def test_nada_e_gravado_sem_confirmacao(obs_dir):
 
 
 def test_obs_aberto_impede_gravar(obs_dir, monkeypatch):
-    monkeypatch.setattr(obs_fixer, "_is_obs_running", lambda: True)
+    monkeypatch.setattr(obs_panel, "_is_obs_running", lambda: True)
     with pytest.raises(obs_panel.ObsPanelError) as e:
         obs_panel.apply("6", None, True, "", confirm=True)
     assert e.value.status == 409
+    with pytest.raises(obs_panel.ObsPanelError) as e_undo:
+        obs_panel.undo(confirm=True)
+    assert e_undo.value.status == 409
     assert obs_panel.read_state()["obs_running"] is True  # mas ler continua funcionando
 
 
@@ -150,7 +154,7 @@ def test_aplicar_duas_vezes_nao_muda_mais_nada(obs_dir):
 def test_nao_tem_configuracao_do_obs(tmp_path, monkeypatch):
     monkeypatch.setattr(obs_fixer, "OBS_SCENES_DIR", tmp_path / "vazio")
     monkeypatch.setattr(obs_fixer, "OBS_USER_INI", tmp_path / "x.ini")
-    monkeypatch.setattr(obs_fixer, "_is_obs_running", lambda: False)
+    monkeypatch.setattr(obs_panel, "_is_obs_running", lambda: False)
     estado = obs_panel.read_state()
     assert estado["found"] is False and "Abra o OBS uma vez" in estado["message"]
 
@@ -322,7 +326,7 @@ def test_permission_error_retorna_409_e_erro_amigavel(obs_dir, monkeypatch):
     monkeypatch.setattr(obs_fixer, "OBS_SCENES_DIR", obs_dir.parent)
     monkeypatch.setattr(obs_fixer, "OBS_USER_INI", obs_dir.parent.parent / "nao_existe.ini")
     monkeypatch.setattr(obs_fixer, "OBS_BACKUP_DIR", obs_dir.parent.parent / "backups")
-    monkeypatch.setattr(obs_fixer, "_is_obs_running", lambda: False)
+    monkeypatch.setattr(obs_panel, "_is_obs_running", lambda: False)
 
     obs_panel.apply("6", None, True, "", confirm=True)
     aplicado = obs_dir.read_text(encoding="utf-8")
@@ -371,7 +375,7 @@ def _setup_obs_completo(
     monkeypatch.setattr(obs_fixer, "OBS_USER_INI", base / "user.ini")
     monkeypatch.setattr(obs_fixer, "OBS_GLOBAL_INI", base / "global.ini")
     monkeypatch.setattr(obs_fixer, "OBS_BACKUP_DIR", tmp_path / "backups")
-    monkeypatch.setattr(obs_fixer, "_is_obs_running", lambda: False)
+    monkeypatch.setattr(obs_panel, "_is_obs_running", lambda: False)
     return base, scene_file, basic_ini
 
 
@@ -550,3 +554,95 @@ def test_colecao_com_colchetes_mantem_can_undo_e_restaura_cena_e_perfil(tmp_path
     obs_panel.undo(confirm=True)
     assert scene_file.read_text(encoding="utf-8") == cena_original
     assert basic_ini.read_text(encoding="utf-8") == ini_original
+
+
+def test_is_obs_running_detecta_obs64_e_obs32_via_toolhelp32_sem_tasklist(monkeypatch):
+    import ctypes
+    import os
+    from types import SimpleNamespace
+
+    from app import windows_probe as wp
+
+    class _OsNT:
+        name = "nt"
+
+        def __getattr__(self, attr):
+            return getattr(os, attr)
+
+    class _OsPosix:
+        name = "posix"
+
+        def __getattr__(self, attr):
+            return getattr(os, attr)
+
+    def _make_toolhelp_mock(processes: list[tuple[int, str]], snapshot_handle: int = 555):
+        closed: list[int] = []
+        state = {"idx": 0}
+
+        def CreateToolhelp32Snapshot(_flags, _pid):
+            state["idx"] = 0
+            return snapshot_handle
+
+        def Process32FirstW(handle, entry_ptr):
+            if handle != snapshot_handle or not processes:
+                return 0
+            entry = entry_ptr._obj
+            assert entry.dwSize == ctypes.sizeof(entry)
+            entry.th32ProcessID, entry.szExeFile = processes[0]
+            state["idx"] = 1
+            return 1
+
+        def Process32NextW(handle, entry_ptr):
+            idx = state["idx"]
+            if handle != snapshot_handle or idx >= len(processes):
+                return 0
+            entry = entry_ptr._obj
+            entry.th32ProcessID, entry.szExeFile = processes[idx]
+            state["idx"] = idx + 1
+            return 1
+
+        def CloseHandle(handle):
+            closed.append(handle)
+            return 1
+
+        kernel32 = SimpleNamespace(
+            CreateToolhelp32Snapshot=CreateToolhelp32Snapshot,
+            Process32FirstW=Process32FirstW,
+            Process32NextW=Process32NextW,
+            CloseHandle=CloseHandle,
+        )
+        return SimpleNamespace(kernel32=kernel32), closed
+
+    monkeypatch.setattr(wp, "os", _OsNT())
+    monkeypatch.setattr(
+        "subprocess.run",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("tasklist não deve ser chamado")),
+    )
+
+    # 1) Detecta obs64.exe (case-insensitive)
+    windll_64, closed_64 = _make_toolhelp_mock([(101, "explorer.exe"), (202, "OBS64.exe")])
+    monkeypatch.setattr(wp.ctypes, "windll", windll_64, raising=False)
+    assert obs_panel._is_obs_running() is True
+    assert 555 in closed_64
+
+    # 2) Detecta obs32.exe
+    windll_32, closed_32 = _make_toolhelp_mock([(101, "explorer.exe"), (303, "obs32.exe")])
+    monkeypatch.setattr(wp.ctypes, "windll", windll_32, raising=False)
+    assert obs_panel._is_obs_running() is True
+    assert 555 in closed_32
+
+    # 3) Retorna False quando o OBS não está rodando
+    windll_none, closed_none = _make_toolhelp_mock([(101, "explorer.exe"), (404, "discord.exe")])
+    monkeypatch.setattr(wp.ctypes, "windll", windll_none, raising=False)
+    assert obs_panel._is_obs_running() is False
+    assert 555 in closed_none
+
+    # 4) Handle inválido retorna False sem fechar handle inválido
+    windll_inv, closed_inv = _make_toolhelp_mock([], snapshot_handle=wp.INVALID_HANDLE_VALUE)
+    monkeypatch.setattr(wp.ctypes, "windll", windll_inv, raising=False)
+    assert obs_panel._is_obs_running() is False
+    assert closed_inv == []
+
+    # 5) Fora do Windows retorna False sem erro
+    monkeypatch.setattr(wp, "os", _OsPosix())
+    assert obs_panel._is_obs_running() is False
