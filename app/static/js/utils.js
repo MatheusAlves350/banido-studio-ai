@@ -1313,5 +1313,46 @@ function updateStatusBadge(el, { status = "", text = "", statusLabel = "" } = {}
     el.replaceChildren(...nodes);
 }
 
+function registerPreviewBlobUrl(blob) {
+    const objUrl = URL.createObjectURL(blob);
+    if (typeof activePreviewUrls !== "undefined" && Array.isArray(activePreviewUrls)) {
+        activePreviewUrls.push(objUrl);
+    }
+    return objUrl;
+}
+
+function parseDownloadFilename(disposition, fallbackName = "") {
+    if (!disposition) return fallbackName;
+    const raw = String(disposition);
+    const utf8Match = raw.match(/filename\*=UTF-8''([^;]+)/i);
+    if (utf8Match && utf8Match[1]) {
+        try {
+            const decoded = decodeURIComponent(utf8Match[1].trim());
+            if (decoded) return decoded;
+        } catch (_) { /* falha ignorada */ }
+    }
+    const plainMatch = raw.match(/filename="([^"]+)"/i) || raw.match(/filename=([^;]+)/i);
+    if (plainMatch && plainMatch[1]) {
+        const cleaned = plainMatch[1].trim().replace(/^"|"$/g, "");
+        if (cleaned) return cleaned;
+    }
+    return fallbackName;
+}
+
+function triggerBlobDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename || "download";
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => {
+        try { URL.revokeObjectURL(url); } catch (_) { /* falha ignorada */ }
+    }, 1000);
+    return url;
+}
+
 
 
