@@ -474,11 +474,11 @@
                             </section>
                             <section class="card pack-block">
                                 <div class="card-title-group">
-                                    <h3>Título</h3>
+                                    <h3 id="title-options-heading">Título</h3>
                                     <span class="tag-badge" id="pack-title-count">0 / 100</span>
                                 </div>
                                 <p class="section-desc">Escolha uma sugestão ou escreva o seu título. Ao renomear, o arquivo do vídeo e a legenda (.srt) mantêm a data da gravação no começo.</p>
-                                <div class="title-options-list" id="title-options-list"></div>
+                                <div class="title-options-list" id="title-options-list" role="radiogroup" aria-labelledby="title-options-heading"></div>
                                 <p id="title-regen-status" class="field-hint" role="status"></p>
                                 <div class="pack-title-editor">
                                     <label class="sr-only" for="custom-title-input">Título personalizado</label>
@@ -521,12 +521,12 @@
                             </section>
                             <section class="card pack-block" id="thumbnail-card">
                                 <div class="card-title-group">
-                                    <h3>Sugestão de miniatura</h3>
+                                    <h3 id="thumbnail-texts-heading">Sugestão de miniatura</h3>
                                     <button type="button" id="btn-suggest-thumbnails" class="btn-secondary">Sugerir miniaturas</button>
                                 </div>
                                 <p class="section-desc">Separa de 3 a 5 quadros nítidos dos momentos mais agitados (1280x720, prontos para o YouTube) e sugere dois textos curtos de chamada. Escolha, baixe e monte a capa no editor que preferir.</p>
                                 <span id="thumbnail-status" class="field-hint" role="status"></span>
-                                <div id="thumbnail-texts" class="thumbnail-texts"></div>
+                                <div id="thumbnail-texts" class="thumbnail-texts" role="radiogroup" aria-labelledby="thumbnail-texts-heading"></div>
                                 <div id="thumbnail-grid" class="thumbnail-grid"></div>
                             </section>
                         </div>

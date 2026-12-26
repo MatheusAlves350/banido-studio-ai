@@ -1102,12 +1102,26 @@ progress.progress-bar::-moz-progress-bar {
     padding: 10px 12px;
     border: 1px solid var(--line-control);
     border-radius: var(--r-ctrl);
-    cursor: pointer;
     font-size: 0.875rem;
 }
 .title-option-item:hover { border-color: var(--muted); background: var(--panel-2); }
 .title-option-item:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
 .title-option-item input { margin-top: 3px; accent-color: var(--accent); flex-shrink: 0; }
+.radio-action-label {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    flex: 1 1 160px;
+    min-width: 0;
+    cursor: pointer;
+}
+.radio-action-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+}
 .rename-action { display: flex; gap: 8px; }
 .rename-action input { flex: 1; }
 .mosaic-preview-wrapper img { width: 100%; display: block; border-radius: var(--r-ctrl); border: 1px solid var(--line-soft); }
@@ -2055,8 +2069,9 @@ dialog.modal-card[open] {
 .thumbnail-item img { width: 100%; border-radius: 6px; display: block; }
 .thumbnail-item figcaption { font-size: 0.78125rem; color: var(--faint); margin-top: 4px; }
 .thumbnail-texts { display: grid; gap: 6px; margin-top: 10px; }
-.thumbnail-text-option { display: flex; align-items: center; gap: 10px; font-size: 0.875rem; }
-.thumbnail-text-option span { flex: 1; font-weight: 600; }
+.thumbnail-text-option { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-size: 0.875rem; }
+.thumbnail-text-option .radio-action-label { align-items: center; }
+.thumbnail-text-option .radio-action-label > span { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 
 /* ---------- Faixa de fim de processamento (E4) ---------- */
 .job-end-banner { position: fixed; right: 16px; bottom: 16px; z-index: 50; max-width: 420px; display: flex; gap: 12px; align-items: center;

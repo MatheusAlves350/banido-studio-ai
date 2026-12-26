@@ -118,6 +118,7 @@
       "copyClaudePrompt",
       "copyWithFeedback",
       "createLabeledField",
+      "createRadioActionRow",
       "createVoicePreviewControl",
       "cutHighlight",
       "describeCutVerification",
