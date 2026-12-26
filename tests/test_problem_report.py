@@ -264,3 +264,112 @@ def test_zip_preserva_versoes_nvidia_quatro_numeros_sem_disparar_report_blocked(
     assert "nvidia-cublas-cu12 `12.1.3.1`" in arquivos["diagnostico.txt"]
     assert "<IP>" not in arquivos["ambiente.txt"]
     assert pr.scan_for_leaks(arquivos) == []
+
+
+def test_build_problem_zip_reutiliza_contexto_sqlite_e_regex_em_lote(ambiente, tmp_path, monkeypatch):
+    import inspect
+
+    backup_custom = tmp_path / "BackupsLote"
+    backup_custom.mkdir()
+    db.save_setting("backup_dir", str(backup_custom))
+
+    for i in range(10):
+        job = db.create_job_record(
+            video_id=i + 1,
+            filename=f"sessao_{i}.mkv",
+            engine="gemini",
+            model="gemini-2.5-flash",
+        )
+        Path(job["log_file"]).write_text(
+            f"[15:24:41] [INFO] Lendo {ambiente['obs']}/sessao_{i}.mkv e {backup_custom}/copia_{i}.zip\n"
+            f"GOOGLE_API_KEY={CHAVE_GOOGLE}\n" * 20,
+            encoding="utf-8",
+        )
+        db.finish_job_record(job["job_id"], status="completed", last_step=f"Etapa {i}", error_detail="")
+
+    for i in range(3):
+        (ambiente["logs"] / f"job_{900 + i}_crash_report.txt").write_text(
+            f"Queda em {ambiente['base']}/models\n",
+            encoding="utf-8",
+        )
+
+    conn_calls = 0
+    orig_get_connection = db.get_connection
+
+    def counted_connection(*args, **kwargs):
+        nonlocal conn_calls
+        conn_calls += 1
+        return orig_get_connection(*args, **kwargs)
+
+    monkeypatch.setattr(db, "get_connection", counted_connection)
+
+    pr_resub_calls = 0
+    orig_re_sub = re.sub
+
+    def counted_re_sub(*args, **kwargs):
+        nonlocal pr_resub_calls
+        frame = inspect.currentframe()
+        caller = frame.f_back if frame is not None else None
+        if caller is not None and caller.f_globals.get("__name__") == "app.problem_report":
+            pr_resub_calls += 1
+        return orig_re_sub(*args, **kwargs)
+
+    monkeypatch.setattr(pr.re, "sub", counted_re_sub)
+
+    dados, _ = pr.build_problem_zip()
+    arquivos = _conteudo(dados)
+
+    # Sem reutilização de contexto, 10 jobs + 10 logs + 3 crash reports abrem >150 conexões SQLite
+    # e executam centenas de chamadas re.sub em loop dentro de app/problem_report.py.
+    assert conn_calls <= 10, f"Esperado no máximo 10 conexões SQLite, obteve {conn_calls}"
+    assert pr_resub_calls == 0, f"Esperado 0 chamadas re.sub em loop em problem_report.py, obteve {pr_resub_calls}"
+    tudo = "\n".join(arquivos.values())
+    assert CHAVE_GOOGLE not in tudo
+    assert str(ambiente["obs"]) not in tudo
+    assert str(backup_custom) not in tudo
+    assert "<OBS_DIR>" in tudo
+    assert "<BACKUP_DIR>" in tudo
+
+
+def test_chamadas_isoladas_nao_usam_cache_obsoleto_e_mascaram_variantes_case_insensitive(
+    ambiente, tmp_path, monkeypatch
+):
+    models_dir = ambiente["base"] / "models"
+    models_dir.mkdir()
+    monkeypatch.setattr(pr.config, "MODELS_DIR", models_dir)
+
+    backup_1 = tmp_path / "Backup Um"
+    backup_2 = tmp_path / "Backup Dois"
+    backup_1.mkdir()
+    backup_2.mkdir()
+
+    db.save_setting("backup_dir", str(backup_1))
+    texto_1 = f"Modelos em {str(models_dir).upper()} e backup em {str(backup_1).upper()}/a.zip"
+    mascarado_1 = pr.mask_known_paths(texto_1)
+    assert "<MODELS_DIR>" in mascarado_1
+    assert "<BACKUP_DIR>" in mascarado_1
+    assert str(backup_1).upper() not in mascarado_1
+
+    # Alterar configuração entre chamadas isoladas deve surtir efeito imediato
+    db.save_setting("backup_dir", str(backup_2))
+    segredo_novo = "SegredoNovoAposAtualizacao_789"
+    monkeypatch.setattr(pr.config, "ACCESS_PASSWORD", segredo_novo)
+
+    limpo_2 = pr.clean(f"Backup em {backup_2}/b.zip com {segredo_novo}")
+    assert "<BACKUP_DIR>" in limpo_2
+    assert str(backup_2) not in limpo_2
+    assert segredo_novo not in limpo_2
+    assert pr.scan_for_leaks({"logs/job_1.log": limpo_2}) == []
+    assert pr.scan_for_leaks({"logs/job_1.log": f"vazou {backup_2}"}) != []
+    assert pr.scan_for_leaks({"logs/job_1.log": f"vazou {segredo_novo}"}) != []
+
+
+def test_scan_for_leaks_aceita_redacted_e_arquivo_placeholder_mas_bloqueia_segredo_literal(ambiente):
+    texto_seguro = (
+        "GOOGLE_API_KEY=<REDACTED>\nNVIDIA_API_KEY=<REDACTED>\nArquivo: <ARQUIVO.mkv>\n- nvidia-cudnn-cu12: 9.1.0.70\n"
+    )
+    assert pr.scan_for_leaks({"logs/job_1.log": texto_seguro}) == []
+
+    achados = pr.scan_for_leaks({"logs/job_1.log": f"GOOGLE_API_KEY={CHAVE_GOOGLE}\n"})
+    assert any("chave de API salva" in a for a in achados)
+    assert any("padrão de chave" in a for a in achados)
