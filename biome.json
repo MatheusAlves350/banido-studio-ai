@@ -51,6 +51,7 @@
       "renameSelectedVoiceProfile",
       "requestCloseSettingsModal",
       "resetTranscriptAudioPlayer",
+      "resolveAutocompleteToken",
       "selectDialog",
       "separateTracksServerDefault",
       "setConsoleExpanded",
