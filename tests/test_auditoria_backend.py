@@ -78,6 +78,9 @@ def test_run_power_action_sleep_uses_ctypes(monkeypatch):
 
 
 def test_pick_folder_windows_uses_env_var_without_interpolation(monkeypatch):
+    import inspect
+    import sys
+
     from app import first_run
 
     capturado = {}
@@ -86,6 +89,7 @@ def test_pick_folder_windows_uses_env_var_without_interpolation(monkeypatch):
     def fake_run(cmd, **kwargs):
         capturado["cmd"] = cmd
         capturado["env"] = kwargs.get("env") or {}
+        capturado["timeout"] = kwargs.get("timeout")
         out_file = capturado["env"].get("BANIDO_DIALOG_OUT")
         assert out_file and os.path.isfile(out_file)
         with open(out_file, "w", encoding="utf-8") as fh:
@@ -93,30 +97,21 @@ def test_pick_folder_windows_uses_env_var_without_interpolation(monkeypatch):
         return types.SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
     titulo_malicioso = "x'); Write-Host ‘boom’;"
-    monkeypatch.setattr(first_run.os, "name", "nt")
-    monkeypatch.setenv("SystemRoot", r"C:\Windows")
-    monkeypatch.setattr(first_run.subprocess, "run", fake_run)
+    with monkeypatch.context() as mp:
+        mp.setattr(first_run.os, "name", "nt")
+        mp.setattr(first_run.subprocess, "run", fake_run)
+        out = first_run.pick_folder_windows(titulo_malicioso)
 
-    out = first_run.pick_folder_windows(titulo_malicioso)
     assert out == caminho_utf8
     assert not os.path.exists(capturado["env"]["BANIDO_DIALOG_OUT"])
-    assert capturado["cmd"][0] == r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
-    script = capturado["cmd"][-1]
-    assert "$env:BANIDO_DIALOG_TITLE" in script
-    assert "$env:BANIDO_DIALOG_OUT" in script
-    assert "TopMost = $true" in script
-    assert "IFileOpenDialog" in script
-    assert "FOS_PICKFOLDERS = 0x20" in script
-    assert "FOS_FORCEFILESYSTEM = 0x40" in script
-    assert "0x800704C7" in script
-    assert "[System.IO.File]::WriteAllText" in script
-    assert "[Console]::OutputEncoding" not in script
-    assert "GetDirectoryName" not in script
-    assert "OpenFileDialog" not in script
-    assert "FolderBrowserDialog" not in script
-    assert titulo_malicioso not in script
-    assert "boom" not in script
+    assert capturado["cmd"] == [sys.executable, "-m", "app.win_folder_picker"]
+    assert capturado["timeout"] == 600
+    assert capturado["env"]["PYTHONUTF8"] == "1"
     assert capturado["env"]["BANIDO_DIALOG_TITLE"] == titulo_malicioso
+    assert not any("powershell" in str(arg).lower() for arg in capturado["cmd"])
+    src = inspect.getsource(first_run.pick_folder_windows)
+    assert "Add-Type -TypeDefinition" not in src
+    assert "powershell.exe" not in src
 
 
 def test_pick_folder_windows_trata_erro_returncode_e_cancelamento(monkeypatch):
@@ -196,7 +191,7 @@ def test_pick_folder_windows_rejeita_concorrencia_e_libera_trava(monkeypatch):
     # Libera trava e remove arquivo temporário mesmo em TimeoutExpired
     def timeout_run(*args, **kwargs):
         arquivos_temp.append(kwargs["env"]["BANIDO_DIALOG_OUT"])
-        raise subprocess.TimeoutExpired(cmd="powershell.exe", timeout=600)
+        raise subprocess.TimeoutExpired(cmd="python", timeout=600)
 
     monkeypatch.setattr(first_run.subprocess, "run", timeout_run)
     with pytest.raises(subprocess.TimeoutExpired):
