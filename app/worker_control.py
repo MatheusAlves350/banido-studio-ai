@@ -355,6 +355,25 @@ def _cleanup_boot_log(info: dict[str, Any], append_to_job_log: bool = False):
             pass
 
 
+def shutdown_active_workers(wait_timeout: float = 5.0) -> int:
+    """Encerra workers ativos e limpa recursos associados antes do encerramento do servidor."""
+    with PROCESS_LOCK:
+        active_items = list(ACTIVE_PROCESSES.items())
+        ACTIVE_PROCESSES.clear()
+    for _vid, info in active_items:
+        proc = info.get("proc")
+        job_obj = info.get("job_object")
+        if proc and proc.poll() is None:
+            kill_process_tree(proc.pid, job_object=job_obj, proc=proc, wait_timeout=wait_timeout)
+        elif job_obj is not None:
+            try:
+                job_obj.close()
+            except Exception:
+                pass
+        _cleanup_boot_log(info, append_to_job_log=False)
+    return len(active_items)
+
+
 def _cleanup_orphan_audio_norm_temps(mkv_path: Path | None = None):
     """Remove arquivos temporários .audio_norm_tmp.mkv caso um job seja cancelado."""
     targets = []
@@ -514,6 +533,13 @@ def _launch_worker_locked(
     notify_end: bool,
 ) -> dict[str, Any]:
     reconcile_worker_processes()
+    from app import updater
+
+    if updater.is_update_in_progress():
+        raise HTTPException(
+            status_code=409,
+            detail="Há uma atualização em andamento. Aguarde a atualização terminar antes de iniciar um novo processamento.",
+        )
     if 0 in ACTIVE_PROCESSES:
         raise HTTPException(
             status_code=409,

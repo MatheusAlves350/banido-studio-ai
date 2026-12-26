@@ -22,7 +22,8 @@ param(
     [switch]$ForcarCpu,
     [switch]$Atualizacao,
     [switch]$IgnorarEspacoPrograma,
-    [switch]$IgnorarEspacoDados
+    [switch]$IgnorarEspacoDados,
+    [int]$ServidorPid = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -356,6 +357,20 @@ function ProblemaPastaPrograma([string]$dir) {
 }
 
 function EncerrarPythonDaInstalacao {
+    if ($ServidorPid -gt 0) {
+        $srv = Get-Process -Id $ServidorPid -ErrorAction SilentlyContinue
+        if ($null -ne $srv) {
+            Write-Host "    aguardando o servidor anterior (PID $ServidorPid) encerrar sozinho (ate 15s)..."
+            $crono = [Diagnostics.Stopwatch]::StartNew()
+            while ($crono.Elapsed.TotalSeconds -lt 15) {
+                $srv = Get-Process -Id $ServidorPid -ErrorAction SilentlyContinue
+                if ($null -eq $srv) { break }
+                Start-Sleep -Milliseconds 300
+            }
+            $crono.Stop()
+        }
+    }
+
     if (-not (Test-Path $RuntimeDir)) { return }
     try {
         $runtimeNorm = [IO.Path]::GetFullPath($RuntimeDir).TrimEnd('\') + '\'
@@ -369,9 +384,12 @@ function EncerrarPythonDaInstalacao {
             $exePath = [IO.Path]::GetFullPath($p.ExecutablePath)
         } catch { continue }
         if ($exePath.StartsWith($runtimeNorm, [StringComparison]::OrdinalIgnoreCase)) {
-            Write-Host "    encerrando processo python.exe ativo em $exePath (PID $($p.ProcessId))..."
+            Write-Host "    encerrando arvore de processos python.exe ativo em $exePath (PID $($p.ProcessId))..."
             try {
-                Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+                $null = ExecutarQuieto 'taskkill' @('/F', '/T', '/PID', [string]$p.ProcessId)
+                if ($null -ne (Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue)) {
+                    Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+                }
                 $pidsEncerrados.Add([int]$p.ProcessId)
             } catch {
                 Write-Verbose "Nao foi possivel encerrar PID $($p.ProcessId): $($_.Exception.Message)"

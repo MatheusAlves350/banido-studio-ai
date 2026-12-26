@@ -100,6 +100,27 @@ def test_robocopy_encerra_python_do_runtime_e_limita_retentativas():
     assert re.search(r"& robocopy \$FonteDir \$CodigoDir .*?/R:3\s+/W:2", ps1)
 
 
+def test_instalador_propaga_serverpid_aguarda_saida_e_encerra_arvore_de_processos():
+    iss = (RAIZ / "installer" / "banido_studio.iss").read_text(encoding="utf-8")
+    sem_perguntas = (RAIZ / "installer" / "InstalarSemPerguntas.ps1").read_text(encoding="ascii")
+    ps1 = (RAIZ / "installer" / "Instalar.ps1").read_text(encoding="ascii")
+
+    assert "{param:SERVERPID|0}" in iss
+    assert "-ServidorPid" in iss
+    assert "[int]$ServidorPid = 0" in sem_perguntas
+    assert "$args2['ServidorPid'] = $ServidorPid" in sem_perguntas
+    assert "[int]$ServidorPid = 0" in ps1
+
+    m_fn = re.search(r"function EncerrarPythonDaInstalacao\b.*?\n\}", ps1, re.DOTALL)
+    assert m_fn, "function EncerrarPythonDaInstalacao nao encontrada"
+    corpo = m_fn.group(0)
+    assert "$ServidorPid -gt 0" in corpo
+    assert "Elapsed.TotalSeconds -lt 15" in corpo
+    assert "ExecutarQuieto 'taskkill' @('/F', '/T', '/PID'" in corpo
+    assert "Stop-Process -Id $p.ProcessId -Force" in corpo
+    assert corpo.index("$ServidorPid -gt 0") < corpo.index("Win32_Process")
+
+
 def test_inno_setup_verifica_codigo_de_saida_do_powershell_antes_de_reabrir():
     iss = (RAIZ / "installer" / "banido_studio.iss").read_text(encoding="utf-8")
     secao_run = re.search(r"\[Run\](.*?)\[UninstallRun\]", iss, re.DOTALL)
