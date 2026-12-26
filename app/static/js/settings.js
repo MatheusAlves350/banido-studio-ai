@@ -82,8 +82,9 @@ function updateSettingsDirtyState() {
 
 function switchSettingsTab(tabId) {
     const tabs = Array.from(document.querySelectorAll("#settings-modal .settings-nav-item[data-settings-tab]"));
+    const targetTabId = tabs.some(btn => btn.dataset.settingsTab === tabId) ? tabId : "general";
     tabs.forEach(btn => {
-        const active = btn.dataset.settingsTab === tabId;
+        const active = btn.dataset.settingsTab === targetTabId;
         btn.setAttribute("aria-selected", active ? "true" : "false");
         btn.setAttribute("tabindex", active ? "0" : "-1");
         const panelId = btn.getAttribute("aria-controls");
