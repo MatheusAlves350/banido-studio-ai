@@ -125,7 +125,7 @@ assert.strictEqual(resolveAutocompleteToken('name" onclick="alert(1)'), "off");
 console.log("OK");
 """
     )
-    res = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=False)
+    res = subprocess.run(["node"], input=script, capture_output=True, text=True, encoding="utf-8", check=False)
     assert res.returncode == 0, f"Node falhou:\nstdout={res.stdout}\nstderr={res.stderr}"
     assert "OK" in res.stdout
 
@@ -253,7 +253,7 @@ global.apiJson = async (url) => {
 })();
 """
     )
-    res = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=False)
+    res = subprocess.run(["node"], input=script, capture_output=True, text=True, encoding="utf-8", check=False)
     assert res.returncode == 0, f"Node falhou:\nstdout={res.stdout}\nstderr={res.stderr}"
     data = json.loads(res.stdout)
 
