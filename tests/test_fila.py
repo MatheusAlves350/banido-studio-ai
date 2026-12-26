@@ -498,3 +498,384 @@ def test_invalidacao_cache_settings_e_troca_db_path(tmp_path, monkeypatch):
         assert conn.execute("SELECT 1").fetchone()[0] == 1
     finally:
         conn.close()
+
+
+def test_adicionar_video_em_fila_ativa_preserva_agendamento_e_energia(tmp_path):
+    from app.database import get_setting
+
+    v1, v2 = _novo_video(tmp_path), _novo_video(tmp_path)
+    agora = datetime(2026, 11, 26, 21, 0)
+    r1 = qm.add_to_queue([v1], start_time="23:00", after="shutdown", confirm_power=True, now=agora)
+    assert r1["start_at"] == "2026-11-26 23:00"
+
+    r2 = qm.add_to_queue([v2], now=agora)
+    assert r2["added"] == [v2]
+    assert r2["start_at"] == "2026-11-26 23:00"
+    assert get_setting(qm.K_START_AT, "") == "2026-11-26 23:00"
+    assert get_setting(qm.K_AFTER, "") == "shutdown"
+
+    lanc = Lancador()
+    assert _tick(lanc, now=datetime(2026, 11, 26, 22, 59)) == "waiting_time"
+    assert lanc.chamadas == []
+
+
+def test_sobrescrita_explicita_de_horario_e_inicio_imediato_em_fila_ativa(tmp_path):
+    from app.database import get_setting
+
+    v1, v2, v3 = _novo_video(tmp_path), _novo_video(tmp_path), _novo_video(tmp_path)
+    agora = datetime(2026, 11, 26, 21, 0)
+    qm.add_to_queue([v1], start_time="23:00", after="shutdown", confirm_power=True, now=agora)
+
+    r2 = qm.add_to_queue([v2], start_time="01:00", now=agora)
+    assert r2["start_at"] == "2026-11-27 01:00"
+    assert get_setting(qm.K_START_AT, "") == "2026-11-27 01:00"
+    assert get_setting(qm.K_AFTER, "") == "shutdown"
+
+    r3 = qm.add_to_queue([v3], start_time="", now=agora)
+    assert r3["start_at"] == ""
+    assert get_setting(qm.K_START_AT, "") == ""
+    assert get_setting(qm.K_AFTER, "") == "shutdown"
+
+
+def test_api_multi_add_preserva_agendamento_e_adia_tick(tmp_path, monkeypatch):
+    from app.database import get_setting
+
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+    tick_calls = []
+    monkeypatch.setattr(qm, "tick", lambda *a, **k: tick_calls.append(1) or "idle")
+
+    v1, v2, v3, v4 = (_novo_video(tmp_path) for _ in range(4))
+
+    r1 = client.post(
+        "/api/queue/add",
+        json={"video_ids": [v1], "start_time": "23:00", "after": "shutdown", "confirm_power": True},
+    )
+    assert r1.status_code == 200
+    start_at_1 = r1.json()["start_at"]
+    assert start_at_1.endswith("23:00")
+    assert tick_calls == []
+
+    # Segunda adição omitindo start_time e after preserva K_START_AT e K_AFTER e não chama tick()
+    r2 = client.post("/api/queue/add", json={"video_ids": [v2]})
+    assert r2.status_code == 200
+    d2 = r2.json()
+    assert d2["added"] == [v2]
+    assert d2["start_at"] == start_at_1
+    assert d2["settings"]["start_at"] == start_at_1
+    assert d2["settings"]["after"] == "shutdown"
+    assert get_setting(qm.K_START_AT, "") == start_at_1
+    assert get_setting(qm.K_AFTER, "") == "shutdown"
+    assert tick_calls == []
+
+    # Terceira adição alterando apenas start_time atualiza o horário e mantém after
+    r3 = client.post("/api/queue/add", json={"video_ids": [v3], "start_time": "01:00"})
+    assert r3.status_code == 200
+    d3 = r3.json()
+    assert d3["settings"]["start_at"].endswith("01:00")
+    assert d3["settings"]["after"] == "shutdown"
+    assert tick_calls == []
+
+    # Quarta adição alternando explicitamente para início imediato limpa K_START_AT e chama tick()
+    r4 = client.post("/api/queue/add", json={"video_ids": [v4], "start_time": ""})
+    assert r4.status_code == 200
+    d4 = r4.json()
+    assert d4["start_at"] == ""
+    assert d4["settings"]["start_at"] == ""
+    assert d4["settings"]["after"] == "shutdown"
+    assert get_setting(qm.K_START_AT, "") == ""
+    assert len(tick_calls) == 1
+
+
+def test_api_guarda_k_start_at_persistido_antes_do_tick(tmp_path, monkeypatch):
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+    v1 = _novo_video(tmp_path)
+    save_setting(qm.K_START_AT, "2026-12-16 23:00")
+    tick_calls = []
+    monkeypatch.setattr(qm, "tick", lambda *a, **k: tick_calls.append(1) or "idle")
+    monkeypatch.setattr(
+        qm,
+        "add_to_queue",
+        lambda **kw: {"success": True, "added": [v1], "skipped": [], "start_at": ""},
+    )
+
+    resp = client.post("/api/queue/add", json={"video_ids": [v1]})
+    assert resp.status_code == 200
+    assert tick_calls == []
+
+
+def test_frontend_modal_hidrata_preserva_dirty_e_nao_duplica_banner():
+    import json
+    import subprocess
+    from pathlib import Path
+
+    fila_js = (Path(__file__).resolve().parent.parent / "app" / "static" / "fila.js").read_text(encoding="utf-8")
+
+    script = (
+        r"""
+function makeEl(tag, id = "") {
+    const listeners = {};
+    const el = {
+        tagName: tag.toUpperCase(),
+        id,
+        className: "",
+        value: "",
+        checked: false,
+        hidden: false,
+        disabled: false,
+        open: false,
+        textContent: "",
+        children: [],
+        dataset: {},
+        style: {},
+        parentNode: null,
+        setAttribute() {},
+        appendChild(child) {
+            child.parentNode = el;
+            el.children.push(child);
+            if (child.id) elementsById.set(child.id, child);
+            return child;
+        },
+        replaceWith(node) {
+            if (node.id) elementsById.set(node.id, node);
+            return node;
+        },
+        insertBefore(node) {
+            if (node.id) elementsById.set(node.id, node);
+            return node;
+        },
+        addEventListener(type, fn) {
+            if (!listeners[type]) listeners[type] = [];
+            listeners[type].push(fn);
+        },
+        dispatchEvent(ev) {
+            for (const fn of listeners[ev.type] || []) fn(ev);
+        },
+        close() {
+            el.open = false;
+            el.dispatchEvent({ type: "close" });
+        },
+        querySelector(sel) {
+            return el.querySelectorAll(sel)[0] || null;
+        },
+        querySelectorAll(sel) {
+            if (sel === 'input[name="fila-start"]') return [radioNow, radioAt];
+            if (sel === 'input[name="fila-start"][value="now"]') return [radioNow];
+            if (sel === 'input[name="fila-start"][value="at"]') return [radioAt];
+            if (sel === 'input[name="fila-start"]:checked') {
+                return [radioNow, radioAt].filter(r => r.checked);
+            }
+            if (sel === "#fila-time-slot") return [timeSlot];
+            if (sel === "#fila-after-slot") return [afterSlot];
+            if (sel === "#fila-videos input:checked" || sel === "input:checked") {
+                return videoCheckboxes.filter(c => c.checked);
+            }
+            if (sel === "#fila-videos input[type=checkbox]") return videoCheckboxes;
+            return [];
+        },
+    };
+    if (id) elementsById.set(id, el);
+    return el;
+}
+
+const elementsById = new Map();
+const radioNow = makeEl("input");
+radioNow.value = "now";
+radioNow.checked = true;
+const radioAt = makeEl("input");
+radioAt.value = "at";
+radioAt.checked = false;
+const timeSlot = makeEl("div", "fila-time-slot");
+const afterSlot = makeEl("div", "fila-after-slot");
+const videoCheckboxes = [];
+
+// Pré-registra elementos que buildModal criaria via innerHTML
+const prebuiltIds = [
+    "fila-close", "fila-add", "fila-clear", "fila-cancel", "fila-start-now",
+    "fila-pick-pending", "fila-pick-none", "fila-items", "fila-power-banner",
+    "fila-videos", "fila-start-info", "fila-feedback", "fila-sync-indicator",
+    "fila-sync-text", "btn-open-history",
+];
+for (const id of prebuiltIds) makeEl("div", id);
+elementsById.get("fila-sync-indicator").hidden = true;
+elementsById.get("fila-start-info").hidden = true;
+elementsById.get("fila-start-now").hidden = true;
+
+const docListeners = {};
+const bodyEl = makeEl("body");
+bodyEl.appendChild(elementsById.get("btn-open-history"));
+global.document = {
+    hidden: false,
+    body: bodyEl,
+    getElementById(id) { return elementsById.get(id) || null; },
+    createElement(tag) {
+        const el = makeEl(tag);
+        Object.defineProperty(el, "id", {
+            get() { return el._id || ""; },
+            set(v) { el._id = v; if (v) elementsById.set(v, el); },
+        });
+        return el;
+    },
+    querySelector(sel) { return global.document.querySelectorAll(sel)[0] || null; },
+    querySelectorAll(sel) {
+        const modal = elementsById.get("fila-modal");
+        return modal ? modal.querySelectorAll(sel) : [];
+    },
+    addEventListener(type, fn) {
+        if (!docListeners[type]) docListeners[type] = [];
+        docListeners[type].push(fn);
+    },
+    dispatchEvent(ev) {
+        for (const fn of docListeners[ev.type] || []) fn(ev);
+    },
+};
+
+let timers = [];
+let nextTid = 1;
+global.setTimeout = (fn, delay) => {
+    const id = nextTid++;
+    timers.push({ id, fn, delay });
+    return id;
+};
+global.clearTimeout = (id) => {
+    timers = timers.filter(t => t.id !== id);
+};
+
+global.allVideos = [
+    { id: 10, filename: "clip10.mkv", status: "unprocessed" },
+    { id: 11, filename: "clip11.mkv", status: "unprocessed" },
+];
+global.escapeHtml = s => String(s ?? "");
+global.showInlineFeedback = () => {};
+global.confirmDialog = async () => true;
+global.openDialogModal = (m) => { m.open = true; };
+global.closeDialog = (m) => { m.close(); };
+global.createLabeledField = ({ control }) => ({ wrapper: control });
+
+let serverSnap = {
+    items: [{ id: 1, video_id: 9, filename: "clip9.mkv", status: "waiting" }],
+    settings: { start_at: "2026-12-16 23:00", after: "shutdown", power_confirmed: true, default_start_time: "23:00" },
+    pending_power: null,
+};
+const postedBodies = [];
+
+global.apiJson = async (url, method = "GET", body = null) => {
+    if (url === "/api/queue/add" && method === "POST") {
+        postedBodies.push(body);
+        if (Object.prototype.hasOwnProperty.call(body, "start_time")) {
+            serverSnap = {
+                ...serverSnap,
+                settings: {
+                    ...serverSnap.settings,
+                    start_at: body.start_time ? `2026-12-17 ${body.start_time}` : "",
+                },
+            };
+        }
+        return { success: true, added: body.video_ids, skipped: [], ...serverSnap };
+    }
+    return JSON.parse(JSON.stringify(serverSnap));
+};
+"""
+        + "\n"
+        + fila_js
+        + r"""
+(async () => {
+    document.dispatchEvent({ type: "DOMContentLoaded" });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Abre o modal: deve hidratar rádio agendado, horário 23:00, desligamento e mostrar indicador
+    elementsById.get("btn-open-fila").dispatchEvent({ type: "click" });
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+
+    const afterOpen = {
+        radioAt: radioAt.checked,
+        radioNow: radioNow.checked,
+        time: elementsById.get("fila-time").value,
+        after: elementsById.get("fila-after").value,
+        syncHidden: elementsById.get("fila-sync-indicator").hidden,
+        syncText: elementsById.get("fila-sync-text").textContent,
+        banner: elementsById.get("fila-start-info").textContent,
+    };
+
+    // Seleciona vídeo 10 e envia sem editar agendamento -> start_time e after omitidos
+    const cb10 = makeEl("input");
+    cb10.value = "10";
+    cb10.checked = true;
+    videoCheckboxes.push(cb10);
+    elementsById.get("fila-add").dispatchEvent({ type: "click" });
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+
+    // Edita horário para 01:00 -> marca dirty, esconde indicador e poll de 3s não sobrescreve
+    const timeEl = elementsById.get("fila-time");
+    timeEl.value = "01:00";
+    timeEl.dispatchEvent({ type: "input" });
+    const syncHiddenWhenDirty = elementsById.get("fila-sync-indicator").hidden;
+
+    // Simula poll de 3 segundos
+    const pendingTimer = timers.shift();
+    if (pendingTimer) pendingTimer.fn();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    const timeAfterPollWhileDirty = timeEl.value;
+
+    // Envia com horário editado -> deve enviar start_time: "01:00" e omitir after
+    elementsById.get("fila-add").dispatchEvent({ type: "click" });
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+
+    // Alterna explicitamente para "Agora" e envia -> deve enviar start_time: ""
+    radioNow.checked = true;
+    radioAt.checked = false;
+    radioNow.dispatchEvent({ type: "change" });
+    elementsById.get("fila-add").dispatchEvent({ type: "click" });
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+
+    // Com start_at vazio e after = "shutdown", simula 10 polls (30s) -> frase de energia exatamente 1 vez
+    for (let p = 0; p < 10; p++) {
+        const t = timers.shift();
+        if (t) t.fn();
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+    }
+    const bannerAfter30s = elementsById.get("fila-start-info").textContent;
+
+    console.log(JSON.stringify({
+        afterOpen,
+        syncHiddenWhenDirty,
+        timeAfterPollWhileDirty,
+        postedBodies,
+        bannerAfter30s,
+    }));
+})();
+"""
+    )
+
+    proc = subprocess.run(
+        ["node"],
+        input=script,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=True,
+    )
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
+
+    assert out["afterOpen"]["radioAt"] is True
+    assert out["afterOpen"]["radioNow"] is False
+    assert out["afterOpen"]["time"] == "23:00"
+    assert out["afterOpen"]["after"] == "shutdown"
+    assert out["afterOpen"]["syncHidden"] is False
+    assert "sincronizado" in out["afterOpen"]["syncText"].lower()
+    assert out["afterOpen"]["banner"] == (
+        "Começa em 16/12/2026 às 23:00 (hora do PC). Quando terminar, o PC vai desligar."
+    )
+
+    assert out["syncHiddenWhenDirty"] is True
+    assert out["timeAfterPollWhileDirty"] == "01:00"
+
+    assert len(out["postedBodies"]) == 3
+    assert "start_time" not in out["postedBodies"][0]
+    assert "after" not in out["postedBodies"][0]
+    assert out["postedBodies"][1]["start_time"] == "01:00"
+    assert "after" not in out["postedBodies"][1]
+    assert out["postedBodies"][2]["start_time"] == ""
+    assert "after" not in out["postedBodies"][2]
+
+    assert out["bannerAfter30s"] == "Quando terminar, o PC vai desligar."

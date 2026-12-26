@@ -7,9 +7,72 @@
     let pollTimer = null;
     let pollStarted = false;
     let refreshInFlight = null;
+    let scheduleDirty = false;
+    let afterDirty = false;
     const STATE_LABEL = { waiting: "Aguardando", running: "Em andamento", done: "Concluído", failed: "Falhou" };
 
     function $(id) { return document.getElementById(id); }
+
+    function extractStartTimeHHMM(startAt) {
+        if (typeof startAt !== "string") return "";
+        const match = startAt.trim().match(/(\d{2}:\d{2})$/);
+        return match ? match[1] : "";
+    }
+
+    function hasActiveQueue() {
+        return (snap?.items || []).some(i => i.status === "waiting" || i.status === "running");
+    }
+
+    function updateSyncIndicator() {
+        const indicator = $("fila-sync-indicator");
+        const textEl = $("fila-sync-text");
+        if (!indicator || !textEl) return;
+        const s = snap?.settings || {};
+        const hasScheduledStart = Boolean(extractStartTimeHHMM(s.start_at));
+        const hasActivePower = hasActiveQueue() && (s.after === "sleep" || s.after === "shutdown");
+        const isDirty = scheduleDirty || afterDirty;
+        if ((hasScheduledStart || hasActivePower) && !isDirty) {
+            textEl.textContent = hasScheduledStart
+                ? "Agendamento ativo sincronizado do servidor"
+                : "Configuração ativa da fila sincronizada do servidor";
+            indicator.hidden = false;
+        } else {
+            indicator.hidden = true;
+        }
+    }
+
+    function syncFormFromSettings(force = false) {
+        const modal = $("fila-modal");
+        if (!modal) return;
+        const s = snap?.settings || {};
+        const savedTime = extractStartTimeHHMM(s.start_at);
+        const defaultTime = s.default_start_time || "23:00";
+
+        if (force || !scheduleDirty) {
+            const radioNow = modal.querySelector('input[name="fila-start"][value="now"]');
+            const radioAt = modal.querySelector('input[name="fila-start"][value="at"]');
+            const timeInput = $("fila-time");
+            if (savedTime) {
+                if (radioAt) radioAt.checked = true;
+                if (radioNow) radioNow.checked = false;
+                if (timeInput) timeInput.value = savedTime;
+            } else {
+                if (radioNow) radioNow.checked = true;
+                if (radioAt) radioAt.checked = false;
+                if (timeInput) timeInput.value = defaultTime;
+            }
+        }
+
+        if (force || !afterDirty) {
+            const afterSelect = $("fila-after");
+            if (afterSelect) {
+                const validAfter = s.after === "sleep" || s.after === "shutdown" ? s.after : "none";
+                afterSelect.value = validAfter;
+            }
+        }
+
+        updateSyncIndicator();
+    }
 
     function isModalOpen() {
         return Boolean($("fila-modal")?.open);
@@ -66,6 +129,13 @@
 
                 <fieldset class="fila-fieldset" aria-describedby="fila-start-hint">
                     <legend class="fila-legend">2. Quando começar</legend>
+                    <div id="fila-sync-indicator" class="fila-sync-indicator" role="status" hidden>
+                        <svg class="fila-sync-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M20 16.2A4.5 4.5 0 0 0 17.5 8h-1.8A7 7 0 1 0 4 14.9"></path>
+                            <path d="m9 15 2 2 4-4"></path>
+                        </svg>
+                        <span id="fila-sync-text">Agendamento ativo sincronizado do servidor</span>
+                    </div>
                     <label class="check-row"><input type="radio" name="fila-start" value="now" checked aria-describedby="fila-start-hint"> <span>Agora</span></label>
                     <div class="fila-start-at-row">
                         <label class="check-row"><input type="radio" name="fila-start" value="at" aria-describedby="fila-start-hint"> <span>À noite</span></label>
@@ -144,7 +214,32 @@
         $("fila-start-now").addEventListener("click", () => act("/api/queue/start-now"));
         $("fila-pick-pending").addEventListener("click", () => pick(v => v.status === "unprocessed" || v.status === "error"));
         $("fila-pick-none").addEventListener("click", () => pick(() => false));
-        $("fila-time").addEventListener("focus", () => { document.querySelector('input[name="fila-start"][value="at"]').checked = true; });
+        modal.querySelectorAll('input[name="fila-start"]').forEach(radio => {
+            radio.addEventListener("change", () => {
+                scheduleDirty = true;
+                updateSyncIndicator();
+            });
+        });
+        $("fila-time").addEventListener("focus", () => {
+            const radioAt = modal.querySelector('input[name="fila-start"][value="at"]');
+            if (radioAt && !radioAt.checked) {
+                radioAt.checked = true;
+                scheduleDirty = true;
+                updateSyncIndicator();
+            }
+        });
+        $("fila-time").addEventListener("input", () => {
+            scheduleDirty = true;
+            updateSyncIndicator();
+        });
+        $("fila-time").addEventListener("change", () => {
+            scheduleDirty = true;
+            updateSyncIndicator();
+        });
+        $("fila-after").addEventListener("change", () => {
+            afterDirty = true;
+            updateSyncIndicator();
+        });
         $("fila-items").addEventListener("click", ev => {
             const btn = ev.target.closest("[data-remove]");
             if (btn) act(`/api/queue/remove/${btn.dataset.remove}`);
@@ -210,25 +305,29 @@
         }
         const s = snap?.settings || {};
         const waiting = items.some(i => i.status === "waiting");
+        const running = items.some(i => i.status === "running");
         const info = $("fila-start-info");
-        info.hidden = !(waiting && s.start_at);
-        if (!info.hidden) {
+        const parts = [];
+        if (waiting && s.start_at) {
             if (typeof s.start_at === "string" && s.start_at.includes(" ")) {
                 const [dia, hora] = s.start_at.split(" ");
                 const [a, m, d] = dia.split("-");
-                info.textContent = (a && m && d)
-                    ? `Começa em ${d}/${m}/${a} às ${hora} (hora do PC).`
-                    : `Começa em ${s.start_at} (hora do PC).`;
+                parts.push(
+                    (a && m && d)
+                        ? `Começa em ${d}/${m}/${a} às ${hora} (hora do PC).`
+                        : `Começa em ${s.start_at} (hora do PC).`
+                );
             } else {
-                info.textContent = `Começa em ${s.start_at} (hora do PC).`;
+                parts.push(`Começa em ${s.start_at} (hora do PC).`);
             }
         }
-        $("fila-start-now").hidden = !(waiting && s.start_at);
         const after = { sleep: "suspender", shutdown: "desligar" }[s.after];
-        if (after && (waiting || items.some(i => i.status === "running"))) {
-            info.hidden = false;
-            info.textContent = (info.textContent ? info.textContent + " " : "") + `Quando terminar, o PC vai ${after}.`;
+        if (after && (waiting || running)) {
+            parts.push(`Quando terminar, o PC vai ${after}.`);
         }
+        info.textContent = parts.join(" ");
+        info.hidden = parts.length === 0;
+        $("fila-start-now").hidden = !(waiting && s.start_at);
     }
 
     function renderPower() {
@@ -276,6 +375,7 @@
         if ($("fila-modal")?.open) {
             renderVideos();
             renderQueue();
+            syncFormFromSettings(false);
         }
     }
 
@@ -313,6 +413,14 @@
     async function act(path) {
         try {
             snap = await apiJson(path, "POST");
+            if (path === "/api/queue/start-now") {
+                scheduleDirty = false;
+            } else if (path === "/api/queue/cancel") {
+                scheduleDirty = false;
+                afterDirty = false;
+            } else if (path === "/api/queue/cancel-power") {
+                afterDirty = false;
+            }
             showInlineFeedback("fila-feedback", "");
             render();
         } catch (e) {
@@ -323,10 +431,13 @@
     async function addToQueue() {
         const ids = Array.from(document.querySelectorAll("#fila-videos input:checked")).map(cb => Number(cb.value));
         if (!ids.length) { showInlineFeedback("fila-feedback", "Marque pelo menos uma gravação.", "error"); return; }
+        const activeQueue = hasActiveQueue();
+        const sendSchedule = !activeQueue || scheduleDirty;
+        const sendAfter = !activeQueue || afterDirty;
         const at = document.querySelector('input[name="fila-start"]:checked')?.value === "at";
         const after = $("fila-after").value;
         let confirmPower = Boolean(snap?.settings?.power_confirmed);
-        if (after !== "none" && !confirmPower) {
+        if (sendAfter && after !== "none" && !confirmPower) {
             const nome = after === "shutdown" ? "DESLIGAR" : "SUSPENDER";
             confirmPower = await confirmDialog({
                 title: "Confirmar ação ao terminar a fila",
@@ -345,14 +456,20 @@
             custom_model: $("select-active-model")?.value || "",
             normalize_audio: Boolean($("chk-normalize-on-process")?.checked),
             separate_tracks: separateTracks,
-            start_time: at ? ($("fila-time").value || "23:00") : "",
-            after: after,
             confirm_power: confirmPower,
         };
+        if (sendSchedule) {
+            body.start_time = at ? ($("fila-time").value || "23:00") : "";
+        }
+        if (sendAfter) {
+            body.after = after;
+        }
         $("fila-add").disabled = true;
         try {
             const res = await apiJson("/api/queue/add", "POST", body);
             snap = res;
+            scheduleDirty = false;
+            afterDirty = false;
             const pulados = (res.skipped || []).length;
             showInlineFeedback("fila-feedback", `${res.added.length} gravação(ões) na fila.` + (pulados ? ` ${pulados} ficou(aram) de fora (já estavam na fila ou em processamento).` : ""), "ok");
             if (typeof loadVideos === "function") loadVideos(false);
@@ -366,9 +483,12 @@
 
     async function open() {
         buildModal();
+        scheduleDirty = false;
+        afterDirty = false;
         clearPollTimer();
         await refresh();
         openDialogModal($("fila-modal"));
+        syncFormFromSettings(true);
         render();
         schedulePoll(currentPollDelay());
     }
