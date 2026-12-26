@@ -227,3 +227,283 @@ def test_editar_desfazer_locutor_e_download_srt_txt(tmp_path, monkeypatch):
         ).status_code
         == 400
     )
+
+
+def _setup_optimized_video(tmp_path, monkeypatch, *, write_srt: bool = True):
+    from app import config
+    from app import database as db
+    from app import main as m
+    from app.transcription import glossary
+    from app.transcription.srt import export_srt_file
+
+    obs = tmp_path / "obs"
+    obs.mkdir()
+    monkeypatch.setattr(config, "OBS_RECORDINGS_DIR", obs)
+    monkeypatch.setattr(config, "DATABASE_DIR", tmp_path / "db_assets")
+    (tmp_path / "db_assets" / "mosaics").mkdir(parents=True)
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "opt.db")
+    monkeypatch.setattr(db, "SETTINGS_JSON_PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(ed, "EDITS_DIR", tmp_path / "edicoes")
+    monkeypatch.setattr(glossary, "GLOSSARY_PATH", tmp_path / "glossario.txt")
+    monkeypatch.setattr("app.routers.ai.list_known_voice_names", lambda exclude_host=False: ["Ana", "Beto", "Lucas"])
+    db.init_db()
+
+    mkv = obs / "sessao_longa.mkv"
+    mkv.write_bytes(b"x")
+    os.utime(mkv, (time.time() - 3600, time.time() - 3600))
+    db.sync_obs_videos(obs)
+    video = db.get_all_videos()[0]
+    vid = video["id"]
+    srt_path = mkv.with_suffix(".srt")
+    segs = [
+        {"start": 0.0, "end": 2.0, "speaker": "Ana", "text": "oi gente", "cluster_tag": "A"},
+        {"start": 2.0, "end": 4.5, "speaker": "Beto", "text": "o jet chegou", "cluster_tag": "B"},
+    ]
+    if write_srt:
+        export_srt_file(segs, srt_path)
+    db.save_video_result(
+        vid,
+        "Valorant",
+        4.5,
+        "",
+        str(srt_path),
+        {
+            "main_game": "Valorant",
+            "session_summary": "Partida acirrada.",
+            "segments": segs,
+            "hype_scores": [{"start": 0.0, "end": 5.0, "score": 82}],
+            "raw_transcript_prompt": "[00:00] Ana: oi gente\n[00:02] Beto: o jet chegou",
+            "youtube_description": "DESCRICAO_EXISTENTE_ORIGINAL",
+            "chapters": [{"timestamp": "00:00:00", "title": "Início"}],
+        },
+    )
+    client = TestClient(m.app)
+    headers = {"X-Banido-Token": m.API_AUTH_TOKEN}
+    return db, client, headers, vid, srt_path
+
+
+def test_edicao_e_undo_texto_nao_chamam_save_video_result_prompt_ou_descricao(tmp_path, monkeypatch):
+    import pytest
+    from app.ai import prompt as ai_prompt
+    from app.routers import transcript as rt
+
+    db, client, h, vid, srt_path = _setup_optimized_video(tmp_path, monkeypatch)
+    url = f"/api/video/{vid}/transcript"
+
+    monkeypatch.setattr(
+        db, "save_video_result", lambda *a, **k: pytest.fail("save_video_result não deve rodar em edit/undo")
+    )
+    monkeypatch.setattr(
+        ai_prompt,
+        "format_transcript_for_ai",
+        lambda *a, **k: pytest.fail("format_transcript_for_ai não deve rodar em edit/undo"),
+    )
+    monkeypatch.setattr(
+        rt,
+        "build_youtube_description",
+        lambda *a, **k: pytest.fail("build_youtube_description não deve rodar sem troca de locutor"),
+    )
+
+    # Edição somente de texto
+    r_edit = client.post(f"{url}/edit", json={"index": 1, "start": 2.0, "text": "o Jett chegou"}, headers=h)
+    assert r_edit.status_code == 200, r_edit.text
+    assert r_edit.json()["text"] == "o Jett chegou"
+    assert r_edit.json()["youtube_description"] == "DESCRICAO_EXISTENTE_ORIGINAL"
+    assert "o Jett chegou" in srt_path.read_text(encoding="utf-8")
+
+    # raw_transcript_prompt foi invalidado, mas segmento e demais campos foram preservados
+    stored = db.get_video_by_id(vid)
+    assert stored is not None
+    assert "raw_transcript_prompt" not in stored["data"]
+    assert stored["data"]["segments"][1]["text"] == "o Jett chegou"
+    assert stored["data"]["youtube_description"] == "DESCRICAO_EXISTENTE_ORIGINAL"
+    assert stored["data"]["hype_scores"] == [{"start": 0.0, "end": 5.0, "score": 82}]
+
+    # Desfazer somente de texto também não chama save_video_result, format_transcript_for_ai nem build_youtube_description
+    r_undo = client.post(f"{url}/undo", json={"index": 1, "start": 2.0}, headers=h)
+    assert r_undo.status_code == 200, r_undo.text
+    assert r_undo.json()["text"] == "o jet chegou"
+    assert r_undo.json()["youtube_description"] == "DESCRICAO_EXISTENTE_ORIGINAL"
+    assert "o jet chegou" in srt_path.read_text(encoding="utf-8")
+
+
+def test_edicao_locutor_recalcula_descricao_e_prompt_reconstroi_sob_demanda(tmp_path, monkeypatch):
+    import pytest
+    from app.routers import ai as rai
+    from app.routers import transcript as rt
+
+    db, client, h, vid, _srt_path = _setup_optimized_video(tmp_path, monkeypatch)
+    url = f"/api/video/{vid}/transcript"
+
+    monkeypatch.setattr(
+        db, "save_video_result", lambda *a, **k: pytest.fail("save_video_result não deve rodar ao trocar locutor")
+    )
+    desc_calls = {"count": 0}
+    real_build_desc = rt.build_youtube_description
+
+    def spy_build_desc(ai_data):
+        desc_calls["count"] += 1
+        return real_build_desc(ai_data)
+
+    monkeypatch.setattr(rt, "build_youtube_description", spy_build_desc)
+
+    # Troca de locutor recalcula a descrição e invalida raw_transcript_prompt
+    r_spk = client.post(
+        f"{url}/edit", json={"index": 1, "start": 2.0, "text": "o Jett chegou", "speaker": "Lucas"}, headers=h
+    )
+    assert r_spk.status_code == 200, r_spk.text
+    assert desc_calls["count"] == 1
+    assert "Lucas" in r_spk.json()["youtube_description"]
+    assert "Beto" not in r_spk.json()["youtube_description"]
+
+    stored = db.get_video_by_id(vid)
+    assert stored is not None
+    assert "raw_transcript_prompt" not in stored["data"]
+
+    # Reconstrução sob demanda via get_claude_prompt persiste o prompt atualizado
+    r_prompt = client.get(f"/api/claude-prompt/{vid}", headers=h)
+    assert r_prompt.status_code == 200, r_prompt.text
+    assert "o Jett chegou" in r_prompt.json()["prompt"]
+    assert "Lucas" in r_prompt.json()["prompt"]
+
+    stored_after_prompt = db.get_video_by_id(vid)
+    assert stored_after_prompt is not None
+    assert "o Jett chegou" in stored_after_prompt["data"].get("raw_transcript_prompt", "")
+
+    # Chamada seguinte a estimate_ai_tokens reutiliza o prompt salvo sem chamar get_video_by_id
+    monkeypatch.setattr(
+        rai, "get_video_by_id", lambda *a, **k: pytest.fail("não deve recarregar vídeo inteiro quando prompt existe")
+    )
+    r_est = client.get(f"/api/ai/estimate/{vid}", headers=h)
+    assert r_est.status_code == 200, r_est.text
+    assert r_est.json()["total_tokens"] > 0
+
+    # Nova edição invalida de novo; estimate_ai_tokens reconstrói sob demanda
+    r_edit2 = client.post(f"{url}/edit", json={"index": 1, "start": 2.0, "text": "o Jett entrou no bomb"}, headers=h)
+    assert r_edit2.status_code == 200, r_edit2.text
+    assert desc_calls["count"] == 1  # só texto mudou, descrição não foi recalculada
+
+    monkeypatch.setattr(rai, "get_video_by_id", db.get_video_by_id)
+    r_est2 = client.get(f"/api/ai/estimate/{vid}", headers=h)
+    assert r_est2.status_code == 200, r_est2.text
+    assert r_est2.json()["total_tokens"] > 0
+
+    stored_after_est = db.get_video_by_id(vid)
+    assert stored_after_est is not None
+    assert "o Jett entrou no bomb" in stored_after_est["data"].get("raw_transcript_prompt", "")
+
+
+def test_download_srt_le_disco_direto_e_faz_fallback_quando_ausente(tmp_path, monkeypatch):
+    import pytest
+    from app.routers import transcript as rt
+
+    db, client, h, vid, srt_path = _setup_optimized_video(tmp_path, monkeypatch, write_srt=True)
+    url = f"/api/video/{vid}/transcript"
+
+    # Sentinel no arquivo .srt prova que o download leu o arquivo diretamente sem reformatar
+    disk_content = "1\n00:00:00,000 --> 00:00:02,000\n[Ana]: SENTINELA_DO_DISCO_UTF8_AÇÃO\n\n"
+    srt_path.write_text(disk_content, encoding="utf-8")
+
+    monkeypatch.setattr(
+        rt,
+        "format_srt_content",
+        lambda *a, **k: pytest.fail("format_srt_content não deve rodar quando .srt existe em disco"),
+    )
+    r_disk = client.get(f"{url}/download?format=srt", headers=h)
+    assert r_disk.status_code == 200, r_disk.text
+    assert r_disk.content == disk_content.encode("utf-8")
+    assert "sessao_longa.srt" in r_disk.headers["content-disposition"]
+
+    # Quando o .srt não existe em disco, cai no fallback com get_video_data_fields + format_srt_content
+    srt_path.unlink()
+    fallback_calls = {"count": 0}
+    from app.transcription.srt import format_srt_content as real_format_srt
+
+    def spy_format_srt(segments):
+        fallback_calls["count"] += 1
+        return real_format_srt(segments)
+
+    monkeypatch.setattr(rt, "format_srt_content", spy_format_srt)
+    r_fb = client.get(f"{url}/download?format=srt", headers=h)
+    assert r_fb.status_code == 200, r_fb.text
+    assert fallback_calls["count"] == 1
+    assert "[Beto]: o jet chegou" in r_fb.content.decode("utf-8")
+
+    # Quando o .srt em disco está vazio, também cai no fallback
+    srt_path.write_text("", encoding="utf-8")
+    r_empty = client.get(f"{url}/download?format=srt", headers=h)
+    assert r_empty.status_code == 200, r_empty.text
+    assert fallback_calls["count"] == 2
+    assert "[Ana]: oi gente" in r_empty.content.decode("utf-8")
+
+    # Download .txt usa get_video_data_fields("segments")
+    r_txt = client.get(f"{url}/download?format=txt", headers=h)
+    assert r_txt.status_code == 200, r_txt.text
+    assert "[00:00:00] [Ana]: oi gente" in r_txt.content.decode("utf-8")
+    assert "sessao_longa.txt" in r_txt.headers["content-disposition"]
+
+
+def test_update_transcript_segment_e_prompt_fallback_operational_error(tmp_path, monkeypatch):
+    import sqlite3
+
+    db, _client, _h, vid, srt_path = _setup_optimized_video(tmp_path, monkeypatch)
+    real_get_conn = db.get_connection
+
+    class NoJson1Cursor:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def execute(self, sql, params=()):
+            if "json_set" in sql or "json_remove" in sql or "json_extract" in sql or "json_type" in sql:
+                raise sqlite3.OperationalError("no such function: json_set")
+            return self._inner.execute(sql, params)
+
+        def fetchone(self):
+            return self._inner.fetchone()
+
+        @property
+        def rowcount(self):
+            return self._inner.rowcount
+
+    class NoJson1Conn:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def cursor(self):
+            return NoJson1Cursor(self._inner.cursor())
+
+        def commit(self):
+            return self._inner.commit()
+
+        def close(self):
+            return self._inner.close()
+
+    monkeypatch.setattr(db, "get_connection", lambda: NoJson1Conn(real_get_conn()))
+
+    # get_video_data_fields fallback inclui filename e srt_path
+    proj = db.get_video_data_fields(vid, ("segments",))
+    assert proj is not None
+    assert proj["filename"] == "sessao_longa.mkv"
+    assert proj["srt_path"] == str(srt_path)
+
+    # update_transcript_segment fallback atualiza o segmento, invalida prompt e grava descrição
+    ok_seg = db.update_transcript_segment(
+        vid,
+        1,
+        {"start": 2.0, "end": 4.5, "speaker": "Lucas", "text": "texto via fallback", "cluster_tag": "B"},
+        youtube_description="DESC_FALLBACK",
+        srt_path=str(srt_path),
+    )
+    assert ok_seg is True
+
+    # update_raw_transcript_prompt fallback grava o prompt reconstruído
+    ok_prompt = db.update_raw_transcript_prompt(vid, "PROMPT_RECONSTRUIDO_FALLBACK")
+    assert ok_prompt is True
+
+    monkeypatch.setattr(db, "get_connection", real_get_conn)
+    full = db.get_video_by_id(vid)
+    assert full is not None
+    assert full["data"]["segments"][1]["text"] == "texto via fallback"
+    assert full["data"]["segments"][1]["speaker"] == "Lucas"
+    assert full["data"]["youtube_description"] == "DESC_FALLBACK"
+    assert full["data"]["raw_transcript_prompt"] == "PROMPT_RECONSTRUIDO_FALLBACK"
