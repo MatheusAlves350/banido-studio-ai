@@ -1146,6 +1146,111 @@ function createLabeledField({
     return { wrapper, label: labelEl, control, hint: hintEl, id: controlId };
 }
 
+function createRadioActionRow({
+    id = "",
+    idPrefix = "radio-option",
+    name = "",
+    value = "",
+    checked = false,
+    labelText = "",
+    badgeText = "",
+    badgeClass = "",
+    rowClass = "",
+    labelClass = "",
+    textClass = "",
+    actionsClass = "",
+    actions = [],
+    onChange = null,
+} = {}) {
+    if (typeof document === "undefined") return null;
+
+    let radioId = id || "";
+    if (!radioId) {
+        const prefix = String(idPrefix || "radio-option").replace(/[^a-zA-Z0-9_-]+/g, "-") || "radio-option";
+        do {
+            radioId = `${prefix}-${++_fieldIdSeq}`;
+        } while (typeof document.getElementById === "function" && document.getElementById(radioId));
+    }
+
+    const row = document.createElement("div");
+    row.className = rowClass ? `radio-action-row ${rowClass}` : "radio-action-row";
+
+    const labelEl = document.createElement("label");
+    labelEl.className = labelClass ? `radio-action-label ${labelClass}` : "radio-action-label";
+    labelEl.htmlFor = radioId;
+
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.id = radioId;
+    radio.name = name;
+    radio.value = value == null ? "" : String(value);
+    radio.checked = Boolean(checked);
+    if (typeof onChange === "function") {
+        radio.addEventListener("change", onChange);
+    }
+
+    const textEl = document.createElement("span");
+    if (textClass) textEl.className = textClass;
+    const resolvedText = labelText == null ? "" : String(labelText);
+    if (badgeText) {
+        const badgeEl = document.createElement("span");
+        if (badgeClass) badgeEl.className = badgeClass;
+        badgeEl.textContent = String(badgeText);
+        textEl.appendChild(badgeEl);
+        if (typeof document.createTextNode === "function") {
+            textEl.appendChild(document.createTextNode(` ${resolvedText}`));
+        } else {
+            textEl.append(` ${resolvedText}`);
+        }
+    } else {
+        textEl.textContent = resolvedText;
+    }
+
+    labelEl.appendChild(radio);
+    labelEl.appendChild(textEl);
+    row.appendChild(labelEl);
+
+    const actionsWrap = document.createElement("div");
+    actionsWrap.className = actionsClass ? `radio-action-controls ${actionsClass}` : "radio-action-controls";
+
+    const buttons = [];
+    for (const action of Array.isArray(actions) ? actions : []) {
+        if (!action || typeof action !== "object") continue;
+        let btn = null;
+        if (action.tagName === "BUTTON") {
+            btn = action;
+        } else {
+            btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = action.className || "btn-secondary btn-sm";
+            btn.textContent = action.label == null ? "" : String(action.label);
+            if (action.title) btn.title = String(action.title);
+            if (action.ariaLabel && typeof btn.setAttribute === "function") {
+                btn.setAttribute("aria-label", String(action.ariaLabel));
+            }
+            if (action.dataset && typeof action.dataset === "object") {
+                if (!btn.dataset) btn.dataset = {};
+                for (const [dataKey, dataVal] of Object.entries(action.dataset)) {
+                    if (dataVal !== undefined && dataVal !== null) {
+                        btn.dataset[dataKey] = String(dataVal);
+                    }
+                }
+            }
+            if (typeof action.onClick === "function") {
+                btn.addEventListener("click", (ev) => action.onClick(ev, btn));
+            }
+        }
+        actionsWrap.appendChild(btn);
+        buttons.push(btn);
+    }
+
+    if (buttons.length > 0) {
+        row.appendChild(actionsWrap);
+    }
+
+    return { row, label: labelEl, radio, text: textEl, actionsWrap, buttons, id: radioId };
+}
+
 const STATUS_INDICATOR_LABELS = {
     ok: "Tudo certo",
     warn: "Atenção",

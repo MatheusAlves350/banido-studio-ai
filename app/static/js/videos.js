@@ -1361,25 +1361,46 @@ function renderCompletedVideo(v) {
     const titlesList = document.getElementById("title-options-list");
     titlesList.replaceChildren();
     (data.title_options || []).forEach((t, i) => {
-        const opt = document.createElement("label");
-        opt.className = "title-option-item";
         const styleLabel = (typeof TITLE_STYLE_LABELS !== "undefined" && TITLE_STYLE_LABELS[i]) || "";
-        opt.innerHTML = `
-            <input type="radio" name="title-option" value="${escapeHtml(t)}" ${i === 0 ? "checked" : ""}>
-            <span class="title-option-text">${styleLabel ? `<span class="title-style-tag">${escapeHtml(styleLabel)}</span> ` : ""}${escapeHtml(t)}</span>
-            <span class="title-option-actions">
-                <button type="button" class="btn-secondary btn-sm" data-title-action="shorter" data-title-index="${i}" title="Pede à IA uma versão mais curta deste título">Mais curto</button>
-                <button type="button" class="btn-secondary btn-sm" data-title-action="other_tone" data-title-index="${i}" title="Pede à IA um título novo, com outro tom">Outro tom</button>
-            </span>
-        `;
-        opt.querySelector("input").addEventListener("change", () => {
-            const input = document.getElementById("custom-title-input");
-            if (input) {
-                input.value = t;
-                input.dispatchEvent(new Event("input", { bubbles: true }));
-            }
+        const titleText = t == null ? "" : String(t);
+        const item = createRadioActionRow({
+            idPrefix: "title-option",
+            name: "title-option",
+            value: titleText,
+            checked: i === 0,
+            labelText: titleText,
+            badgeText: styleLabel,
+            badgeClass: "title-style-tag",
+            rowClass: "title-option-item",
+            textClass: "title-option-text",
+            actionsClass: "title-option-actions",
+            actions: [
+                {
+                    label: "Mais curto",
+                    className: "btn-secondary btn-sm",
+                    title: "Pede à IA uma versão mais curta deste título",
+                    ariaLabel: `Mais curto: ${titleText}`,
+                    dataset: { titleAction: "shorter", titleIndex: i },
+                },
+                {
+                    label: "Outro tom",
+                    className: "btn-secondary btn-sm",
+                    title: "Pede à IA um título novo, com outro tom",
+                    ariaLabel: `Outro tom: ${titleText}`,
+                    dataset: { titleAction: "other_tone", titleIndex: i },
+                },
+            ],
+            onChange: () => {
+                const input = document.getElementById("custom-title-input");
+                if (input) {
+                    input.value = titleText;
+                    input.dispatchEvent(new Event("input", { bubbles: true }));
+                }
+            },
         });
-        titlesList.appendChild(opt);
+        if (item) {
+            titlesList.appendChild(item.row);
+        }
     });
     const titleInput = document.getElementById("custom-title-input");
     if (titleInput) {
