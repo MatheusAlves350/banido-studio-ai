@@ -83,6 +83,7 @@
                 <div id="fila-start-info" class="fila-start-info" hidden></div>
                 <div id="fila-items" class="fila-items"></div>
                 <div class="fila-tools">
+                    <button type="button" id="fila-toggle-pause" class="btn-secondary btn-sm" hidden>Pausar fila</button>
                     <button type="button" id="fila-start-now" class="btn-secondary btn-sm" hidden>Começar agora</button>
                     <button type="button" id="fila-clear" class="btn-secondary btn-sm">Limpar concluídos e falhas</button>
                     <button type="button" id="fila-cancel" class="btn-secondary btn-sm">Tirar da fila o que não começou</button>
@@ -141,11 +142,23 @@
                 act("/api/queue/cancel");
             }
         });
+        $("fila-toggle-pause").addEventListener("click", async () => {
+            const wasPaused = Boolean(snap?.paused);
+            const ok = await act(wasPaused ? "/api/queue/resume" : "/api/queue/pause");
+            if (ok && typeof announceStatus === "function") {
+                announceStatus(wasPaused ? "Fila retomada." : "Fila pausada.");
+            }
+        });
         $("fila-start-now").addEventListener("click", () => act("/api/queue/start-now"));
         $("fila-pick-pending").addEventListener("click", () => pick(v => v.status === "unprocessed" || v.status === "error"));
         $("fila-pick-none").addEventListener("click", () => pick(() => false));
         $("fila-time").addEventListener("focus", () => { document.querySelector('input[name="fila-start"][value="at"]').checked = true; });
         $("fila-items").addEventListener("click", ev => {
+            const moveBtn = ev.target.closest("[data-move-id]");
+            if (moveBtn && !moveBtn.disabled) {
+                moveItem(moveBtn.dataset.moveId, moveBtn.dataset.moveDir);
+                return;
+            }
             const btn = ev.target.closest("[data-remove]");
             if (btn) act(`/api/queue/remove/${btn.dataset.remove}`);
         });
@@ -194,13 +207,20 @@
         const items = snap?.items || [];
         const box = $("fila-items");
         if (!box) return;
+        const waitingIds = items.filter(i => i.status === "waiting").map(i => i.id);
         const nextHtml = !items.length
             ? `<p class="fila-empty">A fila está vazia.</p>`
             : items.map(i => {
+                const itemName = title(i.filename || ("Vídeo " + i.video_id));
                 const erro = i.status === "failed" && i.error_friendly ? `<small class="fila-error">${escapeHtml(i.error_friendly)}</small>` : "";
-                const tirar = i.status === "waiting" ? `<button type="button" class="btn-link" data-remove="${escapeHtml(i.id)}">Tirar</button>` : "";
+                const waitIdx = i.status === "waiting" ? waitingIds.indexOf(i.id) : -1;
+                const isFirstWaiting = waitIdx === 0;
+                const isLastWaiting = waitIdx === waitingIds.length - 1;
+                const tirar = i.status === "waiting"
+                    ? `<div class="fila-item-actions"><button type="button" class="btn-secondary fila-move-btn" data-move-id="${escapeHtml(i.id)}" data-move-dir="up" aria-label="Subir ${escapeHtml(itemName)} na fila"${isFirstWaiting ? " disabled" : ""}>Subir</button><button type="button" class="btn-secondary fila-move-btn" data-move-id="${escapeHtml(i.id)}" data-move-dir="down" aria-label="Descer ${escapeHtml(itemName)} na fila"${isLastWaiting ? " disabled" : ""}>Descer</button><button type="button" class="btn-link" data-remove="${escapeHtml(i.id)}" aria-label="Tirar ${escapeHtml(itemName)} da fila">Tirar</button></div>`
+                    : "";
                 return `<div class="fila-item is-${escapeHtml(i.status)}">
-                    <span class="fila-item-name">${escapeHtml(title(i.filename || ("Vídeo " + i.video_id)))}${erro}</span>
+                    <span class="fila-item-name">${escapeHtml(itemName)}${erro}</span>
                     <span class="fila-item-state">${escapeHtml(STATE_LABEL[i.status] || i.status)}</span>${tirar}
                 </div>`;
             }).join("");
@@ -209,26 +229,46 @@
             box.innerHTML = nextHtml;
         }
         const s = snap?.settings || {};
-        const waiting = items.some(i => i.status === "waiting");
-        const info = $("fila-start-info");
-        info.hidden = !(waiting && s.start_at);
-        if (!info.hidden) {
+        const waiting = waitingIds.length > 0;
+        const running = items.some(i => i.status === "running");
+        const paused = Boolean(snap?.paused);
+        const parts = [];
+        if (paused && waiting) {
+            parts.push(
+                running
+                    ? "Fila pausada. O vídeo atual termina normalmente e o próximo só começa quando você retomar."
+                    : "Fila pausada. O próximo vídeo só começa quando você retomar."
+            );
+        }
+        if (waiting && s.start_at) {
             if (typeof s.start_at === "string" && s.start_at.includes(" ")) {
                 const [dia, hora] = s.start_at.split(" ");
                 const [a, m, d] = dia.split("-");
-                info.textContent = (a && m && d)
-                    ? `Começa em ${d}/${m}/${a} às ${hora} (hora do PC).`
-                    : `Começa em ${s.start_at} (hora do PC).`;
+                parts.push(
+                    (a && m && d)
+                        ? `Começa em ${d}/${m}/${a} às ${hora} (hora do PC).`
+                        : `Começa em ${s.start_at} (hora do PC).`
+                );
             } else {
-                info.textContent = `Começa em ${s.start_at} (hora do PC).`;
+                parts.push(`Começa em ${s.start_at} (hora do PC).`);
             }
         }
-        $("fila-start-now").hidden = !(waiting && s.start_at);
         const after = { sleep: "suspender", shutdown: "desligar" }[s.after];
-        if (after && (waiting || items.some(i => i.status === "running"))) {
-            info.hidden = false;
-            info.textContent = (info.textContent ? info.textContent + " " : "") + `Quando terminar, o PC vai ${after}.`;
+        if (after && (waiting || running)) {
+            parts.push(`Quando terminar, o PC vai ${after}.`);
         }
+        const info = $("fila-start-info");
+        info.hidden = parts.length === 0;
+        info.textContent = parts.join(" ");
+        info.classList.toggle("is-paused", paused && waiting);
+
+        const pauseBtn = $("fila-toggle-pause");
+        if (pauseBtn) {
+            pauseBtn.hidden = !(waiting || paused);
+            pauseBtn.textContent = paused ? "Retomar fila" : "Pausar fila";
+            pauseBtn.className = paused ? "btn-primary btn-sm" : "btn-secondary btn-sm";
+        }
+        $("fila-start-now").hidden = !(waiting && s.start_at && !paused);
     }
 
     function renderPower() {
@@ -266,8 +306,17 @@
     function updateButton() {
         const btn = $("btn-open-fila");
         if (!btn) return;
-        const n = (snap?.items || []).filter(i => i.status === "waiting" || i.status === "running").length;
-        btn.textContent = n ? `Fila de vídeos (${n})` : "Fila de vídeos";
+        const items = snap?.items || [];
+        const n = items.filter(i => i.status === "waiting" || i.status === "running").length;
+        const hasWaiting = items.some(i => i.status === "waiting");
+        const paused = Boolean(snap?.paused && hasWaiting);
+        if (!n) {
+            btn.textContent = "Fila de vídeos";
+        } else if (paused) {
+            btn.textContent = `Fila de vídeos (${n} · pausada)`;
+        } else {
+            btn.textContent = `Fila de vídeos (${n})`;
+        }
     }
 
     function render() {
@@ -310,13 +359,34 @@
         }
     }
 
-    async function act(path) {
+    async function act(path, body) {
         try {
-            snap = await apiJson(path, "POST");
+            snap = await apiJson(path, "POST", body);
             showInlineFeedback("fila-feedback", "");
             render();
+            return true;
         } catch (e) {
             showInlineFeedback("fila-feedback", formatApiError(e), "error");
+            return false;
+        }
+    }
+
+    async function moveItem(itemId, direction) {
+        const ok = await act(`/api/queue/move/${itemId}`, { direction });
+        if (!ok) return;
+        const box = $("fila-items");
+        if (!box) return;
+        const idEsc = String(itemId);
+        const opposite = direction === "up" ? "down" : "up";
+        const target =
+            box.querySelector(`[data-move-id="${idEsc}"][data-move-dir="${direction}"]:not(:disabled)`) ||
+            box.querySelector(`[data-move-id="${idEsc}"][data-move-dir="${opposite}"]:not(:disabled)`) ||
+            box.querySelector(`[data-remove="${idEsc}"]`);
+        if (target && typeof target.focus === "function") {
+            target.focus();
+        }
+        if (typeof announceStatus === "function") {
+            announceStatus(direction === "up" ? "Vídeo movido para cima na fila." : "Vídeo movido para baixo na fila.");
         }
     }
 

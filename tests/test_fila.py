@@ -27,23 +27,28 @@ def _novo_video(tmp_path, status="unprocessed"):
 
 @pytest.fixture(autouse=True)
 def fila_limpa():
-    qm.ensure_table()
-    conn = get_connection()
-    conn.execute("DELETE FROM process_queue")
-    conn.commit()
-    conn.close()
-    for k in (
-        qm.K_START_AT,
-        qm.K_AFTER,
-        qm.K_POWER_OK,
-        qm.K_ACTIVE,
-        qm.K_POWER_DEADLINE,
-        qm.K_POWER_ACTION,
-        qm.K_POWER_ERROR,
-        qm.K_ROUND_START,
-    ):
-        save_setting(k, "")
+    def _limpar():
+        qm.ensure_table()
+        conn = get_connection()
+        conn.execute("DELETE FROM process_queue")
+        conn.commit()
+        conn.close()
+        for k in (
+            qm.K_START_AT,
+            qm.K_AFTER,
+            qm.K_POWER_OK,
+            qm.K_ACTIVE,
+            qm.K_POWER_DEADLINE,
+            qm.K_POWER_ACTION,
+            qm.K_POWER_ERROR,
+            qm.K_ROUND_START,
+            qm.K_PAUSED,
+        ):
+            save_setting(k, "")
+
+    _limpar()
     yield
+    _limpar()
 
 
 class Lancador:
@@ -498,3 +503,142 @@ def test_invalidacao_cache_settings_e_troca_db_path(tmp_path, monkeypatch):
         assert conn.execute("SELECT 1").fetchone()[0] == 1
     finally:
         conn.close()
+
+
+def test_mover_item_troca_posicao_e_tick_inicia_item_promovido(tmp_path):
+    a, b, c = _novo_video(tmp_path), _novo_video(tmp_path), _novo_video(tmp_path)
+    qm.add_to_queue([a, b, c])
+    itens = qm.list_items()
+    id_a, id_b, id_c = itens[0]["id"], itens[1]["id"], itens[2]["id"]
+
+    # Subir o terceiro coloca-o em segundo; subir de novo coloca-o em primeiro
+    assert qm.move_item(id_c, "up") is True
+    assert [i["video_id"] for i in qm.list_items()] == [a, c, b]
+    assert qm.move_item(id_c, "up") is True
+    assert [i["video_id"] for i in qm.list_items()] == [c, a, b]
+
+    # Extremidades não quebram nem alteram a ordem
+    assert qm.move_item(id_c, "up") is True
+    assert qm.move_item(id_b, "down") is True
+    assert [i["video_id"] for i in qm.list_items()] == [c, a, b]
+
+    # Descer o primeiro devolve-o para segundo
+    assert qm.move_item(id_c, "down") is True
+    assert [i["video_id"] for i in qm.list_items()] == [a, c, b]
+
+    # Subir c de novo e confirmar que tick() inicia c primeiro
+    assert qm.move_item(id_c, "up") is True
+    lanc = Lancador()
+    assert _tick(lanc) == "started"
+    assert [call["video_id"] for call in lanc.chamadas] == [c]
+
+    # Mover item já em andamento ou inexistente retorna False
+    assert qm.move_item(id_c, "down") is False
+    assert qm.move_item(999999, "up") is False
+
+    # Direção inválida retorna erro 400
+    with pytest.raises(HTTPException) as exc:
+        qm.move_item(id_a, "sideways")
+    assert exc.value.status_code == 400
+
+
+def test_pausar_e_retomar_fila_segura_proximo_video_e_nao_desliga(tmp_path):
+    a, b = _novo_video(tmp_path), _novo_video(tmp_path)
+    qm.add_to_queue([a, b], after="shutdown", confirm_power=True)
+    lanc, poderes, avisos = Lancador(), [], []
+
+    # Inicia o primeiro vídeo
+    assert _tick(lanc) == "started"
+    assert [c["video_id"] for c in lanc.chamadas] == [a]
+
+    # Pausa enquanto o primeiro ainda está em andamento
+    qm.pause_queue()
+    assert qm.snapshot()["paused"] is True
+    assert _tick(lanc, ativos={a}, power=lambda ac: poderes.append(ac)) == "busy"
+
+    # Primeiro termina: fila entra em pausa, não inicia b nem agenda desligamento
+    finish_job_record(qm.list_items()[0]["job_id"], status="completed")
+    assert _tick(lanc, power=lambda ac: poderes.append(ac), notifier=lambda t, x: avisos.append((t, x))) == "paused"
+    assert [c["video_id"] for c in lanc.chamadas] == [a]
+    assert qm.pending_power() is None
+    assert poderes == []
+    assert avisos == []
+
+    # Ao retomar, o próximo vídeo inicia normalmente
+    qm.resume_queue()
+    assert qm.snapshot()["paused"] is False
+    assert _tick(lanc) == "started"
+    assert [c["video_id"] for c in lanc.chamadas] == [a, b]
+
+
+def test_cancel_waiting_limpa_estado_de_pausa(tmp_path):
+    v = _novo_video(tmp_path)
+    qm.add_to_queue([v])
+    qm.pause_queue()
+    assert qm.snapshot()["paused"] is True
+    assert qm.cancel_waiting() == 1
+    assert qm.snapshot()["paused"] is False
+
+
+def test_agendador_libera_wake_hold_quando_fila_pausada():
+    from app import win_power
+
+    chamadas: list[int] = []
+    wake_hold = win_power.WakeHoldController(setter=lambda f: chamadas.append(f) or 1)
+    estados = iter(["waiting_time", "paused", "paused", "waiting_time"])
+
+    assert qm._scheduler_step(wake_hold, tick_fn=lambda: next(estados)) == "waiting_time"
+    assert wake_hold.active is True
+    assert qm._scheduler_step(wake_hold, tick_fn=lambda: next(estados)) == "paused"
+    assert wake_hold.active is False
+    assert qm._scheduler_step(wake_hold, tick_fn=lambda: next(estados)) == "paused"
+    assert wake_hold.active is False
+    assert qm._scheduler_step(wake_hold, tick_fn=lambda: next(estados)) == "waiting_time"
+    assert wake_hold.active is True
+
+    assert chamadas == [
+        win_power.ES_CONTINUOUS | win_power.ES_SYSTEM_REQUIRED,
+        win_power.ES_CONTINUOUS,
+        win_power.ES_CONTINUOUS | win_power.ES_SYSTEM_REQUIRED,
+    ]
+
+
+def test_api_mover_pausar_e_retomar_fila(tmp_path, monkeypatch):
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+    ticks: list[int] = []
+    monkeypatch.setattr(qm, "tick", lambda *a, **k: ticks.append(1) or "idle")
+
+    a, b = _novo_video(tmp_path), _novo_video(tmp_path)
+    added = client.post("/api/queue/add", json={"video_ids": [a, b], "start_time": "23:00"}).json()
+    item_a, item_b = added["items"][0]["id"], added["items"][1]["id"]
+    assert added["paused"] is False
+
+    # Mover b para cima via API
+    moved = client.post(f"/api/queue/move/{item_b}", json={"direction": "up"})
+    assert moved.status_code == 200
+    assert [i["video_id"] for i in moved.json()["items"]] == [b, a]
+
+    # Direção inválida retorna 400 e item inexistente retorna 404
+    assert client.post(f"/api/queue/move/{item_a}", json={"direction": "left"}).status_code == 400
+    assert client.post("/api/queue/move/999999", json={"direction": "up"}).status_code == 404
+
+    # Pausar via API
+    paused_resp = client.post("/api/queue/pause")
+    assert paused_resp.status_code == 200
+    assert paused_resp.json()["paused"] is True
+
+    # Retomar com start_at no futuro limpa pausa sem chamar tick()
+    ticks.clear()
+    save_setting(qm.K_START_AT, "2099-01-01 23:00")
+    resumed_future = client.post("/api/queue/resume")
+    assert resumed_future.status_code == 200
+    assert resumed_future.json()["paused"] is False
+    assert ticks == []
+
+    # Retomar sem start_at futuro chama tick() imediatamente
+    client.post("/api/queue/pause")
+    save_setting(qm.K_START_AT, "")
+    resumed_now = client.post("/api/queue/resume")
+    assert resumed_now.status_code == 200
+    assert resumed_now.json()["paused"] is False
+    assert len(ticks) == 1
