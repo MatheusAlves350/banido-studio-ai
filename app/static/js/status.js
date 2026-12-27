@@ -1,4 +1,5 @@
 let statusPollInFlight = null;
+let batchStatusRenderSeq = 0;
 
 function pollServerStatus() {
     if (statusPollInFlight) return statusPollInFlight;
@@ -45,17 +46,30 @@ function pollServerStatus() {
                     btnBatch.innerText = `Cancelar ajuste em lote (${bpct}%)`;
                     btnBatch.classList.add("is-error");
                     btnBatch.classList.remove("is-ok");
-                    batchStatusEl.style.display = "block";
+                    const wasHidden = batchStatusEl.style.display === "none";
                     const bStep = bj.last_step || "Processando lote...";
                     const bEta = !bStep.startsWith("⏸️ Pausado") && typeof formatEta === "function" ? formatEta(bj.eta_sec) : "";
                     const bEtaSuffix = bEta ? ` • Restam ${bEta}` : "";
-                    batchStatusEl.innerText = `${bStep} (${formatDuration(bj.elapsed_sec)}${bEtaSuffix})`;
+                    const nextText = `${bStep} (${formatDuration(bj.elapsed_sec)}${bEtaSuffix})`;
+                    const seq = ++batchStatusRenderSeq;
+                    batchStatusEl.style.display = "block";
+                    if (wasHidden && typeof requestAnimationFrame === "function") {
+                        batchStatusEl.innerText = "";
+                        requestAnimationFrame(() => {
+                            if (seq !== batchStatusRenderSeq || batchStatusEl.style.display === "none") return;
+                            batchStatusEl.innerText = nextText;
+                        });
+                    } else {
+                        batchStatusEl.innerText = nextText;
+                    }
                     loadVideos(false);
                 } else {
                     btnBatch.innerText = "Ajustar volume de todas";
                     btnBatch.classList.add("is-ok");
                     btnBatch.classList.remove("is-error");
+                    batchStatusRenderSeq += 1;
                     batchStatusEl.style.display = "none";
+                    batchStatusEl.innerText = "";
                     if (wasBatchAudioRunning) {
                         loadVideos(true);
                         if (activeVideoId) fetchVideoDetails(activeVideoId, true);
