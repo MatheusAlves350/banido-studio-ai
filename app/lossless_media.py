@@ -15,11 +15,15 @@ from app.audio_pipeline import (
     YOUTUBE_AUDIO_NORM_TAG,
     YOUTUBE_GOLD_FILTER_MULTI,
     YOUTUBE_GOLD_FILTER_SINGLE,
-    get_audio_stream_count_and_duration,
     read_stderr_tail,
     run_ffmpeg_with_progress,
 )
 from app.win_subproc import run_silent
+
+
+def select_audio_norm_filter(audio_streams: int) -> str:
+    """Escolhe o filtro FFmpeg de normalização para gravações multi-faixa (>=3) ou simples (1-2)."""
+    return YOUTUBE_GOLD_FILTER_MULTI if audio_streams >= 3 else YOUTUBE_GOLD_FILTER_SINGLE
 
 
 def inspect_mkv_audio_norm(mkv_path: Path) -> dict[str, Any]:
@@ -456,7 +460,10 @@ def embed_chapters_into_mkv(
         orig_stat = mkv_path.stat()
         orig_atime = orig_stat.st_atime
         orig_mtime = orig_stat.st_mtime
-        orig_streams, total_dur = get_audio_stream_count_and_duration(mkv_path)
+        orig_info = inspect_mkv_audio_norm(mkv_path)
+        orig_streams = int(orig_info["audio_streams"])
+        orig_video_streams = int(orig_info["video_streams"])
+        total_dur = float(orig_info["duration"])
     except Exception as e:
         return {"success": False, "error": f"Falha ao inspecionar MKV com ffprobe: {e}"}
 
@@ -548,8 +555,7 @@ def embed_chapters_into_mkv(
                 "error": f"FFmpeg falhou ao embutir capítulos: {res.stderr.decode('utf-8', errors='ignore')[-400:]}"
             }
 
-        # Verificação completa de integridade (tamanho, faixas e duração) antes de substituir o original
-        new_streams, new_dur = get_audio_stream_count_and_duration(temp_mkv)
+        # Verificação completa de integridade (tamanho, vídeo, áudio e duração) e limpeza ficam dentro de replace_mkv_safely
         rep = replace_mkv_safely(
             mkv_path=mkv_path,
             temp_mkv=temp_mkv,
@@ -557,8 +563,7 @@ def embed_chapters_into_mkv(
             orig_duration=total_dur,
             allowed_audio_streams=(orig_streams,),
             min_size_ratio=0.90,
-            require_video_stream=False,
-            new_info={"audio_streams": new_streams, "video_streams": 1, "duration": new_dur},
+            require_video_stream=orig_video_streams >= 1,
             orig_atime=orig_atime,
             orig_mtime=orig_mtime,
         )
@@ -872,7 +877,7 @@ def normalize_mkv_audio_lossless(
     total_dur = info["duration"]
     total_str = _fmt_hhmmss(total_dur)
 
-    filter_complex = YOUTUBE_GOLD_FILTER_MULTI if orig_audio >= 3 else YOUTUBE_GOLD_FILTER_SINGLE
+    filter_complex = select_audio_norm_filter(orig_audio)
     mode_label = f"Multi-faixa ({orig_audio} faixas: Mix Geral + Discord isolado)" if orig_audio >= 3 else f"Faixa única ({orig_audio} faixa)"
 
     temp_mkv = mkv_path.with_name(f".{mkv_path.stem}.audio_norm_tmp.mkv")

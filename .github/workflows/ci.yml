@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 20
+          fetch-depth: 0
 
       - name: Check branch name and commit attribution hygiene
         env:
@@ -33,13 +33,29 @@ jobs:
           if branch.startswith("claude/"):
               sys.exit(f"Prefixo de branch proibido: {branch!r}")
           base = (os.environ.get("BASE_SHA") or "").strip()
-          rev = f"{base}..HEAD" if base and not set(base) <= {"0"} else "-n 1"
-          cmd = ["git", "log", "--format=%H %B", *rev.split()]
-          res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-          if res.returncode != 0:
-              res = subprocess.run(["git", "log", "-n", "1", "--format=%H %B"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
-          bad = re.compile(r"(Co-Authored-By:|Generated with |Requested by:)", re.IGNORECASE)
-          m = bad.search(res.stdout)
+          if base and not set(base) <= {"0"}:
+              rev = f"{base}..HEAD"
+              res = subprocess.run(
+                  ["git", "log", "--format=%H\t%an <%ae>\t%cn <%ce>\t%B", rev],
+                  capture_output=True, text=True, encoding="utf-8", errors="replace",
+              )
+              if res.returncode != 0:
+                  sys.exit(f"Não foi possível auditar intervalo de commits {rev}: {res.stderr.strip()}")
+          else:
+              res = subprocess.run(
+                  ["git", "log", "-n", "1", "--format=%H\t%an <%ae>\t%cn <%ce>\t%B"],
+                  capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+              )
+          bad_msg = re.compile(r"(Co-Authored-By:|Generated with |Requested by:)", re.IGNORECASE)
+          bad_actor = re.compile(r"\b(antigravity|claude|anthropic|copilot|codex)\b", re.IGNORECASE)
+          for line in res.stdout.splitlines():
+              parts = line.split("\t", 3)
+              if len(parts) == 4:
+                  sha, author, committer, _msg = parts
+                  m_act = bad_actor.search(f"{author} {committer}")
+                  if m_act:
+                      sys.exit(f"Autor/committer de IA proibido no commit {sha[:7]}: {m_act.group(0)!r} ({author} / {committer})")
+          m = bad_msg.search(res.stdout)
           if m:
               sys.exit(f"Atribuição proibida encontrada na mensagem de commit: {m.group(0)!r}")
           PY

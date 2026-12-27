@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,13 +38,14 @@ APP_DIR = RAIZ / "app"
 STATIC_DIR = APP_DIR / "static"
 TESTS_DIR = RAIZ / "tests"
 
-# Chamadas os.replace / shutil.move / Path.replace permitidas fora de replace_mkv_safely
-# (nenhuma delas substitui gravações .mkv originais do usuário).
+# Chamadas os.replace / os.rename / shutil.move / Path.replace / Path.rename permitidas
+# fora de replace_mkv_safely (não sobrescrevem gravações .mkv originais do usuário).
 SUBSTITUICOES_ATOMICAS_NAO_MKV: set[tuple[str, str | None]] = {
     ("app/backup.py", "create_backup"),
     ("app/backup.py", "restore_backup"),
     ("app/clip_preview.py", "build_preview_proxy"),
     ("app/first_run.py", "upsert_env"),
+    ("app/lossless_media.py", "rename_mkv_and_srt"),
     ("app/model_catalog.py", "_write_disk_cache"),
     ("app/obs_fixer.py", "atomic_write_bytes"),
     ("app/release_updater.py", "download_installer"),
@@ -53,6 +55,13 @@ SUBSTITUICOES_ATOMICAS_NAO_MKV: set[tuple[str, str | None]] = {
     ("app/transcription/pipeline.py", "run_transcription_pipeline"),
     ("app/transcription/pipeline.py", "_run_parallel_segmented_pipeline"),
     ("app/voice_bank.py", "_cli_main"),
+}
+
+# Testes que contêm propositalmente chaves/caminhos fictícios para validar sanitização.
+FIXTURES_TESTE_MASCARAMENTO: set[str] = {
+    "tests/test_backup.py",
+    "tests/test_problem_report.py",
+    "tests/test_diagnostics.py",
 }
 
 MYPY_PENDENTES_TETO: set[str] = {
@@ -95,8 +104,8 @@ def _scan_file_replacements(caminho: Path) -> list[tuple[int, str | None, str]]:
         elif isinstance(no, ast.ImportFrom) and no.level == 0:
             if no.module == "os":
                 for alias in no.names:
-                    if alias.name == "replace":
-                        direct_funcs[alias.asname or alias.name] = "os.replace"
+                    if alias.name in ("replace", "rename"):
+                        direct_funcs[alias.asname or alias.name] = f"os.{alias.name}"
             elif no.module == "shutil":
                 for alias in no.names:
                     if alias.name == "move":
@@ -122,14 +131,14 @@ def _scan_file_replacements(caminho: Path) -> list[tuple[int, str | None, str]]:
                 achados.append((node.lineno, atual, direct_funcs[fn.id]))
             elif isinstance(fn, ast.Attribute):
                 if isinstance(fn.value, ast.Name):
-                    if fn.value.id in os_aliases and fn.attr == "replace":
-                        achados.append((node.lineno, atual, "os.replace"))
+                    if fn.value.id in os_aliases and fn.attr in ("replace", "rename"):
+                        achados.append((node.lineno, atual, f"os.{fn.attr}"))
                     elif fn.value.id in shutil_aliases and fn.attr == "move":
                         achados.append((node.lineno, atual, "shutil.move"))
-                    elif fn.attr == "replace" and len(node.args) == 1 and not node.keywords:
-                        achados.append((node.lineno, atual, "Path.replace"))
-                elif fn.attr == "replace" and len(node.args) == 1 and not node.keywords:
-                    achados.append((node.lineno, atual, "Path.replace"))
+                    elif fn.attr in ("replace", "rename") and len(node.args) == 1 and not node.keywords:
+                        achados.append((node.lineno, atual, f"Path.{fn.attr}"))
+                elif fn.attr in ("replace", "rename") and len(node.args) == 1 and not node.keywords:
+                    achados.append((node.lineno, atual, f"Path.{fn.attr}"))
             self.generic_visit(node)
 
     _Visitante().visit(arvore)
@@ -166,9 +175,12 @@ def test_embed_chapters_descarta_temporario_truncado_por_tamanho_ou_duracao(
 
     monkeypatch.setattr(lossless_media, "find_mkvpropedit", lambda: None)
 
+    def _info(audio: int, video: int, dur: float) -> dict[str, object]:
+        return {"audio_streams": audio, "video_streams": video, "duration": dur}
+
     # Caso 1: tamanho ok (98%), mas duração truncada (30s em vez de 120s)
-    probes_dur = iter([(2, 120.0), (2, 30.0)])
-    monkeypatch.setattr(lossless_media, "get_audio_stream_count_and_duration", lambda _p: next(probes_dur))
+    probes_dur = iter([_info(2, 1, 120.0), _info(2, 1, 30.0)])
+    monkeypatch.setattr(lossless_media, "inspect_mkv_audio_norm", lambda _p: next(probes_dur))
 
     def fake_ffmpeg_ok(cmd: list[str], **_kw: object) -> SimpleNamespace:
         Path(cmd[-1]).write_bytes(b"T" * 98_000)
@@ -184,8 +196,8 @@ def test_embed_chapters_descarta_temporario_truncado_por_tamanho_ou_duracao(
     assert not list(tmp_path.glob(".*chapters_tmp.mkv"))
 
     # Caso 2: tamanho truncado (40%), mesmo que ffprobe retornasse duração igual
-    probes_sz = iter([(2, 120.0), (2, 120.0)])
-    monkeypatch.setattr(lossless_media, "get_audio_stream_count_and_duration", lambda _p: next(probes_sz))
+    probes_sz = iter([_info(2, 1, 120.0), _info(2, 1, 120.0)])
+    monkeypatch.setattr(lossless_media, "inspect_mkv_audio_norm", lambda _p: next(probes_sz))
     monkeypatch.setattr(
         lossless_media,
         "run_silent",
@@ -196,6 +208,36 @@ def test_embed_chapters_descarta_temporario_truncado_por_tamanho_ou_duracao(
     )
     assert res_sz["success"] is False
     assert "menor que 90%" in res_sz["error"]
+    assert mkv.read_bytes() == conteudo_original
+    assert not list(tmp_path.glob(".*chapters_tmp.mkv"))
+
+    # Caso 3: stream de vídeo perdido no temporário
+    probes_vid = iter([_info(2, 1, 120.0), _info(2, 0, 120.0)])
+    monkeypatch.setattr(lossless_media, "inspect_mkv_audio_norm", lambda _p: next(probes_vid))
+    monkeypatch.setattr(lossless_media, "run_silent", fake_ffmpeg_ok)
+    res_vid = lossless_media.embed_chapters_into_mkv(
+        mkv, [{"timestamp": "00:00:00", "title": "Início"}], [], mode="chapters"
+    )
+    assert res_vid["success"] is False
+    assert "Contagem de streams divergiu" in res_vid["error"]
+    assert mkv.read_bytes() == conteudo_original
+    assert not list(tmp_path.glob(".*chapters_tmp.mkv"))
+
+    # Caso 4: ffprobe falha ao validar temp_mkv -> erro retornado e temporário removido
+    calls = {"n": 0}
+
+    def probe_fail_second(_p: Path) -> dict[str, object]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return _info(2, 1, 120.0)
+        raise RuntimeError("ffprobe falhou ao ler temporário")
+
+    monkeypatch.setattr(lossless_media, "inspect_mkv_audio_norm", probe_fail_second)
+    res_probe_err = lossless_media.embed_chapters_into_mkv(
+        mkv, [{"timestamp": "00:00:00", "title": "Início"}], [], mode="chapters"
+    )
+    assert res_probe_err["success"] is False
+    assert "ffprobe falhou" in res_probe_err["error"]
     assert mkv.read_bytes() == conteudo_original
     assert not list(tmp_path.glob(".*chapters_tmp.mkv"))
 
@@ -282,9 +324,30 @@ def test_remove_original_mix_backup_descarta_temporario_truncado_por_tamanho_ou_
 
 
 def _strip_js_comments_and_strings(src: str) -> str:
-    """Remove comentários e literais de string/template em JS para evitar falsos positivos em textos."""
+    """Remove comentários e literais de string/template em JS preservando expressões ${...}."""
     out: list[str] = []
     i, n = 0, len(src)
+    # Pilha de profundidades de chaves dentro de expressões `${...}` de template literals
+    template_expr_depths: list[int] = []
+
+    def _consume_template_body(pos: int) -> int:
+        while pos < n:
+            c = src[pos]
+            if c == "\\":
+                pos += 2
+                continue
+            if c == "`":
+                out.append(" ")
+                return pos + 1
+            if c == "$" and pos + 1 < n and src[pos + 1] == "{":
+                out.append(" ")
+                template_expr_depths.append(0)
+                return pos + 2
+            if c == "\n":
+                out.append("\n")
+            pos += 1
+        return pos
+
     while i < n:
         ch = src[i]
         nxt = src[i + 1] if i + 1 < n else ""
@@ -299,7 +362,7 @@ def _strip_js_comments_and_strings(src: str) -> str:
                     out.append("\n")
                 i += 1
             i += 2
-        elif ch in ("'", '"', "`"):
+        elif ch in ("'", '"'):
             quote = ch
             out.append(" ")
             i += 1
@@ -311,6 +374,22 @@ def _strip_js_comments_and_strings(src: str) -> str:
                     out.append("\n")
                 i += 1
             i += 1
+        elif ch == "`":
+            out.append(" ")
+            i = _consume_template_body(i + 1)
+        elif ch == "{" and template_expr_depths:
+            template_expr_depths[-1] += 1
+            out.append(ch)
+            i += 1
+        elif ch == "}" and template_expr_depths:
+            if template_expr_depths[-1] == 0:
+                template_expr_depths.pop()
+                out.append(" ")
+                i = _consume_template_body(i + 1)
+            else:
+                template_expr_depths[-1] -= 1
+                out.append(ch)
+                i += 1
         else:
             out.append(ch)
             i += 1
@@ -318,14 +397,30 @@ def _strip_js_comments_and_strings(src: str) -> str:
 
 
 def test_interface_nao_usa_alert_nem_confirm_bloqueantes() -> None:
-    padrao = re.compile(r"(?<![.\w$])(?:window\s*\.\s*)?(alert|confirm)\s*\(")
+    padrao = re.compile(r"(?<![.\w$])(?:window\s*\.\s*)?(alert|confirm|prompt)\s*\(")
     violacoes: list[str] = []
     for arq in sorted(STATIC_DIR.rglob("*.js")):
         limpo = _strip_js_comments_and_strings(arq.read_text(encoding="utf-8"))
         for match in padrao.finditer(limpo):
             linha = limpo.count("\n", 0, match.start()) + 1
             violacoes.append(f"{arq.relative_to(RAIZ).as_posix()}:{linha}: {match.group(0).strip()}")
-    assert not violacoes, "Substitua alert()/confirm() por showToast()/confirmDialog():\n" + "\n".join(violacoes)
+
+    index_html = STATIC_DIR / "index.html"
+    if index_html.is_file():
+        html = index_html.read_text(encoding="utf-8")
+        for m_script in re.finditer(r"<script\b[^>]*>(.*?)</script>", html, flags=re.IGNORECASE | re.DOTALL):
+            corpo = m_script.group(1)
+            if not corpo.strip():
+                continue
+            limpo = _strip_js_comments_and_strings(corpo)
+            for match in padrao.finditer(limpo):
+                violacoes.append(f"app/static/index.html (inline script): {match.group(0).strip()}")
+
+    assert not violacoes, "Substitua alert()/confirm()/prompt() por showToast()/confirmDialog():\n" + "\n".join(violacoes)
+
+    # Garante que o scanner detecta interpolação em template literal e ignora texto comum
+    amostra = _strip_js_comments_and_strings('const a = "alert(1)"; const b = `oi ${prompt("x")}`;')
+    assert [m.group(1) for m in padrao.finditer(amostra)] == ["prompt"]
 
 
 def test_sintaxe_javascript_valida_com_node_check() -> None:
@@ -456,12 +551,22 @@ def test_todas_as_rotas_api_e_logout_exigem_x_banido_token() -> None:
 # ------------------------------------------------------------------ 5. Vozes em subprocesso, VRAM do Whisper e faixas OBS
 
 
-def test_isolate_voice_subprocess_ativo_por_padrao(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("BANIDO_ISOLATE_VOICE_SUBPROCESS", raising=False)
-    raw = (
-        ("1").strip().lower() not in ("0", "false", "no", "nao", "não")
+def test_isolate_voice_subprocess_ativo_por_padrao(tmp_path: Path) -> None:
+    env = os.environ.copy()
+    env.pop("BANIDO_ISOLATE_VOICE_SUBPROCESS", None)
+    env["BANIDO_BASE_DIR"] = str(tmp_path / "base")
+    env["BANIDO_OBS_DIR"] = str(tmp_path / "obs")
+    env["BANIDO_TEMP_DIR"] = str(tmp_path / "tmp")
+    res = subprocess.run(
+        [sys.executable, "-c", "import app.config as c; assert c.ISOLATE_VOICE_SUBPROCESS is True"],
+        cwd=RAIZ,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
     )
-    assert raw is True
+    assert res.returncode == 0, res.stderr or res.stdout
     assert config.ISOLATE_VOICE_SUBPROCESS is True
 
 
@@ -514,11 +619,7 @@ def test_obs_6_2_e_1_faixas_suportadas(
     assert ext.has_isolated_mic is espera_mic_isolado
     assert ext.has_soundpad is espera_soundpad
 
-    filtro_escolhido = (
-        lossless_media.YOUTUBE_GOLD_FILTER_MULTI
-        if num_tracks >= 3
-        else lossless_media.YOUTUBE_GOLD_FILTER_SINGLE
-    )
+    filtro_escolhido = lossless_media.select_audio_norm_filter(num_tracks)
     assert (filtro_escolhido == lossless_media.YOUTUBE_GOLD_FILTER_MULTI) is espera_filtro_multi
 
 
@@ -588,13 +689,19 @@ def test_arquivos_rastreados_sem_segredos_midia_ou_eol_faltante() -> None:
     )
     arquivos = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
     assert ".env" not in arquivos, ".env nunca deve ser versionado"
+    assert ".env.local" not in arquivos, ".env.local nunca deve ser versionado"
     midia_versionada = [f for f in arquivos if f.lower().endswith((".wav", ".mp3", ".flac", ".mkv", ".mp4", ".npy"))]
     assert not midia_versionada, f"Amostras de mídia/voz versionadas indevidamente: {midia_versionada}"
 
-    padrao_segredo = re.compile(r"(AIzaSy[0-9A-Za-z_-]{33}|nvapi-[0-9A-Za-z_-]{24,}|ghp_[0-9A-Za-z]{30,})")
+    padrao_segredo = re.compile(
+        r"(AIzaSy[0-9A-Za-z_-]{33}|nvapi-[0-9A-Za-z_-]{24,}|ghp_[0-9A-Za-z]{30,}|sk-[0-9A-Za-z_-]{20,})"
+    )
+    padrao_caminho_pessoal = re.compile(
+        r"([A-Za-z]:\\Users\\(?!\.\.\.)[^\\/:*?\"<>|\s]+|/home/(?!\.\.\.)[A-Za-z0-9._-]+)"
+    )
     vazamentos: list[str] = []
     for rel in arquivos:
-        if rel.startswith("tests/"):
+        if rel in FIXTURES_TESTE_MASCARAMENTO or rel == "tests/test_invariantes_projeto.py":
             continue
         p = RAIZ / rel
         if not p.is_file() or p.suffix.lower() in (".png", ".jpg", ".jpeg", ".ico", ".gif"):
@@ -607,5 +714,8 @@ def test_arquivos_rastreados_sem_segredos_midia_ou_eol_faltante() -> None:
             pass
         m = padrao_segredo.search(texto)
         if m:
-            vazamentos.append(f"{rel}: {m.group(0)[:10]}...")
-    assert not vazamentos, "Possível chave/segredo encontrado no repositório:\n" + "\n".join(vazamentos)
+            vazamentos.append(f"{rel}: chave {m.group(0)[:10]}...")
+        mp = padrao_caminho_pessoal.search(texto)
+        if mp:
+            vazamentos.append(f"{rel}: caminho pessoal {mp.group(0)}")
+    assert not vazamentos, "Possível chave/segredo ou caminho pessoal no repositório:\n" + "\n".join(vazamentos)
