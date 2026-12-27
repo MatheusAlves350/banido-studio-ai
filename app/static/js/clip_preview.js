@@ -35,6 +35,23 @@ function _isTextInputTarget(el) {
     return Boolean(el.isContentEditable);
 }
 
+function _isClipPlayerTarget(ctx, target) {
+    if (!target || typeof target !== "object") return false;
+    if (
+        target === ctx.video ||
+        target === ctx.timeline ||
+        target === ctx.startHandle ||
+        target === ctx.endHandle
+    ) {
+        return true;
+    }
+    return Boolean(
+        ctx.timeline &&
+        typeof ctx.timeline.contains === "function" &&
+        ctx.timeline.contains(target)
+    );
+}
+
 function _clipEl(tag, className = "", text = "") {
     const el = document.createElement(tag);
     if (className) el.className = className;
@@ -117,6 +134,7 @@ function _buildClipHandle(kind, label, title) {
 // Linha do tempo interativa (scrubber + faixa de recorte + alças + playhead)
 function _buildClipTimeline(ctx) {
     const timeline = _clipEl("div", "clip-preview-timeline");
+    timeline.setAttribute("tabindex", "0");
     timeline.setAttribute("aria-label", "Linha do tempo interativa da pré-visualização");
     ctx.speechLayer = _clipEl("div", "clip-preview-speech-layer");
     ctx.selectionBand = _clipEl("div", "clip-preview-selection");
@@ -206,7 +224,7 @@ function _buildClipLoadRow(ctx) {
 // Legenda compacta de atalhos de teclado
 function _buildClipShortcutsBar() {
     const bar = _clipEl("div", "clip-preview-shortcuts");
-    bar.setAttribute("aria-label", "Atalhos de teclado da pré-visualização");
+    bar.setAttribute("aria-label", "Atalhos de teclado da pré-visualização, ativos com foco no vídeo ou na linha do tempo");
     [
         ["Espaço", "Reproduzir"],
         ["I", "Início"],
@@ -462,7 +480,7 @@ const CLIP_PREVIEW_KEY_ACTIONS = {
 
 function _handleClipKey(ctx, e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (_isTextInputTarget(e.target)) return;
+    if (_isTextInputTarget(e.target) || !_isClipPlayerTarget(ctx, e.target)) return;
     const key = e.key || "";
     const lower = key.toLowerCase();
     if (e.code === "Space" || key === " ") {
