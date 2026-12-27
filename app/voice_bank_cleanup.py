@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 from app import voice_bank as vb
 from app.voice_bank import MIN_TRAINING_SEC, _normalize_name_key
+from app.win_fs import safe_unlink_windows
 
 
 def plan_voice_bank_cleanup(
@@ -161,7 +162,7 @@ def execute_voice_bank_cleanup(
         if candidate.parent != friend_dir_resolved or candidate.suffix.lower() != ".wav" or not candidate.is_file():
             continue
         fsize = allowed_map[fname]["size_bytes"]
-        candidate.unlink()
+        safe_unlink_windows(candidate, missing_ok=False)
         deleted_files.append(fname)
         deleted_bytes += int(fsize)
 
@@ -234,7 +235,7 @@ def delete_voice_bank_samples(
                 fsize = int(candidate.stat().st_size)
             except Exception:
                 fsize = 0
-            candidate.unlink()
+            safe_unlink_windows(candidate, missing_ok=False)
             deleted_files.append(fname)
             deleted_bytes += fsize
 
@@ -244,7 +245,7 @@ def delete_voice_bank_samples(
             p = friend_dir / meta_name
             if p.is_file():
                 try:
-                    p.unlink()
+                    safe_unlink_windows(p, missing_ok=True)
                 except Exception:
                     pass
 

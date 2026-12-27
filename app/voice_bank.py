@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from app.config import VOICE_BANK_DIR, MODELS_DIR, HOST_SPEAKER_NAME
 from app.audio_pipeline import DISCORD_NORM_FILTER, get_audio_stream_count_and_duration
-from app.win_fs import safe_rename_windows, safe_replace_windows
+from app.win_fs import safe_rename_windows, safe_replace_windows, safe_rmtree_windows
 from app.win_subproc import run_silent
 
 _classifier = None
@@ -183,27 +183,53 @@ def rename_voice_profile(old_name: str, new_name: str) -> dict[str, Any]:
 
 def merge_voice_profiles(source_name: str, target_name: str) -> dict[str, Any]:
     """Mescla todas as amostras .wav de `source_name` em `target_name` e remove a pasta de origem."""
-    import shutil
+    import uuid
 
     src_dir = _find_existing_friend_dir(source_name)
     dst_dir = _find_existing_friend_dir(target_name)
     if src_dir.resolve() == dst_dir.resolve():
         raise ValueError("Escolha dois perfis diferentes para mesclar.")
 
-    moved_files: list[str] = []
-    for wav_p in sorted(src_dir.glob("*.wav"), key=lambda p: p.name.lower()):
-        dest_wav = dst_dir / wav_p.name
-        if dest_wav.exists():
-            stem = wav_p.stem
-            suffix = wav_p.suffix
-            counter = 1
-            while dest_wav.exists():
-                dest_wav = dst_dir / f"{stem}_merged_{counter}{suffix}"
-                counter += 1
-        shutil.move(str(wav_p), str(dest_wav))
-        moved_files.append(dest_wav.name)
+    tmp_src_dir = VOICE_BANK_DIR / f".merge_tmp_{uuid.uuid4().hex[:8]}"
+    safe_rename_windows(src_dir, tmp_src_dir)
 
-    shutil.rmtree(src_dir)
+    moved_pairs: list[tuple[Path, Path]] = []
+    moved_files: list[str] = []
+    try:
+        for wav_p in sorted(tmp_src_dir.glob("*.wav"), key=lambda p: p.name.lower()):
+            dest_wav = dst_dir / wav_p.name
+            if dest_wav.exists():
+                stem = wav_p.stem
+                suffix = wav_p.suffix
+                counter = 1
+                while dest_wav.exists():
+                    dest_wav = dst_dir / f"{stem}_merged_{counter}{suffix}"
+                    counter += 1
+            safe_rename_windows(wav_p, dest_wav)
+            moved_pairs.append((wav_p, dest_wav))
+            moved_files.append(dest_wav.name)
+
+        safe_rmtree_windows(tmp_src_dir, missing_ok=False)
+    except Exception:
+        for orig_wav, dest_wav in reversed(moved_pairs):
+            if dest_wav.exists() and tmp_src_dir.exists():
+                try:
+                    safe_rename_windows(dest_wav, orig_wav)
+                except Exception as rb_err:
+                    print(
+                        f"[VOZES] Aviso no rollback da mesclagem ao devolver '{dest_wav.name}': {rb_err}",
+                        flush=True,
+                    )
+        if tmp_src_dir.exists() and not src_dir.exists():
+            try:
+                safe_rename_windows(tmp_src_dir, src_dir)
+            except Exception as rb_err:
+                print(
+                    f"[VOZES] Aviso no rollback da mesclagem ao restaurar '{src_dir.name}': {rb_err}",
+                    flush=True,
+                )
+        raise
+
     total_target_wavs = len(list(dst_dir.glob("*.wav")))
     return {
         "source_name": src_dir.name,
@@ -216,11 +242,9 @@ def merge_voice_profiles(source_name: str, target_name: str) -> dict[str, Any]:
 
 def delete_voice_profile(friend_name: str) -> dict[str, Any]:
     """Remove definitivamente a pasta de um perfil em vozes_amigos/."""
-    import shutil
-
     target_dir = _find_existing_friend_dir(friend_name)
     wav_count = len(list(target_dir.glob("*.wav")))
-    shutil.rmtree(target_dir)
+    safe_rmtree_windows(target_dir, missing_ok=False)
     return {
         "friend": target_dir.name,
         "deleted_wavs": wav_count,
