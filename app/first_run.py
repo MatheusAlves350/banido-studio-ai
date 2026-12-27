@@ -6,10 +6,10 @@ apresentador e do canal, chave do Gemini) sem editar o arquivo .env à mão. Est
 respostas e grava os valores no .env (preservando comentários e as demais linhas).
 """
 
-import ntpath
 import os
 import re
 import subprocess  # noqa: F401 - mantido para compatibilidade com monkeypatch em testes
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -117,11 +117,42 @@ def upsert_env(updates: dict[str, str], path: Path | None = None) -> None:
         raise
 
 
-def _resolve_powershell_exe() -> str:
-    system_root = (
-        os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT") or r"C:\Windows"
-    ).strip() or r"C:\Windows"
-    return ntpath.join(system_root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+_PT_ACCENTED_CHARS = frozenset("áàâãéêíóôõúüçÁÀÂÃÉÊÍÓÔÕÚÜÇºª")
+
+
+def _score_decoded_text(text: str) -> int:
+    score = 0
+    for ch in text:
+        if ord(ch) < 128:
+            continue
+        if ch in _PT_ACCENTED_CHARS:
+            score += 3
+        elif ch.isalpha():
+            score += 1
+        else:
+            score -= 2
+    return score
+
+
+def _decode_subprocess_stderr(raw: bytes) -> str:
+    """Decodifica stderr tentando UTF-8 estrito antes de cp1252 e cp850, com fallback replace."""
+    if not raw:
+        return ""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+
+    candidates: list[tuple[int, str]] = []
+    for encoding in ("cp1252", "cp850"):
+        try:
+            decoded = raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+        candidates.append((_score_decoded_text(decoded), decoded))
+    if candidates:
+        return max(candidates, key=lambda item: item[0])[1]
+    return raw.decode("utf-8", errors="replace")
 
 
 def pick_folder_windows(title: str = "Escolha a pasta") -> str:
@@ -135,113 +166,23 @@ def pick_folder_windows(title: str = "Escolha a pasta") -> str:
         fd, out_path = tempfile.mkstemp(prefix="banido_folder_picker_", suffix=".txt")
         os.close(fd)
         env = os.environ.copy()
+        env["PYTHONUTF8"] = "1"
         env["BANIDO_DIALOG_TITLE"] = str(title or "Escolha a pasta")
         env["BANIDO_DIALOG_OUT"] = out_path
-        csharp_type = (
-            "using System;\n"
-            "using System.Runtime.InteropServices;\n"
-            "public static class BanidoNativeFolderPicker {\n"
-            "  private const uint FOS_PICKFOLDERS = 0x20;\n"
-            "  private const uint FOS_FORCEFILESYSTEM = 0x40;\n"
-            "  private const uint SIGDN_FILESYSPATH = 0x80058000;\n"
-            "  private const int ERROR_CANCELLED = unchecked((int)0x800704C7);\n"
-            '  [ComImport, Guid("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7")]\n'
-            "  private class FileOpenDialogCom {}\n"
-            '  [ComImport, Guid("D57C7288-D4AD-4768-BE02-9D969532D960"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]\n'
-            "  private interface IFileOpenDialog {\n"
-            "    [PreserveSig] int Show([In] IntPtr hwndOwner);\n"
-            "    void SetFileTypes(uint cFileTypes, IntPtr rgFilterSpec);\n"
-            "    void SetFileTypeIndex(uint iFileType);\n"
-            "    void GetFileTypeIndex(out uint piFileType);\n"
-            "    void Advise(IntPtr pfde, out uint pdwCookie);\n"
-            "    void Unadvise(uint dwCookie);\n"
-            "    void SetOptions(uint fos);\n"
-            "    void GetOptions(out uint pfos);\n"
-            "    void SetDefaultFolder(IShellItem psi);\n"
-            "    void SetFolder(IShellItem psi);\n"
-            "    void GetFolder(out IShellItem ppsi);\n"
-            "    void GetCurrentSelection(out IShellItem ppsi);\n"
-            "    void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string pszName);\n"
-            "    void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string pszName);\n"
-            "    void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string pszTitle);\n"
-            "    void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string pszText);\n"
-            "    void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string pszLabel);\n"
-            "    void GetResult(out IShellItem ppsi);\n"
-            "    void AddPlace(IShellItem psi, int alignment);\n"
-            "    void SetDefaultExtension([MarshalAs(UnmanagedType.LPWStr)] string pszDefaultExtension);\n"
-            "    void Close(int hr);\n"
-            "    void SetClientGuid(ref Guid guid);\n"
-            "    void ClearClientData();\n"
-            "    void SetFilter(IntPtr pFilter);\n"
-            "    void GetResults(out IntPtr ppenum);\n"
-            "    void GetSelectedItems(out IntPtr ppsai);\n"
-            "  }\n"
-            '  [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]\n'
-            "  private interface IShellItem {\n"
-            "    void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);\n"
-            "    void GetParent(out IShellItem ppsi);\n"
-            "    void GetDisplayName(uint sigdnName, [MarshalAs(UnmanagedType.LPWStr)] out string ppszName);\n"
-            "    void GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);\n"
-            "    void Compare(IShellItem psi, uint hint, out int piOrder);\n"
-            "  }\n"
-            "  public static string Pick(IntPtr hwndOwner, string title) {\n"
-            "    IFileOpenDialog dialog = (IFileOpenDialog)new FileOpenDialogCom();\n"
-            "    IShellItem item = null;\n"
-            "    try {\n"
-            "      uint options;\n"
-            "      dialog.GetOptions(out options);\n"
-            "      dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);\n"
-            "      if (!string.IsNullOrEmpty(title)) { dialog.SetTitle(title); }\n"
-            "      int hr = dialog.Show(hwndOwner);\n"
-            "      if (hr == ERROR_CANCELLED) { return string.Empty; }\n"
-            "      if (hr != 0) { Marshal.ThrowExceptionForHR(hr); }\n"
-            "      dialog.GetResult(out item);\n"
-            "      string path;\n"
-            "      item.GetDisplayName(SIGDN_FILESYSPATH, out path);\n"
-            "      return path ?? string.Empty;\n"
-            "    } finally {\n"
-            "      if (item != null) { Marshal.ReleaseComObject(item); }\n"
-            "      if (dialog != null) { Marshal.ReleaseComObject(dialog); }\n"
-            "    }\n"
-            "  }\n"
-            "}\n"
-        )
-        script = (
-            "$ErrorActionPreference = 'Stop';\n"
-            "Add-Type -AssemblyName System.Windows.Forms;\n"
-            "Add-Type -AssemblyName System.Drawing;\n"
-            f"Add-Type -TypeDefinition '{csharp_type}';\n"
-            "$owner = New-Object System.Windows.Forms.Form;\n"
-            "$owner.TopMost = $true;\n"
-            "$owner.ShowInTaskbar = $false;\n"
-            "$owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None;\n"
-            "$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen;\n"
-            "$owner.Size = New-Object System.Drawing.Size(1, 1);\n"
-            "$owner.Opacity = 0;\n"
-            "try {\n"
-            "  $owner.Show();\n"
-            "  $owner.Activate();\n"
-            "  $owner.BringToFront();\n"
-            "  $chosen = [BanidoNativeFolderPicker]::Pick($owner.Handle, $env:BANIDO_DIALOG_TITLE);\n"
-            "  if ($chosen) {\n"
-            "    $utf8NoBom = New-Object System.Text.UTF8Encoding($false);\n"
-            "    [System.IO.File]::WriteAllText($env:BANIDO_DIALOG_OUT, $chosen, $utf8NoBom);\n"
-            "  }\n"
-            "} finally {\n"
-            "  $owner.Close();\n"
-            "  $owner.Dispose();\n"
-            "}\n"
-        )
         res = run_silent(
-            [_resolve_powershell_exe(), "-NoProfile", "-STA", "-Command", script],
+            [sys.executable, "-m", "app.win_folder_picker"],
             env=env,
+            cwd=str(PROJECT_ROOT),
             capture_output=True,
             timeout=600,
         )
         returncode = getattr(res, "returncode", 0)
         if returncode != 0:
-            stderr = (getattr(res, "stderr", None) or b"").decode("utf-8", errors="replace").strip()
-            raise RuntimeError(stderr or f"PowerShell retornou código {returncode}.")
+            raw_stderr = getattr(res, "stderr", None) or b""
+            stderr = (
+                raw_stderr.strip() if isinstance(raw_stderr, str) else _decode_subprocess_stderr(raw_stderr).strip()
+            )
+            raise RuntimeError(stderr or f"Seletor de pastas retornou código {returncode}.")
         try:
             with open(out_path, encoding="utf-8-sig") as fh:
                 return fh.read().strip()
