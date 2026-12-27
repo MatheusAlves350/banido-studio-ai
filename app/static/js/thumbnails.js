@@ -36,29 +36,70 @@ function renderThumbnails(t) {
     });
     (Array.isArray(t.texts) ? t.texts : []).forEach((txt, i) => {
         if (typeof txt !== "string") return;
+        const onCopyClick = async (ev, targetBtn) => {
+            ev.preventDefault();
+            if (typeof copyWithFeedback === "function") {
+                await copyWithFeedback(targetBtn, txt, { okLabel: "Copiado!", failLabel: "Selecione e copie" });
+            } else {
+                try { await navigator.clipboard.writeText(txt); targetBtn.textContent = "Copiado"; } catch (_) { targetBtn.textContent = "Selecione e copie"; }
+                setTimeout(() => { targetBtn.textContent = "Copiar"; }, 1500);
+            }
+        };
+        const copyAriaLabel = `Copiar texto de miniatura: ${txt}`;
+
+        if (typeof createRadioActionRow === "function") {
+            const item = createRadioActionRow({
+                idPrefix: "thumbnail-text",
+                name: "thumbnail-text",
+                value: txt,
+                checked: i === 0,
+                labelText: txt,
+                rowClass: "thumbnail-text-option",
+                actions: [
+                    {
+                        label: "Copiar",
+                        className: "btn-secondary btn-sm",
+                        ariaLabel: copyAriaLabel,
+                        onClick: onCopyClick,
+                    },
+                ],
+            });
+            if (item) {
+                texts.appendChild(item.row);
+            }
+            return;
+        }
+
+        const radioId = `thumbnail-text-${i + 1}`;
+        const row = document.createElement("div");
+        row.className = "radio-action-row thumbnail-text-option";
         const label = document.createElement("label");
-        label.className = "thumbnail-text-option";
+        label.className = "radio-action-label";
+        label.htmlFor = radioId;
         const radio = document.createElement("input");
         radio.type = "radio";
+        radio.id = radioId;
         radio.name = "thumbnail-text";
+        radio.value = txt;
         radio.checked = i === 0;
         const span = document.createElement("span");
         span.textContent = txt;
+        label.append(radio, span);
+
+        const actionsWrap = document.createElement("div");
+        actionsWrap.className = "radio-action-controls";
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "btn-secondary btn-sm";
         btn.textContent = "Copiar";
-        btn.addEventListener("click", async (ev) => {
-            ev.preventDefault();
-            if (typeof copyWithFeedback === "function") {
-                await copyWithFeedback(btn, txt, { okLabel: "Copiado!", failLabel: "Selecione e copie" });
-            } else {
-                try { await navigator.clipboard.writeText(txt); btn.textContent = "Copiado"; } catch (_) { btn.textContent = "Selecione e copie"; }
-                setTimeout(() => { btn.textContent = "Copiar"; }, 1500);
-            }
-        });
-        label.append(radio, span, btn);
-        texts.appendChild(label);
+        if (typeof btn.setAttribute === "function") {
+            btn.setAttribute("aria-label", copyAriaLabel);
+        }
+        btn.addEventListener("click", (ev) => onCopyClick(ev, btn));
+        actionsWrap.appendChild(btn);
+
+        row.append(label, actionsWrap);
+        texts.appendChild(row);
     });
 }
 
