@@ -25,7 +25,7 @@
             return `<input type="number" id="${id}" data-key="${key}" value="${escapeHtml(value)}" min="${escapeHtml(f.minimum)}" max="${escapeHtml(f.maximum)}" step="${escapeHtml(step)}" inputmode="${f.integer ? "numeric" : "decimal"}" autocomplete="off">`;
         }
         const ph = f.default ? ` placeholder="${escapeHtml(f.default)}"` : "";
-        const input = `<input type="text" id="${id}" data-key="${key}" value="${escapeHtml(value)}"${ph} autocomplete="off">`;
+        const input = `<input type="text" id="${id}" data-key="${key}" value="${escapeHtml(value)}"${ph} autocomplete="${escapeHtml(resolveAutocompleteToken(f.kind === "folder" ? "off" : f.autocomplete))}">`;
         if (f.kind === "folder") {
             const pick = info.can_pick_folder
                 ? `<button type="button" class="btn-secondary env-pick" data-target="${id}" data-title="${escapeHtml(f.label)}">Escolher pasta...</button>` : "";
