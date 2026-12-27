@@ -894,6 +894,53 @@ function renderVoiceCleanupModal() {
     updateExecuteLabel();
 }
 
+function _applyVoiceCleanupPlanUpdate(planUpdate) {
+    if (!voiceCleanupPlan || !planUpdate || typeof planUpdate !== "object") {
+        return false;
+    }
+    const removedSet = new Set(
+        Array.isArray(planUpdate.removed_friends) ? planUpdate.removed_friends : []
+    );
+    const updatedList = Array.isArray(planUpdate.updated_friends) ? planUpdate.updated_friends : [];
+    const currentFriends = Array.isArray(voiceCleanupPlan.friends) ? voiceCleanupPlan.friends : [];
+
+    const byFriend = new Map();
+    for (const item of currentFriends) {
+        if (!item?.friend || removedSet.has(item.friend)) continue;
+        byFriend.set(item.friend, item);
+    }
+    for (const item of updatedList) {
+        if (!item?.friend) continue;
+        byFriend.set(item.friend, item);
+    }
+
+    const nextFriends = Array.from(byFriend.values());
+    nextFriends.sort((a, b) => {
+        const delDiff = (Number(b.delete_bytes) || 0) - (Number(a.delete_bytes) || 0);
+        if (delDiff !== 0) return delDiff;
+        const totalDiff = (Number(b.total_bytes) || 0) - (Number(a.total_bytes) || 0);
+        if (totalDiff !== 0) return totalDiff;
+        const nameA = String(a.friend || "").toLowerCase();
+        const nameB = String(b.friend || "").toLowerCase();
+        return nameA < nameB ? -1 : (nameA > nameB ? 1 : 0);
+    });
+
+    let totalDeleteCount = 0;
+    let totalDeleteBytes = 0;
+    for (const item of nextFriends) {
+        totalDeleteCount += Number(item.delete_count) || 0;
+        totalDeleteBytes += Number(item.delete_bytes) || 0;
+    }
+
+    voiceCleanupPlan = {
+        ...voiceCleanupPlan,
+        friends: nextFriends,
+        total_delete_count: totalDeleteCount,
+        total_delete_bytes: totalDeleteBytes,
+    };
+    return true;
+}
+
 async function executeFriendVoiceCleanup() {
     const deleteListEl = document.getElementById("voice-cleanup-delete-list");
     const keepListEl = document.getElementById("voice-cleanup-keep-list");
@@ -944,6 +991,8 @@ async function executeFriendVoiceCleanup() {
         if (data.plan) {
             voiceCleanupPlan = data.plan;
             renderVoiceCleanupModal();
+        } else if (data.plan_update && _applyVoiceCleanupPlanUpdate(data.plan_update)) {
+            renderVoiceCleanupModal();
         } else {
             await refreshVoiceCleanupPreview(friend);
         }
@@ -985,6 +1034,8 @@ async function renameSelectedVoiceProfile() {
             showInlineFeedback("voice-cleanup-feedback", `Perfil "${oldName}" renomeado para "${finalName}".`, "ok");
             if (data.plan) {
                 voiceCleanupPlan = data.plan;
+                renderVoiceCleanupModal();
+            } else if (data.plan_update && _applyVoiceCleanupPlanUpdate(data.plan_update)) {
                 renderVoiceCleanupModal();
             } else {
                 await refreshVoiceCleanupPreview(finalName);
@@ -1050,6 +1101,8 @@ async function mergeSelectedVoiceProfile() {
             if (data.plan) {
                 voiceCleanupPlan = data.plan;
                 renderVoiceCleanupModal();
+            } else if (data.plan_update && _applyVoiceCleanupPlanUpdate(data.plan_update)) {
+                renderVoiceCleanupModal();
             } else {
                 await refreshVoiceCleanupPreview(voiceCleanupSelectedFriend);
             }
@@ -1094,6 +1147,10 @@ async function deleteSelectedVoiceProfile() {
             if (data.plan) {
                 voiceCleanupPlan = data.plan;
                 const remaining = Array.isArray(data.plan.friends) ? data.plan.friends : [];
+                voiceCleanupSelectedFriend = remaining.length ? remaining[0].friend : null;
+                renderVoiceCleanupModal();
+            } else if (data.plan_update && _applyVoiceCleanupPlanUpdate(data.plan_update)) {
+                const remaining = Array.isArray(voiceCleanupPlan.friends) ? voiceCleanupPlan.friends : [];
                 voiceCleanupSelectedFriend = remaining.length ? remaining[0].friend : null;
                 renderVoiceCleanupModal();
             } else {
