@@ -323,6 +323,7 @@ const ctx = {
   escapeHtml: (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
   formatApiError: (e) => String(e && e.message || e),
   apiJson: async () => ctx.__resp,
+  withButtonBusy: async (_target, fn) => fn(),
   __resp: null,
 };
 vm.runInNewContext(code, ctx);

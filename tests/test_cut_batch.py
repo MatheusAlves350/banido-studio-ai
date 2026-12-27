@@ -172,6 +172,8 @@ def test_lote_de_cortes_sonda_mkv_de_origem_uma_unica_vez(monkeypatch, tmp_path)
     assert ffmpeg_calls == 5
     assert verify_calls == 5
     assert source_ffprobe_calls == 1
+
+
 def test_running_job_id_e_endpoint_batch_active(monkeypatch, tmp_path):
     import threading
     from fastapi.testclient import TestClient

@@ -709,6 +709,8 @@ def test_api_mover_pausar_e_retomar_fila(tmp_path, monkeypatch):
     assert resumed_now.status_code == 200
     assert resumed_now.json()["paused"] is False
     assert len(ticks) == 1
+
+
 def test_adicionar_video_em_fila_ativa_preserva_agendamento_e_energia(tmp_path):
     from app.database import get_setting
 

@@ -913,6 +913,8 @@ def test_completed_video_opens_next_actionable_tab_and_preserves_manual_tab():
         global.syncGameSelectorInput = (g) => { byId.get("custom-game-input").value = g || ""; };
         global.updateVideoListRowById = () => {};
         global.applyWorkspaceLayoutForStatus = () => {};
+        global.reportLoadError = () => {};
+        global.createRadioActionRow = () => ({ row: document.createElement("div"), radio: document.createElement("input"), actionsContainer: document.createElement("div") });
         global.setConsoleExpanded = () => {};
         global.formatConsoleJobBadge = () => "";
         global.formatDuration = () => "0s";

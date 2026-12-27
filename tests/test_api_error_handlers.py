@@ -552,6 +552,7 @@ const sandbox = {
     activeVideoId: 10,
     escapeHtml: (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
     showToast: () => {},
+    withButtonBusy: async (_target, fn) => fn(),
 };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);

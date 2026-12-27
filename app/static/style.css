@@ -2829,9 +2829,6 @@ dialog.tour-card:is(:popover-open, .\:popover-open, [open]) { display: block; }
     .brand-tally {
         forced-color-adjust: none;
     }
-}
-
-@media (forced-colors: active) {
     #btn-toggle-transcript-replace[aria-pressed="true"] {
         background: Highlight;
         color: HighlightText;

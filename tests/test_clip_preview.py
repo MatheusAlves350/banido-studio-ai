@@ -304,7 +304,6 @@ vm.runInNewContext(CLIP_PREVIEW_SRC, sandbox);
     const shortcutsBar = findAll(dialog, el => el.className.includes("clip-preview-shortcuts"))[0];
     const rangeLabel = findAll(dialog, el => el.className.includes("clip-preview-range"))[0];
     const fpsBadge = findAll(dialog, el => el.className.includes("clip-preview-fps-badge"))[0];
-    const timeline = findAll(dialog, el => el.className.includes("clip-preview-timeline"))[0];
     const speechReadout = findAll(dialog, el => el.className.includes("clip-preview-speech-readout"))[0];
     const speechButtons = findAll(dialog, el => el.className.split(/\s+/).includes("clip-preview-speech"));
     const startHandle = findAll(dialog, el => el.className.includes("is-start"))[0];

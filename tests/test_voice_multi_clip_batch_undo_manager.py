@@ -799,6 +799,8 @@ def test_speakers_js_voice_bank_sample_descarta_atraso_e_respeita_fechamento_mod
 """
     )
     assert result == {"ok": True}
+
+
 def test_confirm_batch_e_undo_cinco_amigos_usam_um_unico_subprocesso_e_gravam_segmentos_uma_vez(tmp_path, monkeypatch):
     import subprocess
     import app.worker_control as wc
@@ -1218,6 +1220,8 @@ def test_cli_main_suporta_friend_batch_e_rebuild_multi_amigo(tmp_path, monkeypat
     monkeypatch.setattr(sys, "argv", ["voice_bank", "--mode", "rebuild", "--input-json", str(rebuild_in)])
     vb._cli_main()
     assert captured_rebuild[-1] == {"friend_name": None, "friend_names": ["Bia", "Duda"]}
+
+
 def test_voice_profile_mutations_return_scoped_plan_update_without_global_rescan(tmp_path, monkeypatch):
     import numpy as np
     import soundfile as sf

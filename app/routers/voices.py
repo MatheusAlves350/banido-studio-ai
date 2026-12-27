@@ -710,6 +710,8 @@ def _raise_if_windows_lock_error(exc: OSError, action_label: str) -> None:
                 "de Arquivos e tente novamente."
             ),
         ) from exc
+
+
 def _build_plan_update(
     *,
     updated_friends: list[dict[str, Any]] | None = None,

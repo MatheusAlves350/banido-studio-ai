@@ -367,6 +367,8 @@ def test_endpoint_zip_com_video_id_seleciona_ultima_execucao_do_video(ambiente):
     assert "erro_v101" in arquivos["diagnostico.txt"]
     assert f"logs/job_{job_v1['job_id']}.log" in arquivos
     assert pr.scan_for_leaks(arquivos) == []
+
+
 def test_build_problem_zip_reutiliza_contexto_sqlite_e_regex_em_lote(ambiente, tmp_path, monkeypatch):
     import inspect
 

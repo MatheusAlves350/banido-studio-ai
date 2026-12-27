@@ -80,6 +80,7 @@ class FakeEl {
         this.className = Array.from(this._classes).join(" ");
         this.classList = {
             contains: (cls) => this._classes.has(cls),
+            toggle: (cls, on) => { if (on) this._classes.add(cls); else this._classes.delete(cls); },
         };
     }
     getAttribute(k) { return Object.hasOwn(this.attrs, k) ? this.attrs[k] : null; }
@@ -284,6 +285,7 @@ class FakeEl {
         this.textContent = "";
         this._innerHTML = "";
         this.innerHtmlWrites = 0;
+        this.classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } };
         this.attrs = {};
         this.listeners = {};
         this.children = [];
@@ -329,7 +331,7 @@ const document = {
                 filaModalHtml = el.innerHTML;
                 for (const id of [
                     "fila-power-banner", "fila-feedback", "fila-close", "fila-add", "fila-clear",
-                    "fila-cancel", "fila-start-now", "fila-pick-pending", "fila-pick-none",
+                    "fila-cancel", "fila-start-now", "fila-toggle-pause", "fila-pick-pending", "fila-pick-none",
                     "fila-items", "fila-videos", "fila-start-info", "fila-time-slot", "fila-after-slot",
                 ]) {
                     const child = new FakeEl("div", id);

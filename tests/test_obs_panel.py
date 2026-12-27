@@ -646,6 +646,8 @@ def test_is_obs_running_detecta_obs64_e_obs32_via_toolhelp32_sem_tasklist(monkey
     # 5) Fora do Windows retorna False sem erro
     monkeypatch.setattr(wp, "os", _OsPosix())
     assert obs_panel._is_obs_running() is False
+
+
 def test_infer_current_layout_e_read_state_preservam_layout_aplicado(tmp_path, monkeypatch):
     ini_original = "[Output]\nMode=Advanced\n\n[AdvOut]\nRecTracks=1\n"
     _base, scene_file, basic_ini = _setup_obs_completo(tmp_path, monkeypatch, basic_ini_text=ini_original)

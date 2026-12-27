@@ -436,7 +436,9 @@ def test_youtube_gold_mkv_output_args_parity(tmp_path, monkeypatch):
         pass
 
     class _CapturingExtractor:
-        def __init__(self, mkv_path, seg_dir, segment_sec=300, norm_output_mkv=None, has_original_backup=False, **_extra):
+        def __init__(
+            self, mkv_path, seg_dir, segment_sec=300, norm_output_mkv=None, has_original_backup=False, **_extra
+        ):
             extractor_kwargs["norm_output_mkv"] = norm_output_mkv
             extractor_kwargs["has_original_backup"] = has_original_backup
             raise _StopAfterInit("captured")

@@ -1414,7 +1414,11 @@ def update_transcript_segments(
         except (ValueError, TypeError):
             loaded = None
         segments = loaded.get("segments") if isinstance(loaded, dict) else None
-        if not isinstance(segments, list) or any(i < 0 or i >= len(segments) for i in changes):
+        if (
+            not isinstance(loaded, dict)
+            or not isinstance(segments, list)
+            or any(i < 0 or i >= len(segments) for i in changes)
+        ):
             conn.rollback()
             return False
         for index, segment in changes.items():

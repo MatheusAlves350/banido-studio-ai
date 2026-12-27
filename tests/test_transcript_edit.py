@@ -417,6 +417,8 @@ def test_export_srt_file_protege_contra_temporario_truncado(tmp_path, monkeypatc
 
     assert srt_path.read_text(encoding="utf-8") == original_content
     assert list(tmp_path.glob("*.tmp")) == []
+
+
 def _setup_optimized_video(tmp_path, monkeypatch, *, write_srt: bool = True):
     from app import config
     from app import database as db
