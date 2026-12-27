@@ -417,7 +417,7 @@ def tick(
     now: datetime | None = None,
     launcher: Callable[..., Any] | None = None,
     power: Callable[[str], Any] | None = None,
-    notifier: Callable[[str, str], Any] = notifications.notify,
+    notifier: Callable[[str, str], Any] = notifications.notify_async,
     active_video_ids: Callable[[], Any] | None = None,
     before_power: Callable[[], Any] | None = None,
 ) -> str:

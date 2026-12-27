@@ -93,15 +93,32 @@
         }
     }
 
+    function formatWindowsTestStatus(r) {
+        const status = r.windows_status || (r.windows ? "sent" : "unsupported");
+        if (status === "sent") return "aviso do Windows enviado";
+        if (status === "error") {
+            const detalhe = typeof r.windows_error === "string" ? r.windows_error.trim().replace(/\.+$/, "") : "";
+            return detalhe
+                ? `falha ao enviar aviso do Windows: ${detalhe}`
+                : "não foi possível enviar o aviso do Windows";
+        }
+        return "o aviso do Windows só funciona no Windows";
+    }
+
     async function sendTest() {
         const fb = $("notify-test-feedback");
+        if (!fb) return;
         fb.textContent = "Enviando...";
         try {
             const r = await apiJson("/api/notify/test", "POST");
-            const partes = [];
-            partes.push(r.windows ? "aviso do Windows enviado" : "o aviso do Windows só funciona no Windows");
+            const partes = [formatWindowsTestStatus(r)];
             if (r.discord_configured) partes.push(r.discord ? "Discord enviado" : "o Discord não recebeu (confira o link)");
-            fb.textContent = partes.join("; ") + ".";
+            const msg = `${partes.join("; ")}.`;
+            if (r.windows_status === "error") {
+                fb.innerHTML = `<span class="text-error">${escapeHtml(msg)}</span>`;
+            } else {
+                fb.textContent = msg;
+            }
         } catch (e) {
             fb.innerHTML = `<span class="text-error">${escapeHtml(formatApiError(e))}</span>`;
         }
