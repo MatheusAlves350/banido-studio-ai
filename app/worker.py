@@ -442,6 +442,10 @@ def _prepare_video_inputs(
     if normalize_audio:
         single_pass_prep, norm_output_target, single_pass_t0 = _prepare_single_pass_audio(mkv_path)
 
+    single_pass_has_original_backup = bool(
+        ((single_pass_prep or {}).get("orig_info") or {}).get("has_original_backup", False)
+    )
+
     # 2. Transcrição Completa + Telemetria + Vozes (+ Normalização em Passada Única se ativa)
     temp_job_dir.mkdir(parents=True, exist_ok=True)
     source_info = single_pass_prep.get("orig_info") if isinstance(single_pass_prep, dict) else None
@@ -455,6 +459,7 @@ def _prepare_video_inputs(
         norm_output_mkv=norm_output_target,
         separate_tracks=separate_tracks,
         source_info=source_info,
+        has_original_backup=single_pass_has_original_backup,
     )
     segments = trans_res["segments"]
     _reapply_manual_subtitle_edits(video_id, segments, srt_path)
