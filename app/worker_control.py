@@ -329,16 +329,9 @@ def _run_voice_harvest_batch_subprocess(
             if isinstance(items, list):
                 return items
 
-        return [
-            {
-                "speaker_tag": tag,
-                "friend_name": name,
-                "ok": True,
-                "result": {"friend": name, "samples_saved": []},
-                "error": None,
-            }
-            for tag, name in assignments
-        ]
+        raise RuntimeError(
+            "Subprocesso de voz em lote terminou sem gravar o resultado; nenhuma amostra foi confirmada."
+        )
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 

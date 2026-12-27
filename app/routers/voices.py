@@ -297,9 +297,10 @@ def _apply_speaker_assignments(
                 except Exception as e:
                     print(f"[VOZES] Erro no harvest manual em lote isolado: {e}")
                     raw_err = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
-                    err_info = _format_harvest_error(raw_err)
-                    harvests = [({}, copy.deepcopy(err_info)) for _ in validated]
-            else:
+                    # Uma falha no lote não derruba todos: repete um participante por vez.
+                    harvests = []
+                    use_batch_harvest = False
+            if not use_batch_harvest:
                 for speaker_tag, clean_name in validated:
                     res: dict[str, Any] = {}
                     error: dict[str, Any] | None = None
