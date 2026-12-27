@@ -200,6 +200,20 @@ def _filetime_to_unix_timestamp(ft: _FILETIME) -> float | None:
     return (ticks / _WINDOWS_TICK) - _SEC_TO_UNIX_EPOCH
 
 
+def _load_kernel32_with_last_error() -> Any | None:
+    """Carrega ``kernel32`` via ``ctypes.WinDLL(..., use_last_error=True)`` com fallback para ``ctypes.windll``."""
+    win_dll = getattr(ctypes, "WinDLL", None)
+    if win_dll is not None:
+        try:
+            return win_dll("kernel32", use_last_error=True)
+        except Exception:
+            return None
+    windll = getattr(ctypes, "windll", None)
+    if windll is None:
+        return None
+    return getattr(windll, "kernel32", None)
+
+
 def _probe_windows_active_obs_file(file_path: Path, *, now: float, recent_sec: float) -> bool:
     """
     Sonda um arquivo candidato de vídeo no Windows via CreateFileW sem leitura de conteúdo
@@ -209,7 +223,9 @@ def _probe_windows_active_obs_file(file_path: Path, *, now: float, recent_sec: f
       (ignorando o cache de diretório do NTFS) e fecha o handle em `finally`.
     """
     try:
-        kernel32 = ctypes.windll.kernel32
+        kernel32 = _load_kernel32_with_last_error()
+        if kernel32 is None:
+            return False
         create_file = _configure_win32_fn(
             kernel32.CreateFileW,
             argtypes=[
@@ -223,11 +239,6 @@ def _probe_windows_active_obs_file(file_path: Path, *, now: float, recent_sec: f
             ],
             restype=ctypes.c_void_p,
         )
-        get_last_error = _configure_win32_fn(
-            kernel32.GetLastError,
-            argtypes=[],
-            restype=ctypes.c_uint32,
-        )
         get_file_info = _configure_win32_fn(
             kernel32.GetFileInformationByHandle,
             argtypes=[ctypes.c_void_p, ctypes.c_void_p],
@@ -239,6 +250,13 @@ def _probe_windows_active_obs_file(file_path: Path, *, now: float, recent_sec: f
             restype=ctypes.c_int,
         )
 
+        set_last_error = getattr(ctypes, "set_last_error", None)
+        if set_last_error is not None:
+            try:
+                set_last_error(0)
+            except Exception:
+                pass
+
         handle = create_file(
             str(file_path),
             FILE_READ_ATTRIBUTES,
@@ -249,7 +267,17 @@ def _probe_windows_active_obs_file(file_path: Path, *, now: float, recent_sec: f
             None,
         )
         if not handle or handle in (-1, INVALID_HANDLE_VALUE):
-            return int(get_last_error()) == ERROR_SHARING_VIOLATION
+            get_last_error_fn = getattr(ctypes, "get_last_error", None)
+            if get_last_error_fn is not None:
+                err_code = int(get_last_error_fn())
+            else:
+                k32_get_last_error = _configure_win32_fn(
+                    kernel32.GetLastError,
+                    argtypes=[],
+                    restype=ctypes.c_uint32,
+                )
+                err_code = int(k32_get_last_error())
+            return err_code == ERROR_SHARING_VIOLATION
 
         try:
             file_info = _BY_HANDLE_FILE_INFORMATION()

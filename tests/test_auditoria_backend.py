@@ -61,11 +61,19 @@ def test_run_power_action_sleep_uses_ctypes(monkeypatch):
     fake_powrprof = types.SimpleNamespace(SetSuspendState=fake_fn)
     fake_windll = types.SimpleNamespace(powrprof=fake_powrprof)
 
+    loaded_dlls = []
+
+    def fake_win_dll(name, use_last_error=False):
+        loaded_dlls.append((name, use_last_error))
+        return getattr(fake_windll, name, None)
+
     monkeypatch.setattr(qm.os, "name", "nt")
-    monkeypatch.setattr(qm.ctypes, "windll", fake_windll, raising=False)
+    monkeypatch.setattr(qm.ctypes, "WinDLL", fake_win_dll, raising=False)
+    monkeypatch.setattr(qm.ctypes, "windll", None, raising=False)
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail("não deveria usar rundll32/Popen"))
 
     assert qm.run_power_action("sleep") is True
+    assert ("powrprof", True) in loaded_dlls
     assert fake_fn.argtypes == [ctypes.c_ubyte, ctypes.c_ubyte, ctypes.c_ubyte]
     assert fake_fn.restype is ctypes.c_ubyte
     assert chamadas == [(False, False, False)]
