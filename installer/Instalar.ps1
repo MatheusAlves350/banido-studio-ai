@@ -388,35 +388,72 @@ function EncerrarPythonDaInstalacao {
     }
 }
 
+function NormalizarCaminho([string]$caminho) {
+    if ([string]::IsNullOrWhiteSpace($caminho)) { return '' }
+    $c = $caminho.Trim().Replace('/', '\')
+    if ($c -match '^[A-Za-z]:$') { $c += '\' }
+    $full = [IO.Path]::GetFullPath($c)
+    $raiz = [IO.Path]::GetPathRoot($full)
+    if ($raiz -and $full.Equals($raiz, [StringComparison]::OrdinalIgnoreCase)) {
+        if ($full -match '^[A-Za-z]:$') { return $full + '\' }
+        return $full
+    }
+    return $full.TrimEnd('\')
+}
+
+function ResolverCaminhoEnv([string]$valorEnv, [string]$dirBase) {
+    if ([string]::IsNullOrWhiteSpace($valorEnv)) { return $null }
+    $bruto = $valorEnv.Trim().Replace('/', '\')
+    if ($bruto -match '^~($|\\)') {
+        $homeDir = [Environment]::GetFolderPath('UserProfile')
+        if ($bruto.Length -eq 1) { $bruto = $homeDir }
+        else { $bruto = Join-Path $homeDir $bruto.Substring(2) }
+    }
+    if ($bruto -match '^[A-Za-z]:$') { $bruto += '\' }
+    if ([IO.Path]::IsPathRooted($bruto) -and ($bruto -match '^[A-Za-z]:\\' -or $bruto.StartsWith('\\'))) {
+        return NormalizarCaminho $bruto
+    }
+    return NormalizarCaminho (Join-Path $dirBase $bruto)
+}
+
 # Guarda obrigatoria antes de robocopy /MIR: impede apagar raiz de disco, $InstallDir ou pasta de dados do usuario.
 function ValidarDestinoEspelho([string]$destino) {
     if ([string]::IsNullOrWhiteSpace($destino)) {
         throw 'Destino do espelho vazio. Operacao robocopy /MIR cancelada por seguranca.'
     }
-    $destNorm = [IO.Path]::GetFullPath($destino).TrimEnd('\')
-    $rootNorm = [IO.Path]::GetPathRoot($destNorm).TrimEnd('\')
-    $installNorm = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
-    if ([string]::IsNullOrWhiteSpace($destNorm) -or ($destNorm -ieq $rootNorm) -or ($destNorm -match '^[A-Za-z]:$')) {
+    $destNorm = NormalizarCaminho $destino
+    $rootNorm = [IO.Path]::GetPathRoot($destNorm)
+    $installNorm = NormalizarCaminho $InstallDir
+    if ([string]::IsNullOrWhiteSpace($destNorm) -or ($rootNorm -and $destNorm.Equals($rootNorm, [StringComparison]::OrdinalIgnoreCase)) -or ($destNorm -match '^[A-Za-z]:\\?$')) {
         throw "Destino do espelho ($destNorm) aponta para raiz de disco. Operacao robocopy /MIR cancelada por seguranca."
     }
-    if ($destNorm -ieq $installNorm) {
+    if ($destNorm.Equals($installNorm, [StringComparison]::OrdinalIgnoreCase)) {
         throw "Destino do espelho ($destNorm) coincide com a pasta de instalacao. Operacao robocopy /MIR cancelada por seguranca."
     }
     $candidatosDados = @()
-    if ($DadosDir) { $candidatosDados += $DadosDir }
-    $envExistente = LerEnv (Join-Path $destino '.env') 'BANIDO_BASE_DIR'
-    if ($envExistente) { $candidatosDados += $envExistente }
+    if (-not [string]::IsNullOrWhiteSpace($DadosDir)) { $candidatosDados += $DadosDir }
+    $envDestino = Join-Path $destino '.env'
+    foreach ($chaveDados in @('BANIDO_BASE_DIR', 'BANIDO_OBS_DIR', 'BANIDO_CLIPS_DIR', 'BANIDO_VOICE_BANK_DIR', 'BANIDO_MODELS_DIR')) {
+        $valorEnv = LerEnv $envDestino $chaveDados
+        if (-not [string]::IsNullOrWhiteSpace($valorEnv)) { $candidatosDados += $valorEnv }
+    }
+    $dataPadrao = NormalizarCaminho (Join-Path $destNorm 'data')
+    $prefixoDest = if ($destNorm.EndsWith('\')) { $destNorm } else { $destNorm + '\' }
+    $prefixoDataPadrao = $dataPadrao + '\'
     $extrasXd = @()
     foreach ($cand in $candidatosDados) {
-        if ([string]::IsNullOrWhiteSpace($cand) -or -not [IO.Path]::IsPathRooted($cand)) { continue }
+        if ([string]::IsNullOrWhiteSpace($cand)) { continue }
         try {
-            $dadosNorm = [IO.Path]::GetFullPath($cand).TrimEnd('\')
+            $dadosNorm = ResolverCaminhoEnv $cand $destNorm
         } catch { continue }
-        if ($destNorm -ieq $dadosNorm) {
+        if ([string]::IsNullOrWhiteSpace($dadosNorm)) { continue }
+        if ($destNorm.Equals($dadosNorm, [StringComparison]::OrdinalIgnoreCase)) {
             throw "Destino do espelho ($destNorm) coincide com a pasta de dados do usuario ($dadosNorm). Operacao robocopy /MIR cancelada por seguranca."
         }
-        if ($dadosNorm.StartsWith($destNorm + '\', [StringComparison]::OrdinalIgnoreCase) -and
-            ($dadosNorm -ine (Join-Path $destNorm 'data'))) {
+        if ($dadosNorm.StartsWith($prefixoDest, [StringComparison]::OrdinalIgnoreCase) -and
+            (-not $dadosNorm.Equals($dataPadrao, [StringComparison]::OrdinalIgnoreCase)) -and
+            (-not $dadosNorm.StartsWith($prefixoDataPadrao, [StringComparison]::OrdinalIgnoreCase)) -and
+            ($extrasXd -notcontains $dadosNorm)) {
             $extrasXd += $dadosNorm
         }
     }
@@ -424,9 +461,10 @@ function ValidarDestinoEspelho([string]$destino) {
 }
 
 function LerEnv([string]$arq, [string]$chave) {
-    if (-not (Test-Path $arq)) { return $null }
-    foreach ($l in (Get-Content $arq -Encoding UTF8)) {
-        if ($l -match "^\s*$chave\s*=\s*(.*)$") { return $Matches[1].Trim().Trim('"').Trim("'") }
+    if (-not (Test-Path -LiteralPath $arq)) { return $null }
+    $chaveEsc = [regex]::Escape($chave)
+    foreach ($l in (Get-Content -LiteralPath $arq -Encoding UTF8)) {
+        if ($l -match "^\s*(?:export\s+)?$chaveEsc\s*=\s*(.*)$") { return $Matches[1].Trim().Trim('"').Trim("'") }
     }
     return $null
 }
@@ -434,11 +472,12 @@ function LerEnv([string]$arq, [string]$chave) {
 # valor $null = comenta a linha (a pasta passa a ser derivada de BANIDO_BASE_DIR).
 function GravarEnv([string]$arq, [string]$chave, [string]$valor) {
     $linhas = @()
-    if (Test-Path $arq) { $linhas = @(Get-Content $arq -Encoding UTF8) }
+    if (Test-Path -LiteralPath $arq) { $linhas = @(Get-Content -LiteralPath $arq -Encoding UTF8) }
     $achou = $false
+    $chaveEsc = [regex]::Escape($chave)
     $novas = New-Object System.Collections.Generic.List[string]
     foreach ($l in $linhas) {
-        if ($l -match "^\s*$chave\s*=") {
+        if ($l -match "^\s*(?:export\s+)?$chaveEsc\s*=") {
             $achou = $true
             if ($null -ne $valor) { $novas.Add("$chave=`"$valor`"") } else { $novas.Add("# $l") }
         } else { $novas.Add($l) }
@@ -504,16 +543,18 @@ try {
     # ------------------------------------------------------------------ 1b. pasta de dados (antes dos downloads grandes)
     if (-not (Test-Path (Join-Path $CodigoDir 'app\main.py'))) { throw "O programa nao foi copiado para $CodigoDir. Rode de novo e escolha uma pasta diferente da pasta do ZIP." }
     $envFile = Join-Path $CodigoDir '.env'
-    if (-not (Test-Path $envFile) -and (Test-Path (Join-Path $CodigoDir '.env.example'))) {
-        Copy-Item (Join-Path $CodigoDir '.env.example') $envFile
+    $envJaExistia = Test-Path -LiteralPath $envFile
+    if (-not $envJaExistia -and (Test-Path -LiteralPath (Join-Path $CodigoDir '.env.example'))) {
+        Copy-Item -LiteralPath (Join-Path $CodigoDir '.env.example') -Destination $envFile
     }
     $baseAtual = LerEnv $envFile 'BANIDO_BASE_DIR'
     $modelosAtual = LerEnv $envFile 'BANIDO_MODELS_DIR'
-    $jaEscolhida = ($baseAtual -and [IO.Path]::IsPathRooted($baseAtual))
+    $jaEscolhida = ($envJaExistia -and -not [string]::IsNullOrWhiteSpace($baseAtual))
 
     if ($jaEscolhida) {
+        $baseResolvida = ResolverCaminhoEnv $baseAtual $CodigoDir
         Write-Host ""
-        Write-Host "Pasta de dados ja configurada: $baseAtual"
+        Write-Host "Pasta de dados ja configurada: $baseResolvida"
     } else {
         Write-Host ""
         Write-Host 'Onde guardar os DADOS (gravacoes, cortes, modelos de IA, banco de dados)?' -ForegroundColor Cyan
@@ -546,11 +587,13 @@ try {
         }
         Write-Host "    dados em: $escolha" -ForegroundColor Green
         $baseAtual = $escolha
+        $baseResolvida = ResolverCaminhoEnv $baseAtual $CodigoDir
         $modelosAtual = LerEnv $envFile 'BANIDO_MODELS_DIR'
     }
 
     # Reaproveitar modelos ja baixados por uma instalacao antiga (evita baixar ~3 GB de novo).
-    if (-not ($modelosAtual -and [IO.Path]::IsPathRooted($modelosAtual))) {
+    $modelosResolvido = ResolverCaminhoEnv $modelosAtual $CodigoDir
+    if ([string]::IsNullOrWhiteSpace($modelosResolvido)) {
         $candidatos = @()
         foreach ($d in (DiscosFixos)) {
             foreach ($sub in 'Videos\BanidoStudio\models', 'BanidoStudio\models', 'BanidoStudio\data\models', 'data\models') {
@@ -558,8 +601,8 @@ try {
                 if ((Test-Path (Join-Path $p 'whisper')) -and ($candidatos -notcontains $p)) { $candidatos += $p }
             }
         }
-        $destinoModelos = Join-Path $baseAtual 'models'
-        $candidatos = @($candidatos | Where-Object { $_ -ne $destinoModelos })
+        $destinoModelos = NormalizarCaminho (Join-Path $baseResolvida 'models')
+        $candidatos = @($candidatos | Where-Object { (NormalizarCaminho $_) -ine $destinoModelos })
         if ($candidatos.Count -gt 0) {
             Write-Host ""
             Write-Host "Encontrei modelos de IA ja baixados em: $($candidatos[0])" -ForegroundColor Cyan
