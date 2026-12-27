@@ -803,7 +803,10 @@
                     <p class="ui-text-small">Uma cópia automática é feita a cada 7 dias ao abrir o programa (as 4 últimas são mantidas).</p>
                     <div class="form-group">
                         <label for="backup-folder-input">Pasta dos backups (de preferência em outro disco)</label>
-                        <input type="text" id="backup-folder-input" placeholder="Ex.: E:\Backups\BanidoStudio" autocomplete="off">
+                        <div class="setup-row">
+                            <input type="text" id="backup-folder-input" placeholder="Ex.: E:\Backups\BanidoStudio" autocomplete="off">
+                            <button type="button" id="backup-pick-folder" class="btn-secondary ui-nowrap" hidden>Escolher pasta...</button>
+                        </div>
                     </div>
                     <div class="ui-row-wrap settings-backup-actions">
                         <button type="button" id="backup-create" class="btn-secondary">Fazer backup agora</button>

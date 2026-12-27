@@ -13,6 +13,7 @@
 
     let baselineFolder = "";
     let bound = false;
+    let pickingFolder = false;
 
     function clearFolderError() {
         const input = $("backup-folder-input");
@@ -28,6 +29,7 @@
         if (!createBtn) return;
         bound = true;
         createBtn.addEventListener("click", createBackup);
+        $("backup-pick-folder")?.addEventListener("click", pickFolder);
         $("backup-import-btn")?.addEventListener("click", () => $("backup-import-file")?.click());
         $("backup-import-file")?.addEventListener("change", importFile);
         $("backup-folder-input")?.addEventListener("input", () => {
@@ -58,12 +60,14 @@
             baselineFolder = st.folder || "";
             const input = $("backup-folder-input");
             if (input) input.value = baselineFolder;
+            const pickBtn = $("backup-pick-folder");
+            if (pickBtn) pickBtn.hidden = !st.can_pick_folder;
             const privacy = $("backup-privacy");
             if (privacy) privacy.textContent = st.privacy_notice || "";
             renderList(st.backups || []);
         } catch (e) {
             const list = $("backup-list");
-            if (list) list.textContent = "Não foi possível ler os backups: " + e.message;
+            if (list) list.textContent = "Não foi possível ler os backups: " + formatApiError(e);
         }
         window.BanidoSettings?.updateDirtyState?.();
     }
@@ -103,6 +107,42 @@
         });
     }
 
+    async function pickFolder() {
+        if (pickingFolder) {
+            setMsg("Já existe uma janela de seleção de pasta aberta. Feche ou conclua a janela atual.", true);
+            return;
+        }
+        const btn = $("backup-pick-folder");
+        const input = $("backup-folder-input");
+        const label = btn ? btn.textContent : "Escolher pasta...";
+        pickingFolder = true;
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = "Aguardando...";
+        }
+        setMsg("Uma janela de pastas foi aberta. Se não aparecer, procure por ela na barra de tarefas.");
+        try {
+            const res = await apiJson(
+                "/api/env-settings/pick-folder?title=" + encodeURIComponent("Escolha a pasta dos backups"),
+                "POST"
+            );
+            if (res.folder && input) {
+                input.value = res.folder;
+                clearFolderError();
+                window.BanidoSettings?.updateDirtyState?.();
+            }
+            setMsg("");
+        } catch (e) {
+            setMsg(formatApiError(e), true);
+        } finally {
+            pickingFolder = false;
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = label;
+            }
+        }
+    }
+
     async function createBackup() {
         const btn = $("backup-create");
         btn.disabled = true;
@@ -112,7 +152,7 @@
             setMsg(`Backup criado: ${r.name} (${r.size_mb} MB).`);
             await refresh();
         } catch (e) {
-            setMsg("Não foi possível criar o backup: " + e.message, true);
+            setMsg("Não foi possível criar o backup: " + formatApiError(e), true);
         } finally {
             btn.disabled = false;
         }
@@ -132,8 +172,9 @@
         } catch (e) {
             input.classList.add("is-invalid");
             input.setAttribute("aria-invalid", "true");
-            setMsg(e.message, true);
-            return { ok: false, message: e.message };
+            const msg = formatApiError(e);
+            setMsg(msg, true);
+            return { ok: false, message: msg };
         }
     }
 
@@ -170,7 +211,7 @@
             await refresh();
             showPreview(info);
         } catch (e) {
-            setMsg("Não foi possível importar: " + e.message, true);
+            setMsg("Não foi possível importar: " + formatApiError(e), true);
         }
     }
 
@@ -181,7 +222,7 @@
             setMsg("");
             showPreview(info);
         } catch (e) {
-            setMsg("Backup com problema: " + e.message, true);
+            setMsg("Backup com problema: " + formatApiError(e), true);
         }
     }
 
@@ -202,6 +243,48 @@
         $("backup-confirm-restore").addEventListener("click", () => restore(info.name));
     }
 
+    async function restartAfterRestore(btn) {
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = "Reiniciando...";
+        }
+        try {
+            const res = await apiJson("/api/update/restart", "POST");
+            if (!res.restart_supported) {
+                setMsg(res.message || "Feche e abra o Banido Studio de novo pelo atalho para usar o banco restaurado.");
+                return;
+            }
+            setMsg("Reiniciando o Banido Studio para aplicar o banco restaurado... (alguns segundos)");
+            waitForServerAndReload(120000, () => {
+                setMsg("O programa não voltou a tempo. Abra o Banido Studio de novo pelo atalho.", true);
+            });
+        } catch (e) {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = "Reiniciar agora";
+            }
+            setMsg("Não foi possível reiniciar: " + formatApiError(e), true);
+        }
+    }
+
+    function showRestoreRestartMsg(safetyBackup) {
+        const el = $("backup-msg");
+        if (!el) return;
+        el.classList.remove("is-error");
+        el.textContent = "";
+        const text = document.createTextNode(
+            `Restauração concluída. O estado anterior foi guardado em ${safetyBackup}. Reinicie o Banido Studio para usar o banco restaurado. `
+        );
+        const restartBtn = document.createElement("button");
+        restartBtn.type = "button";
+        restartBtn.id = "backup-restart-now";
+        restartBtn.className = "btn-primary btn-sm";
+        restartBtn.textContent = "Reiniciar agora";
+        restartBtn.addEventListener("click", () => restartAfterRestore(restartBtn));
+        el.appendChild(text);
+        el.appendChild(restartBtn);
+    }
+
     async function restore(name) {
         const btn = $("backup-confirm-restore");
         btn.disabled = true;
@@ -209,11 +292,15 @@
         try {
             const r = await post("/api/backup/restore", { name });
             $("backup-preview").style.display = "none";
-            setMsg(`Restauração concluída. O estado anterior foi guardado em ${r.backup_de_seguranca}. Feche e abra o Banido Studio de novo para usar o banco restaurado.`);
+            if (r.restart_supported) {
+                showRestoreRestartMsg(r.backup_de_seguranca);
+            } else {
+                setMsg(`Restauração concluída. O estado anterior foi guardado em ${r.backup_de_seguranca}. Feche e abra o Banido Studio de novo pelo atalho para usar o banco restaurado.`);
+            }
             await refresh();
         } catch (e) {
             btn.disabled = false;
-            setMsg("Não foi possível restaurar: " + e.message, true);
+            setMsg("Não foi possível restaurar: " + formatApiError(e), true);
         }
     }
 
