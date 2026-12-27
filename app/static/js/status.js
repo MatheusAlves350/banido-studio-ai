@@ -46,7 +46,10 @@ function pollServerStatus() {
                     btnBatch.classList.add("is-error");
                     btnBatch.classList.remove("is-ok");
                     batchStatusEl.style.display = "block";
-                    batchStatusEl.innerText = `${bj.last_step || "Processando lote..."} (${formatDuration(bj.elapsed_sec)})`;
+                    const bStep = bj.last_step || "Processando lote...";
+                    const bEta = !bStep.startsWith("⏸️ Pausado") && typeof formatEta === "function" ? formatEta(bj.eta_sec) : "";
+                    const bEtaSuffix = bEta ? ` • Restam ${bEta}` : "";
+                    batchStatusEl.innerText = `${bStep} (${formatDuration(bj.elapsed_sec)}${bEtaSuffix})`;
                     loadVideos(false);
                 } else {
                     btnBatch.innerText = "Ajustar volume de todas";
@@ -69,7 +72,10 @@ function pollServerStatus() {
                 }
                 if (statusText) {
                     statusText.style.color = "var(--accent-gold)";
-                    statusText.innerText = `Processando (${formatDuration(j.elapsed_sec)})`;
+                    const jStep = j.last_step || "";
+                    const jEta = !jStep.startsWith("⏸️ Pausado") && typeof formatEta === "function" ? formatEta(j.eta_sec) : "";
+                    const jEtaSuffix = jEta ? ` • Restam ${jEta}` : "";
+                    statusText.innerText = `Processando (${formatDuration(j.elapsed_sec)}${jEtaSuffix})`;
                 }
             } else {
                 if (pulseDot) {

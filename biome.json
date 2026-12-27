@@ -136,6 +136,7 @@
       "flushToastQueue",
       "focusFirstAvailable",
       "formatDuration",
+      "formatEta",
       "formatSecondsToHHMMSS",
       "formatTokenCount",
       "gameHistory",
