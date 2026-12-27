@@ -27,7 +27,9 @@
   "javascript": {
     "globals": [
       "activeKnownFriends",
+      "addDescribedBy",
       "apiErrorFromResponse",
+      "clearFieldErrorState",
       "confirmAllSpeakers",
       "createStatusIndicator",
       "deleteSelectedVoiceProfile",
@@ -55,6 +57,7 @@
       "selectDialog",
       "separateTracksServerDefault",
       "setConsoleExpanded",
+      "setFieldError",
       "setSetupExpanded",
       "setTranscriptReplaceOpen",
       "setupCutOptions",
@@ -198,6 +201,7 @@
       "renderTranscriptResults",
       "renderVideoList",
       "renderVoiceCleanupModal",
+      "removeDescribedBy",
       "reportLoadError",
       "resetBatchCards",
       "resetBatchCutState",
