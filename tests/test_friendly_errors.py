@@ -159,3 +159,27 @@ def test_erro_de_disco_identifica_pasta_e_espaco_do_volume_afetado(monkeypatch, 
     assert str(win_obs) in info_win["todo"]
     assert "0,8 GB" in info_win["todo"]
 
+
+def test_explain_cobre_ffprobe_ausente_e_falha() -> None:
+    for msg in (
+        "ffprobe não encontrado",
+        "ffprobe not found",
+        "No such file or directory: 'ffprobe'",
+        "[WinError 2] O sistema não pode encontrar o arquivo especificado: 'ffprobe'",
+        "'ffprobe' is not recognized as an internal or external command",
+    ):
+        info = explain(msg)
+        assert info["code"] == "ffmpeg_ausente", msg
+        assert info["known"] is True
+        assert info["what"] and info["todo"]
+
+    for msg in (
+        "ffprobe falhou (código 1): Invalid data found",
+        "Falha ao inspecionar MKV com ffprobe: timeout",
+        "ffprobe exited with code 1",
+    ):
+        info = explain(msg)
+        assert info["code"] == "falha_ffmpeg", msg
+        assert info["known"] is True
+        assert info["what"] and info["todo"]
+
