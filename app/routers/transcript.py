@@ -10,9 +10,15 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from app import config, security
-from app.ai.prompt import format_transcript_for_ai
 from app.ai.youtube import build_youtube_description
-from app.database import get_video_by_id, now_str, save_video_result
+from app.database import (
+    get_video_data_fields,
+    get_video_description_metadata,
+    get_video_transcript_edit_data,
+    now_str,
+    update_transcript_segment,
+    update_transcript_segments,
+)
 from app.transcription.srt import export_srt_file, format_srt_content, format_txt_content
 from app.transcription.edits import (
     MAX_TEXT_LEN,
@@ -29,7 +35,7 @@ from app.transcription.edits import (
     suggest_glossary_terms,
 )
 from app.transcription.glossary import load_glossary
-from app.voice_bank import list_known_voice_names
+from app.voice_bank import list_known_voice_names as list_known_voice_names
 from app.worker_control import RESTORE_RWLOCK, _ensure_not_busy, get_video_lock
 
 router = APIRouter()
@@ -84,8 +90,8 @@ def _glossary_suggestions_with_term(edits: dict[str, dict[str, Any]], preferred_
 
 
 def _load_segment(video_id: int, index: int, start: float):
-    video = get_video_by_id(video_id)
-    if not video or not video.get("data"):
+    video = get_video_transcript_edit_data(video_id)
+    if not video or not video.get("has_data"):
         raise HTTPException(status_code=404, detail="Vídeo ou transcrição não encontrados")
     segments = video["data"].get("segments") or []
     if index < 0 or index >= len(segments) or not segment_matches(segments[index], start):
@@ -95,8 +101,15 @@ def _load_segment(video_id: int, index: int, start: float):
     return video, segments
 
 
-def _persist(video: dict[str, Any], segments: list) -> str:
-    """Regrava o .srt e atualiza texto da IA e descrição do YouTube, como na confirmação de vozes."""
+def _persist(
+    video: dict[str, Any],
+    segments: list,
+    *,
+    index: int | None = None,
+    indices: list[int] | None = None,
+    recompute_description: bool = True,
+) -> str:
+    """Regrava o .srt e atualiza apenas o segmento alterado no SQLite, invalidando `raw_transcript_prompt`."""
     ai_data = video["data"]
     mkv_path = security.resolve_contained_path(video.get("file_path"), config.OBS_RECORDINGS_DIR)
     if mkv_path is None:
@@ -106,23 +119,39 @@ def _persist(video: dict[str, Any], segments: list) -> str:
     if srt_path is None:
         raise HTTPException(status_code=400, detail="Caminho da legenda fora da pasta de gravações permitida.")
     export_srt_file(segments, srt_path)
-    ai_data["raw_transcript_prompt"] = format_transcript_for_ai(
-        segments,
-        ai_data.get("hype_scores", []),
-        manual_game=ai_data.get("main_game", video.get("game_name", "")),
-        known_friends=list_known_voice_names(exclude_host=False),
-        extra_context=video.get("session_context", ""),
-    )
-    yt_desc = build_youtube_description(ai_data)
-    ai_data["youtube_description"] = yt_desc
-    save_video_result(
-        video_id=video["id"],
-        game_name=video.get("game_name", ""),
-        duration=video.get("duration_sec", 0.0),
-        mosaic_path=video.get("mosaic_path", ""),
-        srt_path=str(srt_path),
-        ai_data=ai_data,
-    )
+
+    existing_desc = ai_data.get("youtube_description")
+    has_existing_desc = isinstance(existing_desc, str) and bool(existing_desc.strip())
+    desc_to_save: str | None = None
+    if recompute_description or not has_existing_desc:
+        desc_source: dict[str, Any] = dict(ai_data)
+        extra_meta = get_video_description_metadata(video["id"])
+        if extra_meta:
+            desc_source.update(extra_meta)
+        desc_source["segments"] = segments
+        if not desc_source.get("main_game") and video.get("game_name"):
+            desc_source["main_game"] = video["game_name"]
+        yt_desc = build_youtube_description(desc_source)
+        ai_data["youtube_description"] = yt_desc
+        desc_to_save = yt_desc
+    else:
+        yt_desc = str(existing_desc)
+
+    if index is not None:
+        update_transcript_segment(
+            video["id"],
+            index,
+            segments[index],
+            youtube_description=desc_to_save,
+            srt_path=str(srt_path),
+        )
+    elif indices:
+        update_transcript_segments(
+            video["id"],
+            {i: segments[i] for i in indices},
+            youtube_description=desc_to_save,
+            srt_path=str(srt_path),
+        )
     return yt_desc
 
 
@@ -148,13 +177,45 @@ def _build_download_headers(video: dict[str, Any], video_id: int, ext: str) -> d
     }
 
 
+def _resolve_existing_srt_path(video: dict[str, Any]) -> Path | None:
+    srt_candidate: Path | None = None
+    if video.get("srt_path"):
+        srt_candidate = Path(video["srt_path"])
+    elif video.get("file_path"):
+        mkv_path = security.resolve_contained_path(video.get("file_path"), config.OBS_RECORDINGS_DIR)
+        if mkv_path is not None:
+            srt_candidate = mkv_path.with_suffix(".srt")
+    if srt_candidate is None:
+        return None
+    return security.resolve_contained_path(srt_candidate, config.OBS_RECORDINGS_DIR)
+
+
 @router.get("/api/video/{video_id}/transcript/download")
 def download_transcript(video_id: int, format: str = "srt"):
     fmt = (format or "srt").strip().lower()
     if fmt not in ("srt", "txt"):
         raise HTTPException(status_code=400, detail="Formato inválido. Use 'srt' ou 'txt'.")
-    video = get_video_by_id(video_id)
-    if not video or not video.get("data"):
+
+    if fmt == "srt":
+        video = get_video_data_fields(video_id, ())
+        if not video or not video.get("has_data"):
+            raise HTTPException(status_code=404, detail="Vídeo ou transcrição não encontrados.")
+        srt_path = _resolve_existing_srt_path(video)
+        if srt_path is not None and srt_path.is_file():
+            try:
+                raw_bytes = srt_path.read_bytes()
+            except OSError:
+                raw_bytes = b""
+            if raw_bytes.strip():
+                headers = _build_download_headers(video, video_id, "srt")
+                return Response(
+                    content=raw_bytes,
+                    media_type="application/x-subrip; charset=utf-8",
+                    headers=headers,
+                )
+
+    video = get_video_data_fields(video_id, ("segments",))
+    if not video or not video.get("has_data"):
         raise HTTPException(status_code=404, detail="Vídeo ou transcrição não encontrados.")
     segments = video["data"].get("segments") or []
     if not segments:
@@ -234,10 +295,11 @@ def edit_transcript_segment(video_id: int, req: TranscriptEditRequest):
                 seg["multi_speaker"] = True
             edits[key] = entry
 
+        speaker_updated = requested_speaker is not None and new_speaker != current_speaker
         seg["text"] = text
         if requested_speaker is not None:
             seg["speaker"] = new_speaker
-        yt_desc = _persist(video, segments)
+        yt_desc = _persist(video, segments, index=req.index, recompute_description=speaker_updated)
         save_edits(video_id, edits)
     return _response(edits, text, str(seg.get("speaker", "") or ""), yt_desc)
 
@@ -255,6 +317,7 @@ def undo_transcript_edit(video_id: int, req: TranscriptUndoRequest):
         if not edit_matches_segment(existing, seg):
             raise HTTPException(status_code=404, detail="Esta fala não foi editada.")
         edit = edits.pop(key)
+        previous_speaker = str(seg.get("speaker", "") or "")
         restored_text = edit.get("original", str(seg.get("text", "")))
         seg["text"] = restored_text
         if "original_speaker" in edit:
@@ -262,7 +325,8 @@ def undo_transcript_edit(video_id: int, req: TranscriptUndoRequest):
         if "original_multi_speaker" in edit:
             seg["multi_speaker"] = bool(edit["original_multi_speaker"])
         restored_speaker = str(seg.get("speaker", "") or "")
-        yt_desc = _persist(video, segments)
+        speaker_updated = restored_speaker != previous_speaker
+        yt_desc = _persist(video, segments, index=req.index, recompute_description=speaker_updated)
         save_edits(video_id, edits)
     return _response(edits, restored_text, restored_speaker, yt_desc)
 
@@ -291,8 +355,8 @@ def replace_all_transcript(video_id: int, req: TranscriptReplaceAllRequest):
 
     with RESTORE_RWLOCK.read_lock(), get_video_lock(video_id):
         _ensure_not_busy(video_id, "substituir termos na legenda deste vídeo")
-        video = get_video_by_id(video_id)
-        if not video or not video.get("data"):
+        video = get_video_transcript_edit_data(video_id)
+        if not video or not video.get("has_data"):
             raise HTTPException(status_code=404, detail="Vídeo ou transcrição não encontrados.")
         segments = video["data"].get("segments") or []
         edits, batches = load_edits_state(video_id)
@@ -389,7 +453,7 @@ def replace_all_transcript(video_id: int, req: TranscriptReplaceAllRequest):
             "entries": batch_entries,
         }
 
-        yt_desc = _persist(video, segments)
+        yt_desc = _persist(video, segments, indices=[idx for idx, *_ in planned])
         save_edits_state(video_id, edits, batches)
         suggestions = _glossary_suggestions_with_term(edits, replace_raw)
 
@@ -414,8 +478,8 @@ def undo_transcript_batch(video_id: int, req: TranscriptUndoBatchRequest):
 
     with RESTORE_RWLOCK.read_lock(), get_video_lock(video_id):
         _ensure_not_busy(video_id, "desfazer a substituição em lote deste vídeo")
-        video = get_video_by_id(video_id)
-        if not video or not video.get("data"):
+        video = get_video_transcript_edit_data(video_id)
+        if not video or not video.get("has_data"):
             raise HTTPException(status_code=404, detail="Vídeo ou transcrição não encontrados.")
         segments = video["data"].get("segments") or []
         edits, batches = load_edits_state(video_id)
@@ -454,7 +518,7 @@ def undo_transcript_batch(video_id: int, req: TranscriptUndoBatchRequest):
             )
 
         batches.pop(batch_id, None)
-        yt_desc = _persist(video, segments)
+        yt_desc = _persist(video, segments, indices=[item["index"] for item in restored_segments])
         save_edits_state(video_id, edits, batches)
 
     return {
