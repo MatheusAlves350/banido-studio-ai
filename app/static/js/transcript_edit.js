@@ -169,7 +169,7 @@ function showGlossarySuggestions(terms) {
         btn.type = "button";
         btn.className = "btn-tweak";
         btn.textContent = `Adicionar "${term}" ao glossário`;
-        btn.title = "Você corrigiu esta palavra mais de uma vez. Ela ajuda o Whisper nas próximas transcrições.";
+        btn.title = "Você corrigiu esta palavra mais de uma vez. Ela ajuda o programa nas próximas transcrições.";
         btn.addEventListener("click", async () => {
             if (btn.dataset.saving === "1") return;
             btn.dataset.saving = "1";

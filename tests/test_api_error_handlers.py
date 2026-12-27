@@ -1,17 +1,26 @@
 """Testes dos handlers globais de erro da API, confirmação parcial de falantes e cliente apiJson."""
 
 import json
+from pathlib import Path
 import subprocess
+import sys
+import types
 import uuid
 
+import pytest
 from fastapi.testclient import TestClient
 
+import app.ai.gemini as ai_gemini
 import app.ai.ollama as ai_ollama
+import app.ai.titles as ai_titles
 import app.config as config
+import app.database as db_mod
+import app.env_settings as env_settings
 import app.obs_panel as obs_panel
 import app.routers.media as media_router
 import app.routers.voices as voices_router
-from app import cut_batch
+import app.thumbnails as thumbnails_mod
+from app import cut_batch, friendly_errors
 from app.database import get_connection
 from app.main import API_AUTH_TOKEN, app
 
@@ -381,3 +390,262 @@ vm.runInContext(speakersCode, sandbox);
     res = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=False)
     assert res.returncode == 0, f"Falha nos testes JS:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
     assert "JS_TESTS_OK" in res.stdout
+
+
+@pytest.mark.parametrize(
+    "raw_err,expected_code,forbidden_sub",
+    [
+        ("400 API key not valid. Please pass a valid API key.", "chave_ia_invalida", "API key not valid"),
+        ("429 RESOURCE_EXHAUSTED: quota exceeded", "limite_ia", "RESOURCE_EXHAUSTED"),
+    ],
+)
+def test_google_key_retorna_erro_amigavel_em_http_200(monkeypatch, raw_err, expected_code, forbidden_sub):
+    class FakeModels:
+        def generate_content(self, model, contents):
+            raise RuntimeError(raw_err)
+
+    monkeypatch.setattr(
+        ai_gemini,
+        "make_gemini_client",
+        lambda api_key, timeout_sec=None: types.SimpleNamespace(models=FakeModels()),
+    )
+    r = client.post("/api/test-google-key", headers=H, json={"key": "chave-teste", "model": "gemini-2.5-flash"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["success"] is False
+    assert body["model"] == "gemini-2.5-flash"
+    expected = friendly_errors.explain(raw_err)
+    assert body["error"] == f"{expected['what']} {expected['todo']}"
+    assert forbidden_sub not in body["error"]
+    assert body["error_info"]["code"] == expected_code
+    assert body["error_info"]["technical"] == raw_err
+
+
+@pytest.mark.parametrize(
+    "raw_err,expected_code,forbidden_sub",
+    [
+        ("400 API key not valid. Please pass a valid API key.", "chave_ia_invalida", "API key not valid"),
+        ("429 RESOURCE_EXHAUSTED: rate limit exceeded", "limite_ia", "RESOURCE_EXHAUSTED"),
+    ],
+)
+def test_nvidia_key_retorna_erro_amigavel_em_http_200(monkeypatch, raw_err, expected_code, forbidden_sub):
+    class FakeCompletions:
+        def create(self, **kwargs):
+            raise RuntimeError(raw_err)
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs):
+            self.chat = types.SimpleNamespace(completions=FakeCompletions())
+
+    fake_openai = types.SimpleNamespace(OpenAI=FakeOpenAI)
+    monkeypatch.setitem(sys.modules, "openai", fake_openai)
+
+    r = client.post(
+        "/api/test-nvidia-key",
+        headers=H,
+        json={"key": "nvapi-teste", "model": "meta/llama-3.3-70b-instruct"},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["success"] is False
+    assert body["model"] == "meta/llama-3.3-70b-instruct"
+    expected = friendly_errors.explain(raw_err)
+    assert body["error"] == f"{expected['what']} {expected['todo']}"
+    assert forbidden_sub not in body["error"]
+    assert body["error_info"]["code"] == expected_code
+    assert body["error_info"]["technical"] == raw_err
+
+
+@pytest.mark.parametrize(
+    "raw_err,expected_code,forbidden_sub",
+    [
+        ("400 API key not valid. Please pass a valid API key.", "chave_ia_invalida", "API key not valid"),
+        ("429 RESOURCE_EXHAUSTED", "limite_ia", "RESOURCE_EXHAUSTED"),
+    ],
+)
+def test_thumbnails_retorna_nota_amigavel_quando_ia_falha_em_http_200(
+    tmp_path, monkeypatch, raw_err, expected_code, forbidden_sub
+):
+    vid, _ = _insert_video(tmp_path, ai_data={"main_game": "Jogo", "segments": []})
+    fake_frames = [{"name": f"{vid}_thumb_1.jpg", "url": f"/mosaics/{vid}_thumb_1.jpg", "time_label": "00:10"}]
+
+    monkeypatch.setattr(thumbnails_mod, "generate_thumbnails", lambda *a, **k: fake_frames)
+    monkeypatch.setattr(ai_titles, "make_generator", lambda *a, **k: object())
+
+    def _boom_texts(*a, **k):
+        raise RuntimeError(raw_err)
+
+    monkeypatch.setattr(thumbnails_mod, "suggest_thumbnail_texts", _boom_texts)
+    monkeypatch.setattr(
+        db_mod,
+        "get_setting",
+        lambda key, default="": "chave-fake" if key in ("google_api_key", "nvidia_api_key") else default,
+    )
+
+    r = client.post(f"/api/thumbnails/{vid}", headers=H, json={"engine": "gemini", "model": "gemini-2.5-flash"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["frames"] == fake_frames
+    assert body["texts"] == []
+    expected = friendly_errors.explain(raw_err)
+    assert body["note"] == f"Quadros prontos, mas a IA não sugeriu textos. {expected['what']} {expected['todo']}"
+    assert forbidden_sub not in body["note"]
+    assert body["note_error_info"]["code"] == expected_code
+    assert body["note_error_info"]["technical"] == raw_err
+
+
+def test_frontend_key_test_e_thumbnails_exibem_erros_amigaveis_escapados():
+    script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+
+const apiCode = fs.readFileSync("app/static/js/api.js", "utf8");
+const settingsCode = fs.readFileSync("app/static/js/settings.js", "utf8");
+const thumbsCode = fs.readFileSync("app/static/js/thumbnails.js", "utf8");
+
+function makeRes(status, body) {
+    return {
+        status,
+        ok: status >= 200 && status < 300,
+        async json() { return body; },
+        async text() { return JSON.stringify(body); },
+    };
+}
+
+const elements = {
+    "input-google-key": { value: "chave-ruim" },
+    "select-google-default-model": { value: "gemini-2.5-flash" },
+    "google-key-feedback": { textContent: "", innerHTML: "" },
+    "input-nvidia-key": { value: "nvapi-ruim" },
+    "select-nvidia-default-model": { value: "meta/llama" },
+    "nvidia-key-feedback": { textContent: "", innerHTML: "" },
+    "thumbnail-status": { textContent: "" },
+    "btn-suggest-thumbnails": { disabled: false, addEventListener: () => {} },
+    "select-engine": { value: "gemini" },
+    "select-active-model": { value: "gemini-2.5-flash" },
+    "thumbnail-grid": { replaceChildren: () => {}, appendChild: () => {} },
+    "thumbnail-texts": { replaceChildren: () => {}, appendChild: () => {} },
+};
+
+let fetchImpl = async () => makeRes(200, {});
+const sandbox = {
+    console,
+    setTimeout,
+    clearTimeout,
+    Date,
+    window: {
+        fetch: (...args) => fetchImpl(...args),
+    },
+    document: {
+        getElementById: (id) => elements[id] || null,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener: () => {},
+        createElement: () => ({
+            className: "",
+            append: () => {},
+            appendChild: () => {},
+            addEventListener: () => {},
+        }),
+    },
+    activeVideoId: 10,
+    escapeHtml: (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+    showToast: () => {},
+};
+sandbox.globalThis = sandbox;
+vm.createContext(sandbox);
+vm.runInContext(apiCode, sandbox);
+vm.runInContext(settingsCode, sandbox);
+vm.runInContext(thumbsCode, sandbox);
+
+(async () => {
+    fetchImpl = async () => makeRes(200, {
+        success: false,
+        model: "gemini-2.5-flash",
+        error: "Fallback",
+        error_info: {
+            what: "A IA recusou a chave <script>.",
+            todo: "Abra Configurações e tente de novo.",
+        },
+    });
+    await sandbox.testGoogleKey();
+    assert.ok(elements["google-key-feedback"].innerHTML.includes("A IA recusou a chave &lt;script&gt;."));
+    assert.ok(!elements["google-key-feedback"].innerHTML.includes("<script>"));
+
+    fetchImpl = async () => makeRes(200, {
+        success: false,
+        model: "meta/llama",
+        error: "Limite atingido.",
+        error_info: {
+            what: "A IA recusou o pedido por limite de uso.",
+            todo: "Espere alguns minutos.",
+        },
+    });
+    await sandbox.testNvidiaKey();
+    assert.ok(elements["nvidia-key-feedback"].innerHTML.includes("A IA recusou o pedido por limite de uso."));
+    assert.ok(elements["nvidia-key-feedback"].innerHTML.includes("Espere alguns minutos."));
+
+    fetchImpl = async () => makeRes(200, {
+        frames: [],
+        texts: [],
+        note: "Quadros prontos, mas a IA não sugeriu textos. A IA recusou a chave de acesso.",
+        note_error_info: { code: "chave_ia_invalida" },
+    });
+    await sandbox.suggestThumbnails();
+    assert.strictEqual(
+        elements["thumbnail-status"].textContent,
+        "Quadros prontos, mas a IA não sugeriu textos. A IA recusou a chave de acesso."
+    );
+    console.log("JS_FRIENDLY_OK");
+})().catch((err) => {
+    console.error(err);
+    process.exit(1);
+});
+"""
+    res = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=False)
+    assert res.returncode == 0, f"Falha nos testes JS:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+    assert "JS_FRIENDLY_OK" in res.stdout
+
+
+def test_textos_reescritos_sem_jargoes_tecnicos():
+    root = Path(__file__).resolve().parent.parent
+    index_html = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    avisos_js = (root / "app" / "static" / "avisos.js").read_text(encoding="utf-8")
+    speakers_js = (root / "app" / "static" / "js" / "speakers.js").read_text(encoding="utf-8")
+    glossary_js = (root / "app" / "static" / "js" / "glossary.js").read_text(encoding="utf-8")
+    transcript_edit_js = (root / "app" / "static" / "js" / "transcript_edit.js").read_text(encoding="utf-8")
+    tokens_js = (root / "app" / "static" / "js" / "tokens.js").read_text(encoding="utf-8")
+    voices_py = (root / "app" / "routers" / "voices.py").read_text(encoding="utf-8")
+
+    assert "Embeddings recalculados" not in speakers_js
+    assert "Perfis de voz atualizados." in speakers_js
+
+    assert "bloco JSON inteiro" not in index_html
+    assert "Link do webhook do Discord" not in index_html
+    assert "Link de avisos do Discord" in index_html
+    assert "No Discord: Editar canal, Integrações, Webhooks, Novo webhook, Copiar URL." in index_html
+    assert "Ajuda o Whisper" not in index_html
+    assert "arquivo <code>.env</code>" not in index_html
+    assert "arquivo .env" not in index_html
+
+    assert "Remover webhook do Discord" not in avisos_js
+    assert "Remover link do Discord" in avisos_js
+
+    assert "Ajuda o Whisper" not in glossary_js
+    assert "ajuda o Whisper" not in transcript_edit_js
+
+    tokens_visible = "\n".join(line for line in tokens_js.splitlines() if not line.lstrip().startswith("//"))
+    assert "tokens" not in tokens_visible.replace("total_tokens", "").replace("limit_tokens", "")
+    assert "unidades de texto" in tokens_visible
+
+    assert "erro ao recalcular embeddings" not in voices_py
+    assert "erro ao atualizar o banco de vozes" in voices_py
+
+    ctx_field = env_settings.FIELDS_BY_KEY["BANIDO_OLLAMA_CTX_MAX"]
+    assert "token" not in (ctx_field["label"] + " " + ctx_field["help"]).lower()
+
+    cuda_field = env_settings.FIELDS_BY_KEY["BANIDO_MOSAIC_CUDA_BATCH"]
+    cuda_text = (cuda_field["label"] + " " + cuda_field["help"]).lower()
+    for termo in ("cuda", "ffmpeg", "nvdec"):
+        assert termo not in cuda_text
