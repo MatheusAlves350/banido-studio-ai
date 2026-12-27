@@ -464,9 +464,14 @@
                         <!-- ABA: PUBLICAR -->
                         <div class="tab-panel" role="tabpanel" id="tab-publicar" aria-labelledby="tab-btn-publicar" hidden="until-found">
                             <section class="card pack">
-                                <div class="card-title-group">
+                                <div class="card-title-group pack-header">
                                     <h3>Tudo para publicar no YouTube</h3>
-                                    <div class="copy-anchor"><button type="button" id="pack-copy-all" class="btn-primary">Copiar tudo</button></div>
+                                    <div class="pack-header-actions">
+                                        <span id="pack-save-status" class="pack-save-status" role="status" aria-live="polite" hidden></span>
+                                        <button type="button" id="btn-pack-reset" class="btn-ghost btn-sm" disabled>Restaurar padrão da IA</button>
+                                        <button type="button" id="btn-pack-save" class="btn-secondary" disabled>Salvar alterações</button>
+                                        <div class="copy-anchor"><button type="button" id="pack-copy-all" class="btn-primary">Copiar tudo</button></div>
+                                    </div>
                                 </div>
                                 <p class="section-desc">Cada bloco tem o seu botão de copiar. A ordem é a do formulário do YouTube Studio: título, descrição e tags. O programa não envia nada para lugar nenhum: a publicação é feita por você.</p>
                                 <div id="yt-validation" class="validation-box" role="status" hidden></div>
@@ -492,28 +497,37 @@
                             </section>
                             <section class="card pack-block">
                                 <div class="card-title-group">
-                                    <h3>Descrição</h3>
+                                    <div class="pack-heading-group">
+                                        <h3>Descrição</h3>
+                                        <span id="pack-desc-edited" class="pack-edited-badge" hidden>Editado</span>
+                                    </div>
                                     <span class="tag-badge" id="pack-desc-count">0 / 5.000</span>
                                 </div>
                                 <p class="section-desc">Já inclui o resumo, a ficha técnica e os capítulos com horário.</p>
-                                <textarea id="pack-desc" rows="8" readonly aria-label="Descrição"></textarea>
+                                <textarea id="pack-desc" rows="8" aria-label="Descrição"></textarea>
                                 <div class="yt-actions pack-actions"><button type="button" class="btn-secondary" data-pack-copy="desc">Copiar descrição</button></div>
                             </section>
                             <section class="card pack-block">
                                 <div class="card-title-group">
-                                    <h3>Tags</h3>
+                                    <div class="pack-heading-group">
+                                        <h3>Tags</h3>
+                                        <span id="pack-tags-edited" class="pack-edited-badge" hidden>Editado</span>
+                                    </div>
                                     <span class="tag-badge" id="pack-tags-count">0 / 500</span>
                                 </div>
-                                <textarea id="pack-tags" rows="2" readonly aria-label="Tags"></textarea>
+                                <textarea id="pack-tags" rows="2" aria-label="Tags"></textarea>
                                 <div class="yt-actions pack-actions"><button type="button" class="btn-secondary" data-pack-copy="tags">Copiar tags</button></div>
                             </section>
                             <section class="card pack-block">
                                 <div class="card-title-group">
-                                    <h3>Capítulos</h3>
+                                    <div class="pack-heading-group">
+                                        <h3>Capítulos</h3>
+                                        <span id="pack-chapters-edited" class="pack-edited-badge" hidden>Editado</span>
+                                    </div>
                                     <span class="tag-badge" id="pack-chapters-count">0 capítulos</span>
                                 </div>
                                 <p class="section-desc">Só os capítulos, para quem prefere colar separado. O primeiro precisa começar em 00:00:00 e o YouTube exige pelo menos 3.</p>
-                                <textarea id="pack-chapters" rows="6" readonly aria-label="Capítulos"></textarea>
+                                <textarea id="pack-chapters" rows="6" aria-label="Capítulos"></textarea>
                                 <div class="yt-actions pack-actions">
                                     <button type="button" id="btn-copy-chapters" class="btn-secondary" data-pack-copy="chapters">Copiar capítulos</button>
                                     <button type="button" id="btn-save-chapters-txt" class="btn-secondary" title="Salva um arquivo .txt com os capítulos ao lado da gravação">Salvar capítulos em .txt</button>

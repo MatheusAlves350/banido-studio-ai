@@ -355,10 +355,23 @@ function _setupPublishListeners() {
     document.getElementById("btn-apply-rename").addEventListener("click", applyRename);
     document.getElementById("btn-embed-chapters").addEventListener("click", embedChaptersIntoMkv);
 
-    // C5: capítulos prontos para colar na descrição do YouTube
+    // C5: capítulos prontos para colar na descrição do YouTube (usa o texto editado atual quando presente)
     document.getElementById("btn-copy-chapters")?.addEventListener("click", async (e) => {
         if (!activeVideoId) return;
         const btn = e.currentTarget;
+        const chaptersEl = document.getElementById("pack-chapters");
+        const draftText = chaptersEl ? chaptersEl.value.trim() : "";
+        if (draftText) {
+            const count = draftText.split(/\r?\n/).map(line => line.trim()).filter(Boolean).length;
+            const warning = count < 3
+                ? "O YouTube só cria capítulos com 3 ou mais marcações; esta lista tem menos que isso."
+                : "";
+            await copyWithFeedback(btn, draftText, {
+                okLabel: "Capítulos copiados!",
+                extraNote: warning ? `Atenção: ${warning}` : "",
+            });
+            return;
+        }
         try {
             const data = await apiJson(`/api/chapters/text/${activeVideoId}`);
             await copyWithFeedback(btn, data.text, {

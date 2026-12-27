@@ -272,10 +272,17 @@ class EmbedChaptersRequest(BaseModel):
     mode: str | None = "both"  # "both" | "highlights" | "chapters"
 
 
+def _resolve_chapters_for_media(data: dict) -> tuple[list[dict], bool]:
+    overrides = data.get("youtube_overrides")
+    if isinstance(overrides, dict) and isinstance(overrides.get("chapters"), list):
+        return list(overrides["chapters"]), True
+    return list(data.get("chapters") or []), False
+
+
 @router.post("/api/embed-chapters/{video_id}")
 def embed_chapters(video_id: int, req: EmbedChaptersRequest):
     _ensure_not_busy(video_id, "embutir capítulos neste MKV")
-    video = get_video_data_fields(video_id, ("chapters", "highlights"))
+    video = get_video_data_fields(video_id, ("chapters", "highlights", "youtube_overrides"))
     if not video or not video.get("has_data"):
         raise HTTPException(status_code=404, detail="Vídeo ou dados de capítulos não encontrados")
 
@@ -285,8 +292,9 @@ def embed_chapters(video_id: int, req: EmbedChaptersRequest):
 
     mkv_path = Path(video["file_path"])
     data = video["data"]
+    chapters, _ = _resolve_chapters_for_media(data)
     res = embed_chapters_into_mkv(
-        mkv_path=mkv_path, chapters=data.get("chapters") or [], highlights=data.get("highlights") or [], mode=mode
+        mkv_path=mkv_path, chapters=chapters, highlights=data.get("highlights") or [], mode=mode
     )
     if not res.get("success"):
         raise HTTPException(status_code=500, detail=res.get("error", "Erro ao embutir capítulos no MKV"))
@@ -294,12 +302,24 @@ def embed_chapters(video_id: int, req: EmbedChaptersRequest):
 
 
 def _chapters_text_for_video(video_id: int):
-    video = get_video_data_fields(video_id, ("chapters",))
-    if not video or not video.get("has_data") or not video["data"].get("chapters"):
+    video = get_video_data_fields(video_id, ("chapters", "youtube_overrides"))
+    if not video or not video.get("has_data"):
         raise HTTPException(
             status_code=404, detail="Esta gravação ainda não tem capítulos. Analise o vídeo com a IA primeiro."
         )
-    text = build_chapters_text(video["data"]["chapters"], duration_sec=video.get("duration_sec"))
+    chapters, is_overridden = _resolve_chapters_for_media(video["data"])
+    if not chapters:
+        raise HTTPException(
+            status_code=404, detail="Esta gravação ainda não tem capítulos. Analise o vídeo com a IA primeiro."
+        )
+    if is_overridden:
+        text = "\n".join(
+            f"{str(c.get('timestamp') or c.get('time') or '00:00:00').strip()} - {str(c.get('title') or c.get('name') or 'Capítulo').strip()}"
+            for c in chapters
+            if isinstance(c, dict)
+        )
+    else:
+        text = build_chapters_text(chapters, duration_sec=video.get("duration_sec"))
     count = len(text.splitlines())
     warning = None
     if count < 3:

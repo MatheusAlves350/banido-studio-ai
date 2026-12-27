@@ -201,6 +201,7 @@
       "saveGlossaryEditor",
       "saveSettings",
       "saveVideoGameAndContext",
+      "scheduleMetadataValidation",
       "scheduleTranscriptSearchRender",
       "scrollIntoViewRespectingMotion",
       "selectHistoryJob",
