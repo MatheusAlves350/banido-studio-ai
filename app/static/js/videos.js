@@ -1011,6 +1011,7 @@ async function selectVideo(videoId) {
     if (videoId !== activeVideoId) return;
     await fetchVideoLogs(videoId);
     if (videoId !== activeVideoId) return;
+    if (typeof syncActiveBatchCut === "function") syncActiveBatchCut();
     if (typeof refreshTokenEstimate === "function") refreshTokenEstimate();
 }
 
