@@ -3,15 +3,96 @@ const cutExportState = {
     container: "mkv",
     vertical_layout: "center_crop",
     cam_corner: "top_left",
+    name_pattern: "padrao",
+    group_by_source: false,
     savedKeepAllTracks: false,
     savedExactCut: false,
 };
 
+const VALID_CUT_NAME_PATTERNS = new Set(["padrao", "titulo_primeiro", "titulo_tempo"]);
+const WINDOWS_RESERVED_PREVIEW_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+let activePreviewSample = { title: "", startSec: 0 };
+
+function sanitizePreviewSegment(raw, maxLen, fallback) {
+    let clean = Array.from(String(raw || ""))
+        .filter(ch => ch.charCodeAt(0) >= 32)
+        .join("")
+        .replace(/[\\/*?:"<>|]/g, "")
+        .replace(/^\[\s*([^\[\]]+?)\s*\]\s*[-–—:]?\s*/, "$1 - ")
+        .replace(/\[\s*([^\[\]]+?)\s*\]/g, "$1")
+        .replace(/\[|\]/g, "-")
+        .replace(/\s*-\s*-\s*/g, " - ")
+        .replace(/\s+/g, " ")
+        .replace(/^[ -]+/, "")
+        .replace(/[ .-]+$/, "");
+    clean = clean.slice(0, maxLen).replace(/[ .-]+$/, "");
+    if (!clean) return fallback;
+    const head = clean.split(".", 1)[0].trim();
+    if (WINDOWS_RESERVED_PREVIEW_RE.test(head)) {
+        clean = `_${clean}`.slice(0, maxLen).replace(/[ .-]+$/, "") || fallback;
+    }
+    return clean;
+}
+
+function getActiveSourceStemForPreview() {
+    if (typeof allVideos !== "undefined" && Array.isArray(allVideos) && typeof activeVideoId !== "undefined" && activeVideoId) {
+        const video = allVideos.find(v => v.id === activeVideoId);
+        if (video?.filename) {
+            return String(video.filename).replace(/\.[^.]+$/, "");
+        }
+    }
+    return "2026-04-12 20-15-00 - Gravacao";
+}
+
+function updateCutFilenamePreview(sampleTitle, sampleStartSec) {
+    const previewEl = document.getElementById("cut-filename-preview");
+    if (!previewEl) return;
+
+    if (typeof sampleTitle === "string") {
+        activePreviewSample.title = sampleTitle;
+    }
+    if (typeof sampleStartSec === "number" && Number.isFinite(sampleStartSec)) {
+        activePreviewSample.startSec = Math.max(0, sampleStartSec);
+    }
+
+    const opts = getCutExportOptions();
+    const ext = opts.container === "mp4" ? ".mp4" : ".mkv";
+    const sourceStem = getActiveSourceStemForPreview();
+    const dateMatch = sourceStem.match(/^(\d{4}-\d{2}-\d{2}\s+\d{2}-\d{2}-\d{2})/);
+    const sourcePrefix = dateMatch ? dateMatch[1] : sanitizePreviewSegment(sourceStem, 45, "Gravacao");
+
+    const firstCardInput = document.querySelector("#highlights-grid .highlight-title-input");
+    const manualInput = document.getElementById("manual-cut-title");
+    const rawTitle = (activePreviewSample.title || firstCardInput?.value || manualInput?.value || "Melhor momento").trim();
+    const cleanTitle = sanitizePreviewSegment(rawTitle, 80, "Corte");
+
+    let fileStem = `${sourcePrefix} - Corte - ${cleanTitle}`;
+    if (opts.name_pattern === "titulo_primeiro") {
+        fileStem = `${cleanTitle} - ${sourcePrefix}`;
+    } else if (opts.name_pattern === "titulo_tempo") {
+        const startTag = formatSecondsToHHMMSS(activePreviewSample.startSec || 0).replace(/:/g, "-");
+        fileStem = `${cleanTitle} (${startTag})`;
+    }
+
+    const fileName = `${fileStem}${ext}`;
+    let relPath = fileName;
+    if (opts.group_by_source) {
+        const folderName = sanitizePreviewSegment(sourceStem, 60, "Gravacao");
+        relPath = `${folderName}/${fileName}`;
+    }
+    previewEl.textContent = `Prévia do arquivo: ${relPath}`;
+}
+
 function getCutExportOptions() {
     const keepChk = document.getElementById("chk-keep-all-tracks");
     const exactChk = document.getElementById("chk-exact-cut");
+    const patternSel = document.getElementById("select-name-pattern");
+    const subfolderChk = document.getElementById("chk-group-subfolder");
     const isVertical = cutExportState.orientation === "9_16";
     const isMp4 = cutExportState.container === "mp4";
+    const rawPattern = patternSel?.value || cutExportState.name_pattern;
+    const namePattern = VALID_CUT_NAME_PATTERNS.has(rawPattern) ? rawPattern : "padrao";
+    const groupBySource = subfolderChk ? Boolean(subfolderChk.checked) : Boolean(cutExportState.group_by_source);
     return {
         orientation: cutExportState.orientation,
         container: cutExportState.container,
@@ -19,6 +100,8 @@ function getCutExportOptions() {
         cam_corner: cutExportState.cam_corner,
         keep_all_tracks: isMp4 ? false : Boolean(keepChk?.checked),
         exact_cut: isVertical ? true : Boolean(exactChk?.checked),
+        name_pattern: namePattern,
+        group_by_source: groupBySource,
     };
 }
 
@@ -113,7 +196,18 @@ function syncCutOptionsUI() {
         }
     }
 
+    const patternSel = document.getElementById("select-name-pattern");
+    if (patternSel && patternSel.value !== cutExportState.name_pattern) {
+        patternSel.value = cutExportState.name_pattern;
+    }
+
+    const subfolderChk = document.getElementById("chk-group-subfolder");
+    if (subfolderChk && subfolderChk.checked !== cutExportState.group_by_source) {
+        subfolderChk.checked = cutExportState.group_by_source;
+    }
+
     updateHighlightCutButtons();
+    updateCutFilenamePreview();
 }
 
 function setupCutOptions() {
@@ -163,6 +257,23 @@ function setupCutOptions() {
         }
     });
 
+    document.getElementById("select-name-pattern")?.addEventListener("change", (e) => {
+        const val = e.target.value;
+        cutExportState.name_pattern = VALID_CUT_NAME_PATTERNS.has(val) ? val : "padrao";
+        updateCutFilenamePreview();
+    });
+
+    document.getElementById("chk-group-subfolder")?.addEventListener("change", (e) => {
+        cutExportState.group_by_source = Boolean(e.target.checked);
+        updateCutFilenamePreview();
+    });
+
+    document.getElementById("manual-cut-title")?.addEventListener("input", (e) => {
+        const startRaw = (document.getElementById("manual-cut-start")?.value || "").trim();
+        const parsedStart = parseTimestampToSeconds(startRaw);
+        updateCutFilenamePreview(e.target.value, Number.isNaN(parsedStart) ? 0 : parsedStart);
+    });
+
     syncCutOptionsUI();
 }
 
@@ -173,8 +284,12 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 
 
     if (highlights.length === 0) {
         grid.innerHTML = `<p class="ui-empty-note">Nenhum melhor momento identificado nesta sessão.</p>`;
+        activePreviewSample = { title: "", startSec: 0 };
+        updateCutFilenamePreview();
         return;
     }
+
+    let firstSampleSet = false;
 
     highlights.forEach(h => {
         const card = document.createElement("div");
@@ -188,7 +303,7 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 
         if (Number.isNaN(endSec)) endSec = parseTimestampToSeconds(h.end_time);
         if (Number.isNaN(endSec) || endSec <= startSec) endSec = startSec + 30;
 
-        const clipTitle = h.title || "Corte";
+        const clipTitle = String(h.title || "").trim() || "Corte";
 
         card.innerHTML = `
             <div>
@@ -197,11 +312,39 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 
                     <span class="score-badge" title="${h.score_ai !== undefined ? `Nota final = IA (${escapeHtml(String(h.score_ai))}) combinada com risada e caos de vozes (${escapeHtml(String(h.score_hype))})` : "Nota da IA para o quanto o trecho é engraçado ou agitado"}">Nota ${escapeHtml(String(h.score ?? 85))}</span>
                 </div>
                 ${h.score_ai !== undefined ? `<div class="highlight-scores">IA ${escapeHtml(String(h.score_ai))} · Risada e caos ${escapeHtml(String(h.score_hype))}</div>` : ""}
-                <div class="highlight-title">${escapeHtml(clipTitle)}</div>
+                <input type="text" class="highlight-title-input" aria-label="Nome do corte" placeholder="Nome do corte">
                 <div class="highlight-reason">${escapeHtml(h.reason || "")}</div>
                 ${h.adjust_note ? `<div class="highlight-adjust ${h.needs_review ? "needs-review" : ""}">${h.needs_review ? "Revisar: " : "Ajustado à fala: "}${escapeHtml(h.adjust_note)}${h.suggestion ? " Abra a pré-visualização e use a sugestão." : ""}</div>` : ""}
             </div>
         `;
+
+        const titleInput = card.querySelector(".highlight-title-input");
+        const getCurrentTitle = () => (titleInput?.value || "").trim() || clipTitle;
+        if (titleInput) {
+            titleInput.value = clipTitle;
+            titleInput.addEventListener("input", () => {
+                updateCutFilenamePreview(getCurrentTitle(), startSec);
+            });
+            titleInput.addEventListener("focus", () => {
+                updateCutFilenamePreview(getCurrentTitle(), startSec);
+            });
+            titleInput.addEventListener("blur", () => {
+                if (!titleInput.value.trim()) {
+                    titleInput.value = clipTitle;
+                }
+                updateCutFilenamePreview(getCurrentTitle(), startSec);
+            });
+            titleInput.addEventListener("keydown", (e) => {
+                if (e.key === "Enter") {
+                    titleInput.blur();
+                }
+            });
+        }
+
+        if (!firstSampleSet) {
+            activePreviewSample = { title: clipTitle, startSec };
+            firstSampleSet = true;
+        }
 
         const rangeEl = card.querySelector(".hl-range-label");
         const updateRangeLabel = () => {
@@ -228,9 +371,11 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 
         startGrp.append("Início:", mkBtn("-5s", () => {
             startSec = Math.max(0, startSec - 5);
             updateRangeLabel();
+            updateCutFilenamePreview(getCurrentTitle(), startSec);
         }), mkBtn("+5s", () => {
             startSec = Math.min(endSec - 3, startSec + 5);
             updateRangeLabel();
+            updateCutFilenamePreview(getCurrentTitle(), startSec);
         }));
 
         const endGrp = document.createElement("span");
@@ -249,13 +394,13 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 
         tweakRow.appendChild(mkBtn("Pré-visualizar", () => {
             const cutOpts = getCutExportOptions();
             openClipPreview({
-                videoId, title: clipTitle, startSec, endSec, totalDurationSec,
+                videoId, title: getCurrentTitle(), startSec, endSec, totalDurationSec,
                 fps: videoFps || undefined,
                 suggestion: h.suggestion,
                 orientation: cutOpts.orientation,
                 verticalLayout: cutOpts.vertical_layout,
                 camCorner: cutOpts.cam_corner,
-                onApply: (s, e) => { startSec = s; endSec = e; updateRangeLabel(); }
+                onApply: (s, e) => { startSec = s; endSec = e; updateRangeLabel(); updateCutFilenamePreview(getCurrentTitle(), startSec); }
             });
         }));
         card.appendChild(tweakRow);
@@ -321,16 +466,18 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 
         batchTxt.textContent = "Incluir no lote";
         batchLabel.append(batchChk, batchTxt);
         card.appendChild(batchLabel);
-        registerBatchCard(batchChk, () => ({ startSec, endSec }), clipTitle);
+        registerBatchCard(batchChk, () => ({ startSec, endSec }), getCurrentTitle);
 
         const btn = document.createElement("button");
         btn.className = "btn-cut";
         btn.textContent = formatCutButtonLabel();
-        btn.addEventListener("click", () => cutHighlight(btn, videoId, startSec, endSec, clipTitle));
+        btn.addEventListener("click", () => cutHighlight(btn, videoId, startSec, endSec, getCurrentTitle()));
         card.appendChild(btn);
 
         grid.appendChild(card);
     });
+
+    updateCutFilenamePreview();
 }
 
 async function exportManualCut() {
@@ -369,7 +516,9 @@ async function exportManualCut() {
                 orientation: cutOpts.orientation,
                 container: cutOpts.container,
                 vertical_layout: cutOpts.vertical_layout,
-                cam_corner: cutOpts.cam_corner
+                cam_corner: cutOpts.cam_corner,
+                name_pattern: cutOpts.name_pattern,
+                group_by_source: cutOpts.group_by_source
             }
         });
         const clipsDir = studioConfig.clips_dir || "Cortes";
@@ -409,7 +558,9 @@ async function cutHighlight(btn, videoId, startSec, endSec, title) {
                 orientation: cutOpts.orientation,
                 container: cutOpts.container,
                 vertical_layout: cutOpts.vertical_layout,
-                cam_corner: cutOpts.cam_corner
+                cam_corner: cutOpts.cam_corner,
+                name_pattern: cutOpts.name_pattern,
+                group_by_source: cutOpts.group_by_source
             }
         });
         const clipsDir = studioConfig.clips_dir || "Cortes";
