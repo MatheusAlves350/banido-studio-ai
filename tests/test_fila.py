@@ -784,6 +784,7 @@ function makeEl(tag, id = "") {
         style: {},
         parentNode: null,
         setAttribute() {},
+        classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
         appendChild(child) {
             child.parentNode = el;
             el.children.push(child);
