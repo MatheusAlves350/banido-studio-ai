@@ -15,11 +15,16 @@ from app.ai.youtube import build_youtube_description
 from app.database import get_video_by_id, now_str, save_video_result
 from app.transcription.srt import export_srt_file, format_srt_content, format_txt_content
 from app.transcription.edits import (
+    MAX_TEXT_LEN,
     clean_speaker,
     clean_text,
+    compile_replace_pattern,
     edit_matches_segment,
     load_edits,
+    load_edits_state,
+    new_batch_id,
     save_edits,
+    save_edits_state,
     segment_matches,
     suggest_glossary_terms,
 )
@@ -42,6 +47,40 @@ class TranscriptEditRequest(BaseModel):
 class TranscriptUndoRequest(BaseModel):
     index: int
     start: float
+
+
+class TranscriptReplaceAllRequest(BaseModel):
+    find: str
+    replace: str = ""
+    whole_word: bool = False
+    case_sensitive: bool = False
+    speaker: str | None = None
+    overlap_only: bool = False
+
+
+class TranscriptUndoBatchRequest(BaseModel):
+    batch_id: str
+
+
+def _is_overlap_segment(seg: dict[str, Any]) -> bool:
+    speaker = str(seg.get("speaker") or "").strip().lower()
+    return bool(seg.get("overlap") or seg.get("multi_speaker") or speaker in ("vários", "varios"))
+
+
+def _segment_speaker_name(seg: dict[str, Any]) -> str:
+    return str(seg.get("speaker") or "Discord")
+
+
+def _glossary_suggestions_with_term(edits: dict[str, dict[str, Any]], preferred_term: str = "") -> list[str]:
+    glossary = load_glossary()
+    suggestions = suggest_glossary_terms(edits, glossary)
+    term = clean_text(preferred_term)
+    if len(term) >= 2:
+        known = {g.lower() for g in glossary}
+        existing_lower = {s.lower() for s in suggestions}
+        if term.lower() not in known and term.lower() not in existing_lower:
+            suggestions.insert(0, term)
+    return suggestions
 
 
 def _load_segment(video_id: int, index: int, start: float):
@@ -226,3 +265,204 @@ def undo_transcript_edit(video_id: int, req: TranscriptUndoRequest):
         yt_desc = _persist(video, segments)
         save_edits(video_id, edits)
     return _response(edits, restored_text, restored_speaker, yt_desc)
+
+
+@router.post("/api/video/{video_id}/transcript/replace-all")
+def replace_all_transcript(video_id: int, req: TranscriptReplaceAllRequest):
+    _ensure_not_busy(video_id, "substituir termos na legenda deste vídeo")
+    find_text = str(req.find or "").strip()
+    if not find_text:
+        raise HTTPException(status_code=400, detail="Informe o termo que deseja localizar.")
+    if len(find_text) > MAX_TEXT_LEN:
+        raise HTTPException(
+            status_code=400, detail=f"O termo para localizar excede o limite de {MAX_TEXT_LEN} caracteres."
+        )
+    replace_raw = str(req.replace or "")
+    if len(replace_raw) > MAX_TEXT_LEN:
+        raise HTTPException(status_code=400, detail=f"O texto substituto excede o limite de {MAX_TEXT_LEN} caracteres.")
+
+    speaker_filter = str(req.speaker or "").strip()
+    overlap_only = bool(req.overlap_only)
+    pattern = compile_replace_pattern(
+        find_text,
+        whole_word=bool(req.whole_word),
+        case_sensitive=bool(req.case_sensitive),
+    )
+
+    with RESTORE_RWLOCK.read_lock(), get_video_lock(video_id):
+        _ensure_not_busy(video_id, "substituir termos na legenda deste vídeo")
+        video = get_video_by_id(video_id)
+        if not video or not video.get("data"):
+            raise HTTPException(status_code=404, detail="Vídeo ou transcrição não encontrados.")
+        segments = video["data"].get("segments") or []
+        edits, batches = load_edits_state(video_id)
+
+        planned: list[tuple[int, dict[str, Any], str, str, int]] = []
+        total_occurrences = 0
+        for idx, seg in enumerate(segments):
+            if speaker_filter and _segment_speaker_name(seg) != speaker_filter:
+                continue
+            if overlap_only and not _is_overlap_segment(seg):
+                continue
+            current_text = str(seg.get("text", ""))
+            replaced_text, count = pattern.subn(lambda _m: replace_raw, current_text)
+            if count <= 0:
+                continue
+            cleaned_new = clean_text(replaced_text)
+            if not cleaned_new:
+                raise HTTPException(
+                    status_code=400,
+                    detail="A substituição deixaria pelo menos uma fala vazia. Informe um texto substituto ou ajuste o filtro.",
+                )
+            if cleaned_new == current_text:
+                continue
+            planned.append((idx, seg, current_text, cleaned_new, count))
+            total_occurrences += count
+
+        if not planned:
+            return {
+                "success": True,
+                "batch_id": None,
+                "replaced_segments": 0,
+                "replaced_occurrences": 0,
+                "updated_segments": [],
+                "edits": edits,
+                "youtube_description": str(video["data"].get("youtube_description", "") or ""),
+                "glossary_suggestions": suggest_glossary_terms(edits, load_glossary()),
+            }
+
+        batch_id = new_batch_id()
+        edited_at = now_str()
+        batch_entries: list[dict[str, Any]] = []
+        updated_segments: list[dict[str, Any]] = []
+
+        for idx, seg, prev_text, new_text, _count in planned:
+            key = str(idx)
+            existing = edits.get(key)
+            matches_existing = edit_matches_segment(existing, seg)
+            previous_edit = dict(existing) if matches_existing and isinstance(existing, dict) else None
+            original_text = (
+                str(existing["original"])
+                if matches_existing and isinstance(existing, dict) and "original" in existing
+                else prev_text.strip()
+            )
+            has_speaker_edit = bool(
+                matches_existing
+                and isinstance(existing, dict)
+                and ("original_speaker" in existing or "original_multi_speaker" in existing)
+            )
+
+            batch_entries.append(
+                {
+                    "key": key,
+                    "index": idx,
+                    "start": seg.get("start", 0.0),
+                    "previous_text": prev_text,
+                    "previous_edit": previous_edit,
+                }
+            )
+
+            if new_text == original_text and not has_speaker_edit:
+                if matches_existing:
+                    edits.pop(key, None)
+            else:
+                entry: dict[str, Any] = {
+                    "start": seg.get("start", 0.0),
+                    "original": original_text,
+                    "text": new_text,
+                    "edited_at": edited_at,
+                    "batch_id": batch_id,
+                }
+                if previous_edit:
+                    for extra_key in ("original_speaker", "speaker", "original_multi_speaker", "multi_speaker"):
+                        if extra_key in previous_edit:
+                            entry[extra_key] = previous_edit[extra_key]
+                edits[key] = entry
+
+            seg["text"] = new_text
+            updated_segments.append({"index": idx, "text": new_text})
+
+        batches[batch_id] = {
+            "created_at": edited_at,
+            "find": find_text,
+            "replace": replace_raw,
+            "entries": batch_entries,
+        }
+
+        yt_desc = _persist(video, segments)
+        save_edits_state(video_id, edits, batches)
+        suggestions = _glossary_suggestions_with_term(edits, replace_raw)
+
+    return {
+        "success": True,
+        "batch_id": batch_id,
+        "replaced_segments": len(updated_segments),
+        "replaced_occurrences": total_occurrences,
+        "updated_segments": updated_segments,
+        "edits": edits,
+        "youtube_description": yt_desc,
+        "glossary_suggestions": suggestions,
+    }
+
+
+@router.post("/api/video/{video_id}/transcript/undo-batch")
+def undo_transcript_batch(video_id: int, req: TranscriptUndoBatchRequest):
+    _ensure_not_busy(video_id, "desfazer a substituição em lote deste vídeo")
+    batch_id = str(req.batch_id or "").strip()
+    if not batch_id:
+        raise HTTPException(status_code=400, detail="Informe o identificador do lote para desfazer.")
+
+    with RESTORE_RWLOCK.read_lock(), get_video_lock(video_id):
+        _ensure_not_busy(video_id, "desfazer a substituição em lote deste vídeo")
+        video = get_video_by_id(video_id)
+        if not video or not video.get("data"):
+            raise HTTPException(status_code=404, detail="Vídeo ou transcrição não encontrados.")
+        segments = video["data"].get("segments") or []
+        edits, batches = load_edits_state(video_id)
+        batch = batches.get(batch_id)
+        if not isinstance(batch, dict) or not isinstance(batch.get("entries"), list) or not batch["entries"]:
+            raise HTTPException(
+                status_code=404,
+                detail="Este lote de substituição não foi encontrado ou já foi desfeito.",
+            )
+
+        restored_segments: list[dict[str, Any]] = []
+        for item in batch["entries"]:
+            if not isinstance(item, dict):
+                continue
+            try:
+                idx = int(item.get("index", -1))
+                start = float(item.get("start", -1.0))
+            except (TypeError, ValueError):
+                continue
+            if idx < 0 or idx >= len(segments) or not segment_matches(segments[idx], start):
+                continue
+            prev_text = str(item.get("previous_text", ""))
+            segments[idx]["text"] = prev_text
+            key = str(idx)
+            prev_edit = item.get("previous_edit")
+            if isinstance(prev_edit, dict):
+                edits[key] = dict(prev_edit)
+            else:
+                edits.pop(key, None)
+            restored_segments.append({"index": idx, "text": prev_text})
+
+        if not restored_segments:
+            raise HTTPException(
+                status_code=409,
+                detail="A legenda mudou desde a substituição em lote. Recarregue o vídeo e tente de novo.",
+            )
+
+        batches.pop(batch_id, None)
+        yt_desc = _persist(video, segments)
+        save_edits_state(video_id, edits, batches)
+
+    return {
+        "success": True,
+        "batch_id": batch_id,
+        "restored_segments": len(restored_segments),
+        "updated_segments": restored_segments,
+        "edits": edits,
+        "youtube_description": yt_desc,
+        "glossary_suggestions": suggest_glossary_terms(edits, load_glossary()),
+    }

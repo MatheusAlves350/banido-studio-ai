@@ -184,6 +184,49 @@ function _setupCutAndTranscriptListeners() {
     if (trSpeaker) {
         trSpeaker.addEventListener("change", () => renderTranscriptResults());
     }
+    const trToggleReplace = document.getElementById("btn-toggle-transcript-replace");
+    if (trToggleReplace) {
+        trToggleReplace.addEventListener("click", () => {
+            const replaceRow = document.getElementById("transcript-replace-row");
+            if (typeof setTranscriptReplaceOpen === "function") {
+                setTranscriptReplaceOpen(Boolean(replaceRow?.hidden));
+            }
+        });
+    }
+    document.getElementById("btn-transcript-replace-close")?.addEventListener("click", () => {
+        if (typeof setTranscriptReplaceOpen === "function") {
+            setTranscriptReplaceOpen(false, { restoreFocus: true });
+        }
+    });
+    const trReplaceInput = document.getElementById("transcript-replace-input");
+    if (trReplaceInput) {
+        trReplaceInput.addEventListener("input", scheduleTranscriptSearchRender);
+        trReplaceInput.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter") {
+                ev.preventDefault();
+                if (typeof executeTranscriptReplaceAll === "function") {
+                    executeTranscriptReplaceAll();
+                }
+            } else if (ev.key === "Escape") {
+                ev.preventDefault();
+                if (typeof setTranscriptReplaceOpen === "function") {
+                    setTranscriptReplaceOpen(false, { restoreFocus: true });
+                }
+            }
+        });
+    }
+    document.getElementById("transcript-replace-whole-word")?.addEventListener("change", () => renderTranscriptResults());
+    document.getElementById("transcript-replace-case")?.addEventListener("change", () => renderTranscriptResults());
+    document.getElementById("btn-transcript-replace-all")?.addEventListener("click", () => {
+        if (typeof executeTranscriptReplaceAll === "function") {
+            executeTranscriptReplaceAll();
+        }
+    });
+    document.getElementById("btn-transcript-undo-batch")?.addEventListener("click", () => {
+        if (typeof undoLastTranscriptBatch === "function") {
+            undoLastTranscriptBatch();
+        }
+    });
     document.getElementById("btn-transcript-load-more")?.addEventListener("click", () => {
         if (typeof loadMoreTranscriptResults === "function") {
             loadMoreTranscriptResults();

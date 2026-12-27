@@ -227,3 +227,193 @@ def test_editar_desfazer_locutor_e_download_srt_txt(tmp_path, monkeypatch):
         ).status_code
         == 400
     )
+
+
+def _setup_batch_test_env(tmp_path, monkeypatch, segments):
+    from app import config
+    from app import database as db
+    from app import main as m
+    from app.transcription import glossary
+
+    obs = tmp_path / "obs"
+    obs.mkdir()
+    monkeypatch.setattr(config, "OBS_RECORDINGS_DIR", obs)
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
+    monkeypatch.setattr(db, "SETTINGS_JSON_PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(ed, "EDITS_DIR", tmp_path / "edicoes")
+    monkeypatch.setattr(glossary, "GLOSSARY_PATH", tmp_path / "glossario.txt")
+    monkeypatch.setattr("app.routers.transcript.list_known_voice_names", lambda exclude_host=False: [])
+    db.init_db()
+
+    mkv = obs / "sessao_longa.mkv"
+    mkv.write_bytes(b"x")
+    os.utime(mkv, (time.time() - 3600, time.time() - 3600))
+    db.sync_obs_videos(obs)
+    video = db.get_all_videos()[0]
+    vid = video["id"]
+    srt_path = mkv.with_suffix(".srt")
+    db.save_video_result(vid, "Valorant", 20.0, "", str(srt_path), {"segments": segments, "hype_scores": []})
+    client = TestClient(m.app)
+    headers = {"X-Banido-Token": m.API_AUTH_TOKEN}
+    return client, headers, vid, srt_path, db
+
+
+def test_replace_all_e_undo_batch_com_filtros_e_export_unico(tmp_path, monkeypatch):
+    from app.routers import transcript as transcript_router
+
+    segs = [
+        {"start": 0.0, "end": 2.0, "speaker": "Matheus", "text": "o jet entrou no bomb e o jet caiu"},
+        {"start": 2.0, "end": 4.0, "speaker": "Lucas", "text": "esse objeto tem jetpack e Jet aqui"},
+        {"start": 4.0, "end": 6.0, "speaker": "Beto", "text": "cuidado com o JET na garagem", "overlap": True},
+        {"start": 6.0, "end": 8.0, "speaker": "Matheus", "text": "outra fala sem o termo"},
+    ]
+    client, headers, vid, srt_path, db = _setup_batch_test_env(tmp_path, monkeypatch, segs)
+    url = f"/api/video/{vid}/transcript"
+
+    # Editar manualmente fala 0 antes do lote para conferir preservação de `original`
+    r_manual = client.post(
+        f"{url}/edit",
+        json={"index": 0, "start": 0.0, "text": "o jet entrou rápido no bomb e o jet caiu"},
+        headers=headers,
+    )
+    assert r_manual.status_code == 200
+
+    # Editar manualmente fala 3 (não afetada pelo lote) para garantir que undo-batch não a apague
+    r_other = client.post(
+        f"{url}/edit",
+        json={"index": 3, "start": 6.0, "text": "outra fala ajustada à mão"},
+        headers=headers,
+    )
+    assert r_other.status_code == 200
+
+    srt_calls = []
+    orig_export = transcript_router.export_srt_file
+
+    def tracked_export(segments_arg, path_arg):
+        srt_calls.append(path_arg)
+        return orig_export(segments_arg, path_arg)
+
+    monkeypatch.setattr(transcript_router, "export_srt_file", tracked_export)
+
+    # 1. replace-all com whole_word=True e case_sensitive=False: ignora "objeto" e "jetpack"
+    r_batch = client.post(
+        f"{url}/replace-all",
+        json={"find": "jet", "replace": "Jett", "whole_word": True, "case_sensitive": False},
+        headers=headers,
+    )
+    assert r_batch.status_code == 200, r_batch.text
+    body = r_batch.json()
+    assert body["batch_id"]
+    assert body["replaced_segments"] == 3
+    assert body["replaced_occurrences"] == 4
+    assert len(srt_calls) == 1  # export_srt_file chamado UMA única vez para todo o lote
+    assert "Jett" in body["glossary_suggestions"]
+
+    saved_segs = db.get_video_by_id(vid)["data"]["segments"]
+    assert saved_segs[0]["text"] == "o Jett entrou rápido no bomb e o Jett caiu"
+    assert saved_segs[1]["text"] == "esse objeto tem jetpack e Jett aqui"
+    assert saved_segs[2]["text"] == "cuidado com o Jett na garagem"
+    assert saved_segs[3]["text"] == "outra fala ajustada à mão"
+
+    # Preserva o `original` da primeira edição individual na fala 0
+    assert body["edits"]["0"]["original"] == "o jet entrou no bomb e o jet caiu"
+    assert body["edits"]["0"]["batch_id"] == body["batch_id"]
+    assert "o Jett entrou rápido no bomb e o Jett caiu" in srt_path.read_text(encoding="utf-8")
+
+    # 2. undo-batch restaura exatamente o estado anterior de cada fala afetada em uma única gravação
+    srt_calls.clear()
+    r_undo = client.post(
+        f"{url}/undo-batch",
+        json={"batch_id": body["batch_id"]},
+        headers=headers,
+    )
+    assert r_undo.status_code == 200, r_undo.text
+    undo_body = r_undo.json()
+    assert undo_body["restored_segments"] == 3
+    assert len(srt_calls) == 1  # export_srt_file chamado UMA única vez no desfazer
+
+    restored_segs = db.get_video_by_id(vid)["data"]["segments"]
+    assert restored_segs[0]["text"] == "o jet entrou rápido no bomb e o jet caiu"
+    assert restored_segs[1]["text"] == "esse objeto tem jetpack e Jet aqui"
+    assert restored_segs[2]["text"] == "cuidado com o JET na garagem"
+    # Edição manual da fala 3 continua intacta
+    assert restored_segs[3]["text"] == "outra fala ajustada à mão"
+    assert "3" in undo_body["edits"]
+    # Edição manual prévia da fala 0 também foi restaurada com o `original` intacto
+    assert undo_body["edits"]["0"]["original"] == "o jet entrou no bomb e o jet caiu"
+    assert undo_body["edits"]["0"]["text"] == "o jet entrou rápido no bomb e o jet caiu"
+    # Falas 1 e 2 não tinham edição anterior, então saem do mapa de edições
+    assert "1" not in undo_body["edits"]
+    assert "2" not in undo_body["edits"]
+
+    # Tentar desfazer o mesmo lote de novo retorna 404
+    assert client.post(f"{url}/undo-batch", json={"batch_id": body["batch_id"]}, headers=headers).status_code == 404
+
+
+def test_replace_all_case_sensitive_sem_whole_word_e_filtros(tmp_path, monkeypatch):
+    segs = [
+        {"start": 0.0, "end": 2.0, "speaker": "Matheus", "text": "objeto com jet e JET"},
+        {"start": 2.0, "end": 4.0, "speaker": "Lucas", "text": "objeto com jet aqui", "overlap": True},
+    ]
+    client, headers, vid, _srt_path, db = _setup_batch_test_env(tmp_path, monkeypatch, segs)
+    url = f"/api/video/{vid}/transcript"
+
+    # Sem whole_word e com case_sensitive=True + filtro de speaker=Matheus
+    r = client.post(
+        f"{url}/replace-all",
+        json={
+            "find": "jet",
+            "replace": "Jett",
+            "whole_word": False,
+            "case_sensitive": True,
+            "speaker": "Matheus",
+        },
+        headers=headers,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["replaced_segments"] == 1
+    assert r.json()["replaced_occurrences"] == 2  # "ob[jet]o" + "jet", mas não "JET"
+    saved = db.get_video_by_id(vid)["data"]["segments"]
+    assert saved[0]["text"] == "obJetto com Jett e JET"
+    assert saved[1]["text"] == "objeto com jet aqui"  # Lucas não foi alterado
+
+    # Filtro overlap_only=True afeta apenas a fala sobreposta (Lucas)
+    r_ov = client.post(
+        f"{url}/replace-all",
+        json={"find": "jet", "replace": "Jett", "whole_word": True, "overlap_only": True},
+        headers=headers,
+    )
+    assert r_ov.status_code == 200, r_ov.text
+    assert r_ov.json()["replaced_segments"] == 1
+    saved2 = db.get_video_by_id(vid)["data"]["segments"]
+    assert saved2[1]["text"] == "objeto com Jett aqui"
+
+    # Validação de entrada inválida (termo vazio / fala resultante vazia)
+    assert client.post(f"{url}/replace-all", json={"find": "   ", "replace": "x"}, headers=headers).status_code == 400
+    assert (
+        client.post(
+            f"{url}/replace-all",
+            json={"find": "objeto com Jett aqui", "replace": ""},
+            headers=headers,
+        ).status_code
+        == 400
+    )
+
+
+def test_export_srt_file_protege_contra_temporario_truncado(tmp_path, monkeypatch):
+    from app.transcription import srt as srt_mod
+
+    srt_path = tmp_path / "legenda.srt"
+    original_content = "1\n00:00:00,000 --> 00:00:02,000\n[Ana]: conteúdo original intacto\n\n"
+    srt_path.write_text(original_content, encoding="utf-8")
+
+    # Simula conteúdo truncado/vazio (0 bytes): não deve sobrescrever o .srt original nem deixar .tmp
+    monkeypatch.setattr(srt_mod, "format_srt_content", lambda _segs: "")
+    try:
+        srt_mod.export_srt_file([{"start": 0.0, "end": 2.0, "speaker": "Ana", "text": "teste"}], srt_path)
+        raise AssertionError("export_srt_file deveria falhar para temporário vazio/truncado")
+    except OSError:
+        pass
+
+    assert srt_path.read_text(encoding="utf-8") == original_content
+    assert list(tmp_path.glob("*.tmp")) == []

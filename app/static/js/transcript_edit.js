@@ -3,6 +3,218 @@
 // =========================================================================
 
 let transcriptEdits = {};
+let lastTranscriptBatchId = null;
+let isTranscriptBatchBusy = false;
+
+function syncTranscriptFeedbackStrip() {
+    const strip = document.getElementById("transcript-feedback-strip");
+    const glossaryEl = document.getElementById("glossary-suggestions");
+    const undoBtn = document.getElementById("btn-transcript-undo-batch");
+    const hasGlossary = Boolean(glossaryEl && glossaryEl.children.length > 0);
+    const hasBatch = Boolean(lastTranscriptBatchId);
+    if (glossaryEl) {
+        glossaryEl.style.display = hasGlossary ? "flex" : "none";
+    }
+    if (undoBtn) {
+        undoBtn.hidden = !hasBatch;
+    }
+    if (strip) {
+        strip.hidden = !(hasGlossary || hasBatch);
+    }
+}
+
+function resetTranscriptReplaceState() {
+    lastTranscriptBatchId = null;
+    isTranscriptBatchBusy = false;
+    syncTranscriptFeedbackStrip();
+}
+
+function setTranscriptReplaceOpen(open, { restoreFocus = false } = {}) {
+    const replaceRow = document.getElementById("transcript-replace-row");
+    const toggleBtn = document.getElementById("btn-toggle-transcript-replace");
+    const searchInp = document.getElementById("transcript-search-input");
+    const replaceInp = document.getElementById("transcript-replace-input");
+    if (!replaceRow || !toggleBtn) return;
+
+    const isOpen = Boolean(open);
+    replaceRow.hidden = !isOpen;
+    toggleBtn.setAttribute("aria-pressed", isOpen ? "true" : "false");
+    toggleBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+
+    if (searchInp) {
+        searchInp.placeholder = isOpen ? "Localizar na legenda" : "Digite uma palavra ou frase";
+    }
+    if (typeof renderTranscriptResults === "function") {
+        renderTranscriptResults();
+    }
+    if (isOpen) {
+        if (searchInp && !searchInp.value.trim()) {
+            searchInp.focus();
+        } else if (replaceInp) {
+            replaceInp.focus();
+            replaceInp.select?.();
+        }
+    } else if (restoreFocus) {
+        toggleBtn.focus();
+    }
+}
+
+function _applyTranscriptBatchResponse(reqVideoId, data) {
+    transcriptEdits = data.edits || {};
+    const updatedList = Array.isArray(data.updated_segments) ? data.updated_segments : [];
+    for (let i = 0; i < updatedList.length; i++) {
+        const item = updatedList[i];
+        const idx = Number(item?.index);
+        if (!Number.isInteger(idx) || idx < 0 || !Array.isArray(activeSegments) || idx >= activeSegments.length) {
+            continue;
+        }
+        activeSegments[idx].text = String(item.text ?? "");
+        if (typeof updateTranscriptSegmentIndex === "function") {
+            updateTranscriptSegmentIndex(idx);
+        }
+    }
+    if (typeof data.youtube_description === "string") {
+        const ytDesc = data.youtube_description;
+        const cur = allVideos.find(v => v.id === reqVideoId);
+        if (cur && cur.data) cur.data.youtube_description = ytDesc;
+        if (typeof updatePublishPackDescription === "function") {
+            updatePublishPackDescription(ytDesc);
+        }
+        if (typeof refreshMetadataValidation === "function") {
+            refreshMetadataValidation(reqVideoId);
+        }
+    }
+    showGlossarySuggestions(data.glossary_suggestions || []);
+}
+
+async function executeTranscriptReplaceAll() {
+    if (isTranscriptBatchBusy) return;
+    const reqVideoId = typeof activeVideoId !== "undefined" ? activeVideoId : null;
+    if (!reqVideoId) return;
+
+    const findText = (document.getElementById("transcript-search-input")?.value || "").trim();
+    const replaceText = document.getElementById("transcript-replace-input")?.value || "";
+    const wholeWord = Boolean(document.getElementById("transcript-replace-whole-word")?.checked);
+    const caseSensitive = Boolean(document.getElementById("transcript-replace-case")?.checked);
+    const speaker = document.getElementById("transcript-speaker-filter")?.value || "";
+    const overlapOnly = Boolean(document.getElementById("transcript-overlap-only")?.checked);
+
+    if (!findText) {
+        showToast("Informe o termo que deseja localizar antes de substituir.", { kind: "warn" });
+        document.getElementById("transcript-search-input")?.focus();
+        return;
+    }
+
+    const btn = document.getElementById("btn-transcript-replace-all");
+    const origLabel = btn ? btn.textContent : "Substituir tudo";
+    isTranscriptBatchBusy = true;
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Substituindo...";
+    }
+
+    try {
+        const data = await apiJson(`/api/video/${reqVideoId}/transcript/replace-all`, {
+            method: "POST",
+            body: {
+                find: findText,
+                replace: replaceText,
+                whole_word: wholeWord,
+                case_sensitive: caseSensitive,
+                speaker: speaker || null,
+                overlap_only: overlapOnly,
+            },
+        });
+        if (reqVideoId !== activeVideoId) return;
+
+        const segCount = Number(data.replaced_segments) || 0;
+        const occCount = Number(data.replaced_occurrences) || 0;
+        if (segCount <= 0) {
+            showToast("Nenhuma fala correspondente encontrada para substituir.", { kind: "info" });
+            return;
+        }
+
+        lastTranscriptBatchId = data.batch_id || null;
+        _applyTranscriptBatchResponse(reqVideoId, data);
+        syncTranscriptFeedbackStrip();
+        if (typeof renderTranscriptResults === "function") {
+            renderTranscriptResults();
+        }
+
+        const occLabel = occCount === 1 ? "ocorrência" : "ocorrências";
+        const segLabel = segCount === 1 ? "fala" : "falas";
+        if (typeof showToast === "function") {
+            showToast(`Substituídas ${occCount} ${occLabel} em ${segCount} ${segLabel}.`, {
+                kind: "ok",
+                id: "transcript-batch-replace",
+                durationMs: 8000,
+                actionLabel: lastTranscriptBatchId ? "Desfazer lote" : undefined,
+                onAction: lastTranscriptBatchId ? (toastEl) => undoLastTranscriptBatch(toastEl) : undefined,
+            });
+        }
+    } catch (err) {
+        if (reqVideoId === activeVideoId && typeof showToast === "function") {
+            showToast("Não foi possível substituir na legenda: " + formatApiError(err), { kind: "error" });
+        }
+    } finally {
+        isTranscriptBatchBusy = false;
+        if (btn) {
+            btn.textContent = origLabel;
+        }
+        if (typeof renderTranscriptResults === "function") {
+            renderTranscriptResults();
+        }
+    }
+}
+
+async function undoLastTranscriptBatch(toastEl = null) {
+    if (isTranscriptBatchBusy || !lastTranscriptBatchId) return;
+    const reqVideoId = typeof activeVideoId !== "undefined" ? activeVideoId : null;
+    if (!reqVideoId) return;
+
+    const batchId = lastTranscriptBatchId;
+    const undoBtn = document.getElementById("btn-transcript-undo-batch");
+    const origLabel = undoBtn ? undoBtn.textContent : "Desfazer último lote";
+    isTranscriptBatchBusy = true;
+    if (undoBtn) {
+        undoBtn.disabled = true;
+        undoBtn.textContent = "Desfazendo...";
+    }
+
+    try {
+        const data = await apiJson(`/api/video/${reqVideoId}/transcript/undo-batch`, {
+            method: "POST",
+            body: { batch_id: batchId },
+        });
+        if (reqVideoId !== activeVideoId) return;
+
+        lastTranscriptBatchId = null;
+        _applyTranscriptBatchResponse(reqVideoId, data);
+        syncTranscriptFeedbackStrip();
+        if (typeof renderTranscriptResults === "function") {
+            renderTranscriptResults();
+        }
+        if (typeof dismissToast === "function") {
+            dismissToast(toastEl || "transcript-batch-replace");
+        }
+        const restored = Number(data.restored_segments) || 0;
+        const segLabel = restored === 1 ? "fala restaurada" : "falas restauradas";
+        if (typeof showToast === "function") {
+            showToast(`Lote desfeito: ${restored} ${segLabel}.`, { kind: "ok" });
+        }
+    } catch (err) {
+        if (reqVideoId === activeVideoId && typeof showToast === "function") {
+            showToast("Não foi possível desfazer o lote: " + formatApiError(err), { kind: "error" });
+        }
+    } finally {
+        isTranscriptBatchBusy = false;
+        if (undoBtn) {
+            undoBtn.disabled = false;
+            undoBtn.textContent = origLabel;
+        }
+        syncTranscriptFeedbackStrip();
+    }
+}
 
 function getSegmentEdit(seg, idx) {
     if (idx < 0) return null;
@@ -163,7 +375,7 @@ function showGlossarySuggestions(terms) {
     const el = document.getElementById("glossary-suggestions");
     if (!el) return;
     el.replaceChildren();
-    el.style.display = terms.length ? "block" : "none";
+    el.style.display = terms.length ? "flex" : "none";
     terms.slice(0, 5).forEach(term => {
         const btn = document.createElement("button");
         btn.type = "button";
@@ -185,14 +397,14 @@ function showGlossarySuggestions(terms) {
                         mode: "remove",
                         siblingSelector: "button",
                         afterMutate: () => {
-                            if (!el.children.length) el.style.display = "none";
+                            syncTranscriptFeedbackStrip();
                         },
-                        fallbacks: ["#btn-toggle-transcript", "#transcript-search-input", "#content-panel"],
+                        fallbacks: ["#btn-toggle-transcript-replace", "#transcript-search-input", "#content-panel"],
                         preventScroll: true,
                     });
                 } else {
                     btn.remove();
-                    if (!el.children.length) el.style.display = "none";
+                    syncTranscriptFeedbackStrip();
                 }
             } catch (err) {
                 delete btn.dataset.saving;
@@ -203,4 +415,5 @@ function showGlossarySuggestions(terms) {
         });
         el.appendChild(btn);
     });
+    syncTranscriptFeedbackStrip();
 }
