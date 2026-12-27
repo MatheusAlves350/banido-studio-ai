@@ -4,6 +4,8 @@ let batchJobId = null;
 let batchPoll = null;
 let batchPollActive = false;
 let batchPollInFlight = false;
+const BATCH_POLL_MAX_ERRORS = 5;
+let batchPollErrors = 0;
 
 function clearBatchPollTimer() {
     if (batchPoll) {
@@ -14,6 +16,7 @@ function clearBatchPollTimer() {
 
 function stopBatchCutPolling() {
     batchPollActive = false;
+    batchPollErrors = 0;
     clearBatchPollTimer();
 }
 
@@ -32,6 +35,7 @@ function resetBatchCards() {
 
 function resetBatchCutState() {
     stopBatchCutPolling();
+    batchPollErrors = 0;
     batchJobId = null;
     batchCards = [];
     const box = document.getElementById("batch-cut-status");
@@ -118,6 +122,7 @@ async function startBatchCut() {
         });
         if (reqVideoId !== activeVideoId) return;
         batchJobId = data.job_id;
+        batchPollErrors = 0;
         renderBatchStatus(data);
         if (data.state === "running") {
             batchPollActive = true;
@@ -140,6 +145,7 @@ async function pollBatchCut() {
     try {
         const data = await apiJson(`/api/cut/batch/${reqJobId}`);
         if (reqJobId !== batchJobId) return;
+        batchPollErrors = 0;
         renderBatchStatus(data);
         if (data.state !== "running") {
             stopBatchCutPolling();
@@ -147,9 +153,12 @@ async function pollBatchCut() {
         }
     } catch (e) {
         if (reqJobId !== batchJobId) return;
-        stopBatchCutPolling();
-        updateBatchButton();
-        showToast("Erro ao acompanhar a fila de cortes: " + formatApiError(e), { kind: "error" });
+        batchPollErrors += 1;
+        if (e?.status === 404 || batchPollErrors >= BATCH_POLL_MAX_ERRORS) {
+            stopBatchCutPolling();
+            updateBatchButton();
+            showToast("Erro ao acompanhar a fila de cortes: " + formatApiError(e), { kind: "error" });
+        }
     } finally {
         batchPollInFlight = false;
         if (batchPollActive && reqJobId === batchJobId) {
