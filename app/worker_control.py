@@ -251,18 +251,127 @@ def _run_voice_harvest_subprocess(
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def _compute_voice_batch_timeout(
+    item_count: int,
+    *,
+    base_timeout: int = 240,
+    per_item_sec: int = 60,
+    max_timeout: int = 900,
+) -> int:
+    """Calcula timeout proporcional ao número de amigos com limite superior seguro."""
+    extra = max(0, int(item_count) - 1) * per_item_sec
+    return min(max_timeout, base_timeout + extra)
+
+
+def _run_voice_harvest_batch_subprocess(
+    mkv_path: Path,
+    segments: list[dict[str, Any]],
+    assignments: list[tuple[str, str]],
+    max_samples: int = 3,
+    video_id: int | None = None,
+    timeout: int | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Executa a coleta de amostras de vários amigos em um único subprocesso isolado,
+    gravando os segmentos uma única vez e reaproveitando o carregamento do SpeechBrain.
+    """
+    if not assignments:
+        return []
+
+    python_exe = str(VENV_PYTHON) if VENV_PYTHON.exists() else sys.executable
+    tmp_dir = Path(tempfile.mkdtemp(prefix="banido_harvest_batch_ipc_"))
+    input_file = tmp_dir / "input.json"
+    output_file = tmp_dir / "output.json"
+    effective_timeout = (
+        int(timeout)
+        if timeout is not None
+        else _compute_voice_batch_timeout(len(assignments), base_timeout=240, per_item_sec=60, max_timeout=900)
+    )
+    try:
+        payload = {
+            "mkv_path": str(mkv_path),
+            "segments": segments,
+            "assignments": [{"speaker_tag": tag, "friend_name": name} for tag, name in assignments],
+            "max_samples": int(max_samples),
+            "video_id": int(video_id) if video_id is not None else None,
+        }
+        input_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        cmd = [
+            python_exe,
+            "-u",
+            "-m",
+            "app.voice_bank",
+            "--mode",
+            "friend-batch",
+            "--input-json",
+            str(input_file),
+            "--output-json",
+            str(output_file),
+        ]
+        run_kwargs: dict[str, Any] = {
+            "cwd": str(PROJECT_ROOT),
+            "env": _build_worker_env(),
+            "capture_output": True,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "timeout": effective_timeout,
+        }
+
+        res = run_silent_tree(cmd, **run_kwargs)
+        if res.returncode != 0:
+            err_msg = (res.stderr or res.stdout or "").strip()[-400:]
+            raise RuntimeError(f"Subprocesso de voz em lote falhou (código {res.returncode}): {err_msg}")
+
+        if output_file.is_file():
+            out_data = json.loads(output_file.read_text(encoding="utf-8"))
+            items = out_data.get("items")
+            if isinstance(items, list):
+                return items
+
+        return [
+            {
+                "speaker_tag": tag,
+                "friend_name": name,
+                "ok": True,
+                "result": {"friend": name, "samples_saved": []},
+                "error": None,
+            }
+            for tag, name in assignments
+        ]
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def _run_voice_rebuild_subprocess(
     friend_name: str | None = None,
-    timeout: int = 360,
+    timeout: int | None = None,
+    friend_names: list[str] | None = None,
 ) -> dict[str, Any]:
     """
     Executa o recálculo completo dos embeddings a partir dos arquivos .wav em vozes_amigos/
     em um subprocesso isolado, liberando memória PyTorch/CUDA ao finalizar.
     """
+    clean_names = [str(n).strip() for n in (friend_names or []) if str(n or "").strip()]
+    if friend_name and str(friend_name).strip():
+        fn = str(friend_name).strip()
+        if fn not in clean_names:
+            clean_names.insert(0, fn)
+
     python_exe = str(VENV_PYTHON) if VENV_PYTHON.exists() else sys.executable
     cmd = [python_exe, "-u", "-m", "app.voice_bank", "--mode", "rebuild"]
-    if friend_name:
-        cmd.extend(["--friend-name", friend_name])
+    for name in clean_names:
+        cmd.extend(["--friend-name", name])
+
+    effective_timeout = (
+        int(timeout)
+        if timeout is not None
+        else (
+            _compute_voice_batch_timeout(len(clean_names), base_timeout=360, per_item_sec=60, max_timeout=900)
+            if len(clean_names) > 1
+            else 360
+        )
+    )
 
     run_kwargs: dict[str, Any] = {
         "cwd": str(PROJECT_ROOT),
@@ -271,7 +380,7 @@ def _run_voice_rebuild_subprocess(
         "text": True,
         "encoding": "utf-8",
         "errors": "replace",
-        "timeout": timeout,
+        "timeout": effective_timeout,
     }
 
     res = run_silent_tree(cmd, **run_kwargs)
