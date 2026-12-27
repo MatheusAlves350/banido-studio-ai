@@ -27,6 +27,15 @@ from pathlib import Path
 from typing import Any
 
 from app import obs_fixer
+from app.windows_probe import is_any_process_running
+
+_OBS_PROCESS_NAMES = ("obs64.exe", "obs32.exe")
+
+
+def _is_obs_running() -> bool:
+    """Verifica via API Win32 Toolhelp32 se o OBS Studio está aberto."""
+    return is_any_process_running(_OBS_PROCESS_NAMES)
+
 
 # Funções que cada fonte de áudio pode ter.
 ROLE_MIC, ROLE_DISCORD, ROLE_GAME, ROLE_DESKTOP, ROLE_SOUNDPAD, ROLE_KEEP = (
@@ -460,7 +469,7 @@ def read_state() -> dict[str, Any]:
     base = {
         "layouts": LAYOUTS,
         "roles": ROLES,
-        "obs_running": obs_fixer._is_obs_running(),
+        "obs_running": _is_obs_running(),
         "can_undo": bool(_last_backup(scene)) if scene else False,
     }
     if not scene:
@@ -551,7 +560,7 @@ def apply(
     """Grava o plano no arquivo de cenas e no basic.ini do perfil ativo. Nada é gravado sem confirm=True."""
     if not confirm:
         raise ObsPanelError("Confirme para aplicar. Nada foi alterado.")
-    if obs_fixer._is_obs_running():
+    if _is_obs_running():
         raise ObsPanelError(
             "O OBS está aberto. Feche o OBS e tente de novo: se ele estiver aberto, "
             "as suas alterações são desfeitas quando ele fecha.",
@@ -657,7 +666,7 @@ def undo(confirm: bool) -> dict[str, Any]:
     """Restaura a última cópia de segurança (cena e basic.ini conjunto, se existir)."""
     if not confirm:
         raise ObsPanelError("Confirme para desfazer. Nada foi alterado.")
-    if obs_fixer._is_obs_running():
+    if _is_obs_running():
         raise ObsPanelError("O OBS está aberto. Feche o OBS e tente de novo.", 409)
     scene = _scene_file()
     if not scene:
