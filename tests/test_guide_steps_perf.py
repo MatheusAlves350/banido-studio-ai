@@ -642,3 +642,525 @@ def test_guide_steps_observer_isolation_idempotency_and_transitions():
     # Clique no passo 1 rola até step-setup e foca custom-game-input
     assert out["navAfterClickStep1"]["scrollCalls"] == [{"id": "step-setup", "opts": {"block": "start"}}]
     assert out["navAfterClickStep1"]["focusCalls"] == ["custom-game-input"]
+
+
+def test_completed_video_opens_next_actionable_tab_and_preserves_manual_tab():
+    guide_js = (STATIC_DIR / "guide.js").read_text(encoding="utf-8")
+    pacote_js = (STATIC_DIR / "pacote.js").read_text(encoding="utf-8")
+    videos_js = (STATIC_DIR / "js" / "videos.js").read_text(encoding="utf-8")
+
+    script = (
+        r"""
+        const docListeners = {};
+        const tabChangeEvents = [];
+        const byId = new Map();
+
+        class MiniNode {
+            constructor(tag, id = "") {
+                this.tagName = tag.toUpperCase();
+                this.id = id;
+                this.children = [];
+                this.parentNode = null;
+                this._classes = new Set();
+                this.dataset = {};
+                this.attributes = {};
+                this.style = {};
+                this.hidden = false;
+                this.disabled = false;
+                this.tabIndex = 0;
+                this.value = "";
+                this.textContent = "";
+                this.innerText = "";
+                this.innerHTML = "";
+                this.src = "";
+                this._listeners = {};
+                const self = this;
+                this.classList = {
+                    contains(c) { return self._classes.has(c); },
+                    add(...cs) { cs.forEach(c => self._classes.add(c)); },
+                    remove(...cs) { cs.forEach(c => self._classes.delete(c)); },
+                    toggle(c, force) {
+                        const on = force === undefined ? !self._classes.has(c) : Boolean(force);
+                        if (on) self._classes.add(c);
+                        else self._classes.delete(c);
+                        return on;
+                    },
+                };
+            }
+            setAttribute(k, v) { this.attributes[k] = String(v); }
+            getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null; }
+            hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attributes, k); }
+            removeAttribute(k) { delete this.attributes[k]; }
+            appendChild(child) {
+                child.parentNode = this;
+                this.children.push(child);
+                return child;
+            }
+            replaceChildren(...nodes) {
+                this.children.forEach(c => { c.parentNode = null; });
+                this.children = [];
+                nodes.forEach(n => this.appendChild(n));
+            }
+            contains(node) {
+                let cur = node;
+                while (cur) {
+                    if (cur === this) return true;
+                    cur = cur.parentNode;
+                }
+                return false;
+            }
+            matches(sel) {
+                if (sel.startsWith(".")) return this._classes.has(sel.slice(1));
+                return false;
+            }
+            closest(sel) {
+                let cur = this;
+                while (cur) {
+                    if (cur.matches(sel)) return cur;
+                    cur = cur.parentNode;
+                }
+                return null;
+            }
+            querySelector(sel) {
+                if (sel === "input") return new MiniNode("input");
+                return this.querySelectorAll(sel)[0] || null;
+            }
+            querySelectorAll(sel) {
+                const out = [];
+                const visit = (node) => {
+                    for (const c of node.children) {
+                        if (c.matches(sel)) out.push(c);
+                        visit(c);
+                    }
+                };
+                visit(this);
+                return out;
+            }
+            addEventListener(type, fn) {
+                if (!this._listeners[type]) this._listeners[type] = [];
+                this._listeners[type].push(fn);
+            }
+            dispatchEvent(ev) {
+                if (!ev.target) ev.target = this;
+                ev.currentTarget = this;
+                for (const fn of this._listeners[ev.type] || []) fn(ev);
+                if (ev.bubbles) {
+                    if (this.parentNode) {
+                        this.parentNode.dispatchEvent(ev);
+                    } else {
+                        for (const fn of docListeners[ev.type] || []) fn(ev);
+                    }
+                }
+            }
+            scrollIntoView() {}
+            focus() {}
+        }
+
+        const reg = (tag, id, cls = []) => {
+            const el = new MiniNode(tag, id);
+            cls.forEach(c => el._classes.add(c));
+            if (id) byId.set(id, el);
+            return el;
+        };
+
+        // Elementos mínimos da página
+        reg("div", "empty-state");
+        const ws = reg("div", "video-workspace", ["video-workspace"]);
+        ws.style.display = "none";
+
+        const videoList = reg("div", "video-list");
+        const videoItem = reg("div", "video-item-1", ["video-item"]);
+        videoList.appendChild(videoItem);
+
+        const nav = reg("nav", "flow-steps", ["flow-steps"]);
+        const stepButtons = [
+            { step: "1", target: "step-setup" },
+            { step: "2", target: "step-setup" },
+            { step: "3", tab: "tab-vozes" },
+            { step: "4", tab: "tab-publicar" },
+        ].map(cfg => {
+            const b = reg("button", "", ["flow-step"]);
+            b.dataset.step = cfg.step;
+            if (cfg.target) b.dataset.target = cfg.target;
+            if (cfg.tab) b.dataset.tab = cfg.tab;
+            nav.appendChild(b);
+            return b;
+        });
+        ws.appendChild(nav);
+
+        reg("input", "custom-game-input");
+        reg("div", "active-video-header");
+        reg("div", "normalize-on-process-hint");
+        reg("button", "btn-remove-audio-backup");
+        reg("div", "progress-msg");
+        reg("div", "progress-pct");
+        reg("progress", "progress-bar");
+        reg("div", "progress-meta");
+        reg("button", "btn-resume-paused");
+        const progress = reg("div", "progress-container");
+        progress.style.display = "none";
+        const errorContainer = reg("div", "error-container");
+        errorContainer.style.display = "none";
+        const results = reg("div", "results-container");
+        results.style.display = "none";
+        reg("button", "btn-start-process");
+        reg("button", "btn-normalize-audio");
+        reg("button", "btn-reanalyze-ai");
+        reg("button", "btn-reset-process");
+        reg("div", "console-card");
+        reg("pre", "console-output");
+        reg("span", "console-job-badge");
+        reg("input", "chk-autoscroll");
+        reg("button", "btn-summary-view-log");
+        reg("div", "ai-warning-box");
+        reg("div", "ai-warning-text");
+        reg("div", "games-summary-card");
+        reg("span", "detected-main-game");
+        reg("span", "detected-other-games-wrap");
+        reg("span", "detected-other-games-list");
+        reg("img", "mosaic-img");
+        reg("div", "title-options-list");
+        reg("input", "custom-title-input");
+        reg("textarea", "pack-desc");
+        reg("textarea", "pack-tags");
+        reg("textarea", "pack-chapters");
+        reg("span", "pack-title-count");
+        reg("span", "pack-desc-count");
+        reg("span", "pack-tags-count");
+        reg("span", "pack-chapters-count");
+        reg("div", "pack-empty");
+
+        const tabsWrap = reg("div", "tabs-wrap", ["tabs"]);
+        const tabIds = [
+            ["tab-btn-titulo", "tab-titulo"],
+            ["tab-btn-vozes", "tab-vozes"],
+            ["tab-btn-momentos", "tab-momentos"],
+            ["tab-btn-publicar", "tab-publicar"],
+            ["tab-btn-transcricao", "tab-transcricao"],
+            ["tab-btn-avancado", "tab-avancado"],
+        ];
+        const tabButtons = [];
+        const tabPanels = {};
+        for (const [btnId, panelId] of tabIds) {
+            const btn = reg("button", btnId, ["tab"]);
+            btn.setAttribute("role", "tab");
+            btn.setAttribute("aria-controls", panelId);
+            btn.setAttribute("aria-selected", panelId === "tab-titulo" ? "true" : "false");
+            if (panelId === "tab-vozes") {
+                const countSpan = reg("span", "tab-count-vozes", ["tab-count"]);
+                btn.appendChild(countSpan);
+            }
+            tabsWrap.appendChild(btn);
+            tabButtons.push(btn);
+
+            const panel = reg("div", panelId, ["tab-panel"]);
+            panel.setAttribute("role", "tabpanel");
+            panel.hidden = panelId === "tab-titulo" ? false : "until-found";
+            results.appendChild(panel);
+            tabPanels[panelId] = panel;
+        }
+        const speakersGrid = reg("div", "speakers-grid");
+        tabPanels["tab-vozes"].appendChild(speakersGrid);
+        results.appendChild(tabsWrap);
+        ws.appendChild(progress);
+        ws.appendChild(results);
+
+        global.MutationObserver = class {
+            observe() {}
+            disconnect() {}
+        };
+        global.HTMLElement = { prototype: {} };
+        global.CustomEvent = function CustomEvent(type, init = {}) {
+            return { type, bubbles: Boolean(init.bubbles), detail: init.detail };
+        };
+        global.Event = function Event(type, init = {}) {
+            return { type, bubbles: Boolean(init.bubbles) };
+        };
+        global.window = global;
+        global.scrollIntoViewRespectingMotion = () => {};
+        global.setTimeout = () => 1;
+        global.clearTimeout = () => {};
+        global.document = {
+            hidden: false,
+            getElementById(id) { return byId.get(id) || null; },
+            querySelector(sel) {
+                if (sel === ".tabs") return tabsWrap;
+                return null;
+            },
+            querySelectorAll(sel) {
+                if (sel === '.tabs [role="tab"]') return tabButtons;
+                return [];
+            },
+            createElement(tag) { return new MiniNode(tag); },
+            addEventListener(type, fn) {
+                if (!docListeners[type]) docListeners[type] = [];
+                docListeners[type].push(fn);
+            },
+        };
+
+        // Globais esperados por videos.js e pacote.js
+        global.allVideos = [];
+        global.activeVideoId = null;
+        global.pollInterval = null;
+        global.lastRawLogText = "";
+        global.activeKnownFriends = [];
+        global.transcriptEdits = {};
+        global.STATUS_LABELS = { completed: "Concluído", processing: "Processando", error: "Erro", unprocessed: "Novo" };
+        global.escapeHtml = (s) => String(s ?? "");
+        global.describeRecording = (f) => ({ title: f, when: "" });
+        global.revokeAllPreviewUrls = () => {};
+        global.syncActiveVideoListSelection = () => {};
+        global.syncGameSelectorInput = (g) => { byId.get("custom-game-input").value = g || ""; };
+        global.updateVideoListRowById = () => {};
+        global.applyWorkspaceLayoutForStatus = () => {};
+        global.setConsoleExpanded = () => {};
+        global.formatConsoleJobBadge = () => "";
+        global.formatDuration = () => "0s";
+        global.pollServerStatus = () => {};
+        global.loadGameHistory = () => {};
+        global.refreshTokenEstimate = () => {};
+        global.renderHighlights = () => {};
+        global.renderChapters = () => {};
+        global.renderTopics = () => {};
+        global.showGlossarySuggestions = () => {};
+        global.setupTranscriptExplorer = () => {};
+        global.updateStatusBadge = (el, opts) => { el.textContent = opts.text || ""; };
+        global.renderSpeakers = (videoId, data) => {
+            const count = Number(data && data.pending_voice_count) || 0;
+            const cards = [];
+            for (let i = 0; i < count; i += 1) {
+                const card = new MiniNode("div");
+                const badge = new MiniNode("span");
+                badge._classes.add("speaker-suggestion");
+                card.appendChild(badge);
+                cards.push(card);
+            }
+            speakersGrid.replaceChildren(...cards);
+        };
+
+        const videosById = {
+            1: {
+                id: 1,
+                filename: "video_com_vozes.mkv",
+                status: "completed",
+                size_gb: 2.5,
+                game_name: "Overwatch 2",
+                data: {
+                    pending_voice_count: 2,
+                    title_options: ["Ranqueada caótica com a galera"],
+                    youtube_description: "Descrição vídeo 1",
+                    youtube_tags_csv: "overwatch,ranked",
+                    chapters: [{ timestamp: "00:00:00", title: "Início" }],
+                },
+            },
+            2: {
+                id: 2,
+                filename: "video_sem_vozes.mkv",
+                status: "completed",
+                size_gb: 1.8,
+                game_name: "Valorant",
+                data: {
+                    pending_voice_count: 0,
+                    title_options: ["Treino Ascent perfeito"],
+                    youtube_description: "Descrição vídeo 2",
+                    youtube_tags_csv: "valorant,ascent",
+                    chapters: [
+                        { timestamp: "00:00:00", title: "Aquecimento" },
+                        { timestamp: "00:10:00", title: "Partida" },
+                        { timestamp: "00:25:00", title: "Clutch final" },
+                    ],
+                },
+            },
+            3: {
+                id: 3,
+                filename: "video_processando_vozes.mkv",
+                status: "processing",
+                size_gb: 3.1,
+                game_name: "CS2",
+                data: {
+                    pending_voice_count: 1,
+                    title_options: ["Mirage no limite"],
+                    youtube_description: "Descrição vídeo 3",
+                    youtube_tags_csv: "cs2,mirage",
+                    chapters: [],
+                },
+            },
+            4: {
+                id: 4,
+                filename: "video_processando_pronto.mkv",
+                status: "processing",
+                size_gb: 2.0,
+                game_name: "Podcast",
+                data: {
+                    pending_voice_count: 0,
+                    title_options: ["Episódio 14"],
+                    youtube_description: "Descrição vídeo 4",
+                    youtube_tags_csv: "podcast,ep14",
+                    chapters: [{ timestamp: "00:00:00", title: "Abertura" }],
+                },
+            },
+        };
+
+        global.apiJson = async (url) => {
+            const logMatch = url.match(/^\/api\/logs\/video\/(\d+)/);
+            if (logMatch) return { has_job: false };
+            const vidMatch = url.match(/^\/api\/video\/(\d+)/);
+            if (vidMatch) {
+                const v = videosById[Number(vidMatch[1])];
+                return JSON.parse(JSON.stringify(v));
+            }
+            throw new Error("Unexpected URL: " + url);
+        };
+        """
+        + "\n"
+        + guide_js
+        + "\n"
+        + pacote_js
+        + "\n"
+        + videos_js
+        + r"""
+        document.addEventListener("guide:tabchange", (e) => {
+            tabChangeEvents.push(e.detail && e.detail.panelId);
+        });
+
+        for (const fn of docListeners.DOMContentLoaded || []) fn();
+
+        function activeTabSnapshot() {
+            const selected = tabButtons.find(b => b.getAttribute("aria-selected") === "true");
+            const currentStep = stepButtons.find(b => b.classList.contains("is-current"));
+            return {
+                tabId: selected ? selected.getAttribute("aria-controls") : null,
+                vozesAriaSelected: byId.get("tab-btn-vozes").getAttribute("aria-selected"),
+                vozesHidden: byId.get("tab-vozes").hidden,
+                publicarAriaSelected: byId.get("tab-btn-publicar").getAttribute("aria-selected"),
+                publicarHidden: byId.get("tab-publicar").hidden,
+                tituloHidden: byId.get("tab-titulo").hidden,
+                countVozes: byId.get("tab-count-vozes").textContent,
+                currentStep: currentStep ? currentStep.dataset.step : null,
+                packDesc: byId.get("pack-desc").value,
+                packTags: byId.get("pack-tags").value,
+                packTitleCount: byId.get("pack-title-count").textContent,
+            };
+        }
+
+        (async () => {
+            // 1. Vídeo concluído com vozes pendentes -> abre tab-vozes
+            tabChangeEvents.length = 0;
+            await selectVideo(1);
+            const afterVideoWithVoices = {
+                snap: activeTabSnapshot(),
+                events: tabChangeEvents.slice(),
+            };
+
+            // 2. Clicar em .video-item na barra lateral não força mais tab-titulo
+            tabChangeEvents.length = 0;
+            videoItem.dispatchEvent({ type: "click", bubbles: true });
+            const afterSidebarClickOnly = {
+                tabId: activeTabSnapshot().tabId,
+                events: tabChangeEvents.slice(),
+            };
+
+            // 3. Trocar manualmente para Resumo e re-renderizar o mesmo vídeo (ex.: confirmar 1 voz) preserva Resumo
+            byId.get("tab-btn-titulo").dispatchEvent({ type: "click" });
+            videosById[1].data.pending_voice_count = 1;
+            await fetchVideoDetails(1, true);
+            const afterSameVideoRefresh = activeTabSnapshot();
+
+            // 4. Trocar manualmente para Legenda e chamar selectVideo(1) no mesmo vídeo (ex.: applyRename) preserva Legenda
+            byId.get("tab-btn-transcricao").dispatchEvent({ type: "click" });
+            await selectVideo(1);
+            const afterSameVideoReselect = activeTabSnapshot();
+
+            // 5. Trocar para vídeo concluído sem vozes pendentes -> abre tab-publicar e sincroniza pacote.js
+            tabChangeEvents.length = 0;
+            await selectVideo(2);
+            const afterVideoNoVoices = {
+                snap: activeTabSnapshot(),
+                events: tabChangeEvents.slice(),
+            };
+
+            // 6. Vídeo em processamento conclui na tela com 1 voz pendente -> muda para tab-vozes
+            await selectVideo(3);
+            byId.get("tab-btn-titulo").dispatchEvent({ type: "click" });
+            videosById[3].status = "completed";
+            tabChangeEvents.length = 0;
+            await fetchVideoDetails(3, false);
+            const afterProcessingDoneWithVoices = {
+                snap: activeTabSnapshot(),
+                events: tabChangeEvents.slice(),
+            };
+
+            // 7. Vídeo em processamento conclui na tela sem vozes pendentes -> muda para tab-publicar
+            await selectVideo(4);
+            videosById[4].status = "completed";
+            tabChangeEvents.length = 0;
+            await fetchVideoDetails(4, false);
+            const afterProcessingDoneNoVoices = {
+                snap: activeTabSnapshot(),
+                events: tabChangeEvents.slice(),
+            };
+
+            console.log(JSON.stringify({
+                afterVideoWithVoices,
+                afterSidebarClickOnly,
+                afterSameVideoRefresh,
+                afterSameVideoReselect,
+                afterVideoNoVoices,
+                afterProcessingDoneWithVoices,
+                afterProcessingDoneNoVoices,
+            }));
+        })().catch((err) => {
+            console.error(err);
+            process.exit(1);
+        });
+        """
+    )
+
+    out = _run_node(script)
+
+    # 1. Vídeo concluído com 2 vozes pendentes abre Vozes diretamente
+    v1 = out["afterVideoWithVoices"]
+    assert v1["snap"]["tabId"] == "tab-vozes"
+    assert v1["snap"]["vozesAriaSelected"] == "true"
+    assert v1["snap"]["vozesHidden"] is False
+    assert v1["snap"]["tituloHidden"] == "until-found"
+    assert v1["snap"]["countVozes"] == "2"
+    assert v1["snap"]["currentStep"] == "3"
+    assert v1["events"] == ["tab-vozes"]
+
+    # 2. Clique em .video-item não força mais tab-titulo
+    assert out["afterSidebarClickOnly"]["tabId"] == "tab-vozes"
+    assert out["afterSidebarClickOnly"]["events"] == []
+
+    # 3. Re-renderização no mesmo vídeo preserva aba escolhida manualmente (Resumo)
+    assert out["afterSameVideoRefresh"]["tabId"] == "tab-titulo"
+    assert out["afterSameVideoRefresh"]["tituloHidden"] is False
+
+    # 4. Re-selecionar o mesmo vídeo (ex.: após renomear) preserva aba escolhida manualmente (Legenda)
+    assert out["afterSameVideoReselect"]["tabId"] == "tab-transcricao"
+
+    # 5. Vídeo concluído sem vozes pendentes abre Publicar e sincroniza o pacote via guide:tabchange
+    v2 = out["afterVideoNoVoices"]
+    assert v2["snap"]["tabId"] == "tab-publicar"
+    assert v2["snap"]["publicarAriaSelected"] == "true"
+    assert v2["snap"]["publicarHidden"] is False
+    assert v2["snap"]["countVozes"] == ""
+    assert v2["snap"]["currentStep"] == "4"
+    assert v2["snap"]["packDesc"] == "Descrição vídeo 2"
+    assert v2["snap"]["packTags"] == "valorant,ascent"
+    assert v2["snap"]["packTitleCount"] == "22 / 100"
+    assert v2["events"] == ["tab-publicar"]
+
+    # 6. Transição processing -> completed com vozes pendentes abre Vozes
+    v3 = out["afterProcessingDoneWithVoices"]
+    assert v3["snap"]["tabId"] == "tab-vozes"
+    assert v3["snap"]["countVozes"] == "1"
+    assert v3["snap"]["currentStep"] == "3"
+    assert v3["events"] == ["tab-vozes"]
+
+    # 7. Transição processing -> completed sem vozes pendentes abre Publicar
+    v4 = out["afterProcessingDoneNoVoices"]
+    assert v4["snap"]["tabId"] == "tab-publicar"
+    assert v4["snap"]["currentStep"] == "4"
+    assert v4["snap"]["packDesc"] == "Descrição vídeo 4"
+    assert v4["events"] == ["tab-publicar"]
