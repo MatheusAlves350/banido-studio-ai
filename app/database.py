@@ -140,6 +140,7 @@ def init_db():
     existing_job_cols = {row["name"] for row in c.fetchall()}
     if "eta_sec" not in existing_job_cols:
         c.execute("ALTER TABLE job_history ADD COLUMN eta_sec REAL DEFAULT NULL")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_job_history_video_id_id ON job_history (video_id, id DESC)")
 
     # Popular histórico de jogos com padrões + jogos já presentes na tabela videos
     now = now_str()
