@@ -246,7 +246,8 @@
       "voiceCleanupPlan",
       "voiceCleanupSelectedFriend",
       "waitForServerAndReload",
-      "wasBatchAudioRunning"
+      "wasBatchAudioRunning",
+      "withButtonBusy"
     ]
   },
   "overrides": [
