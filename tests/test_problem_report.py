@@ -264,3 +264,106 @@ def test_zip_preserva_versoes_nvidia_quatro_numeros_sem_disparar_report_blocked(
     assert "nvidia-cublas-cu12 `12.1.3.1`" in arquivos["diagnostico.txt"]
     assert "<IP>" not in arquivos["ambiente.txt"]
     assert pr.scan_for_leaks(arquivos) == []
+
+
+def test_endpoint_zip_com_job_id_antigo_inclui_execucao_log_e_queda_sanitizados(ambiente):
+    from fastapi.testclient import TestClient
+    import app.main as m
+
+    job_antigo = db.create_job_record(
+        video_id=10, filename="gravacao_antiga.mkv", engine="gemini", model="gemini-2.5-flash"
+    )
+    log_antigo = Path(job_antigo["log_file"])
+    log_antigo.write_text(
+        "[10:00:00] [WHISPER] Marcador antigo exclusivo\n"
+        "[10:00:01] [FALA #0001] [00:00:01 -> 00:00:04] [Host]: fala secreta antiga\n"
+        f"Chave antiga: {CHAVE_GOOGLE} em C:\\Users\\Maria\\Videos\\gravacao_antiga.mkv\n",
+        encoding="utf-8",
+    )
+    db.finish_job_record(
+        job_antigo["job_id"],
+        status="error",
+        last_step="Falha antiga na IA",
+        error_detail="erro_exclusivo_antigo",
+    )
+    queda_antiga = ambiente["logs"] / f"job_{job_antigo['job_id']}_crash_report.txt"
+    queda_antiga.write_text(
+        f"Queda antiga 0xC0000409 em {ambiente['base']}\\models\n",
+        encoding="utf-8",
+    )
+
+    # Envelhece log (>24h) e relatório de queda (>7d)
+    ha_10_dias = time.time() - 10 * 24 * 3600
+    os.utime(log_antigo, (ha_10_dias, ha_10_dias))
+    os.utime(queda_antiga, (ha_10_dias, ha_10_dias))
+
+    # Cria execução mais recente com log grande (>2 MB) para validar prioridade no orçamento
+    job_novo = db.create_job_record(video_id=20, filename="gravacao_nova.mkv", engine="nvidia", model="llama-3")
+    Path(job_novo["log_file"]).write_text("linha_nova\n" * 300_000, encoding="utf-8")
+    db.finish_job_record(
+        job_novo["job_id"],
+        status="completed",
+        last_step="Concluído recente",
+        error_detail="",
+    )
+
+    client = TestClient(m.app)
+    token = re.search(r'<meta name="banido-token" content="([^"]+)">', client.get("/").text).group(1)
+
+    r = client.get(
+        f"/api/diagnostics/package?job_id={job_antigo['job_id']}",
+        headers={"X-Banido-Token": token},
+    )
+    assert r.status_code == 200
+    arquivos = _conteudo(r.content)
+
+    assert f"Job:** #{job_antigo['job_id']}" in arquivos["diagnostico.txt"]
+    assert "erro_exclusivo_antigo" in arquivos["diagnostico.txt"]
+    assert f"Job:** #{job_novo['job_id']}" not in arquivos["diagnostico.txt"]
+
+    chave_log_antigo = f"logs/job_{job_antigo['job_id']}.log"
+    chave_queda_antiga = f"queda/job_{job_antigo['job_id']}_crash_report.txt"
+    assert chave_log_antigo in arquivos
+    assert "Marcador antigo exclusivo" in arquivos[chave_log_antigo]
+    assert "fala secreta antiga" not in arquivos[chave_log_antigo]
+    assert CHAVE_GOOGLE not in arquivos[chave_log_antigo]
+    assert "Maria" not in arquivos[chave_log_antigo]
+    assert "gravacao_antiga" not in arquivos[chave_log_antigo]
+    assert chave_queda_antiga in arquivos
+    assert "0xC0000409" in arquivos[chave_queda_antiga]
+    assert str(ambiente["base"]) not in arquivos[chave_queda_antiga]
+
+    total_logs_bytes = sum(len(v.encode("utf-8")) for k, v in arquivos.items() if k.startswith("logs/"))
+    assert total_logs_bytes <= pr.MAX_LOG_BYTES_TOTAL + 512
+    assert pr.scan_for_leaks(arquivos) == []
+
+    # Sem parâmetros, mantém comportamento padrão (execução mais recente)
+    r_default = client.get("/api/diagnostics/package", headers={"X-Banido-Token": token})
+    assert r_default.status_code == 200
+    arquivos_default = _conteudo(r_default.content)
+    assert f"Job:** #{job_novo['job_id']}" in arquivos_default["diagnostico.txt"]
+    assert chave_log_antigo not in arquivos_default
+
+
+def test_endpoint_zip_com_video_id_seleciona_ultima_execucao_do_video(ambiente):
+    from fastapi.testclient import TestClient
+    import app.main as m
+
+    job_v1 = db.create_job_record(video_id=101, filename="video_a.mkv", engine="gemini", model="gemini-2.5-flash")
+    Path(job_v1["log_file"]).write_text("log_video_101\n", encoding="utf-8")
+    db.finish_job_record(job_v1["job_id"], status="error", last_step="Falha video 101", error_detail="erro_v101")
+
+    job_v2 = db.create_job_record(video_id=202, filename="video_b.mkv", engine="gemini", model="gemini-2.5-flash")
+    Path(job_v2["log_file"]).write_text("log_video_202\n", encoding="utf-8")
+    db.finish_job_record(job_v2["job_id"], status="completed", last_step="Ok video 202", error_detail="")
+
+    client = TestClient(m.app)
+    token = re.search(r'<meta name="banido-token" content="([^"]+)">', client.get("/").text).group(1)
+
+    r = client.get("/api/diagnostics/package?video_id=101", headers={"X-Banido-Token": token})
+    assert r.status_code == 200
+    arquivos = _conteudo(r.content)
+    assert f"Job:** #{job_v1['job_id']}" in arquivos["diagnostico.txt"]
+    assert "erro_v101" in arquivos["diagnostico.txt"]
+    assert f"logs/job_{job_v1['job_id']}.log" in arquivos
+    assert pr.scan_for_leaks(arquivos) == []

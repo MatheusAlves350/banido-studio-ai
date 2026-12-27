@@ -20,8 +20,9 @@ import zipfile
 from datetime import datetime, timedelta
 from importlib import metadata
 from pathlib import Path
+from typing import Any
 
-from app import config
+from app import config, security
 from app.diagnostics import (
     _safe_version_label,
     build_diagnostic_report,
@@ -64,6 +65,20 @@ MIN_SECRET_LEN = 6
 
 class ReportBlocked(Exception):
     """A varredura final achou algo que não pode sair do computador."""
+
+
+class _UnsetType:
+    pass
+
+
+_UNSET = _UnsetType()
+
+
+def _resolve_target_job(job: dict[str, Any] | None | _UnsetType) -> dict[str, Any] | None:
+    if isinstance(job, _UnsetType):
+        recentes = get_job_history(limit=1)
+        return recentes[0] if recentes else None
+    return job
 
 
 def _configured_secrets() -> list[str]:
@@ -167,10 +182,53 @@ def _read_tail(path: Path, max_bytes: int) -> str:
     return prefix + data
 
 
-def collect_logs(logs_dir: Path, now: datetime) -> dict[str, str]:
-    """Logs das últimas 24 h, do mais novo ao mais antigo, até 2 MB no total."""
+def _resolve_job_log_path(logs_dir: Path, job: dict[str, Any] | None) -> Path | None:
+    if not job:
+        return None
+    raw_log = str(job.get("log_file") or "").strip()
+    if raw_log:
+        resolved = security.resolve_contained_path(raw_log, logs_dir)
+        if resolved is not None and resolved.is_file():
+            return resolved
+    job_id = job.get("id")
+    if job_id is not None:
+        try:
+            candidate = logs_dir / f"job_{int(job_id)}.log"
+        except (TypeError, ValueError):
+            return None
+        resolved = security.resolve_contained_path(str(candidate), logs_dir)
+        if resolved is not None and resolved.is_file():
+            return resolved
+    return None
+
+
+def _resolve_job_crash_path(logs_dir: Path, job: dict[str, Any] | None) -> Path | None:
+    if not job:
+        return None
+    job_id = job.get("id")
+    if job_id is None:
+        return None
+    try:
+        candidate = logs_dir / f"job_{int(job_id)}_crash_report.txt"
+    except (TypeError, ValueError):
+        return None
+    resolved = security.resolve_contained_path(str(candidate), logs_dir)
+    if resolved is not None and resolved.is_file():
+        return resolved
+    return None
+
+
+def collect_logs(
+    logs_dir: Path,
+    now: datetime,
+    target_job: dict[str, Any] | None = None,
+) -> dict[str, str]:
+    """Logs das últimas 24 h (e o log da execução selecionada com prioridade), até 2 MB no total."""
     out: dict[str, str] = {}
     budget = MAX_LOG_BYTES_TOTAL
+    target_path = _resolve_job_log_path(logs_dir, target_job)
+    target_resolved = target_path.resolve() if target_path is not None else None
+
     arquivos = []
     for p in logs_dir.glob("job_*.log"):
         try:
@@ -179,7 +237,16 @@ def collect_logs(logs_dir: Path, now: datetime) -> dict[str, str]:
             continue
         if now - mtime <= LOG_WINDOW:
             arquivos.append((mtime, p))
-    for _, p in sorted(arquivos, reverse=True)[:MAX_LOG_FILES]:
+
+    selecionados: list[Path] = []
+    if target_path is not None:
+        selecionados.append(target_path)
+    for _, p in sorted(arquivos, reverse=True):
+        if target_resolved is not None and p.resolve() == target_resolved:
+            continue
+        selecionados.append(p)
+
+    for p in selecionados[:MAX_LOG_FILES]:
         if budget <= 0:
             break
         try:
@@ -191,9 +258,16 @@ def collect_logs(logs_dir: Path, now: datetime) -> dict[str, str]:
     return out
 
 
-def collect_crash_reports(logs_dir: Path, now: datetime) -> dict[str, str]:
-    """Relatórios de queda do F1 (job_<id>_crash_report.txt)."""
+def collect_crash_reports(
+    logs_dir: Path,
+    now: datetime,
+    target_job: dict[str, Any] | None = None,
+) -> dict[str, str]:
+    """Relatórios de queda do F1 (job_<id>_crash_report.txt), com prioridade para a execução selecionada."""
     out: dict[str, str] = {}
+    target_path = _resolve_job_crash_path(logs_dir, target_job)
+    target_resolved = target_path.resolve() if target_path is not None else None
+
     achados = []
     for p in logs_dir.glob("job_*_crash_report.txt"):
         try:
@@ -202,7 +276,16 @@ def collect_crash_reports(logs_dir: Path, now: datetime) -> dict[str, str]:
             continue
         if now - mtime <= CRASH_WINDOW:
             achados.append((mtime, p))
-    for _, p in sorted(achados, reverse=True)[:MAX_CRASH_REPORTS]:
+
+    selecionados: list[Path] = []
+    if target_path is not None:
+        selecionados.append(target_path)
+    for _, p in sorted(achados, reverse=True):
+        if target_resolved is not None and p.resolve() == target_resolved:
+            continue
+        selecionados.append(p)
+
+    for p in selecionados[:MAX_CRASH_REPORTS]:
         try:
             out[f"queda/{p.name}"] = clean(_read_tail(p, MAX_CRASH_BYTES))
         except OSError:
@@ -299,11 +382,9 @@ def _settings_json() -> str:
     return json.dumps(cfg, ensure_ascii=False, indent=2)
 
 
-def _diagnostic_markdown() -> str:
-    recentes = get_job_history(limit=1)
-    rep = build_diagnostic_report(
-        job=recentes[0] if recentes else None, strip_transcript_lines=True, redact_filenames=True
-    )
+def _diagnostic_markdown(job: dict[str, Any] | None | _UnsetType = _UNSET) -> str:
+    selected_job = _resolve_target_job(job)
+    rep = build_diagnostic_report(job=selected_job, strip_transcript_lines=True, redact_filenames=True)
     return clean(rep["report_markdown"])
 
 
@@ -312,10 +393,10 @@ Gerado em {agora}
 
 O que tem aqui:
 - ambiente.txt: versões do programa, do Python e das bibliotecas principais.
-- diagnostico.txt: o resultado da verificação do programa e o resumo da última execução.
+- diagnostico.txt: o resultado da verificação do programa e o resumo da execução selecionada.
 - historico_jobs.json: as últimas execuções (etapa, duração, resultado e erro).
 - configuracoes.json: opções do programa, sem nenhuma chave ou senha.
-- logs/: registros das últimas 24 horas (no máximo 2 MB), sem falas transcritas.
+- logs/: registros da execução selecionada e das últimas 24 horas (no máximo 2 MB), sem falas transcritas.
 - queda/: relatório de queda do processo, quando houve uma.
 
 O que NÃO tem aqui: chaves de API, senhas, vídeos, áudios, transcrições, nomes dos arquivos
@@ -324,17 +405,21 @@ Antes de gerar este arquivo, uma verificação automática conferiu isso.
 """
 
 
-def build_report_files(now: datetime | None = None) -> dict[str, str]:
+def build_report_files(
+    now: datetime | None = None,
+    job: dict[str, Any] | None | _UnsetType = _UNSET,
+) -> dict[str, str]:
     now = now or datetime.now()
+    selected_job = _resolve_target_job(job)
     files: dict[str, str] = {
         "LEIA-ME.txt": LEIA_ME.format(agora=now.strftime("%Y-%m-%d %H:%M:%S")),
         "ambiente.txt": clean(_versions_text()),
-        "diagnostico.txt": clean(_setup_check_text()) + "\n\n" + _diagnostic_markdown(),
+        "diagnostico.txt": clean(_setup_check_text()) + "\n\n" + _diagnostic_markdown(selected_job),
         "historico_jobs.json": _history_json(),
         "configuracoes.json": _settings_json(),
     }
-    files.update(collect_logs(config.LOGS_DIR, now))
-    files.update(collect_crash_reports(config.LOGS_DIR, now))
+    files.update(collect_logs(config.LOGS_DIR, now, target_job=selected_job))
+    files.update(collect_crash_reports(config.LOGS_DIR, now, target_job=selected_job))
     return files
 
 
@@ -369,10 +454,13 @@ def scan_for_leaks(files: dict[str, str]) -> list[str]:
     return achados
 
 
-def build_problem_zip(now: datetime | None = None) -> tuple:
+def build_problem_zip(
+    now: datetime | None = None,
+    job: dict[str, Any] | None | _UnsetType = _UNSET,
+) -> tuple:
     """Devolve (bytes do .zip, nome do arquivo). Levanta ReportBlocked se a varredura achar algo."""
     now = now or datetime.now()
-    files = build_report_files(now)
+    files = build_report_files(now, job=job)
     achados = scan_for_leaks(files)
     if achados:
         raise ReportBlocked(
