@@ -1452,10 +1452,10 @@ function showFriendlyError(title, v) {
         btnSettings.className = "btn-secondary";
         btnSettings.textContent = "Abrir configurações";
         btnSettings.addEventListener("click", () => {
-            if (typeof loadSettings === "function") loadSettings(false);
-            const settingsModal = document.getElementById("settings-modal");
-            if (settingsModal && typeof openDialogModal === "function") {
-                openDialogModal(settingsModal);
+            if (typeof window.BanidoSettings?.open === "function") {
+                window.BanidoSettings.open("general");
+            } else if (typeof openSettingsModal === "function") {
+                openSettingsModal("general");
             }
         });
         ctxWrap.appendChild(btnSettings);

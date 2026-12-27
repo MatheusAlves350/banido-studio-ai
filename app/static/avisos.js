@@ -196,6 +196,5 @@
         });
         $("btn-clear-discord-webhook")?.addEventListener("click", clearWebhook);
         $("btn-test-notify")?.addEventListener("click", sendTest);
-        $("btn-open-settings")?.addEventListener("click", loadState);
     });
 })();
