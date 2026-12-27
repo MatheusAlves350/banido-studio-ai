@@ -827,6 +827,39 @@ def test_original_mix_backup_detection_and_finalize(tmp_path, monkeypatch):
     assert res["has_original_backup"] is True
 
 
+def test_finalize_normalized_mkv_rejeita_temp_truncado_ou_duracao_divergente(tmp_path, monkeypatch):
+    import app.lossless_media as lm
+
+    orig_info = {"audio_streams": 3, "video_streams": 1, "duration": 120.0, "has_original_backup": False}
+
+    # 1) Temporário truncado (< 90% do tamanho original) deve ser rejeitado e removido
+    orig = tmp_path / "orig.mkv"
+    temp_trunc = tmp_path / ".orig.audio_norm_tmp.mkv"
+    orig.write_bytes(b"x" * 1000)
+    temp_trunc.write_bytes(b"y" * 500)
+
+    res_trunc = lm.finalize_normalized_mkv(mkv_path=orig, temp_mkv=temp_trunc, orig_info=orig_info)
+    assert res_trunc["success"] is False
+    assert "90%" in res_trunc["error"]
+    assert orig.read_bytes() == b"x" * 1000
+    assert not temp_trunc.exists()
+
+    # 2) Temporário com duração divergente deve ser rejeitado e removido
+    temp_dur = tmp_path / ".orig.audio_norm_tmp.mkv"
+    temp_dur.write_bytes(b"y" * 1050)
+    monkeypatch.setattr(
+        lm,
+        "inspect_mkv_audio_norm",
+        lambda p: {"audio_streams": 4, "video_streams": 1, "duration": 30.0, "has_original_backup": True},
+    )
+
+    res_dur = lm.finalize_normalized_mkv(mkv_path=orig, temp_mkv=temp_dur, orig_info=orig_info)
+    assert res_dur["success"] is False
+    assert "Duração divergiu" in res_dur["error"]
+    assert orig.read_bytes() == b"x" * 1000
+    assert not temp_dur.exists()
+
+
 def test_remove_original_mix_backup_stream_copy(tmp_path, monkeypatch):
     from pathlib import Path
     from types import SimpleNamespace

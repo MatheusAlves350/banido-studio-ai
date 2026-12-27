@@ -115,3 +115,60 @@ def test_estimativa_e_espaco():
         10 * 10 * cut_batch.SIZE_SAFETY
     )
     assert cut_batch.estimate_batch_bytes([{"start_sec": 0, "end_sec": 10}], 0, 0) == 0
+
+
+def test_lote_de_cortes_sonda_mkv_de_origem_uma_unica_vez(monkeypatch, tmp_path):
+    import json
+    from pathlib import Path
+    from types import SimpleNamespace
+    import app.lossless_media as lm
+
+    src = tmp_path / "2026-11-20 20-00-00.mkv"
+    src.write_bytes(b"fake-mkv-header")
+    monkeypatch.setattr(lm, "CLIPS_DIR", tmp_path / "cortes")
+
+    probe_json = json.dumps(
+        {
+            "format": {"duration": "600.0", "tags": {}},
+            "streams": [
+                {"codec_type": "video"},
+                {"codec_type": "audio", "codec_name": "aac", "channels": 2},
+                {"codec_type": "audio", "codec_name": "aac", "channels": 2},
+                {"codec_type": "audio", "codec_name": "aac", "channels": 2},
+            ],
+        }
+    )
+    source_ffprobe_calls = 0
+    ffmpeg_calls = 0
+    verify_calls = 0
+
+    def _fake_run_silent(cmd, **kw):
+        nonlocal source_ffprobe_calls, ffmpeg_calls
+        if cmd[0] == "ffprobe":
+            if str(src) in cmd:
+                source_ffprobe_calls += 1
+            return SimpleNamespace(returncode=0, stdout=probe_json, stderr="")
+        if cmd[0] == "ffmpeg":
+            ffmpeg_calls += 1
+            Path(cmd[-1]).write_bytes(b"clip-bytes")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+        raise AssertionError(f"Comando inesperado: {cmd}")
+
+    def _fake_verify_clip(clip_path, expected_dur, expected_tracks, expected_dimensions=None):
+        nonlocal verify_calls
+        verify_calls += 1
+        return {"status": "ok", "message": "Corte conferido."}
+
+    monkeypatch.setattr(lm, "run_silent", _fake_run_silent)
+    monkeypatch.setattr(lm, "verify_clip", _fake_verify_clip)
+
+    items = [{"start_sec": i * 30, "end_sec": i * 30 + 15, "title": f"Corte {i + 1}"} for i in range(5)]
+    jid = cut_batch.start_batch(1, src, items, {"boost_discord": True})
+    job = _espera(jid)
+
+    assert job["state"] == "done"
+    assert job["ok"] == 5
+    assert job["failed"] == 0
+    assert ffmpeg_calls == 5
+    assert verify_calls == 5
+    assert source_ffprobe_calls == 1
