@@ -33,9 +33,31 @@ def _extract_function_source(src: str, func_name: str) -> str:
     match = re.search(rf"^(?:async\s+)?function\s+{re.escape(func_name)}\b", src, flags=re.M)
     assert match is not None, f"Função {func_name} não encontrada"
     start = match.start()
-    brace_start = src.index("{", match.end())
-    depth = 0
+    paren_start = src.index("(", match.end())
+    p_depth = 0
     in_str: str | None = None
+    j = paren_start
+    while j < len(src):
+        ch = src[j]
+        if in_str:
+            if ch == "\\":
+                j += 2
+                continue
+            if ch == in_str:
+                in_str = None
+        else:
+            if ch in ("'", '"', "`"):
+                in_str = ch
+            elif ch == "(":
+                p_depth += 1
+            elif ch == ")":
+                p_depth -= 1
+                if p_depth == 0:
+                    break
+        j += 1
+    brace_start = src.index("{", j + 1)
+    depth = 0
+    in_str = None
     i = brace_start
     while i < len(src):
         ch = src[i]
@@ -460,3 +482,353 @@ def test_videos_fetch_video_details_polling_e_transicao_de_estados():
     ]
     assert "/api/video/10?include_data=0" in out["calls"]["fetchUrls"]
     assert out["calls"]["fetchUrls"].count("/api/video/10?include_data=1") >= 2
+
+
+def test_utils_dialogos_usam_auxiliares_privados_sem_duplicar_light_dismiss():
+    utils_js = (JS_DIR / "utils.js").read_text(encoding="utf-8")
+
+    # setupDialogLightDismiss deve ser definida uma vez e chamada apenas em openDialogModal
+    ocorrencias_light_dismiss = re.findall(r"\bsetupDialogLightDismiss\s*\(", utils_js)
+    assert len(ocorrencias_light_dismiss) == 2, (
+        f"Esperadas apenas a definição e a chamada em openDialogModal; "
+        f"encontradas {len(ocorrencias_light_dismiss)} ocorrências de setupDialogLightDismiss("
+    )
+    open_modal_src = _extract_function_source(utils_js, "openDialogModal")
+    assert "setupDialogLightDismiss(dialog)" in open_modal_src
+
+    managed_src = _extract_function_source(utils_js, "_openManagedDialog")
+    form_src = _extract_function_source(utils_js, "_openFormDialog")
+    assert "openDialogModal(dialog)" in managed_src
+    assert 'removeEventListener("close"' in managed_src
+    assert "_openManagedDialog(" in form_src
+    assert 'dialog.returnValue === "confirm"' in form_src
+    assert 'dialog.returnValue = ""' in form_src
+
+    for fn_name in ("confirmDialog", "promptDialog", "selectDialog"):
+        fn_src = _extract_function_source(utils_js, fn_name)
+        assert "_openFormDialog(" in fn_src, f"{fn_name} deve delegar para _openFormDialog"
+        assert "setupDialogLightDismiss(" not in fn_src, f"{fn_name} não deve chamar setupDialogLightDismiss"
+
+    summary_src = _extract_function_source(utils_js, "showSummaryDialog")
+    assert "_openManagedDialog(" in summary_src, "showSummaryDialog deve delegar para _openManagedDialog"
+    assert "setupDialogLightDismiss(" not in summary_src, "showSummaryDialog não deve chamar setupDialogLightDismiss"
+
+
+def test_utils_dialogos_ciclo_de_vida_foco_reuso_e_return_value():
+    utils_js = (JS_DIR / "utils.js").read_text(encoding="utf-8")
+    script = (
+        r"""
+        global.window = {
+            CSS: { supports: () => false },
+        };
+        global.HTMLDialogElement = class HTMLDialogElement {};
+        global.setTimeout = () => 1;
+        global.flushToastQueue = () => {};
+
+        const byId = new Map();
+        class FakeEl {
+            constructor(tag) {
+                this.tagName = String(tag).toUpperCase();
+                this._id = "";
+                this.className = "";
+                this.textContent = "";
+                this.value = "";
+                this.placeholder = "";
+                this.type = "";
+                this.hidden = false;
+                this.open = false;
+                this.returnValue = "";
+                this.dataset = {};
+                this.attributes = {};
+                this.children = [];
+                this.parentElement = null;
+                this.isConnected = false;
+                this.listeners = {};
+                this.focusCalls = 0;
+                this.selectCalls = 0;
+                this.showModalCalls = 0;
+                this.closeCalls = 0;
+            }
+            get id() { return this._id; }
+            set id(val) {
+                if (this._id && byId.get(this._id) === this) byId.delete(this._id);
+                this._id = String(val || "");
+                if (this._id && this.isConnected) byId.set(this._id, this);
+            }
+            _markConnected(flag) {
+                this.isConnected = flag;
+                if (this._id) {
+                    if (flag) byId.set(this._id, this);
+                    else if (byId.get(this._id) === this) byId.delete(this._id);
+                }
+                for (const c of this.children) c._markConnected(flag);
+            }
+            appendChild(child) {
+                child.parentElement = this;
+                this.children.push(child);
+                if (this.isConnected) child._markConnected(true);
+                if (this.tagName === "SELECT" && this.children.length === 1 && !this.value) {
+                    this.value = child.value;
+                }
+                return child;
+            }
+            replaceChildren(...items) {
+                for (const c of this.children) {
+                    c.parentElement = null;
+                    c._markConnected(false);
+                }
+                this.children = [];
+                if (this.tagName === "SELECT") this.value = "";
+                for (const item of items) {
+                    if (item) this.appendChild(item);
+                }
+            }
+            setAttribute(k, v) {
+                this.attributes[k] = String(v);
+                if (k === "id") this.id = v;
+            }
+            getAttribute(k) {
+                return Object.hasOwn(this.attributes, k) ? this.attributes[k] : null;
+            }
+            hasAttribute(k) {
+                return Object.hasOwn(this.attributes, k);
+            }
+            removeAttribute(k) {
+                delete this.attributes[k];
+            }
+            addEventListener(type, fn) {
+                (this.listeners[type] ||= []).push(fn);
+            }
+            removeEventListener(type, fn) {
+                if (!this.listeners[type]) return;
+                this.listeners[type] = this.listeners[type].filter((f) => f !== fn);
+            }
+            dispatch(type, ev = {}) {
+                for (const fn of [...(this.listeners[type] || [])]) fn(ev);
+            }
+            getAnimations() { return []; }
+            showModal() {
+                this.showModalCalls++;
+                this.open = true;
+            }
+            close(val) {
+                if (val !== undefined) this.returnValue = String(val);
+                this.closeCalls++;
+                this.open = false;
+                this.dispatch("close");
+            }
+            click() {
+                this.dispatch("click");
+            }
+            focus() {
+                this.focusCalls++;
+                document.activeElement = this;
+            }
+            select() {
+                this.selectCalls++;
+            }
+        }
+
+        const body = new FakeEl("body");
+        body.isConnected = true;
+        global.document = {
+            body,
+            activeElement: body,
+            createElement: (tag) => new FakeEl(tag),
+            getElementById: (id) => byId.get(id) || null,
+        };
+        """
+        + "\n"
+        + utils_js
+        + r"""
+        (async () => {
+            // 1. confirmDialog: perigo, autofocus no cancelar, confirmação, reuso e cancelamento
+            const pConfirm1 = confirmDialog({
+                title: "Excluir vídeo",
+                message: "Confirma exclusão?",
+                confirmLabel: "Excluir",
+                cancelLabel: "Voltar",
+                danger: true,
+            });
+            const confirmDlg = document.getElementById("app-confirm-dialog");
+            const confirmDangerClass = document.getElementById("app-confirm-ok").className;
+            const confirmCancelAutofocus = document.getElementById("app-confirm-cancel").hasAttribute("autofocus");
+            const confirmClosedBy = confirmDlg.getAttribute("closedby");
+            const confirmLabelledBy = confirmDlg.getAttribute("aria-labelledby");
+            const confirmInitFlag = confirmDlg.dataset.dialogInit;
+            confirmDlg.close("confirm");
+            const confirmRes1 = await pConfirm1;
+            const confirmReturnAfter1 = confirmDlg.returnValue;
+            const confirmCloseListenersAfter1 = (confirmDlg.listeners.close || []).length;
+
+            const pConfirm2 = confirmDialog({ title: "Reprocessar", message: "Prosseguir?", danger: false });
+            const confirmDlgReused = document.getElementById("app-confirm-dialog") === confirmDlg;
+            const confirmNormalClass = document.getElementById("app-confirm-ok").className;
+            confirmDlg.close("cancel");
+            const confirmRes2 = await pConfirm2;
+
+            // 2. promptDialog: mensagem vazia oculta, foco + select, trim e cancelamento
+            const pPrompt1 = promptDialog({
+                title: "Renomear voz",
+                message: "",
+                label: "Novo nome",
+                defaultValue: "  Matheus  ",
+                placeholder: "Digite o nome",
+            });
+            const promptDlg = document.getElementById("app-prompt-dialog");
+            const promptInput = document.getElementById("app-prompt-input");
+            const promptMsgHidden = document.getElementById("app-prompt-msg").hidden;
+            const promptFocused = document.activeElement === promptInput && promptInput.focusCalls === 1;
+            const promptSelected = promptInput.selectCalls === 1;
+            promptInput.value = "  Matheus Alves  ";
+            promptDlg.close("confirm");
+            const promptRes1 = await pPrompt1;
+            const promptReturnAfter1 = promptDlg.returnValue;
+
+            const pPrompt2 = promptDialog({ title: "Renomear voz", message: "Escolha outro nome" });
+            const promptDlgReused = document.getElementById("app-prompt-dialog") === promptDlg;
+            const promptMsgVisible = !document.getElementById("app-prompt-msg").hidden;
+            promptDlg.close("");
+            const promptRes2 = await pPrompt2;
+
+            // 3. selectDialog: opções string e objeto, foco no select, confirmação e cancelamento
+            const pSelect1 = selectDialog({
+                title: "Mesclar voz",
+                message: "Escolha o destino",
+                label: "Perfil",
+                options: ["Host", { value: "amigo-1", label: "Amigo 1" }],
+            });
+            const selectDlg = document.getElementById("app-select-dialog");
+            const selectEl = document.getElementById("app-select-control");
+            const selectFocused = document.activeElement === selectEl && selectEl.focusCalls === 1;
+            const selectOptions = selectEl.children.map((o) => ({ value: o.value, text: o.textContent }));
+            selectEl.value = "amigo-1";
+            selectDlg.close("confirm");
+            const selectRes1 = await pSelect1;
+            const selectReturnAfter1 = selectDlg.returnValue;
+
+            const pSelect2 = selectDialog({ title: "Mesclar voz", options: ["Host"] });
+            const selectDlgReused = document.getElementById("app-select-dialog") === selectDlg;
+            selectDlg.close("cancel");
+            const selectRes2 = await pSelect2;
+
+            // 4. showSummaryDialog: lista/nota visíveis e ocultas, fechar por X e por OK, reuso
+            const pSum1 = showSummaryDialog({
+                title: "Concluído",
+                summary: "2 itens processados",
+                items: ["Item A", "Item B"],
+                footerNote: "Atenção ao rodapé",
+                closeLabel: "Entendi",
+            });
+            const sumDlg = document.getElementById("app-summary-dialog");
+            const sumListCount = document.getElementById("app-summary-list").children.length;
+            const sumListVisible = !document.getElementById("app-summary-list").hidden;
+            const sumNoteVisible = !document.getElementById("app-summary-note").hidden;
+            const sumOkAutofocus = document.getElementById("app-summary-ok").hasAttribute("autofocus");
+            document.getElementById("app-summary-close-x").click();
+            await pSum1;
+
+            const pSum2 = showSummaryDialog({
+                title: "Sem itens",
+                summary: "Nada a exibir",
+                items: [],
+                footerNote: "",
+            });
+            const sumDlgReused = document.getElementById("app-summary-dialog") === sumDlg;
+            const sumListHidden = document.getElementById("app-summary-list").hidden;
+            const sumNoteHidden = document.getElementById("app-summary-note").hidden;
+            document.getElementById("app-summary-ok").click();
+            await pSum2;
+
+            console.log(JSON.stringify({
+                confirm: {
+                    dangerClass: confirmDangerClass,
+                    normalClass: confirmNormalClass,
+                    cancelAutofocus: confirmCancelAutofocus,
+                    closedBy: confirmClosedBy,
+                    labelledBy: confirmLabelledBy,
+                    initFlag: confirmInitFlag,
+                    res1: confirmRes1,
+                    res2: confirmRes2,
+                    returnAfter1: confirmReturnAfter1,
+                    closeListenersAfter1: confirmCloseListenersAfter1,
+                    reused: confirmDlgReused,
+                },
+                prompt: {
+                    msgHidden: promptMsgHidden,
+                    msgVisible: promptMsgVisible,
+                    focused: promptFocused,
+                    selected: promptSelected,
+                    res1: promptRes1,
+                    res2: promptRes2,
+                    returnAfter1: promptReturnAfter1,
+                    reused: promptDlgReused,
+                },
+                select: {
+                    focused: selectFocused,
+                    options: selectOptions,
+                    res1: selectRes1,
+                    res2: selectRes2,
+                    returnAfter1: selectReturnAfter1,
+                    reused: selectDlgReused,
+                },
+                summary: {
+                    listCount: sumListCount,
+                    listVisible: sumListVisible,
+                    noteVisible: sumNoteVisible,
+                    okAutofocus: sumOkAutofocus,
+                    listHidden: sumListHidden,
+                    noteHidden: sumNoteHidden,
+                    reused: sumDlgReused,
+                },
+                totalDialogsInBody: body.children.filter((el) => el.tagName === "DIALOG").length,
+            }));
+        })();
+        """
+    )
+    out = _run_node(script)
+
+    assert out["totalDialogsInBody"] == 4
+    assert out["confirm"] == {
+        "dangerClass": "btn-danger",
+        "normalClass": "btn-primary",
+        "cancelAutofocus": True,
+        "closedBy": "any",
+        "labelledBy": "app-confirm-title",
+        "initFlag": "1",
+        "res1": True,
+        "res2": False,
+        "returnAfter1": "",
+        "closeListenersAfter1": 1,  # apenas o listener permanente toastFlushBound de openDialogModal
+        "reused": True,
+    }
+    assert out["prompt"] == {
+        "msgHidden": True,
+        "msgVisible": True,
+        "focused": True,
+        "selected": True,
+        "res1": "Matheus Alves",
+        "res2": None,
+        "returnAfter1": "",
+        "reused": True,
+    }
+    assert out["select"] == {
+        "focused": True,
+        "options": [
+            {"value": "Host", "text": "Host"},
+            {"value": "amigo-1", "text": "Amigo 1"},
+        ],
+        "res1": "amigo-1",
+        "res2": None,
+        "returnAfter1": "",
+        "reused": True,
+    }
+    assert out["summary"] == {
+        "listCount": 2,
+        "listVisible": True,
+        "noteVisible": True,
+        "okAutofocus": True,
+        "listHidden": True,
+        "noteHidden": True,
+        "reused": True,
+    }
