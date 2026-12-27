@@ -2,10 +2,13 @@
 
 import json
 import os
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 
@@ -476,3 +479,323 @@ def test_static_ui_exposes_multi_clip_batch_undo_and_manager_controls():
     assert "mergeSelectedVoiceProfile" in events_js
     assert "deleteSelectedVoiceProfile" in events_js
     assert os.linesep in ("\n", "\r\n")
+
+
+def _run_speakers_js_harness(body_js: str) -> dict[str, Any]:
+    repo_root = Path(__file__).resolve().parent.parent
+    speakers_js = (repo_root / "app" / "static" / "js" / "speakers.js").read_text(encoding="utf-8")
+    harness = f"""
+const vm = require("vm");
+const assert = require("assert");
+
+class FakeClassList {{
+    constructor() {{ this._set = new Set(); }}
+    add(...cls) {{ for (const c of cls) this._set.add(c); }}
+    remove(...cls) {{ for (const c of cls) this._set.delete(c); }}
+    contains(c) {{ return this._set.has(c); }}
+}}
+
+class FakeElement {{
+    constructor(tag) {{
+        this.tagName = tag.toUpperCase();
+        this.className = "";
+        this.classList = new FakeClassList();
+        this.textContent = "";
+        this.title = "";
+        this.style = {{}};
+        this.dataset = {{}};
+        this.attrs = {{}};
+        this.children = [];
+        this.listeners = {{}};
+        this.disabled = false;
+        this.hidden = false;
+        this.src = "";
+        this.paused = true;
+        this.currentTime = 0;
+        this.playCalls = 0;
+        this.pauseCalls = 0;
+    }}
+    setAttribute(k, v) {{ this.attrs[k] = String(v); }}
+    getAttribute(k) {{ return this.attrs[k] ?? null; }}
+    appendChild(n) {{ this.children.push(n); return n; }}
+    replaceChildren(...nodes) {{ this.children = [...nodes]; }}
+    addEventListener(type, fn) {{ (this.listeners[type] ||= []).push(fn); }}
+    dispatch(type, evt = {{}}) {{
+        const event = {{
+            preventDefault() {{}},
+            stopPropagation() {{}},
+            target: this,
+            ...evt,
+        }};
+        for (const fn of (this.listeners[type] || [])) fn(event);
+        return event;
+    }}
+    play() {{ this.paused = false; this.playCalls += 1; return Promise.resolve(); }}
+    pause() {{ this.paused = true; this.pauseCalls += 1; }}
+}}
+
+function findAll(node, pred, out = []) {{
+    if (pred(node)) out.push(node);
+    for (const c of (node.children || [])) findAll(c, pred, out);
+    return out;
+}}
+
+const flushMicrotasks = async (n = 8) => {{
+    for (let i = 0; i < n; i += 1) await Promise.resolve();
+}};
+
+const fetchQueue = [];
+const createdBlobUrls = [];
+const toasts = [];
+const inlineFeedbacks = [];
+const closedDialogs = [];
+const audioInstances = [];
+
+class FakeAudio {{
+    constructor() {{
+        this.src = "";
+        this.paused = true;
+        this.playCalls = 0;
+        this.pauseCalls = 0;
+        this.onended = null;
+        audioInstances.push(this);
+    }}
+    play() {{ this.paused = false; this.playCalls += 1; return Promise.resolve(); }}
+    pause() {{ this.paused = true; this.pauseCalls += 1; }}
+}}
+
+const modalEl = new FakeElement("dialog");
+const sandbox = {{
+    console,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    Map,
+    Set,
+    Date,
+    Promise,
+    Error,
+    encodeURIComponent,
+    activeVideoId: 42,
+    activePreviewUrls: [],
+    studioConfig: {{ host_name: "Host" }},
+    Audio: FakeAudio,
+    URL: {{
+        createObjectURL(blob) {{
+            const u = `blob:${{blob.id}}`;
+            createdBlobUrls.push(u);
+            return u;
+        }},
+    }},
+    document: {{
+        createElement(tag) {{ return new FakeElement(tag); }},
+        getElementById(id) {{ return id === "voice-cleanup-modal" ? modalEl : null; }},
+    }},
+    formatSecondsToHHMMSS(sec) {{
+        const s = Math.max(0, Math.floor(Number(sec) || 0));
+        const hh = String(Math.floor(s / 3600)).padStart(2, "0");
+        const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+        const ss = String(s % 60).padStart(2, "0");
+        return `${{hh}}:${{mm}}:${{ss}}`;
+    }},
+    formatApiError(e) {{ return (e && e.message) ? e.message : String(e); }},
+    formatHttpStatus(status) {{ return `HTTP ${{status}}`; }},
+    apiErrorFromResponse(res) {{ return Promise.resolve(new Error(`HTTP ${{res.status}}`)); }},
+    showToast(msg, opts) {{ toasts.push({{ msg, opts }}); }},
+    showInlineFeedback(id, msg, kind) {{ inlineFeedbacks.push({{ id, msg, kind }}); }},
+    closeDialog(el) {{ closedDialogs.push(el); }},
+    fetch(url) {{
+        return new Promise((resolve, reject) => {{
+            fetchQueue.push({{ url, resolve, reject }});
+        }});
+    }},
+}};
+sandbox.globalThis = sandbox;
+vm.createContext(sandbox);
+vm.runInContext(SPEAKERS_SRC, sandbox, {{ filename: "speakers.js" }});
+
+(async () => {{
+{body_js}
+    console.log(JSON.stringify({{ ok: true }}));
+}})().catch(err => {{
+    console.error(err);
+    process.exit(1);
+}});
+"""
+    script = f"const SPEAKERS_SRC = {json.dumps(speakers_js)};\n{harness}"
+    res = subprocess.run(
+        ["node"],
+        input=script,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert res.returncode == 0, f"Node test failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
+    return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node ausente")
+def test_speakers_js_preview_control_descarta_resposta_atrasada_e_preserva_cache():
+    result = _run_speakers_js_harness(
+        """
+    const quoteEl = new FakeElement("p");
+    const candidates = [
+        { start: 10, end: 14, text: "Primeira fala" },
+        { start: 40, end: 45, text: "Segunda fala" },
+    ];
+    const wrap = sandbox.createVoicePreviewControl(42, "Voz_1", candidates, quoteEl);
+    const btnPlay = findAll(wrap, n => n.className.includes("voice-play-btn"))[0];
+    const [btnPrev, btnNext] = findAll(wrap, n => n.className.includes("voice-clip-btn"));
+    const audioEl = findAll(wrap, n => n.tagName === "AUDIO")[0];
+
+    // 1. Inicia download do trecho 0 e troca rapido para o trecho 1 antes de terminar
+    btnPlay.dispatch("click");
+    assert.strictEqual(fetchQueue.length, 1);
+    assert.ok(fetchQueue[0].url.includes("clip_index=0"));
+    assert.strictEqual(btnPlay.disabled, true);
+    assert.strictEqual(btnPlay.textContent, "Carregando trecho...");
+
+    btnNext.dispatch("click");
+    assert.strictEqual(btnPlay.disabled, false);
+    assert.strictEqual(btnPlay.textContent, "Ouvir trecho [00:00:40]");
+    assert.strictEqual(quoteEl.textContent, "“Segunda fala”");
+
+    // 2. Resposta atrasada do trecho 0 chega e deve ser descartada sem poluir cache
+    fetchQueue[0].resolve({ ok: true, blob: async () => ({ id: "clip-0" }) });
+    await flushMicrotasks();
+    assert.strictEqual(createdBlobUrls.length, 0);
+    assert.strictEqual(sandbox.activePreviewUrls.length, 0);
+    assert.strictEqual(audioEl.src, "");
+    assert.strictEqual(audioEl.playCalls, 0);
+    assert.strictEqual(btnPlay.textContent, "Ouvir trecho [00:00:40]");
+
+    // 3. Clique seguinte no trecho 1 deve baixar clip_index=1 (cache intacto) e tocar
+    btnPlay.dispatch("click");
+    assert.strictEqual(fetchQueue.length, 2);
+    assert.ok(fetchQueue[1].url.includes("clip_index=1"));
+    fetchQueue[1].resolve({ ok: true, blob: async () => ({ id: "clip-1" }) });
+    await flushMicrotasks();
+    assert.deepStrictEqual(createdBlobUrls, ["blob:clip-1"]);
+    assert.strictEqual(audioEl.src, "blob:clip-1");
+    assert.strictEqual(audioEl.playCalls, 1);
+    assert.strictEqual(btnPlay.disabled, false);
+    assert.strictEqual(btnPlay.textContent, "Ouvir de novo [00:00:40]");
+
+    // 4. Clique repetido no trecho 1 reutiliza o cache intacto
+    btnPlay.dispatch("click");
+    await flushMicrotasks();
+    assert.strictEqual(fetchQueue.length, 2);
+    assert.strictEqual(audioEl.src, "blob:clip-1");
+    assert.strictEqual(audioEl.playCalls, 2);
+
+    // 5. Erro de rede em trecho abandonado nao exibe toast nem quebra o botao atual
+    btnPrev.dispatch("click"); // wasVisible=true -> dispara fetch do trecho 0
+    assert.strictEqual(fetchQueue.length, 3);
+    assert.ok(fetchQueue[2].url.includes("clip_index=0"));
+    btnNext.dispatch("click"); // volta para trecho 1 (ja em cache)
+    fetchQueue[2].reject(new Error("falha de rede"));
+    await flushMicrotasks();
+    assert.strictEqual(toasts.length, 0);
+    assert.strictEqual(btnPlay.disabled, false);
+    assert.strictEqual(btnPlay.textContent, "Ouvir de novo [00:00:40]");
+
+    // 6. Mudanca de activeVideoId durante download descarta resposta atrasada
+    btnPrev.dispatch("click"); // dispara fetch do trecho 0
+    assert.strictEqual(fetchQueue.length, 4);
+    sandbox.activeVideoId = 999;
+    fetchQueue[3].resolve({ ok: true, blob: async () => ({ id: "clip-0-stale-video" }) });
+    await flushMicrotasks();
+    assert.deepStrictEqual(createdBlobUrls, ["blob:clip-1"]);
+    assert.strictEqual(audioEl.src, "blob:clip-1");
+"""
+    )
+    assert result == {"ok": True}
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node ausente")
+def test_speakers_js_voice_bank_sample_descarta_atraso_e_respeita_fechamento_modal():
+    result = _run_speakers_js_harness(
+        """
+    const btnA = new FakeElement("button");
+    btnA.textContent = "Ouvir";
+    const btnB = new FakeElement("button");
+    btnB.textContent = "Ouvir";
+    const btnC = new FakeElement("button");
+    btnC.textContent = "Ouvir";
+
+    // 1. Clique rapido entre duas amostras: A inicia, depois B inicia antes de A responder
+    sandbox.playVoiceBankSample("Kaio", "a.wav", btnA);
+    assert.strictEqual(fetchQueue.length, 1);
+    assert.strictEqual(btnA.disabled, true);
+    assert.strictEqual(btnA.textContent, "Carregando...");
+
+    sandbox.playVoiceBankSample("Kaio", "b.wav", btnB);
+    assert.strictEqual(fetchQueue.length, 2);
+    assert.strictEqual(btnA.disabled, false);
+    assert.strictEqual(btnA.textContent, "Ouvir");
+    assert.strictEqual(btnA.classList.contains("is-playing"), false);
+    assert.strictEqual(btnB.disabled, true);
+    assert.strictEqual(btnB.textContent, "Carregando...");
+
+    // B termina primeiro e comeca a tocar
+    fetchQueue[1].resolve({ ok: true, blob: async () => ({ id: "sample-b" }) });
+    await flushMicrotasks();
+    assert.strictEqual(audioInstances.length, 1);
+    assert.strictEqual(audioInstances[0].src, "blob:sample-b");
+    assert.strictEqual(audioInstances[0].playCalls, 1);
+    assert.strictEqual(btnB.disabled, false);
+    assert.strictEqual(btnB.textContent, "Parar");
+    assert.strictEqual(btnB.classList.contains("is-playing"), true);
+
+    // A termina atrasada e deve ser descartada sem sobrescrever src nem prender botoes
+    fetchQueue[0].resolve({ ok: true, blob: async () => ({ id: "sample-a-late" }) });
+    await flushMicrotasks();
+    assert.deepStrictEqual(createdBlobUrls, ["blob:sample-b"]);
+    assert.strictEqual(audioInstances[0].src, "blob:sample-b");
+    assert.strictEqual(audioInstances[0].playCalls, 1);
+    assert.strictEqual(btnA.textContent, "Ouvir");
+    assert.strictEqual(btnA.classList.contains("is-playing"), false);
+    assert.strictEqual(btnB.textContent, "Parar");
+    assert.strictEqual(btnB.classList.contains("is-playing"), true);
+
+    // 2. Erro atrasado de requisicao abandonada nao interrompe a nova amostra
+    sandbox.playVoiceBankSample("Kaio", "a.wav", btnA);
+    sandbox.playVoiceBankSample("Kaio", "b.wav", btnB);
+    assert.strictEqual(fetchQueue.length, 4);
+    fetchQueue[2].reject(new Error("timeout amostra A"));
+    await flushMicrotasks();
+    assert.strictEqual(inlineFeedbacks.length, 0);
+    assert.strictEqual(btnB.disabled, true);
+    assert.strictEqual(btnB.textContent, "Carregando...");
+    fetchQueue[3].resolve({ ok: true, blob: async () => ({ id: "sample-b-2" }) });
+    await flushMicrotasks();
+    assert.strictEqual(audioInstances[0].src, "blob:sample-b-2");
+    assert.strictEqual(btnB.textContent, "Parar");
+
+    // 3. Fechamento do modal durante carregamento restaura botao e descarta resposta atrasada
+    const playCallsBeforeClose = audioInstances[0].playCalls;
+    sandbox.playVoiceBankSample("Kaio", "c.wav", btnC);
+    assert.strictEqual(fetchQueue.length, 5);
+    assert.strictEqual(btnC.disabled, true);
+    assert.strictEqual(btnC.textContent, "Carregando...");
+
+    sandbox.closeVoiceCleanupModal();
+    assert.strictEqual(closedDialogs.length, 1);
+    assert.strictEqual(btnC.disabled, false);
+    assert.strictEqual(btnC.textContent, "Ouvir");
+    assert.strictEqual(btnC.classList.contains("is-playing"), false);
+    assert.strictEqual(audioInstances[0].src, "");
+
+    fetchQueue[4].resolve({ ok: true, blob: async () => ({ id: "sample-c-late" }) });
+    await flushMicrotasks();
+    assert.deepStrictEqual(createdBlobUrls, ["blob:sample-b", "blob:sample-b-2"]);
+    assert.strictEqual(audioInstances[0].src, "");
+    assert.strictEqual(audioInstances[0].playCalls, playCallsBeforeClose);
+    assert.strictEqual(btnC.textContent, "Ouvir");
+    assert.strictEqual(btnC.classList.contains("is-playing"), false);
+"""
+    )
+    assert result == {"ok": True}
