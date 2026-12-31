@@ -253,13 +253,14 @@ def download_installer(
     return dest
 
 
-def launch_installer(exe: Path) -> None:
+def launch_installer(exe: Path, server_pid: int | None = None) -> None:
     """Abre o instalador em modo silencioso (mostra só o progresso); /ATUALIZACAO=1 reabre o painel ao final."""
+    pid = os.getpid() if server_pid is None else int(server_pid)
     flags = 0
     if os.name == "nt":
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     subprocess.Popen(
-        [str(exe), "/SILENT", "/NORESTART", "/ATUALIZACAO=1"],
+        [str(exe), "/SILENT", "/NORESTART", "/ATUALIZACAO=1", f"/SERVERPID={pid}"],
         creationflags=flags,
         close_fds=True,
     )

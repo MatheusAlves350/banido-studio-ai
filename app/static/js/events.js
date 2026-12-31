@@ -184,6 +184,49 @@ function _setupCutAndTranscriptListeners() {
     if (trSpeaker) {
         trSpeaker.addEventListener("change", () => renderTranscriptResults());
     }
+    const trToggleReplace = document.getElementById("btn-toggle-transcript-replace");
+    if (trToggleReplace) {
+        trToggleReplace.addEventListener("click", () => {
+            const replaceRow = document.getElementById("transcript-replace-row");
+            if (typeof setTranscriptReplaceOpen === "function") {
+                setTranscriptReplaceOpen(Boolean(replaceRow?.hidden));
+            }
+        });
+    }
+    document.getElementById("btn-transcript-replace-close")?.addEventListener("click", () => {
+        if (typeof setTranscriptReplaceOpen === "function") {
+            setTranscriptReplaceOpen(false, { restoreFocus: true });
+        }
+    });
+    const trReplaceInput = document.getElementById("transcript-replace-input");
+    if (trReplaceInput) {
+        trReplaceInput.addEventListener("input", scheduleTranscriptSearchRender);
+        trReplaceInput.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter") {
+                ev.preventDefault();
+                if (typeof executeTranscriptReplaceAll === "function") {
+                    executeTranscriptReplaceAll();
+                }
+            } else if (ev.key === "Escape") {
+                ev.preventDefault();
+                if (typeof setTranscriptReplaceOpen === "function") {
+                    setTranscriptReplaceOpen(false, { restoreFocus: true });
+                }
+            }
+        });
+    }
+    document.getElementById("transcript-replace-whole-word")?.addEventListener("change", () => renderTranscriptResults());
+    document.getElementById("transcript-replace-case")?.addEventListener("change", () => renderTranscriptResults());
+    document.getElementById("btn-transcript-replace-all")?.addEventListener("click", () => {
+        if (typeof executeTranscriptReplaceAll === "function") {
+            executeTranscriptReplaceAll();
+        }
+    });
+    document.getElementById("btn-transcript-undo-batch")?.addEventListener("click", () => {
+        if (typeof undoLastTranscriptBatch === "function") {
+            undoLastTranscriptBatch();
+        }
+    });
     document.getElementById("btn-transcript-load-more")?.addEventListener("click", () => {
         if (typeof loadMoreTranscriptResults === "function") {
             loadMoreTranscriptResults();
@@ -355,10 +398,23 @@ function _setupPublishListeners() {
     document.getElementById("btn-apply-rename").addEventListener("click", applyRename);
     document.getElementById("btn-embed-chapters").addEventListener("click", embedChaptersIntoMkv);
 
-    // C5: capítulos prontos para colar na descrição do YouTube
+    // C5: capítulos prontos para colar na descrição do YouTube (usa o texto editado atual quando presente)
     document.getElementById("btn-copy-chapters")?.addEventListener("click", async (e) => {
         if (!activeVideoId) return;
         const btn = e.currentTarget;
+        const chaptersEl = document.getElementById("pack-chapters");
+        const draftText = chaptersEl ? chaptersEl.value.trim() : "";
+        if (draftText) {
+            const count = draftText.split(/\r?\n/).map(line => line.trim()).filter(Boolean).length;
+            const warning = count < 3
+                ? "O YouTube só cria capítulos com 3 ou mais marcações; esta lista tem menos que isso."
+                : "";
+            await copyWithFeedback(btn, draftText, {
+                okLabel: "Capítulos copiados!",
+                extraNote: warning ? `Atenção: ${warning}` : "",
+            });
+            return;
+        }
         try {
             const data = await apiJson(`/api/chapters/text/${activeVideoId}`);
             await copyWithFeedback(btn, data.text, {

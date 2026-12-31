@@ -764,3 +764,103 @@ def test_api_voice_bank_cleanup_preview_and_per_friend_execution(tmp_path, monke
 
     monkeypatch.setattr(voices_router, "ACTIVE_PROCESSES", {1: object()})
     assert client.post("/api/speakers/cleanup", json={"friend_name": "Luquinhas"}).status_code == 409
+
+
+def test_execute_voice_bank_cleanup_single_scan_and_scoped_api_update(tmp_path, monkeypatch):
+    import os
+    from fastapi.testclient import TestClient
+    import app.main as app_main
+    import app.routers.voices as voices_router
+    import app.voice_bank as vb
+    import app.voice_bank_cleanup as vb_cleanup
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
+    monkeypatch.setattr(vb, "MAX_PROTOTYPES_PER_FRIEND", 2)
+    luq_dir = vb.VOICE_BANK_DIR / "Luquinhas"
+    gus_dir = vb.VOICE_BANK_DIR / "Gustavo"
+    luq_dir.mkdir(parents=True, exist_ok=True)
+    gus_dir.mkdir(parents=True, exist_ok=True)
+
+    sr = 16000
+    for idx, (fname, secs) in enumerate(
+        [("old.wav", 2.0), ("mid.wav", 2.0), ("new.wav", 2.0), ("short.wav", 0.4)],
+        start=1,
+    ):
+        p = luq_dir / fname
+        sf.write(str(p), np.full(int(sr * secs), 0.1, dtype=np.float32), sr, subtype="FLOAT")
+        os.utime(p, (1700000000 + idx * 100, 1700000000 + idx * 100))
+    np.save(str(luq_dir / "embedding.npy"), np.ones(16, dtype=np.float32))
+
+    for idx, fname in enumerate(["g1.wav", "g2.wav", "g3.wav"], start=1):
+        p = gus_dir / fname
+        sf.write(str(p), np.full(sr * 2, 0.1, dtype=np.float32), sr, subtype="FLOAT")
+        os.utime(p, (1700000000 + idx * 100, 1700000000 + idx * 100))
+    np.save(str(gus_dir / "embedding.npy"), np.ones(16, dtype=np.float32))
+
+    sf_calls: list[str] = []
+    orig_sf_info = vb_cleanup.sf.info
+
+    def tracked_sf_info(path, *args, **kwargs):
+        sf_calls.append(str(path))
+        return orig_sf_info(path, *args, **kwargs)
+
+    plan_calls: list[str | None] = []
+    orig_plan = vb_cleanup.plan_voice_bank_cleanup
+
+    def tracked_plan(friend_name=None, keep_max=2):
+        plan_calls.append(friend_name)
+        return orig_plan(friend_name=friend_name, keep_max=keep_max)
+
+    monkeypatch.setattr(vb_cleanup.sf, "info", tracked_sf_info)
+    monkeypatch.setattr(vb_cleanup, "plan_voice_bank_cleanup", tracked_plan)
+
+    # 1. execute_voice_bank_cleanup deve varrer o perfil apenas uma vez e nunca ler Gustavo
+    res = vb_cleanup.execute_voice_bank_cleanup(friend_name="Luquinhas", filenames=["old.wav"], keep_max=2)
+    assert res["deleted_files"] == ["old.wav"]
+    assert plan_calls == ["Luquinhas"]
+    assert len(sf_calls) == 4
+    assert all("Gustavo" not in call for call in sf_calls)
+
+    expected_remaining = orig_plan(friend_name="Luquinhas", keep_max=2)["friends"][0]
+    assert res["remaining_plan"] == expected_remaining
+
+    # 2. POST /api/speakers/cleanup reutiliza remaining_plan sem novo scan global na rota
+    sf_calls.clear()
+    plan_calls.clear()
+    router_plan_calls: list[str | None] = []
+
+    def tracked_router_plan(friend_name=None):
+        router_plan_calls.append(friend_name)
+        return orig_plan(friend_name=friend_name, keep_max=2)
+
+    monkeypatch.setattr(voices_router, "reconcile_worker_processes", lambda: None)
+    monkeypatch.setattr(voices_router, "ACTIVE_PROCESSES", {})
+    monkeypatch.setattr(voices_router, "plan_voice_bank_cleanup", tracked_router_plan)
+    monkeypatch.setattr(
+        voices_router,
+        "execute_voice_bank_cleanup",
+        lambda friend_name, filenames=None: vb_cleanup.execute_voice_bank_cleanup(
+            friend_name=friend_name, filenames=filenames, keep_max=2
+        ),
+    )
+
+    client = TestClient(app_main.app, headers={"X-Banido-Token": app_main.API_AUTH_TOKEN})
+    resp = client.post("/api/speakers/cleanup", json={"friend_name": "Luquinhas", "filenames": ["short.wav"]})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "plan" not in body
+    assert body["cleanup"]["deleted_files"] == ["short.wav"]
+    assert router_plan_calls == []
+    assert plan_calls == ["Luquinhas"]
+    assert all("Gustavo" not in call for call in sf_calls)
+    assert body["plan_update"]["removed_friends"] == []
+    assert len(body["plan_update"]["updated_friends"]) == 1
+    assert body["plan_update"]["updated_friends"][0]["friend"] == "Luquinhas"
+    assert body["plan_update"]["updated_friends"][0]["delete_count"] == 0
+    assert body["plan_update"]["updated_friends"][0]["total_wavs"] == 2
+
+    # 3. Mock sem remaining_plan não quebra a rota e devolve updated_friends vazio
+    monkeypatch.setattr(voices_router, "execute_voice_bank_cleanup", lambda **k: {"removed": []})
+    fallback_resp = client.post("/api/speakers/cleanup", json={"friend_name": "Luquinhas", "filenames": []})
+    assert fallback_resp.status_code == 200
+    assert fallback_resp.json()["plan_update"] == {"updated_friends": [], "removed_friends": []}

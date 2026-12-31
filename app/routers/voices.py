@@ -11,7 +11,7 @@ from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from app import config, security
+from app import config, security, worker_control
 from app import voice_bank as vb
 from app.friendly_errors import explain
 from app.ai.prompt import format_transcript_for_ai
@@ -34,11 +34,13 @@ from app.voice_bank_cleanup import (
     execute_voice_bank_cleanup,
     plan_voice_bank_cleanup,
 )
+from app.win_fs import is_windows_lock_error
 from app.worker_control import (
     ACTIVE_PROCESSES,
     RESTORE_RWLOCK,
     VOICE_BANK_LOCK,
     _ensure_not_busy,
+    _run_voice_harvest_batch_subprocess,
     _run_voice_harvest_subprocess,
     _run_voice_rebuild_subprocess,
     get_video_lock,
@@ -222,6 +224,14 @@ def _resolve_video_paths(video: dict[str, Any]) -> tuple[Path, Path]:
     return mkv_path, srt_path
 
 
+def _format_harvest_error(raw_err: str) -> dict[str, Any]:
+    info = explain(raw_err)
+    if not info["known"]:
+        info = explain(f"Erro ao salvar amostras de voz: {raw_err}")
+        info["technical"] = raw_err
+    return info
+
+
 def _apply_speaker_assignments(
     video_id: int,
     raw_assignments: list[tuple[str, str]],
@@ -259,29 +269,56 @@ def _apply_speaker_assignments(
 
         # Fase 2: coleta as amostras de voz sem bloquear edições de transcrição
         harvests: list[tuple[dict[str, Any], dict[str, Any] | None]] = []
+        use_batch_harvest = len(validated) > 1 and (
+            _run_voice_harvest_batch_subprocess is not worker_control._run_voice_harvest_batch_subprocess
+            or _run_voice_harvest_subprocess is worker_control._run_voice_harvest_subprocess
+        )
         with VOICE_BANK_LOCK:
-            for speaker_tag, clean_name in validated:
-                res: dict[str, Any] = {}
-                error: dict[str, Any] | None = None
+            if use_batch_harvest:
                 try:
-                    res = _run_voice_harvest_subprocess(
-                        mode="friend",
+                    batch_items = _run_voice_harvest_batch_subprocess(
                         mkv_path=mkv_path,
                         segments=snapshot_segments,
-                        speaker_tag=speaker_tag,
-                        friend_name=clean_name,
+                        assignments=validated,
                         max_samples=3,
                         video_id=video_id,
                     )
+                    if len(batch_items) != len(validated):
+                        raise RuntimeError(
+                            f"Subprocesso de voz em lote retornou {len(batch_items)} item(ns) para {len(validated)} falante(s)."
+                        )
+                    for item in batch_items:
+                        raw_err = item.get("error")
+                        if raw_err:
+                            harvests.append(({}, _format_harvest_error(str(raw_err))))
+                        else:
+                            res_dict = item.get("result")
+                            harvests.append((res_dict if isinstance(res_dict, dict) else {}, None))
                 except Exception as e:
-                    print(f"[VOZES] Erro no harvest manual isolado: {e}")
+                    print(f"[VOZES] Erro no harvest manual em lote isolado: {e}")
                     raw_err = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
-                    info = explain(raw_err)
-                    if not info["known"]:
-                        info = explain(f"Erro ao salvar amostras de voz: {raw_err}")
-                        info["technical"] = raw_err
-                    error = info
-                harvests.append((res, error))
+                    # Uma falha no lote não derruba todos: repete um participante por vez.
+                    harvests = []
+                    use_batch_harvest = False
+            if not use_batch_harvest:
+                for speaker_tag, clean_name in validated:
+                    res: dict[str, Any] = {}
+                    error: dict[str, Any] | None = None
+                    try:
+                        res = _run_voice_harvest_subprocess(
+                            mode="friend",
+                            mkv_path=mkv_path,
+                            segments=snapshot_segments,
+                            speaker_tag=speaker_tag,
+                            friend_name=clean_name,
+                            max_samples=3,
+                            video_id=video_id,
+                        )
+                    except Exception as e:
+                        print(f"[VOZES] Erro no harvest manual isolado: {e}")
+                        raw_err = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+                        error = _format_harvest_error(raw_err)
+                    harvests.append((res, error))
 
         # Fase 3: recarrega o estado atual e aplica a renomeação
         with get_video_lock(video_id):
@@ -557,7 +594,19 @@ def undo_speaker_confirmation(req: SpeakerUndoRequest):
                 continue
 
         rebuilt_friends: list[str] = []
-        for friend in affected_friends_to_rebuild:
+        if len(affected_friends_to_rebuild) > 1:
+            try:
+                rebuild_res = _run_voice_rebuild_subprocess(friend_names=affected_friends_to_rebuild)
+                rebuilt_list = rebuild_res.get("rebuilt_friends") if isinstance(rebuild_res, dict) else None
+                if isinstance(rebuilt_list, list):
+                    rebuilt_friends.extend(str(f) for f in rebuilt_list if f)
+                else:
+                    rebuilt_friends.extend(affected_friends_to_rebuild)
+            except Exception as e:
+                friends_label = ", ".join(affected_friends_to_rebuild)
+                print(f"[VOZES] Aviso ao reconstruir embeddings após desfazer ({friends_label}): {e}")
+        elif len(affected_friends_to_rebuild) == 1:
+            friend = affected_friends_to_rebuild[0]
             try:
                 _run_voice_rebuild_subprocess(friend_name=friend)
                 rebuilt_friends.append(friend)
@@ -651,6 +700,30 @@ class VoiceProfileMergeRequest(BaseModel):
     target_name: str
 
 
+def _raise_if_windows_lock_error(exc: OSError, action_label: str) -> None:
+    """Converte erros de bloqueio de arquivo/pasta no Windows em HTTP 409 com orientação clara."""
+    if isinstance(exc, PermissionError) or is_windows_lock_error(exc):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Não foi possível {action_label} porque um arquivo ou pasta do Banco de Vozes "
+                "está em uso no Windows. Pause o áudio no painel, feche a pasta no Explorador "
+                "de Arquivos e tente novamente."
+            ),
+        ) from exc
+
+
+def _build_plan_update(
+    *,
+    updated_friends: list[dict[str, Any]] | None = None,
+    removed_friends: list[str] | None = None,
+) -> dict[str, Any]:
+    return {
+        "updated_friends": list(updated_friends or []),
+        "removed_friends": list(removed_friends or []),
+    }
+
+
 @router.get("/api/speakers/cleanup-preview")
 def preview_voice_bank_cleanup(friend_name: str | None = None):
     """
@@ -683,11 +756,17 @@ def cleanup_voice_bank_friend(req: VoiceBankCleanupRequest):
             raise HTTPException(status_code=404, detail=str(e))
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
+        except OSError as e:
+            _raise_if_windows_lock_error(e, "limpar amostras de voz")
+            raise
+
+    remaining_plan = cleanup_res.get("remaining_plan") if isinstance(cleanup_res, dict) else None
+    updated_friends = [remaining_plan] if isinstance(remaining_plan, dict) else []
 
     return {
         "success": True,
         "cleanup": cleanup_res,
-        "plan": plan_voice_bank_cleanup(),
+        "plan_update": _build_plan_update(updated_friends=updated_friends),
     }
 
 
@@ -739,6 +818,9 @@ def delete_voice_bank_samples_route(req: VoiceBankDeleteSamplesRequest):
             raise HTTPException(status_code=404, detail=str(e))
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
+        except OSError as e:
+            _raise_if_windows_lock_error(e, "excluir amostras de voz")
+            raise
 
         rebuild_res: dict[str, Any] = {}
         if del_res["deleted_count"] > 0 and del_res["remaining_wavs"] > 0:
@@ -746,14 +828,17 @@ def delete_voice_bank_samples_route(req: VoiceBankDeleteSamplesRequest):
                 rebuild_res = _run_voice_rebuild_subprocess(friend_name=del_res["friend"])
             except Exception as e:
                 raise HTTPException(
-                    status_code=500, detail=f"Amostras excluídas, mas erro ao recalcular embeddings: {e}"
+                    status_code=500, detail=f"Amostras excluídas, mas erro ao atualizar o banco de vozes: {e}"
                 )
+
+    scoped_plan = plan_voice_bank_cleanup(friend_name=del_res["friend"])
+    updated_friends = scoped_plan.get("friends", []) if isinstance(scoped_plan, dict) else []
 
     return {
         "success": True,
         "deleted": del_res,
         "rebuild": rebuild_res,
-        "plan": plan_voice_bank_cleanup(),
+        "plan_update": _build_plan_update(updated_friends=updated_friends),
         "known_friends": list_known_voice_names(exclude_host=False),
     }
 
@@ -773,11 +858,21 @@ def rename_voice_profile_route(req: VoiceProfileRenameRequest):
             raise HTTPException(status_code=409, detail=str(e))
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
+        except OSError as e:
+            _raise_if_windows_lock_error(e, "renomear o perfil de voz")
+            raise
+
+    scoped_plan = plan_voice_bank_cleanup(friend_name=res["new_name"])
+    updated_friends = scoped_plan.get("friends", []) if isinstance(scoped_plan, dict) else []
+    removed_friends = [res["old_name"]] if res["old_name"] != res["new_name"] else []
 
     return {
         "success": True,
         "profile": res,
-        "plan": plan_voice_bank_cleanup(),
+        "plan_update": _build_plan_update(
+            updated_friends=updated_friends,
+            removed_friends=removed_friends,
+        ),
         "known_friends": list_known_voice_names(exclude_host=False),
     }
 
@@ -795,19 +890,30 @@ def merge_voice_profiles_route(req: VoiceProfileMergeRequest):
             raise HTTPException(status_code=404, detail=str(e))
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
+        except OSError as e:
+            _raise_if_windows_lock_error(e, "mesclar os perfis de voz")
+            raise
 
         rebuild_res: dict[str, Any] = {}
         if res["total_target_wavs"] > 0:
             try:
                 rebuild_res = _run_voice_rebuild_subprocess(friend_name=res["target_name"])
             except Exception as e:
-                raise HTTPException(status_code=500, detail=f"Perfis mesclados, mas erro ao recalcular embeddings: {e}")
+                raise HTTPException(
+                    status_code=500, detail=f"Perfis mesclados, mas erro ao atualizar o banco de vozes: {e}"
+                )
+
+    scoped_plan = plan_voice_bank_cleanup(friend_name=res["target_name"])
+    updated_friends = scoped_plan.get("friends", []) if isinstance(scoped_plan, dict) else []
 
     return {
         "success": True,
         "merge": res,
         "rebuild": rebuild_res,
-        "plan": plan_voice_bank_cleanup(),
+        "plan_update": _build_plan_update(
+            updated_friends=updated_friends,
+            removed_friends=[res["source_name"]],
+        ),
         "known_friends": list_known_voice_names(exclude_host=False),
     }
 
@@ -825,10 +931,13 @@ def delete_voice_profile_route(friend_name: str):
             raise HTTPException(status_code=404, detail=str(e))
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
+        except OSError as e:
+            _raise_if_windows_lock_error(e, "excluir o perfil de voz")
+            raise
 
     return {
         "success": True,
         "deleted": res,
-        "plan": plan_voice_bank_cleanup(),
+        "plan_update": _build_plan_update(removed_friends=[res["friend"]]),
         "known_friends": list_known_voice_names(exclude_host=False),
     }

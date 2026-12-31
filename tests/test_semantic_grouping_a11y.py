@@ -305,7 +305,8 @@ def test_criterios_de_aceitacao_a11y_no_navegador():
                             }));
                             const batchChk = card.querySelector('.check-row input[type="checkbox"]');
                             const batchText = card.querySelector('.check-row span')?.textContent.trim() || "";
-                            const previewBtn = card.querySelector(".highlight-tweak-row > button");
+                            const previewBtn = Array.from(card.querySelectorAll(".highlight-tweak-row button"))
+                                .find(b => b.textContent.trim() === "Pré-visualizar");
                             const cutBtn = card.querySelector(".btn-cut");
                             return {
                                 groups,

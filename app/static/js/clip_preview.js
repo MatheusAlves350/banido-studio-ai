@@ -35,6 +35,23 @@ function _isTextInputTarget(el) {
     return Boolean(el.isContentEditable);
 }
 
+function _isClipPlayerTarget(ctx, target) {
+    if (!target || typeof target !== "object") return false;
+    if (
+        target === ctx.video ||
+        target === ctx.timeline ||
+        target === ctx.startHandle ||
+        target === ctx.endHandle
+    ) {
+        return true;
+    }
+    return Boolean(
+        ctx.timeline &&
+        typeof ctx.timeline.contains === "function" &&
+        ctx.timeline.contains(target)
+    );
+}
+
 function _clipEl(tag, className = "", text = "") {
     const el = document.createElement(tag);
     if (className) el.className = className;
@@ -99,6 +116,8 @@ function _buildClipMetaRow(ctx) {
     const metaRow = _clipEl("div", "clip-preview-meta-row");
     const metaLeft = _clipEl("div", "clip-preview-meta-left");
     ctx.rangeLabel = _clipEl("span", "clip-preview-range");
+    ctx.rangeLabel.setAttribute("role", "status");
+    ctx.rangeLabel.setAttribute("aria-atomic", "true");
     ctx.fpsBadge = _clipEl("span", "clip-preview-fps-badge", `${_formatPreviewFps(ctx.fps)} fps`);
     metaLeft.append(ctx.rangeLabel, ctx.fpsBadge);
     ctx.playheadReadout = _clipEl("span", "clip-preview-playhead-time", _formatPreviewTimecode(ctx.startSec));
@@ -119,7 +138,8 @@ function _buildClipHandle(kind, label, title) {
 function _buildClipTimeline(ctx) {
     const timeline = _clipEl("div", "clip-preview-timeline");
     timeline.setAttribute("role", "img");
-    timeline.setAttribute("aria-label", "Linha do tempo da pré-visualização");
+    timeline.setAttribute("tabindex", "0");
+    timeline.setAttribute("aria-label", "Linha do tempo interativa da pré-visualização");
     ctx.speechLayer = _clipEl("div", "clip-preview-speech-layer");
     ctx.selectionBand = _clipEl("div", "clip-preview-selection");
     ctx.startHandle = _buildClipHandle("start", "Início do corte", "Arraste para ajustar o início");
@@ -238,7 +258,7 @@ function _buildClipLoadRow(ctx) {
 function _buildClipShortcutsBar() {
     const bar = _clipEl("div", "clip-preview-shortcuts");
     bar.setAttribute("role", "group");
-    bar.setAttribute("aria-label", "Atalhos de teclado da pré-visualização");
+    bar.setAttribute("aria-label", "Atalhos de teclado da pré-visualização, ativos com foco no vídeo ou na linha do tempo");
     [
         ["Espaço", "Reproduzir"],
         ["I", "Início"],
@@ -323,9 +343,26 @@ function _createClipDrag(ctx) {
     };
     const stop = () => {
         if (ctx.dragMode === null) return;
+        const wasHandleDrag = ctx.dragMode === "start" || ctx.dragMode === "end";
         ctx.dragMode = null;
         ctx.dragPointerId = null;
         toggleWindowListeners("removeEventListener");
+        if (wasHandleDrag) {
+            ctx.rangeLabel.removeAttribute("aria-live");
+            if (!ctx.closed) {
+                const finalText = _formatClipRangeLabel(ctx);
+                if (typeof requestAnimationFrame === "function") {
+                    ctx.rangeLabel.textContent = "";
+                    requestAnimationFrame(() => {
+                        if (!ctx.closed && ctx.dragMode === null) {
+                            ctx.rangeLabel.textContent = finalText;
+                        }
+                    });
+                } else {
+                    ctx.rangeLabel.textContent = finalText;
+                }
+            }
+        }
     };
     function onUp(e) {
         if (ctx.dragMode === null || isOtherPointer(e)) return;
@@ -337,10 +374,19 @@ function _createClipDrag(ctx) {
         e.stopPropagation();
         ctx.dragMode = mode;
         ctx.dragPointerId = e.pointerId ?? null;
+        if (mode === "start" || mode === "end") {
+            ctx.rangeLabel.setAttribute("aria-live", "off");
+        }
         _applyClipDrag(ctx, e.clientX);
         toggleWindowListeners("addEventListener");
     };
     return { start, stop };
+}
+
+function _isClipSpeechTarget(target) {
+    if (!target || typeof target !== "object") return false;
+    if (typeof target.closest === "function") return Boolean(target.closest(".clip-preview-speech"));
+    return String(target.className || "").split(/\s+/).includes("clip-preview-speech");
 }
 
 function _bindClipDrag(ctx) {
@@ -348,7 +394,7 @@ function _bindClipDrag(ctx) {
     ctx.startHandle.addEventListener("pointerdown", (e) => ctx.drag.start("start", e));
     ctx.endHandle.addEventListener("pointerdown", (e) => ctx.drag.start("end", e));
     ctx.timeline.addEventListener("pointerdown", (e) => {
-        if (e.target === ctx.startHandle || e.target === ctx.endHandle) return;
+        if (e.target === ctx.startHandle || e.target === ctx.endHandle || _isClipSpeechTarget(e.target)) return;
         ctx.drag.start("seek", e);
     });
 }
@@ -362,18 +408,41 @@ function _updateClipPlayhead(ctx) {
     ctx.playheadReadout.textContent = _formatPreviewTimecode(abs);
 }
 
+function _formatClipSpeechLabel(seg) {
+    const startLabel = formatSecondsToHHMMSS(seg.start);
+    const speaker = String(seg.speaker || "").trim() || "Discord";
+    const text = String(seg.text || "").trim();
+    return text ? `${startLabel} [${speaker}] ${text}` : `${startLabel} [${speaker}]`;
+}
+
 function _drawClipSpeech(ctx, w0, w1) {
     const boundsKey = `${w0.toFixed(2)}_${w1.toFixed(2)}`;
     if (boundsKey === ctx.lastSpeechBoundsKey) return;
     ctx.lastSpeechBoundsKey = boundsKey;
     ctx.speechLayer.replaceChildren();
+    if (ctx.speechReadout) ctx.speechReadout.textContent = "";
     const span = Math.max(1, w1 - w0);
     let visibleCount = 0;
     (typeof activeSegments !== "undefined" ? activeSegments : []).forEach(seg => {
         if (seg.end < w0 || seg.start > w1) return;
         visibleCount += 1;
-        const el = _clipEl("span", "clip-preview-speech");
-        el.title = `${formatSecondsToHHMMSS(seg.start)} [${seg.speaker || "Discord"}] ${seg.text || ""}`;
+        const label = _formatClipSpeechLabel(seg);
+        const el = _clipEl("button", "clip-preview-speech");
+        el.type = "button";
+        el.setAttribute("aria-label", label);
+        el.title = label;
+        const showReadout = () => {
+            if (ctx.speechReadout) ctx.speechReadout.textContent = label;
+        };
+        el.addEventListener("focus", showReadout);
+        el.addEventListener("mouseenter", showReadout);
+        el.addEventListener("click", () => {
+            _stopClipShuttle(ctx, true);
+            const [curW0] = _getClipWindow(ctx);
+            const rel = Math.max(0, Math.min(_getClipSpan(ctx), seg.start - curW0));
+            try { ctx.video.currentTime = rel; } catch (_) { /* falha ignorada */ }
+            _updateClipPlayhead(ctx);
+        });
         const leftPct = Math.max(0, ((seg.start - w0) / span) * 100);
         const widthPct = Math.max(0.4, ((Math.min(seg.end, w1) - Math.max(seg.start, w0)) / span) * 100);
         el.style.left = `${leftPct}%`;
@@ -381,6 +450,11 @@ function _drawClipSpeech(ctx, w0, w1) {
         ctx.speechLayer.appendChild(el);
     });
     ctx.visibleSpeechCount = visibleCount;
+}
+
+function _formatClipPrecise(sec) {
+    if (typeof formatSecondsPrecise === "function") return formatSecondsPrecise(sec);
+    return formatSecondsToHHMMSS(sec);
 }
 
 function _drawClipHandle(handle, value, [w0, w1], [min, max]) {
@@ -391,7 +465,7 @@ function _drawClipHandle(handle, value, [w0, w1], [min, max]) {
     handle.setAttribute("aria-valuemin", String(Math.round(min)));
     handle.setAttribute("aria-valuemax", String(Math.round(max)));
     handle.setAttribute("aria-valuenow", String(Math.round(value)));
-    handle.setAttribute("aria-valuetext", formatSecondsToHHMMSS(value));
+    handle.setAttribute("aria-valuetext", _formatClipPrecise(value));
 }
 
 function _drawClipTimeline(ctx, w0, w1) {
@@ -417,10 +491,20 @@ function _drawClipTimeline(ctx, w0, w1) {
     _updateClipPlayhead(ctx);
 }
 
+function _formatClipRangeLabel(ctx) {
+    const rawDur = Math.max(CLIP_PREVIEW_MIN_DURATION_SEC, ctx.endSec - ctx.startSec);
+    const roundedTenth = Math.round(rawDur * 10) / 10;
+    const durText = Number.isInteger(roundedTenth)
+        ? `${roundedTenth}s`
+        : `${roundedTenth.toFixed(1).replace(".", ",")}s`;
+    return `${_formatClipPrecise(ctx.startSec)} até ${_formatClipPrecise(ctx.endSec)} (${durText})`;
+}
+
 function _refreshClip(ctx) {
-    const durSec = Math.max(CLIP_PREVIEW_MIN_DURATION_SEC, Math.round(ctx.endSec - ctx.startSec));
-    ctx.rangeLabel.textContent =
-        `${formatSecondsToHHMMSS(ctx.startSec)} até ${formatSecondsToHHMMSS(ctx.endSec)} (${durSec} s)`;
+    const nextRangeText = _formatClipRangeLabel(ctx);
+    if (ctx.rangeLabel.textContent !== nextRangeText) {
+        ctx.rangeLabel.textContent = nextRangeText;
+    }
     const [w0, w1] = _getClipWindow(ctx);
     _drawClipTimeline(ctx, w0, w1);
 }
@@ -503,7 +587,7 @@ const CLIP_PREVIEW_KEY_ACTIONS = {
 
 function _handleClipKey(ctx, e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (_isTextInputTarget(e.target)) return;
+    if (_isTextInputTarget(e.target) || !_isClipPlayerTarget(ctx, e.target)) return;
     const key = e.key || "";
     const lower = key.toLowerCase();
     if (e.code === "Space" || key === " ") {
@@ -566,7 +650,7 @@ function _showClipStream(ctx, streamUrl, a, b) {
     ctx.video.playbackRate = 1;
     ctx.video.src = streamUrl;
     _refreshClip(ctx);
-    ctx.status.textContent = `Prévia de ${formatSecondsToHHMMSS(a)} a ${formatSecondsToHHMMSS(b)}.`;
+    ctx.status.textContent = `Prévia de ${_formatClipPrecise(a)} a ${_formatClipPrecise(b)}.`;
     ctx.video.play().catch(() => { /* autoplay bloqueado pelo navegador */ });
 }
 
@@ -625,15 +709,19 @@ function _buildClipFooter(ctx) {
 function _buildClipBody(ctx) {
     const metaRow = _buildClipMetaRow(ctx);
     const timeline = _buildClipTimeline(ctx);
+    ctx.speechReadout = _clipEl("p", "field-hint clip-preview-speech-readout");
+    ctx.speechReadout.setAttribute("aria-live", "polite");
     const startRow = _buildClipTweakRow(ctx, "início", "Início:", _moveClipStart, "Início = ponto atual", _markClipStart);
     const endRow = _buildClipTweakRow(ctx, "fim", "Fim:", _moveClipEnd, "Fim = ponto atual", _markClipEnd);
     const loadRow = _buildClipLoadRow(ctx);
     ctx.status = _clipEl("p", "field-hint clip-preview-status",
         "Escolha uma das prévias abaixo. A prévia é uma cópia leve e fica só no disco temporário.");
+    ctx.status.setAttribute("role", "status");
+    ctx.status.setAttribute("aria-atomic", "true");
     const notice = _clipEl("p", "field-hint clip-preview-notice", ctx.isVertical
         ? "Prévia no enquadramento vertical 9:16 escolhido. Na exportação final 1080x1920 o corte já começa exatamente no quadro pedido."
         : "Aviso: sem a opção de corte exato, o corte real começa no quadro-chave anterior e pode ter 1 ou 2 segundos a mais no início. A prévia mostra o ponto pedido.");
-    ctx.body.append(ctx.video, metaRow, timeline, startRow, endRow, loadRow,
+    ctx.body.append(ctx.video, metaRow, timeline, ctx.speechReadout, startRow, endRow, loadRow,
         _buildClipShortcutsBar(), ctx.status, notice);
 }
 

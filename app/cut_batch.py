@@ -16,7 +16,7 @@ from typing import Any
 
 from app.config import CLIPS_DIR
 from app.disk_space import free_bytes
-from app.lossless_media import export_lossless_highlight
+from app.lossless_media import export_lossless_highlight, inspect_mkv_audio_norm
 
 # Margem de segurança de espaço livre na pasta de cortes.
 MIN_FREE_BYTES = 1 * 1024**3
@@ -81,6 +81,15 @@ def get_job(job_id: str) -> dict[str, Any] | None:
         return public_view(job) if job else None
 
 
+def running_job_id() -> str | None:
+    """Retorna o job_id da fila em execução no momento, ou None se não houver."""
+    with _LOCK:
+        for job_id, job in _JOBS.items():
+            if job["state"] == "running":
+                return job_id
+        return None
+
+
 def cancel_job(job_id: str) -> bool:
     with _LOCK:
         job = _JOBS.get(job_id)
@@ -132,6 +141,11 @@ def start_batch(
 
 def _run(job: dict[str, Any], mkv_path: Path, options: dict[str, Any], busy_check) -> None:
     try:
+        source_info: dict[str, Any] | None = None
+        try:
+            source_info = inspect_mkv_audio_norm(mkv_path)
+        except Exception:
+            source_info = None
         for item in job["items"]:
             if job["cancel"]:
                 item["status"] = "skipped"
@@ -161,6 +175,9 @@ def _run(job: dict[str, Any], mkv_path: Path, options: dict[str, Any], busy_chec
                     container=str(options.get("container") or "mkv"),
                     vertical_layout=str(options.get("vertical_layout") or "center_crop"),
                     cam_corner=str(options.get("cam_corner") or "top_left"),
+                    name_pattern=str(options.get("name_pattern") or "padrao"),
+                    group_by_source=bool(options.get("group_by_source", False)),
+                    source_info=source_info,
                 )
             except Exception as e:
                 res = {"success": False, "error": str(e)}
