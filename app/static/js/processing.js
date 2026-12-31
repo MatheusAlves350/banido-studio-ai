@@ -16,6 +16,7 @@ const _PROCESSING_MANAGED_IDS = new Set([
 
 async function startProcessing(ev) {
     if (!activeVideoId) return;
+    const videoId = activeVideoId;
 
     const manualGame = document.getElementById("custom-game-input").value.trim();
     const extraContext = (document.getElementById("session-context-input")?.value || "").trim();
@@ -26,7 +27,7 @@ async function startProcessing(ev) {
         ? getSeparateTracksRequestValue()
         : null;
 
-    if (!(await confirmTokenLimitIfNeeded(activeVideoId, engine, activeModel))) return;
+    if (!(await confirmTokenLimitIfNeeded(videoId, engine, activeModel))) return;
 
     const triggerBtn = (ev && ev.currentTarget) || "#btn-start-process";
     let didRefreshDetails = false;
@@ -34,7 +35,7 @@ async function startProcessing(ev) {
         try {
             lastRawLogText = "";
             if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
-            const data = await apiJson(`/api/process/${activeVideoId}`, {
+            const data = await apiJson(`/api/process/${videoId}`, {
                 method: "POST",
                 body: {
                     manual_game: manualGame,
@@ -50,11 +51,15 @@ async function startProcessing(ev) {
             } else if (data.space_warning) {
                 showToast(data.space_warning, { kind: "warn", persistent: true });
             }
-            loadGameHistory();
-            await fetchVideoDetails(activeVideoId, false);
-            didRefreshDetails = true;
-            await fetchVideoLogs(activeVideoId);
-            pollServerStatus();
+            const [detailsRes] = await Promise.allSettled([
+                fetchVideoDetails(videoId, false),
+                loadGameHistory(),
+                fetchVideoLogs(videoId, { forceLoad: true }),
+                pollServerStatus(),
+            ]);
+            if (detailsRes.status === "fulfilled") {
+                didRefreshDetails = true;
+            }
         } catch (e) {
             showToast("Não foi possível iniciar o processamento: " + formatApiError(e), { kind: "error" });
         }
@@ -68,12 +73,13 @@ async function startProcessing(ev) {
 
 async function normalizeVideoAudio() {
     if (!activeVideoId) return;
-    const current = allVideos.find(v => v.id === activeVideoId);
+    const videoId = activeVideoId;
+    const current = allVideos.find(v => v.id === videoId);
     if (current && current.audio_normalized) {
         showToast("Este vídeo já foi normalizado no padrão YouTube Gold!", { kind: "info" });
         return;
     }
-    const fname = current ? current.filename : `Vídeo #${activeVideoId}`;
+    const fname = current ? current.filename : `Vídeo #${videoId}`;
     const sizeGb = current ? current.size_gb : "?";
     const ok = await confirmDialog({
         title: "Ajustar volume para o YouTube",
@@ -94,14 +100,18 @@ async function normalizeVideoAudio() {
         try {
             lastRawLogText = "";
             if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
-            const data = await apiJson(`/api/normalize-audio/${activeVideoId}`, { method: "POST" });
+            const data = await apiJson(`/api/normalize-audio/${videoId}`, { method: "POST" });
             if (data.already_running) {
                 showToast(data.message, { kind: "info" });
             }
-            await fetchVideoDetails(activeVideoId);
-            didRefreshDetails = true;
-            await fetchVideoLogs(activeVideoId);
-            pollServerStatus();
+            const [detailsRes] = await Promise.allSettled([
+                fetchVideoDetails(videoId),
+                fetchVideoLogs(videoId, { forceLoad: true }),
+                pollServerStatus(),
+            ]);
+            if (detailsRes.status === "fulfilled") {
+                didRefreshDetails = true;
+            }
         } catch (e) {
             showToast("Não foi possível iniciar a normalização de áudio: " + formatApiError(e), { kind: "error" });
         }
@@ -168,13 +178,14 @@ async function toggleBatchAudioNormalize() {
 
 async function reanalyzeAiOnly(ev) {
     if (!activeVideoId) return;
+    const videoId = activeVideoId;
 
     const manualGame = document.getElementById("custom-game-input").value.trim();
     const extraContext = (document.getElementById("session-context-input")?.value || "").trim();
     const engine = document.getElementById("select-engine").value;
     const activeModel = document.getElementById("select-active-model").value;
 
-    if (!(await confirmTokenLimitIfNeeded(activeVideoId, engine, activeModel))) return;
+    if (!(await confirmTokenLimitIfNeeded(videoId, engine, activeModel))) return;
 
     const triggerBtn = (ev && ev.currentTarget) || "#btn-reanalyze-ai";
     let didRefreshDetails = false;
@@ -182,7 +193,7 @@ async function reanalyzeAiOnly(ev) {
         try {
             lastRawLogText = "";
             if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
-            const data = await apiJson(`/api/reanalyze-ai/${activeVideoId}`, {
+            const data = await apiJson(`/api/reanalyze-ai/${videoId}`, {
                 method: "POST",
                 body: {
                     manual_game: manualGame,
@@ -194,11 +205,15 @@ async function reanalyzeAiOnly(ev) {
             if (data.already_running) {
                 showToast(data.message, { kind: "info" });
             }
-            loadGameHistory();
-            await fetchVideoDetails(activeVideoId, false);
-            didRefreshDetails = true;
-            await fetchVideoLogs(activeVideoId);
-            pollServerStatus();
+            const [detailsRes] = await Promise.allSettled([
+                fetchVideoDetails(videoId, false),
+                loadGameHistory(),
+                fetchVideoLogs(videoId, { forceLoad: true }),
+                pollServerStatus(),
+            ]);
+            if (detailsRes.status === "fulfilled") {
+                didRefreshDetails = true;
+            }
         } catch (e) {
             showToast("Não foi possível iniciar a reanálise de IA: " + formatApiError(e), { kind: "error" });
         }
@@ -212,9 +227,10 @@ async function reanalyzeAiOnly(ev) {
 
 async function resetProcessing(skipConfirm = false) {
     if (!activeVideoId) return;
+    const videoId = activeVideoId;
     const isEvent = Boolean(skipConfirm && typeof skipConfirm === "object" && "currentTarget" in skipConfirm);
     const shouldSkipConfirm = !isEvent && Boolean(skipConfirm);
-    const current = allVideos.find(v => v.id === activeVideoId);
+    const current = allVideos.find(v => v.id === videoId);
     const isCancelling = Boolean(current && current.status === "processing");
     if (!shouldSkipConfirm && isCancelling) {
         const ok = await confirmDialog({
@@ -233,13 +249,17 @@ async function resetProcessing(skipConfirm = false) {
     await withButtonBusy(triggerBtn, async () => {
         try {
             if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
-            await apiJson(`/api/reset/${activeVideoId}`, { method: "POST" });
+            await apiJson(`/api/reset/${videoId}`, { method: "POST" });
             stopVideoPolling();
-            await fetchVideoDetails(activeVideoId, true);
-            didRefreshDetails = true;
-            await fetchVideoLogs(activeVideoId);
-            await loadVideos(true);
-            pollServerStatus();
+            const [detailsRes] = await Promise.allSettled([
+                fetchVideoDetails(videoId, true),
+                fetchVideoLogs(videoId),
+                loadVideos(true),
+                pollServerStatus(),
+            ]);
+            if (detailsRes.status === "fulfilled") {
+                didRefreshDetails = true;
+            }
         } catch (e) {
             showToast("Erro ao resetar/cancelar: " + formatApiError(e), { kind: "error" });
         }
@@ -253,6 +273,7 @@ async function resetProcessing(skipConfirm = false) {
 
 async function applyRename() {
     if (!activeVideoId) return;
+    const videoId = activeVideoId;
     showInlineFeedback("rename-feedback", "");
     const titleEl = document.getElementById("custom-title-input");
     const title = titleEl.value.trim();
@@ -262,12 +283,12 @@ async function applyRename() {
         return;
     }
 
-    const currentVideo = allVideos.find(v => v.id === activeVideoId);
+    const currentVideo = allVideos.find(v => v.id === videoId);
     const gameName = document.getElementById("custom-game-input").value.trim() || (currentVideo ? currentVideo.game_name : "") || "";
 
     await withButtonBusy("#btn-apply-rename", async () => {
         try {
-            const d = await apiJson(`/api/rename/${activeVideoId}`, {
+            const d = await apiJson(`/api/rename/${videoId}`, {
                 method: "POST",
                 body: { title: title, game_name: gameName }
             });
@@ -275,9 +296,11 @@ async function applyRename() {
             const msg = `Arquivo renomeado em ${obsDir} para: ${d.new_name}`;
             showInlineFeedback("rename-feedback", msg, "ok");
             showToast(msg, { kind: "ok", persistent: true });
-            await loadGameHistory();
-            await loadVideos(true);
-            await selectVideo(activeVideoId);
+            const refreshTasks = [loadGameHistory(), loadVideos(true)];
+            if (videoId === activeVideoId) {
+                refreshTasks.push(selectVideo(videoId));
+            }
+            await Promise.allSettled(refreshTasks);
         } catch (e) {
             const err = "Erro ao renomear: " + formatApiError(e);
             showInlineFeedback("rename-feedback", err, "error");
