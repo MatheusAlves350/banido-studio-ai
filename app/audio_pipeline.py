@@ -19,6 +19,7 @@ DISCORD_NORM_FILTER = "dynaudnorm=f=150:g=15:p=0.90:m=20"
 DISCORD_NORM_FILTER_16K = f"aresample=16000,aformat=channel_layouts=mono,{DISCORD_NORM_FILTER}"
 
 YOUTUBE_AUDIO_NORM_TAG = "youtube_gold_v1"
+SILENCE_DBFS: float = -120.0
 
 # Cadeia calibrada nos MKVs reais do OBS (aprovada em testes A/B):
 # - Alvo: -15.5 a -16.6 LUFS (padrão YouTube -14 LUFS sem redução automática), True Peak <= -1.0 dBTP
@@ -385,8 +386,8 @@ def analyze_audio_dynamics(
         mic_rms = 20.0 * np.log10(m_rms_lin)
         discord_rms = 20.0 * np.log10(d_rms_lin)
     else:
-        mic_rms = np.zeros(1, dtype=np.float32)
-        discord_rms = np.zeros(1, dtype=np.float32)
+        mic_rms = np.full(1, SILENCE_DBFS, dtype=np.float32)
+        discord_rms = np.full(1, SILENCE_DBFS, dtype=np.float32)
 
     # Em gravações antigas de 2 faixas onde ambas carregam o mesmo áudio duplicado,
     # desativa o isolamento físico para evitar falso-positivo na identificação do anfitrião.
@@ -548,7 +549,7 @@ def compute_rms_100ms(audio: np.ndarray, sample_rate: int = 16000) -> np.ndarray
     frame_size = int(sample_rate * 0.1)
     num_frames = len(audio) // frame_size
     if num_frames <= 0:
-        return np.zeros(1, dtype=np.float32)
+        return np.full(1, SILENCE_DBFS, dtype=np.float32)
     mat = audio[: num_frames * frame_size].reshape(num_frames, frame_size)
     rms_lin = np.maximum(np.sqrt(np.mean(mat * mat, axis=1, dtype=np.float32)), 1e-6)
     return (20.0 * np.log10(rms_lin)).astype(np.float32)
