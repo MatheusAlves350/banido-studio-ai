@@ -5,7 +5,6 @@ melhores momentos e separa as capas mais nítidas, sem tela de carregamento, men
 """
 
 import re
-import shutil
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +12,7 @@ from PIL import Image, ImageFilter, ImageStat
 
 from app.mosaic_generator import extract_frames
 from app.timecode import format_seconds_to_hhmmss
+from app.win_fs import safe_replace_windows, safe_rmtree_windows, safe_unlink_windows
 
 THUMB_W, THUMB_H = 1280, 720
 CANDIDATES = 10
@@ -136,19 +136,27 @@ def suggest_thumbnail_texts(ai_data: dict[str, Any], generate) -> list[str]:
     return texts[:2]
 
 
+def _is_valid_thumbnail_file(path: Path) -> bool:
+    """Confirma que o arquivo temporário de miniatura existe e não está vazio."""
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
 def generate_thumbnails(
     video_path: Path, out_dir: Path, video_id: int, ai_data: dict[str, Any], duration: float
 ) -> list[dict[str, Any]]:
     """Extrai candidatos em 1280x720, descarta os ruins e salva os melhores como {id}_thumb_N.jpg."""
-    out_dir.mkdir(parents=True, exist_ok=True)
-    for old in out_dir.glob(f"{video_id}_thumb_*.jpg"):
-        old.unlink(missing_ok=True)
-
     times = candidate_times(ai_data, duration)
     if not times:
         return []
+
+    out_dir.mkdir(parents=True, exist_ok=True)
     work = out_dir / f"temp_thumb_{video_id}"
     try:
+        if work.exists():
+            safe_rmtree_windows(work, missing_ok=True)
         work.mkdir(parents=True, exist_ok=True)
         frames, _ = extract_frames(video_path, times, work, THUMB_W, THUMB_H)
         valid: list[tuple[float, Path, dict[str, float]]] = []
@@ -158,22 +166,47 @@ def generate_thumbnails(
                     valid.append((t, Path(f), frame_quality(im)))
         if not valid:
             return []
+
         chosen = pick_best([(t, q) for t, _, q in valid])
-        results = []
+        staged: list[tuple[Path, Path, dict[str, Any]]] = []
         for n, idx in enumerate(sorted(chosen, key=lambda i: valid[i][0]), start=1):
             t, path, q = valid[idx]
-            dest = out_dir / f"{video_id}_thumb_{n}.jpg"
+            thumb_name = f"{video_id}_thumb_{n}.jpg"
+            staged_path = work / thumb_name
+            dest = out_dir / thumb_name
             with Image.open(path) as im:
-                im.convert("RGB").save(dest, quality=92)
-            results.append(
-                {
-                    "name": dest.name,
-                    "url": f"/mosaics/{dest.name}",
-                    "time": round(t, 1),
-                    "time_label": format_seconds_to_hhmmss(t, mode="round"),
-                    "sharpness": round(q["sharpness"], 1),
-                }
+                im.convert("RGB").save(staged_path, quality=92)
+            if not _is_valid_thumbnail_file(staged_path):
+                return []
+            staged.append(
+                (
+                    staged_path,
+                    dest,
+                    {
+                        "name": dest.name,
+                        "url": f"/mosaics/{dest.name}",
+                        "time": round(t, 1),
+                        "time_label": format_seconds_to_hhmmss(t, mode="round"),
+                        "sharpness": round(q["sharpness"], 1),
+                    },
+                )
             )
+        if not staged:
+            return []
+
+        new_names: set[str] = set()
+        results: list[dict[str, Any]] = []
+        for staged_path, dest, meta in staged:
+            safe_replace_windows(staged_path, dest)
+            new_names.add(dest.name)
+            results.append(meta)
+
+        for old in out_dir.glob(f"{video_id}_thumb_*.jpg"):
+            if old.name not in new_names:
+                safe_unlink_windows(old, missing_ok=True)
         return results
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        try:
+            safe_rmtree_windows(work, missing_ok=True)
+        except OSError:
+            pass

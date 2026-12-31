@@ -51,6 +51,7 @@ SUBSTITUICOES_ATOMICAS_NAO_MKV: set[tuple[str, str | None]] = {
     ("app/obs_fixer.py", "atomic_write_bytes"),
     ("app/release_updater.py", "download_installer"),
     ("app/routers/backup.py", "backup_import"),
+    ("app/thumbnails.py", "generate_thumbnails"),
     ("app/transcription/checkpoint.py", "_write_atomic_jsonl"),
     ("app/transcription/checkpoint.py", "save_final_transcription_checkpoint"),
     ("app/transcription/edits.py", "save_edits_state"),

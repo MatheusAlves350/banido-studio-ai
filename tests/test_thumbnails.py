@@ -96,3 +96,97 @@ def test_gera_miniaturas_em_video_sintetico(tmp_path):
         with Image.open(tmp_path / "m" / f["name"]) as im:
             assert im.size == (1280, 720)
     assert not list((tmp_path / "m").glob("temp_thumb_*"))
+
+
+def _seed_existing_thumbnails(out_dir, video_id: int, count: int) -> dict[str, bytes]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    existing: dict[str, bytes] = {}
+    for n in range(1, count + 1):
+        name = f"{video_id}_thumb_{n}.jpg"
+        content = f"existing-thumb-{video_id}-{n}".encode("ascii")
+        (out_dir / name).write_bytes(content)
+        existing[name] = content
+    return existing
+
+
+def _make_fake_extract_frames(frame_count: int):
+    def _fake_extract(video_path, times, work_dir, width, height):
+        paths = []
+        for idx in range(min(frame_count, len(times))):
+            frame_path = work_dir / f"frame_{idx}.jpg"
+            _img("nitido").resize((width, height)).save(frame_path, quality=90)
+            paths.append(frame_path)
+        return paths, None
+
+    return _fake_extract
+
+
+def test_preserva_miniaturas_antigas_quando_extracao_vazia_ou_duracao_zero(tmp_path, monkeypatch):
+    out_dir = tmp_path / "mosaics"
+    video_id = 7
+    existing = _seed_existing_thumbnails(out_dir, video_id, 3)
+    ai_data = {"hype_scores": [{"start": 10, "end": 15, "score": 90}], "highlights": []}
+
+    monkeypatch.setattr(th, "extract_frames", lambda *args, **kwargs: ([], None))
+    assert th.generate_thumbnails(tmp_path / "v.mkv", out_dir, video_id, ai_data, 120.0) == []
+    for name, content in existing.items():
+        assert (out_dir / name).read_bytes() == content
+    assert not list(out_dir.glob("temp_thumb_*"))
+
+    assert th.generate_thumbnails(tmp_path / "v.mkv", out_dir, video_id, ai_data, 0.0) == []
+    for name, content in existing.items():
+        assert (out_dir / name).read_bytes() == content
+
+
+def test_troca_com_reducao_de_quantidade_remove_sobras(tmp_path, monkeypatch):
+    out_dir = tmp_path / "mosaics"
+    video_id = 11
+    existing = _seed_existing_thumbnails(out_dir, video_id, 5)
+    other_thumb = out_dir / "99_thumb_1.jpg"
+    other_thumb.write_bytes(b"other-video-thumb")
+    ai_data = {"hype_scores": [], "highlights": []}
+
+    monkeypatch.setattr(th, "extract_frames", _make_fake_extract_frames(3))
+    out = th.generate_thumbnails(tmp_path / "v.mkv", out_dir, video_id, ai_data, 600.0)
+
+    assert [item["name"] for item in out] == [
+        f"{video_id}_thumb_1.jpg",
+        f"{video_id}_thumb_2.jpg",
+        f"{video_id}_thumb_3.jpg",
+    ]
+    for n in (1, 2, 3):
+        name = f"{video_id}_thumb_{n}.jpg"
+        path = out_dir / name
+        assert path.exists()
+        assert path.read_bytes() != existing[name]
+        with Image.open(path) as im:
+            assert im.size == (th.THUMB_W, th.THUMB_H)
+    assert not (out_dir / f"{video_id}_thumb_4.jpg").exists()
+    assert not (out_dir / f"{video_id}_thumb_5.jpg").exists()
+    assert other_thumb.read_bytes() == b"other-video-thumb"
+    assert not list(out_dir.glob("temp_thumb_*"))
+
+
+def test_preserva_miniaturas_antigas_quando_temporario_vazio_zero_bytes(tmp_path, monkeypatch):
+    out_dir = tmp_path / "mosaics"
+    video_id = 15
+    existing = _seed_existing_thumbnails(out_dir, video_id, 3)
+    ai_data = {"hype_scores": [], "highlights": []}
+
+    monkeypatch.setattr(th, "extract_frames", _make_fake_extract_frames(3))
+
+    original_save = Image.Image.save
+
+    def _save_empty_staged(self, fp, *args, **kwargs):
+        target = tmp_path / fp if not hasattr(fp, "name") else fp
+        if hasattr(fp, "name") and fp.name == f"{video_id}_thumb_2.jpg":
+            fp.write_bytes(b"")
+            return
+        original_save(self, target, *args, **kwargs)
+
+    monkeypatch.setattr(Image.Image, "save", _save_empty_staged)
+
+    assert th.generate_thumbnails(tmp_path / "v.mkv", out_dir, video_id, ai_data, 600.0) == []
+    for name, content in existing.items():
+        assert (out_dir / name).read_bytes() == content
+    assert not list(out_dir.glob("temp_thumb_*"))
