@@ -1,5 +1,7 @@
 # Dependências leves para testes e lint (sem torch, Whisper ou SpeechBrain).
-# Uso local: pip install -r requirements-dev.txt && pytest -q
+# Instalação determinística: pip install --require-hashes -r requirements-dev.lock
+# Após editar este arquivo, regenere o lockfile com:
+#   uv pip compile --universal --python-version 3.11 --generate-hashes requirements-dev.txt -o requirements-dev.lock
 fastapi>=0.110.0,<1.0.0
 uvicorn>=0.28.0,<1.0.0
 pydantic>=2.6.0,<3.0.0
