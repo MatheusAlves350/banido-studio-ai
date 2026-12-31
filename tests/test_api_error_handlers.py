@@ -918,7 +918,7 @@ def test_obs_env_setup_glossary_e_backup_routers_traduzem_erros_crus(tmp_path, m
     assert "Read-only file system" in info_env["technical"]
 
     # 3. setup pick-folder + post_setup
-    monkeypatch.setattr(setup_router.os, "name", "nt")
+    monkeypatch.setattr(setup_router, "os", types.SimpleNamespace(name="nt"))
     monkeypatch.setattr(setup_router.security, "is_network_mode", lambda h: False)
     r_spick = client.post("/api/setup/pick-folder", headers=H)
     assert r_spick.status_code == 500
