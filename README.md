@@ -232,12 +232,28 @@ O botão **Versão** no painel avisa quando há novidade no GitHub:
 
 ## 🧪 Testes Automatizados
 
-Os testes rodam sem GPU, PyTorch ou Whisper — apenas com `requirements-dev.txt`:
+Os testes e linters rodam sem GPU, PyTorch, Whisper ou `node_modules` — apenas com `requirements-dev.txt`, Node.js e o binário do Biome `2.6.12`:
 
 ```bash
 pip install -r requirements-dev.txt
+pre-commit install
+pre-commit run --all-files
+```
+
+Para executar localmente o mesmo conjunto de verificações do CI (`.github/workflows/ci.yml`), usando diretórios isolados via `BANIDO_BASE_DIR`, `BANIDO_OBS_DIR` e `BANIDO_TEMP_DIR`:
+
+```bash
+export BANIDO_BASE_DIR=/tmp/banido_data BANIDO_OBS_DIR=/tmp/banido_obs BANIDO_TEMP_DIR=/tmp/banido_tmp
+
 mypy app
+python -c "import ast, pathlib; [ast.parse(f.read_text(encoding='utf-8'), filename=str(f)) for f in pathlib.Path('app').rglob('*.py')]"
+find app/static -name '*.js' -print0 | xargs -0 -n1 node --check
+biome lint app/static
 ruff check app tests
-coverage run -m pytest -q
+ruff format --check app tests
+coverage run -m pytest -q -m "not benchmark"
 coverage report
 ```
+
+- **Biome `2.6.12` sem `node_modules`:** baixe o binário da versão fixada em `biome.json` (no Windows, `biome-win32-x64.exe` em `https://github.com/biomejs/biome/releases/tag/%40biomejs%2Fbiome%402.6.12`, renomeado para `biome.exe` no `PATH`; no Linux, `curl -sSL -o /tmp/biome https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.12/biome-linux-x64 && chmod +x /tmp/biome`).
+- **PowerShell (Windows):** defina `$env:BANIDO_BASE_DIR`, `$env:BANIDO_OBS_DIR` e `$env:BANIDO_TEMP_DIR` apontando para pastas temporárias (ex.: `$env:TEMP\banido_data`) antes de rodar `pytest` ou `coverage`.

@@ -15,6 +15,7 @@ from app.win_fs import safe_replace_windows
 
 WHISPER_CHECKPOINT_JSONL = "whisper_checkpoint.jsonl"
 WHISPER_CHECKPOINT_LEGACY_JSON = "whisper_checkpoint.json"
+FINAL_TRANSCRIPTION_CHECKPOINT = "transcription_checkpoint.json"
 
 
 def _normalize_chunk_bounds(
@@ -446,3 +447,53 @@ def cleanup_whisper_checkpoints(temp_dir: Path) -> None:
         "whisper_checkpoint.tmp",
     ):
         _safe_unlink(temp_dir / name)
+
+
+def load_final_transcription_checkpoint(
+    temp_dir: Path,
+    *,
+    mkv_sig: str,
+) -> dict[str, Any] | None:
+    """Carrega transcription_checkpoint.json se corresponder ao vídeo atual e tiver falas."""
+    final_ckpt_path = temp_dir / FINAL_TRANSCRIPTION_CHECKPOINT
+    if not final_ckpt_path.exists():
+        return None
+    fck = json.loads(final_ckpt_path.read_text(encoding="utf-8"))
+    if not isinstance(fck, dict):
+        return None
+    if fck.get("mkv_sig") == mkv_sig and fck.get("segments"):
+        return fck
+    return None
+
+
+def save_final_transcription_checkpoint(
+    temp_dir: Path,
+    *,
+    mkv_sig: str,
+    duration: float,
+    segments: list[dict[str, Any]],
+    hype_scores: list[dict[str, Any]],
+    speaker_samples: dict[str, dict[str, Any]],
+    has_isolated_mic: bool,
+) -> Path:
+    """Grava atomicamente transcription_checkpoint.json e remove checkpoints intermediários."""
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    final_ckpt_path = temp_dir / FINAL_TRANSCRIPTION_CHECKPOINT
+    fck_tmp = final_ckpt_path.with_suffix(".tmp")
+    fck_tmp.write_text(
+        json.dumps(
+            {
+                "mkv_sig": mkv_sig,
+                "duration": duration,
+                "segments": segments,
+                "hype_scores": hype_scores,
+                "speaker_samples": speaker_samples,
+                "has_isolated_mic": has_isolated_mic,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    safe_replace_windows(fck_tmp, final_ckpt_path)
+    cleanup_whisper_checkpoints(temp_dir)
+    return final_ckpt_path
