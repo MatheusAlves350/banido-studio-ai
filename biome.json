@@ -208,6 +208,7 @@
       "resetProcessing",
       "resetTranscriptReplaceState",
       "resumePausedProcessing",
+      "revealLiveRegion",
       "revokeAllPreviewUrls",
       "saveGlossaryEditor",
       "saveSettings",

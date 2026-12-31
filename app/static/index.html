@@ -111,6 +111,7 @@
                     <div class="status-indicator" id="server-health-pill">
                         <span class="pulse-dot" id="server-pulse-dot"></span>
                         <span id="connection-status">Conectando...</span>
+                        <span id="connection-status-live" class="sr-only" role="status" aria-atomic="true"></span>
                     </div>
                 </div>
             </header>
@@ -137,7 +138,7 @@
                         <div class="setup-head">
                             <div>
                                 <h3 id="setup-check-title">Seu computador está pronto?</h3>
-                                <p id="setup-summary" class="setup-summary">Verificando...</p>
+                                <p id="setup-summary" class="setup-summary" role="status" aria-atomic="true">Verificando...</p>
                             </div>
                             <button type="button" id="btn-setup-recheck" class="btn-secondary btn-sm">Verificar de novo</button>
                         </div>
@@ -247,7 +248,7 @@
                     </section>
 
                     <!-- ERRO / INTERROMPIDO -->
-                    <div class="card error-card" id="error-container" style="display: none;" role="alert">
+                    <div class="card error-card" id="error-container" style="display: none;" role="alert" aria-atomic="true">
                         <div class="error-row">
                             <div class="error-text">
                                 <strong id="error-title">Atenção:</strong>
@@ -301,7 +302,7 @@
 
                     <!-- RESULTADOS -->
                     <div id="results-container" style="display: none;">
-                        <div class="card warning-card" id="ai-warning-box" style="display: none;">
+                        <div class="card warning-card" id="ai-warning-box" style="display: none;" role="alert" aria-atomic="true">
                             <div class="warning-row">
                                 <div>
                                     <strong>A legenda está pronta, mas a IA não conseguiu criar os títulos.</strong>
@@ -488,7 +489,7 @@
                                 <div class="card-title-group pack-header">
                                     <h3>Tudo para publicar no YouTube</h3>
                                     <div class="pack-header-actions">
-                                        <span id="pack-save-status" class="pack-save-status" role="status" aria-live="polite" hidden></span>
+                                        <span id="pack-save-status" class="pack-save-status" role="status" aria-live="polite" aria-atomic="true" hidden></span>
                                         <button type="button" id="btn-pack-reset" class="btn-ghost btn-sm" disabled>Restaurar padrão da IA</button>
                                         <button type="button" id="btn-pack-save" class="btn-secondary" disabled>Salvar alterações</button>
                                         <div class="copy-anchor"><button type="button" id="pack-copy-all" class="btn-primary">Copiar tudo</button></div>
@@ -876,8 +877,8 @@
         </div>
         <div class="modal-footer settings-modal-footer">
             <div class="settings-footer-status">
-                <p id="settings-dirty-summary" class="settings-dirty-summary">Nenhuma alteração pendente</p>
-                <p id="settings-restart-notice" class="settings-restart-notice" hidden>Alterações em Pastas e Transcrição exigem reiniciar o programa ao salvar.</p>
+                <p id="settings-dirty-summary" class="settings-dirty-summary" role="status" aria-atomic="true">Nenhuma alteração pendente</p>
+                <p id="settings-restart-notice" class="settings-restart-notice" role="status" aria-atomic="true" hidden>Alterações em Pastas e Transcrição exigem reiniciar o programa ao salvar.</p>
                 <p id="settings-global-feedback" class="inline-feedback" role="status" hidden></p>
             </div>
             <div class="settings-footer-actions">

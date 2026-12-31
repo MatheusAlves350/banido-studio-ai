@@ -101,30 +101,33 @@
         const custom = hasAnyOverride();
         const statusEl = $("pack-save-status");
         if (statusEl) {
+            let nextText = "";
+            let nextClass = "pack-save-status";
             if (!hasLoadedData) {
-                statusEl.hidden = true;
-                statusEl.textContent = "";
-                statusEl.className = "pack-save-status";
+                nextText = "";
+                nextClass = "pack-save-status";
             } else if (isSaving) {
-                statusEl.hidden = false;
-                statusEl.textContent = "Salvando...";
-                statusEl.className = "pack-save-status is-saving";
+                nextText = "Salvando...";
+                nextClass = "pack-save-status is-saving";
             } else if (dirty) {
-                statusEl.hidden = false;
-                statusEl.textContent = "Alterações não salvas";
-                statusEl.className = "pack-save-status is-dirty";
+                nextText = "Alterações não salvas";
+                nextClass = "pack-save-status is-dirty";
             } else if (justSaved) {
-                statusEl.hidden = false;
-                statusEl.textContent = "Salvo";
-                statusEl.className = "pack-save-status is-saved";
+                nextText = "Salvo";
+                nextClass = "pack-save-status is-saved";
             } else if (custom) {
-                statusEl.hidden = false;
-                statusEl.textContent = "Personalizado";
-                statusEl.className = "pack-save-status is-custom";
+                nextText = "Personalizado";
+                nextClass = "pack-save-status is-custom";
             } else {
-                statusEl.hidden = false;
-                statusEl.textContent = "Salvo";
-                statusEl.className = "pack-save-status is-saved";
+                nextText = "Salvo";
+                nextClass = "pack-save-status is-saved";
+            }
+            statusEl.className = nextClass;
+            if (typeof revealLiveRegion === "function") {
+                revealLiveRegion(statusEl, nextText, { role: "status" });
+            } else {
+                statusEl.hidden = !nextText;
+                statusEl.textContent = nextText;
             }
         }
 
