@@ -3,7 +3,7 @@
 from pathlib import Path
 import uuid
 
-from app.win_fs import safe_replace_windows, safe_unlink_windows
+from app.win_fs import build_short_temp_path, safe_replace_windows, safe_unlink_windows
 
 
 def seconds_to_srt_time(seconds: float) -> str:
@@ -57,7 +57,13 @@ def export_srt_file(segments: list[dict], srt_path: Path):
     srt_path = Path(srt_path)
     content = format_srt_content(segments)
     srt_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = srt_path.with_name(f".{srt_path.name}.{uuid.uuid4().hex[:8]}.tmp")
+    uid = uuid.uuid4().hex[:8]
+    tmp_path = build_short_temp_path(
+        srt_path,
+        uid[:4],
+        ".tmp",
+        legacy_name=f".{srt_path.name}.{uid}.tmp",
+    )
     try:
         with open(tmp_path, "w", encoding="utf-8") as f:
             f.write(content)

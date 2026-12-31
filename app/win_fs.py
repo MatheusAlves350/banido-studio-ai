@@ -9,15 +9,26 @@ e sem introduzir atrasos desnecessários em Linux/macOS.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import time
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar, Union
 
 PathLikeStr = Union[str, os.PathLike[str]]
 _T = TypeVar("_T")
+
+WINDOWS_MAX_PATH_LEN = 259
+
+_SHORT_TEMP_TAGS: dict[str, str] = {
+    "audio_norm": "an",
+    "audio_norm_err": "an",
+    "chapters": "ch",
+    "strip_backup": "sb",
+}
 
 # Códigos WinError transitórios causados por antivírus, indexador ou player:
 # 5  = ERROR_ACCESS_DENIED
@@ -201,3 +212,83 @@ def safe_rmtree_windows(
         backoff_factor=backoff_factor,
         max_total_wait=max_total_wait,
     )
+
+
+def build_short_temp_path(
+    target_path: PathLikeStr,
+    tag: str,
+    ext: str,
+    max_path_len: int = WINDOWS_MAX_PATH_LEN,
+    *,
+    legacy_name: str | None = None,
+) -> Path:
+    """Gera um caminho temporário na mesma pasta respeitando ``max_path_len`` (padrão 259).
+
+    Mantém o nome temporário legado quando o caminho completo couber em ``max_path_len``.
+    Quando ultrapassar, usa um nome curto determinístico com hash SHA-256 de 8 dígitos
+    hexadecimais do nome do arquivo (ex.: ``.b_<hash8>_an_tmp.mkv``).
+    """
+    target = Path(target_path)
+    tag_clean = str(tag or "").strip("._ ")
+    ext_clean = str(ext or "")
+
+    if legacy_name is not None:
+        legacy_path = target.with_name(legacy_name)
+    elif tag_clean:
+        legacy_path = target.with_name(f".{target.stem}.{tag_clean}{ext_clean}")
+    else:
+        legacy_path = target.with_name(f".{target.name}{ext_clean}")
+
+    if len(str(legacy_path)) <= max_path_len:
+        return legacy_path
+
+    hash8 = hashlib.sha256(target.name.encode("utf-8")).hexdigest()[:8]
+    short_tag = _SHORT_TEMP_TAGS.get(tag_clean, tag_clean[:4]) if tag_clean else ""
+    short_name = f".b_{hash8}_{short_tag}{ext_clean}" if short_tag else f".b_{hash8}{ext_clean}"
+    short_path = target.with_name(short_name)
+
+    if (
+        len(str(short_path)) > max_path_len
+        and short_tag
+        and not ext_clean.lower().endswith("_tmp.mkv")
+        and not ext_clean.lower().endswith(".log")
+    ):
+        short_path = target.with_name(f".b_{hash8}{ext_clean}")
+
+    if len(str(short_path)) > max_path_len:
+        parent_len = len(str(target.parent))
+        raise OSError(
+            f"Caminho da pasta muito longo ({parent_len} caracteres; limite do Windows: {max_path_len}). "
+            "Mova a gravação para uma pasta com nome mais curto e tente novamente."
+        )
+
+    return short_path
+
+
+def safe_write_text_windows(
+    dst: PathLikeStr,
+    text: str,
+    encoding: str = "utf-8",
+    max_path_len: int = WINDOWS_MAX_PATH_LEN,
+) -> Path:
+    """Grava texto de forma atômica usando temporário curto, validação de tamanho e ``safe_replace_windows()``."""
+    dst_path = Path(dst)
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+    uid = uuid.uuid4().hex[:4]
+    tmp_path = build_short_temp_path(
+        dst_path,
+        uid,
+        ".tmp",
+        max_path_len=max_path_len,
+        legacy_name=f".{dst_path.name}.{uid}.tmp",
+    )
+    try:
+        with open(tmp_path, "w", encoding=encoding) as f:
+            f.write(text)
+            f.flush()
+        if not tmp_path.exists() or tmp_path.stat().st_size <= 0:
+            raise OSError(f"Arquivo temporário vazio ou truncado: {tmp_path}")
+        return safe_replace_windows(tmp_path, dst_path)
+    except Exception:
+        safe_unlink_windows(tmp_path, missing_ok=True)
+        raise

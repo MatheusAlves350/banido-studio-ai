@@ -639,12 +639,12 @@ class SegmentedAudioExtractor:
         # Limpar eventuais blocos parciais de execução interrompida antes de extrair novamente
         for old in self.seg_dir.glob("*.wav"):
             try:
-                old.unlink()
+                safe_unlink_windows(old, missing_ok=True)
             except Exception:
                 pass
         if self.norm_output_mkv and self.norm_output_mkv.exists():
             try:
-                self.norm_output_mkv.unlink()
+                safe_unlink_windows(self.norm_output_mkv, missing_ok=True)
             except Exception:
                 pass
 

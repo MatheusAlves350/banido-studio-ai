@@ -761,3 +761,146 @@ def test_sync_obs_videos_ignora_arquivos_temporarios_mkv(tmp_path, monkeypatch):
     videos = db.get_all_videos()
     nomes_no_banco = [v["filename"] for v in videos]
     assert nomes_no_banco == ["2026-04-01 20-00-00.mkv"]
+
+
+# ------------------------------------------------------------------ 7. safe_write_text_windows e retentativa WinError 32
+
+
+def test_safe_write_text_windows_retenta_winerror_32_e_preserva_original_em_erro(tmp_path, monkeypatch):
+    dst = tmp_path / "capitulos.txt"
+    dst.write_text("original\n", encoding="utf-8")
+
+    real_replace = os.replace
+    calls = {"n": 0}
+    monkeypatch.setattr(win_fs.time, "sleep", lambda _s: None)
+
+    def flaky_replace(a, b):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise _make_win_permission_error(32, "sharing violation")
+        return real_replace(a, b)
+
+    monkeypatch.setattr(win_fs.os, "replace", flaky_replace)
+
+    result = win_fs.safe_write_text_windows(dst, "00:00:00 - Início\n")
+    assert result == dst
+    assert dst.read_text(encoding="utf-8") == "00:00:00 - Início\n"
+    assert calls["n"] == 3
+    assert list(tmp_path.glob("*.tmp")) == []
+
+    # Texto vazio não sobrescreve destino e limpa temporário
+    with pytest.raises(OSError, match="vazio ou truncado"):
+        win_fs.safe_write_text_windows(dst, "")
+    assert dst.read_text(encoding="utf-8") == "00:00:00 - Início\n"
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_retentativa_winerror_32_em_timeouts_lossless_extractor_e_cleanup_orfaos(tmp_path, monkeypatch):
+    import app.audio_pipeline as ap
+    import app.lossless_media as lm
+    import app.worker_control as wc
+
+    monkeypatch.setattr(win_fs.time, "sleep", lambda _s: None)
+    real_unlink = os.unlink
+
+    def _install_flaky_unlink(fail_once_paths: set[str]):
+        counts: dict[str, int] = {}
+
+        def flaky_unlink(p, *args, **kwargs):
+            key = str(p)
+            counts[key] = counts.get(key, 0) + 1
+            if key in fail_once_paths and counts[key] == 1:
+                raise _make_win_permission_error(32, "em uso pelo antivírus")
+            return real_unlink(p, *args, **kwargs)
+
+        monkeypatch.setattr(win_fs.os, "unlink", flaky_unlink)
+        return counts
+
+    # 1) Timeout em export_lossless_highlight
+    mkv = tmp_path / "sessao.mkv"
+    mkv.write_bytes(b"0" * 4096)
+    clips_dir = tmp_path / "clips"
+    monkeypatch.setattr(lm, "CLIPS_DIR", clips_dir)
+    monkeypatch.setattr(lm, "get_audio_stream_count_and_duration", lambda *a: (1, 120.0))
+
+    created_clip: list[Path] = []
+    counts_export_ref: list[dict[str, int]] = []
+
+    def _timeout_export(cmd, **kwargs):
+        if Path(cmd[0]).name.lower().startswith("ffprobe"):
+            return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+        out = Path(cmd[-1])
+        out.write_bytes(b"parcial")
+        created_clip.append(out)
+        counts_export_ref.append(_install_flaky_unlink({str(out)}))
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+    monkeypatch.setattr(lm, "run_silent", _timeout_export)
+    res_exp = lm.export_lossless_highlight(mkv, 0.0, 10.0, "corte_win32")
+    assert res_exp["success"] is False
+    assert len(created_clip) == 1 and not created_clip[0].exists()
+    assert counts_export_ref[0][str(created_clip[0])] == 2
+
+    # 2) Timeout em embed_chapters_into_mkv
+    monkeypatch.setattr(lm, "find_mkvpropedit", lambda: None)
+    created_ch: list[Path] = []
+    counts_ch_ref: list[dict[str, int]] = []
+
+    def _timeout_chapters(cmd, **kwargs):
+        if Path(cmd[0]).name.lower().startswith("ffprobe"):
+            return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+        out = Path(cmd[-1])
+        out.write_bytes(b"parcial")
+        created_ch.append(out)
+        counts_ch_ref.append(_install_flaky_unlink({str(out)}))
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+    monkeypatch.setattr(lm, "run_silent", _timeout_chapters)
+    res_ch = lm.embed_chapters_into_mkv(mkv, [{"timestamp": "00:00:00", "title": "Intro"}], [])
+    assert res_ch["success"] is False
+    assert len(created_ch) == 1 and not created_ch[0].exists()
+    assert counts_ch_ref[0][str(created_ch[0])] == 2
+
+    # 3) SegmentedAudioExtractor.start() limpando WAV antigo e norm_output_mkv sob WinError 32
+    seg_dir = tmp_path / "segs"
+    seg_dir.mkdir()
+    old_wav = seg_dir / "disc_0000.wav"
+    old_wav.write_bytes(b"wav_parcial")
+    norm_tmp = tmp_path / ".sessao.audio_norm_tmp.mkv"
+    norm_tmp.write_bytes(b"mkv_parcial")
+
+    counts_start = _install_flaky_unlink({str(old_wav), str(norm_tmp)})
+    monkeypatch.setattr(ap, "get_audio_stream_count_and_duration", lambda p: (2, 60.0))
+
+    class _FakeProc:
+        def __init__(self):
+            self.stdout = None
+            self.stderr = None
+
+        def poll(self):
+            return 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(ap, "popen_silent", lambda *a, **kw: _FakeProc())
+    extractor = ap.SegmentedAudioExtractor(mkv_path=mkv, seg_dir=seg_dir, norm_output_mkv=norm_tmp)
+    extractor.start()
+    if extractor._reader_thread is not None:
+        extractor._reader_thread.join(timeout=2)
+    assert not old_wav.exists()
+    assert not norm_tmp.exists()
+    assert counts_start[str(old_wav)] == 2
+    assert counts_start[str(norm_tmp)] == 2
+
+    # 4) _cleanup_orphan_audio_norm_temps() sob WinError 32 (legado + curto)
+    orphan_legacy = tmp_path / ".sessao.audio_norm_tmp.mkv"
+    orphan_log = tmp_path / ".sessao.audio_norm_err.log"
+    orphan_legacy.write_bytes(b"tmp")
+    orphan_log.write_text("err", encoding="utf-8")
+    counts_clean = _install_flaky_unlink({str(orphan_legacy), str(orphan_log)})
+    wc._cleanup_orphan_audio_norm_temps(mkv)
+    assert not orphan_legacy.exists()
+    assert not orphan_log.exists()
+    assert counts_clean[str(orphan_legacy)] == 2
+    assert counts_clean[str(orphan_log)] == 2
