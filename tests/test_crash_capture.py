@@ -254,3 +254,28 @@ def test_gpu_memory_e_build_header_sem_nvidia_smi_nao_disparam_subprocesso(monke
     assert "nenhuma GPU NVIDIA detectada" in header
     assert len(chamadas) == 1
     assert chamadas[0][0] == "ffmpeg"
+
+
+def test_monitor_grava_recursos_atomicamente_sem_leitura_vazia_concorrente(tmp_path, monkeypatch):
+    monkeypatch.setattr(cc, "SAMPLE_INTERVAL_SEC", 0.002)
+    cc.start(23, tmp_path)
+    try:
+        cc.set_stage("Whisper bloco 3/10")
+        files = cc.crash_files(23, tmp_path)
+        deadline = time.monotonic() + 2.0
+        while not files["resources"].exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert files["resources"].exists()
+
+        leituras_ok = 0
+        for _ in range(200):
+            try:
+                amostras = files["resources"].read_text(encoding="utf-8")
+            except PermissionError:
+                continue
+            assert "VRAM 6100/8188 MB" in amostras
+            leituras_ok += 1
+        assert leituras_ok >= 50
+    finally:
+        cc.stop(success=False)
+    assert not list(tmp_path.glob(".*.tmp"))
