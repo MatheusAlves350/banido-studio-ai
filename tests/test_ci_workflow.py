@@ -13,22 +13,27 @@ import pytest
 
 RAIZ = Path(__file__).resolve().parent.parent
 CI_WORKFLOW = RAIZ / ".github" / "workflows" / "ci.yml"
+RELEASE_WORKFLOW = RAIZ / ".github" / "workflows" / "release.yml"
 
 
 def _ler_ci() -> str:
     return CI_WORKFLOW.read_text(encoding="utf-8")
 
 
-def _extrair_bloco_job(conteudo: str, job_name: str) -> str:
+def _ler_release() -> str:
+    return RELEASE_WORKFLOW.read_text(encoding="utf-8")
+
+
+def _extrair_bloco_job(conteudo: str, job_name: str, caminho: str = ".github/workflows/ci.yml") -> str:
     padrao = rf"(?ms)^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)"
     match = re.search(padrao, conteudo)
-    assert match is not None, f"Job '{job_name}' não encontrado em .github/workflows/ci.yml"
+    assert match is not None, f"Job '{job_name}' não encontrado em {caminho}"
     return match.group(1)
 
 
-def _listar_jobs(conteudo: str) -> list[str]:
+def _listar_jobs(conteudo: str, caminho: str = ".github/workflows/ci.yml") -> list[str]:
     match_jobs = re.search(r"(?ms)^jobs:\n(.*)\Z", conteudo)
-    assert match_jobs is not None, "Seção 'jobs:' não encontrada em .github/workflows/ci.yml"
+    assert match_jobs is not None, f"Seção 'jobs:' não encontrada em {caminho}"
     return re.findall(r"(?m)^  ([A-Za-z0-9_-]+):\s*$", match_jobs.group(1))
 
 
@@ -125,3 +130,41 @@ def test_ci_gate_script_avalia_resultados_corretamente(
         assert proc.returncode != 0, saida
     for termo in termos_esperados:
         assert termo in saida, f"Esperava '{termo}' na saída:\n{saida}"
+
+
+def test_ci_expoe_workflow_call_mantendo_gatilhos_da_main():
+    conteudo = _ler_ci()
+    match_on = re.search(r"(?ms)^on:\n(.*?)(?=^[A-Za-z0-9_-]+:|\Z)", conteudo)
+    assert match_on is not None, "Seção 'on:' não encontrada em .github/workflows/ci.yml"
+    bloco_on = match_on.group(1)
+
+    assert re.search(r"(?m)^  push:\s*\n    branches:\s*\[main\]\s*$", bloco_on)
+    assert re.search(r"(?m)^  pull_request:\s*\n    branches:\s*\[main\]\s*$", bloco_on)
+    assert re.search(r"(?m)^  workflow_call:\s*$", bloco_on)
+
+
+def test_release_exige_ci_reutilizavel_e_restringe_permissao_de_escrita():
+    conteudo = _ler_release()
+    assert re.search(r"(?m)^permissions:\n  contents: read\s*$", conteudo)
+
+    jobs = _listar_jobs(conteudo, ".github/workflows/release.yml")
+    assert jobs == ["ci", "build-installer", "publish-release"]
+
+    bloco_ci = _extrair_bloco_job(conteudo, "ci", ".github/workflows/release.yml")
+    assert re.search(r"(?m)^\s+uses:\s*\./\.github/workflows/ci\.yml\s*$", bloco_ci)
+    assert "contents: read" in bloco_ci
+    assert "contents: write" not in bloco_ci
+    assert "runs-on:" not in bloco_ci
+    assert "steps:" not in bloco_ci
+
+    bloco_build = _extrair_bloco_job(conteudo, "build-installer", ".github/workflows/release.yml")
+    assert re.search(r"(?m)^\s+needs:\s*ci\s*$", bloco_build)
+    assert "contents: read" in bloco_build
+    assert "contents: write" not in bloco_build
+    assert "BanidoStudio-Setup.exe.sha256" in bloco_build
+
+    bloco_publish = _extrair_bloco_job(conteudo, "publish-release", ".github/workflows/release.yml")
+    assert re.search(r"(?m)^\s+needs:\s*build-installer\s*$", bloco_publish)
+    assert "startsWith(github.ref, 'refs/tags/v')" in bloco_publish
+    assert "contents: write" in bloco_publish
+    assert "softprops/action-gh-release@" in bloco_publish
