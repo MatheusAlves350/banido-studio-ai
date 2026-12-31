@@ -3,6 +3,7 @@ import sys
 import platform
 import tempfile
 from pathlib import Path
+from typing import Any
 
 from app import windows_probe
 from app.system_memory import get_system_memory
@@ -194,13 +195,38 @@ def _detect_cpu_label() -> str:
     return f"{cpu} ({cores} Threads)" if cores else cpu
 
 
+class _DynamicPcSpecs(dict[str, str]):
+    """Dicionário de especificações que resolve a GPU sob demanda quando não sobrescrita."""
+
+    def __contains__(self, key: object) -> bool:
+        return key == "gpu" or super().__contains__(key)
+
+    def __getitem__(self, key: str) -> str:
+        if key == "gpu" and not super().__contains__("gpu"):
+            return _detect_gpu_name()
+        return super().__getitem__(key)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        if key == "gpu" and not super().__contains__("gpu"):
+            if default is not None and not isinstance(default, str):
+                return default
+            return _detect_gpu_name()
+        return super().get(key, default)
+
+    def copy(self) -> dict[str, str]:
+        data = super().copy()
+        data.setdefault("gpu", _detect_gpu_name())
+        return data
+
+
 # Ficha técnica da instância atual (detectada dinamicamente ou via .env)
-PC_SPECS = {
-    "cpu": _detect_cpu_label(),
-    "gpu": _detect_gpu_name(),
-    "ram": _detect_ram_label(),
-    "os": f"{platform.system()} {platform.release()}".strip(),
-}
+PC_SPECS: dict[str, str] = _DynamicPcSpecs(
+    {
+        "cpu": _detect_cpu_label(),
+        "ram": _detect_ram_label(),
+        "os": f"{platform.system()} {platform.release()}".strip(),
+    }
+)
 
 # Configurações de Gravação do OBS
 OBS_SPECS = {

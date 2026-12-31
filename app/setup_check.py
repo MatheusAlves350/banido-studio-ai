@@ -86,7 +86,30 @@ def _check_mkvpropedit() -> dict[str, str]:
 
 def _check_gpu() -> dict[str, str]:
     probe = windows_probe.probe_gpu_readiness()
-    gpu_label = str(probe.get("gpu_label") or PC_SPECS.get("gpu") or "").strip()
+    probe_status = str(probe.get("probe_status") or "")
+    if probe_status == "timeout":
+        base_detail = "O driver da placa NVIDIA demorou para responder (comum quando a placa está em economia de energia no notebook)."
+        issue = str(probe.get("issue") or "").strip()
+        detail = f"{base_detail} Além disso: {issue}" if issue else base_detail
+        probe_fix = str(probe.get("fix") or "").strip()
+        if probe_fix:
+            return _item(
+                "gpu",
+                WARN,
+                "Driver da placa NVIDIA demorou para responder",
+                detail,
+                f"Aguarde alguns segundos e verifique novamente. {probe_fix}",
+                action="open-installer",
+                action_label="Baixar instalador oficial",
+                action_url=INSTALLER_RELEASES_URL,
+            )
+        return _item(
+            "gpu",
+            WARN,
+            "Driver da placa NVIDIA demorou para responder",
+            detail,
+            "Aguarde alguns segundos e rode a verificação novamente. Se continuar assim, reinicie o computador ou atualize o driver NVIDIA.",
+        )
     if not probe.get("has_nvidia"):
         return _item(
             "gpu",
@@ -97,6 +120,7 @@ def _check_gpu() -> dict[str, str]:
             action="open-env-settings",
             action_label="Ajustar modelo nas configurações",
         )
+    gpu_label = str(probe.get("gpu_label") or PC_SPECS.get("gpu") or "").strip()
     if not probe.get("cuda_ready"):
         issue = str(probe.get("issue") or "Os recursos de aceleração da placa de vídeo precisam de reparo.")
         fix = str(

@@ -311,3 +311,152 @@ def test_setup_check_sem_jargao_cli_ou_env_no_texto_padrao(monkeypatch, tmp_path
     assert items["obs_folder"]["action"] == "open-env-settings"
     assert items["obs_folder"]["action_label"]
     assert items["disk"]["action"] == "open-env-settings"
+
+
+def test_probe_gpu_readiness_timeout_preserva_cudnn_mismatch_e_nao_diz_sem_nvidia(monkeypatch):
+    import subprocess
+    import sys
+    import app.setup_check as sc
+    import app.windows_probe as wp
+
+    antes_torch = "torch" in sys.modules
+    antes_ct2 = "ctranslate2" in sys.modules
+    wp.clear_gpu_probe_cache()
+
+    calls: list[tuple[list[str], int | float | None]] = []
+
+    def fake_run_silent(cmd, *args, **kwargs):
+        calls.append((list(cmd), kwargs.get("timeout")))
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs.get("timeout", 6))
+
+    monkeypatch.setattr(wp, "find_nvidia_smi", lambda: r"C:\Windows\System32\nvidia-smi.exe")
+    monkeypatch.setattr(wp, "run_silent", fake_run_silent)
+    monkeypatch.setattr(
+        wp,
+        "gpu_library_versions",
+        lambda: [("ctranslate2", "4.5.0"), ("faster-whisper", "1.1.0"), ("torch", "2.3.1+cu121")],
+    )
+
+    try:
+        probe = wp.probe_gpu_readiness()
+        assert len(calls) == 1
+        assert calls[0][1] == 6
+        assert "-L" not in calls[0][0]
+        assert probe["probe_status"] == "timeout"
+        assert probe["has_nvidia"] is False
+        assert probe["cuda_ready"] is False
+        assert "0xC0000409" in probe["cudnn_mismatch"]
+        assert "0xC0000409" in probe["issue"]
+        assert probe["fix"]
+
+        item = sc._check_gpu()
+        assert len(calls) == 1  # reaproveita o cache de 5s de timeout
+        assert item["status"] == sc.WARN
+        assert item["title"] != "Sem placa de vídeo NVIDIA"
+        assert "Sem placa de vídeo NVIDIA" not in item["detail"]
+        assert "demorou" in item["title"].lower()
+        assert "0xC0000409" in item["detail"]
+        assert item["action"] == "open-installer"
+
+        # Timeout sem problemas de biblioteca ainda avisa sobre demora sem dizer "Sem placa de vídeo NVIDIA"
+        monkeypatch.setattr(
+            wp,
+            "gpu_library_versions",
+            lambda: [
+                ("ctranslate2", "4.5.0"),
+                ("faster-whisper", "1.1.0"),
+                ("torch", "2.5.1+cu124"),
+            ],
+        )
+        item_clean = sc._check_gpu()
+        assert item_clean["status"] == sc.WARN
+        assert item_clean["title"] != "Sem placa de vídeo NVIDIA"
+        assert "demorou" in item_clean["title"].lower()
+        visivel = f"{item_clean['title']} {item_clean['detail']} {item_clean['fix']}"
+        for proibido in ("winget", "PowerShell", "BANIDO_WHISPER_MODEL", ".env"):
+            assert proibido not in visivel
+
+        if not antes_torch:
+            assert "torch" not in sys.modules
+        if not antes_ct2:
+            assert "ctranslate2" not in sys.modules
+    finally:
+        wp.clear_gpu_probe_cache()
+
+
+def test_windows_probe_cache_ttl_e_pc_specs_gpu_sob_demanda(monkeypatch):
+    import subprocess
+    import types
+    from fastapi.testclient import TestClient
+    from app import config as cfg
+    from app import main as app_main
+    from app import windows_probe as wp
+
+    wp.clear_gpu_probe_cache()
+    monkeypatch.delenv("BANIDO_GPU_LABEL", raising=False)
+    monkeypatch.setattr(wp, "find_nvidia_smi", lambda: r"C:\Windows\System32\nvidia-smi.exe")
+    monkeypatch.setattr(
+        wp,
+        "gpu_library_versions",
+        lambda: [("ctranslate2", "4.5.0"), ("faster-whisper", "1.1.0"), ("torch", "2.5.1+cu124")],
+    )
+
+    clock = [100.0]
+    monkeypatch.setattr(wp.time, "monotonic", lambda: clock[0])
+
+    state = {"mode": "timeout"}
+    calls = {"count": 0}
+
+    def fake_run_silent(cmd, *args, **kwargs):
+        calls["count"] += 1
+        if state["mode"] == "timeout":
+            raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs.get("timeout", 6))
+        return types.SimpleNamespace(returncode=0, stdout="NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB\n")
+
+    monkeypatch.setattr(wp, "run_silent", fake_run_silent)
+
+    try:
+        # 1) Falha inicial transitória (timeout) -> PC_SPECS["gpu"] cai para fallback sem congelar
+        assert cfg.PC_SPECS["gpu"] == "CPU / GPU Local"
+        assert cfg.PC_SPECS.get("gpu") == "CPU / GPU Local"
+        assert calls["count"] == 1
+
+        # Dentro do TTL de 5s do timeout, não dispara novo subprocesso
+        clock[0] = 104.0
+        probe_t = wp.probe_gpu_readiness()
+        assert probe_t["probe_status"] == "timeout"
+        assert calls["count"] == 1
+
+        # 2) Após expirar os 5s e o driver responder, PC_SPECS["gpu"] atualiza sob demanda
+        state["mode"] = "ok"
+        clock[0] = 106.0
+        assert cfg.PC_SPECS["gpu"] == "NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB"
+        assert cfg.PC_SPECS.get("gpu") == "NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB"
+        assert calls["count"] == 2
+
+        # 3) Chamadas repetidas a GET /api/setup/check dentro do TTL de 30s reaproveitam o cache
+        client = TestClient(app_main.app)
+        headers = {"X-Banido-Token": app_main.API_AUTH_TOKEN}
+        clock[0] = 120.0
+        assert client.get("/api/setup/check", headers=headers).status_code == 200
+        assert client.get("/api/setup/check", headers=headers).status_code == 200
+        assert calls["count"] == 2
+
+        # 4) Após expirar os 30s (TTL de sucesso), nova sondagem é executada
+        clock[0] = 137.0
+        probe_ok = wp.probe_gpu_readiness()
+        assert probe_ok["probe_status"] == "ok"
+        assert probe_ok["has_nvidia"] is True
+        assert calls["count"] == 3
+
+        # 5) Compatibilidade com monkeypatch.setitem e restauração da resolução dinâmica
+        with monkeypatch.context() as m:
+            m.setitem(cfg.PC_SPECS, "gpu", "GPU Simulada")
+            assert cfg.PC_SPECS["gpu"] == "GPU Simulada"
+            assert cfg.PC_SPECS.get("gpu") == "GPU Simulada"
+
+        wp.clear_gpu_probe_cache()
+        assert cfg.PC_SPECS["gpu"] == "NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB"
+        assert calls["count"] == 4
+    finally:
+        wp.clear_gpu_probe_cache()
