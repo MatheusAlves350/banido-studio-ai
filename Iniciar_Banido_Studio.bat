@@ -10,6 +10,8 @@ set "PYTHONPATH=%APP_DIR%"
 
 set "HOST=127.0.0.1"
 set "PORT=8765"
+set "BASE_DIR_CFG="
+if defined BANIDO_BASE_DIR set "BASE_DIR_CFG=%BANIDO_BASE_DIR%"
 if exist ".env" (
     for /f "usebackq eol=# tokens=1,* delims==" %%A in (".env") do (
         set "K=%%~A"
@@ -23,8 +25,12 @@ if exist ".env" (
         )
         if /i "!K!"=="BANIDO_PORT" if not "!V!"=="" set "PORT=!V!"
         if /i "!K!"=="BANIDO_HOST" if not "!V!"=="" set "HOST=!V!"
+        if /i "!K!"=="BANIDO_BASE_DIR" if not defined BASE_DIR_CFG if not "!V!"=="" set "BASE_DIR_CFG=!V!"
     )
 )
+if not defined BASE_DIR_CFG set "BASE_DIR_CFG=%APP_DIR%\data"
+if "%BASE_DIR_CFG:~-1%"=="\" set "BASE_DIR_CFG=%BASE_DIR_CFG:~0,-1%"
+set "UPD_LOGS_DIR=%BASE_DIR_CFG%\database\logs"
 
 set "PYTHON_EXE="
 if defined BANIDO_PYTHON if exist "%BANIDO_PYTHON%" set "PYTHON_EXE=%BANIDO_PYTHON%"
@@ -93,9 +99,10 @@ echo.
 
 rem Codigo de saida 3 = o painel pediu reinicio (ex.: apos atualizar pelo GitHub).
 rem Codigo de saida 4 = o instalador silencioso vai atualizar e reabrir o programa; fechar sem pause.
+rem Codigo de saida 5 = requirements.txt mudou; instalar dependencias com o servidor fechado e reiniciar.
 rem O laco inteiro fica num bloco ( ... ): o cmd le o bloco todo antes de executar,
 rem entao uma atualizacao que reescreva este .bat nao quebra a execucao em andamento.
-set "BANIDO_LAUNCHER=1"
+set "BANIDO_LAUNCHER=2"
 for /l %%N in (0,0,1) do (
     "%PYTHON_EXE%" -m uvicorn app.main:app --host %HOST% --port %PORT%
     set "EXIT_CODE=!errorlevel!"
@@ -103,6 +110,33 @@ for /l %%N in (0,0,1) do (
         echo.
         echo [ATUALIZACAO] Encerrando servidor para concluir a atualizacao...
         exit /b 0
+    )
+    if !EXIT_CODE! equ 5 (
+        echo.
+        echo [ATUALIZACAO] Atualizando dependencias do Python com o servidor encerrado...
+        if not exist "!UPD_LOGS_DIR!" mkdir "!UPD_LOGS_DIR!"
+        set "PIP_LOG=!UPD_LOGS_DIR!\pip_update.log"
+        set "CONSTRAINTS_FILE=!UPD_LOGS_DIR!\pending_torch_constraints.txt"
+        if exist "!CONSTRAINTS_FILE!" (
+            "%PYTHON_EXE%" -m pip install -c "!CONSTRAINTS_FILE!" -r requirements.txt > "!PIP_LOG!" 2>&1
+        ) else (
+            "%PYTHON_EXE%" -m pip install -r requirements.txt > "!PIP_LOG!" 2>&1
+        )
+        set "PIP_EXIT=!errorlevel!"
+        if exist "!CONSTRAINTS_FILE!" del /f /q "!CONSTRAINTS_FILE!" >nul 2>&1
+        if !PIP_EXIT! neq 0 (
+            echo.
+            echo [ERRO] Falha ao atualizar as dependencias do Python ^(codigo !PIP_EXIT!^).
+            echo Veja o log completo em: !PIP_LOG!
+            echo.
+            echo Para recuperar manualmente, abra o terminal nesta pasta e execute:
+            echo   "%PYTHON_EXE%" -m pip install -r requirements.txt
+            echo.
+            pause
+            exit /b !PIP_EXIT!
+        )
+        echo [ATUALIZACAO] Dependencias atualizadas com sucesso. Log salvo em: !PIP_LOG!
+        set "EXIT_CODE=3"
     )
     if !EXIT_CODE! neq 3 (
         echo.

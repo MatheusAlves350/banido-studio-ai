@@ -7,8 +7,9 @@ Funciona de duas formas:
    - `git fetch` da branch configurada no remoto `origin`;
    - compara HEAD local com `origin/<branch>` e lista as novidades (commits);
    - aplica com `git merge --ff-only` (nunca sobrescreve alterações locais nem cria merges);
-   - se `requirements.txt` mudou, roda `pip install -r requirements.txt` no Python atual;
-   - pede ao launcher (Iniciar_Banido_Studio.bat) para reiniciar o servidor (código de saída 3).
+   - se `requirements.txt` mudou, gera as travas de `torch`/`torchaudio` em `LOGS_DIR / "pending_torch_constraints.txt"`
+     e encerra com código de saída 5 para o `Iniciar_Banido_Studio.bat` rodar `pip install` com o servidor fechado;
+   - caso contrário, pede ao launcher (`Iniciar_Banido_Studio.bat`) para reiniciar o servidor (código de saída 3).
 
 2. Instalação pelo BanidoStudio-Setup.exe (sem pasta .git, com arquivo VERSION): consulta a última release do GitHub
    e, ao aplicar, baixa e executa o novo instalador em modo silencioso (ver app/release_updater.py).
@@ -41,6 +42,7 @@ UPDATE_REMOTE = (os.getenv("BANIDO_UPDATE_REMOTE") or "origin").strip()
 CHECK_CACHE_SEC = 600  # evita ir à rede a cada recarga da página
 RESTART_EXIT_CODE = 3  # os launchers reiniciam o servidor quando recebem este código
 UPDATE_EXIT_CODE = 4  # o launcher fecha a janela sem pause para o instalador concluir a atualização
+UPDATE_DEPS_EXIT_CODE = 5  # o launcher instala requirements.txt com o servidor fechado e reinicia
 
 _FIELD_SEP = "\x1f"
 _state_lock = threading.Lock()
@@ -53,6 +55,7 @@ _apply_state: dict[str, Any] = {
     "log": [],
     "needs_restart": False,
     "deps_updated": False,
+    "deps_pending_restart": False,
     "installer_started": False,
 }
 
@@ -282,9 +285,13 @@ def get_apply_state() -> dict[str, Any]:
 
 
 def is_update_in_progress() -> bool:
-    """Verdadeiro enquanto há atualização em andamento ou instalador já disparado aguardando saída."""
+    """Verdadeiro enquanto há atualização em andamento, dependências pendentes ou instalador aguardando saída."""
     with _state_lock:
-        return _apply_state["state"] == "running" or bool(_apply_state.get("installer_started"))
+        return (
+            _apply_state["state"] == "running"
+            or bool(_apply_state.get("installer_started"))
+            or bool(_apply_state.get("deps_pending_restart"))
+        )
 
 
 def _log(msg: str, log_fh=None):
@@ -300,7 +307,7 @@ def _log(msg: str, log_fh=None):
             pass
 
 
-def _build_torch_constraints(py_exe: str, tmp_dir: Path) -> Path | None:
+def _build_torch_constraints(py_exe: str, tmp_dir: Path, filename: str = "torch_constraints.txt") -> Path | None:
     """Trava versões já instaladas de torch/torchaudio para o pip não trocar CUDA por CPU."""
     kwargs: dict[str, Any] = {
         "capture_output": True,
@@ -318,7 +325,7 @@ def _build_torch_constraints(py_exe: str, tmp_dir: Path) -> Path | None:
     pins = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip().startswith(("torch==", "torchaudio=="))]
     if not pins:
         return None
-    c_path = tmp_dir / "torch_constraints.txt"
+    c_path = tmp_dir / filename
     c_path.write_text("\n".join(pins) + "\n", encoding="ascii")
     return c_path
 
@@ -366,7 +373,28 @@ def _run_apply_lifecycle(
 
 
 def _run_apply(root: Path | None = None, python_exe: str | None = None):
-    def _step(info: dict[str, Any], log_fh: TextIO, log_path: Path) -> tuple[dict[str, Any], Callable[[], None] | None]:
+    def _step(
+        info: dict[str, Any], log_fh: TextIO, _log_path: Path
+    ) -> tuple[dict[str, Any], Callable[[], None] | None]:
+        requirements_changed = bool(info.get("requirements_changed"))
+        if requirements_changed:
+            from app import worker_control
+
+            with worker_control.PROCESS_LOCK:
+                worker_control.reconcile_worker_processes()
+                active_count = len(worker_control.ACTIVE_PROCESSES)
+                if active_count:
+                    raise RuntimeError(
+                        f"Não é possível atualizar as dependências enquanto há {active_count} processamento(s) em andamento. "
+                        "Aguarde terminar ou cancele e tente atualizar novamente."
+                    )
+            if not launcher_supports_offline_deps():
+                raise RuntimeError(
+                    "Esta atualização altera dependências (requirements.txt) e precisa instalar os pacotes com o servidor fechado. "
+                    "Reabra o Banido Studio pelo Iniciar_Banido_Studio.bat atualizado ou atualize pelo terminal com "
+                    "'git pull --ff-only' e 'pip install -r requirements.txt'."
+                )
+
         old_sha = info["local"].get("sha", "")
         _log(f"Baixando {info['behind']} novidade(s) de {UPDATE_REPO} ({UPDATE_BRANCH})...", log_fh)
         merge = _git(["merge", "--ff-only", f"{UPDATE_REMOTE}/{UPDATE_BRANCH}"], timeout=120, root=root)
@@ -375,39 +403,27 @@ def _run_apply(root: Path | None = None, python_exe: str | None = None):
         new_sha = get_local_version(root).get("sha", "")
         _log(f"Código atualizado: {old_sha} → {new_sha}", log_fh)
 
-        deps_updated = False
-        if info.get("requirements_changed"):
-            _log("As dependências mudaram. Instalando com pip (pode levar alguns minutos)...", log_fh)
+        if requirements_changed:
             py_exe = python_exe or sys.executable
-            constraints_path = _build_torch_constraints(py_exe, LOGS_DIR)
-            pip_cmd = [py_exe, "-m", "pip", "install"]
-            if constraints_path is not None:
-                pip_cmd.extend(["-c", str(constraints_path)])
-            pip_cmd.extend(["-r", "requirements.txt"])
-            pip_kwargs: dict[str, Any] = {
-                "cwd": str(root or PROJECT_ROOT),
-                "stdout": log_fh,
-                "stderr": subprocess.STDOUT,
-                "timeout": 1800,
-            }
+            pending_constraints = LOGS_DIR / "pending_torch_constraints.txt"
             try:
-                pip_res = run_silent(pip_cmd, **pip_kwargs)
-            finally:
-                if constraints_path is not None:
-                    try:
-                        constraints_path.unlink(missing_ok=True)
-                    except Exception:
-                        pass
-            if pip_res.returncode != 0:
-                raise RuntimeError(
-                    f"pip install terminou com código {pip_res.returncode}. "
-                    f"O código já foi atualizado; veja o log em {log_path.name}."
-                )
-            deps_updated = True
-            _log("Dependências instaladas.", log_fh)
+                pending_constraints.unlink(missing_ok=True)
+            except Exception:
+                pass
+            constraints_path = _build_torch_constraints(py_exe, LOGS_DIR, filename="pending_torch_constraints.txt")
+            if constraints_path is not None:
+                _log(f"Travas do PyTorch gravadas em {constraints_path.name}.", log_fh)
+            _log(
+                "As dependências mudaram. O servidor vai fechar agora para o inicializador instalar os pacotes e reabrir o painel sozinho.",
+                log_fh,
+            )
+            return (
+                {"needs_restart": False, "deps_updated": False, "deps_pending_restart": True},
+                lambda: schedule_restart(delay_sec=2.5, code=UPDATE_DEPS_EXIT_CODE),
+            )
 
         return (
-            {"needs_restart": True, "deps_updated": deps_updated},
+            {"needs_restart": True, "deps_updated": False, "deps_pending_restart": False},
             lambda: _log("Atualização concluída. Reinicie o Banido Studio para usar a nova versão.", log_fh),
         )
 
@@ -455,7 +471,11 @@ def _run_apply_installer(root: Path | None = None):
 
 def start_apply(root: Path | None = None, python_exe: str | None = None, background: bool = True) -> dict[str, Any]:
     with _state_lock:
-        if _apply_state["state"] == "running" or _apply_state.get("installer_started"):
+        if (
+            _apply_state["state"] == "running"
+            or _apply_state.get("installer_started")
+            or _apply_state.get("deps_pending_restart")
+        ):
             return {"started": False, "message": "Uma atualização já está em andamento."}
         _apply_state.update(
             {
@@ -466,6 +486,7 @@ def start_apply(root: Path | None = None, python_exe: str | None = None, backgro
                 "log": [],
                 "needs_restart": False,
                 "deps_updated": False,
+                "deps_pending_restart": False,
                 "installer_started": False,
                 "error": "",
             }
@@ -482,9 +503,22 @@ def start_apply(root: Path | None = None, python_exe: str | None = None, backgro
     return {"started": True, "message": "Atualização iniciada."}
 
 
+def _launcher_version() -> int:
+    raw = (os.getenv("BANIDO_LAUNCHER") or "").strip()
+    try:
+        return int(raw)
+    except ValueError:
+        return 0
+
+
 def launched_by_launcher() -> bool:
     """O reinício automático só funciona quando o servidor foi aberto pelos launchers do projeto."""
-    return (os.getenv("BANIDO_LAUNCHER") or "").strip() == "1"
+    return _launcher_version() >= 1
+
+
+def launcher_supports_offline_deps() -> bool:
+    """Verdadeiro quando o launcher (.bat) suporta o código de saída 5 para instalar dependências offline."""
+    return _launcher_version() >= 2
 
 
 def schedule_restart(delay_sec: float = 0.8, code: int = RESTART_EXIT_CODE):
