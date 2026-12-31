@@ -26,6 +26,25 @@ function syncTranscriptFeedbackStrip() {
 function resetTranscriptReplaceState() {
     lastTranscriptBatchId = null;
     isTranscriptBatchBusy = false;
+    if (typeof document !== "undefined") {
+        const replaceInp = document.getElementById("transcript-replace-input");
+        if (replaceInp) replaceInp.value = "";
+        const wholeWordChk = document.getElementById("transcript-replace-whole-word");
+        if (wholeWordChk) wholeWordChk.checked = false;
+        const caseChk = document.getElementById("transcript-replace-case");
+        if (caseChk) caseChk.checked = false;
+        const replaceRow = document.getElementById("transcript-replace-row");
+        if (replaceRow) replaceRow.hidden = true;
+        const toggleBtn = document.getElementById("btn-toggle-transcript-replace");
+        if (toggleBtn) {
+            toggleBtn.setAttribute("aria-pressed", "false");
+            toggleBtn.setAttribute("aria-expanded", "false");
+        }
+        const searchInp = document.getElementById("transcript-search-input");
+        if (searchInp) {
+            searchInp.placeholder = "Digite uma palavra ou frase";
+        }
+    }
     syncTranscriptFeedbackStrip();
 }
 
