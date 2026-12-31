@@ -91,7 +91,7 @@ def upsert_env(updates: dict[str, str], path: Path | None = None) -> None:
     env_path = path or ENV_PATH
     lines = []
     if env_path.is_file():
-        lines = env_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = env_path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
     out = []
     for line in lines:
         match = re.match(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", line)

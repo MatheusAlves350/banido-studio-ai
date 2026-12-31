@@ -75,6 +75,14 @@ def test_ci_gate_configurado_e_agrega_todos_os_outros_jobs():
     assert "actions/setup-node" not in bloco
 
 
+def test_windows_test_valida_iniciar_ps1_e_nao_forca_pythonutf8_global():
+    bloco = _extrair_bloco_job(_ler_ci(), "windows-test")
+    assert "Iniciar.ps1" in bloco
+    assert 'PYTHONUTF8: "1"' not in bloco
+    assert "Remove-Item Env:PYTHONUTF8" in bloco
+    assert "utf8_bom or launcher_windows" in bloco
+
+
 @pytest.mark.skipif(
     sys.platform == "win32" or shutil.which("bash") is None,
     reason="O script bash do ci-gate executa em ubuntu-latest.",

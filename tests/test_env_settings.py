@@ -48,6 +48,22 @@ def test_valores_atuais_usam_padrao_e_leem_o_env(tmp_path):
     assert vals["BANIDO_ISOLATE_VOICE_SUBPROCESS"] == "1"
 
 
+def test_read_env_file_utf8_bom_e_comentarios_inline(tmp_path):
+    env = tmp_path / ".env"
+    conteudo = (
+        'BANIDO_OBS_DIR="C:/Videos/Som & Voz!" # pasta do OBS\n'
+        "BANIDO_WHISPER_MODEL=medium # modelo leve\n"
+        "BANIDO_PORT=8765 # porta local\n"
+    )
+    env.write_bytes(b"\xef\xbb\xbf" + conteudo.encode("utf-8"))
+
+    lidos = env_settings.read_env_file(env)
+    assert lidos["BANIDO_OBS_DIR"] == "C:/Videos/Som & Voz!"
+    assert lidos["BANIDO_WHISPER_MODEL"] == "medium"
+    assert lidos["BANIDO_PORT"] == "8765"
+    assert "\ufeffBANIDO_OBS_DIR" not in lidos
+
+
 def test_validar_rejeita_valor_fora_da_lista_e_opcao_desconhecida():
     _, erros = env_settings.validate(
         {"BANIDO_WHISPER_MODEL": "gigante", "BANIDO_X": "1", "BANIDO_SEPARATE_TRACKS": "talvez"}

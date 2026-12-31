@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import platform
 import tempfile
@@ -11,12 +12,30 @@ from app.system_memory import get_system_memory
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
+def _parse_env_value(raw_val: str) -> str:
+    val = raw_val.strip()
+    if not val:
+        return ""
+    if val[0] in ('"', "'"):
+        quote = val[0]
+        end_idx = val.find(quote, 1)
+        if end_idx != -1:
+            trailing = val[end_idx + 1 :].strip()
+            if not trailing or trailing.startswith("#"):
+                return val[1:end_idx]
+        if len(val) >= 2 and val[-1] == quote:
+            return val[1:-1]
+    if val.startswith("#"):
+        return ""
+    return re.sub(r"\s+#.*$", "", val).strip()
+
+
 def _load_dotenv(env_path: Path) -> None:
     """Carrega variáveis de um arquivo .env local sem sobrescrever variáveis já definidas no ambiente."""
     if not env_path.is_file():
         return
     try:
-        for raw_line in env_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        for raw_line in env_path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
             line = raw_line.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
@@ -24,9 +43,7 @@ def _load_dotenv(env_path: Path) -> None:
                 line = line[7:].strip()
             key, val = line.split("=", 1)
             key = key.strip()
-            val = val.strip()
-            if len(val) >= 2 and ((val[0] == val[-1] == '"') or (val[0] == val[-1] == "'")):
-                val = val[1:-1]
+            val = _parse_env_value(val)
             if key and key not in os.environ:
                 os.environ[key] = val
     except Exception:

@@ -645,12 +645,12 @@ def test_run_apply_recusa_requirements_com_worker_ativo_antes_do_git_merge(repos
 
 def test_launcher_bat_e_updater_js_suportam_codigo_5_e_deps_pending_restart():
     raiz = Path(__file__).resolve().parent.parent
-    bat = (raiz / "Iniciar_Banido_Studio.bat").read_text(encoding="utf-8")
-    assert 'set "BANIDO_LAUNCHER=2"' in bat
-    assert "if !EXIT_CODE! equ 5 (" in bat
-    assert "pending_torch_constraints.txt" in bat
-    assert "pip_update.log" in bat
-    assert 'set "EXIT_CODE=3"' in bat
+    ps1 = (raiz / "installer" / "Iniciar.ps1").read_text(encoding="ascii")
+    assert "$env:BANIDO_LAUNCHER = '2'" in ps1
+    assert "if ($exitCode -eq 5)" in ps1
+    assert "pending_torch_constraints.txt" in ps1
+    assert "pip_update.log" in ps1
+    assert "$exitCode = 3" in ps1
 
     js = (raiz / "app" / "static" / "updater.js").read_text(encoding="utf-8")
     assert "deps_pending_restart" in js

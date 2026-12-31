@@ -22,8 +22,8 @@ def test_scripts_powershell_sao_ascii():
 def test_instalador_e_bats_usam_o_mesmo_arquivo_do_ultimo_local_instalado():
     ps1 = (RAIZ / "installer" / "Instalar.ps1").read_text(encoding="ascii")
     assert ARQUIVO_ULTIMA in ps1
-    for nome in ("Instalar_Banido_Studio.bat", "Iniciar_Banido_Studio.bat"):
-        assert ARQUIVO_ULTIMA in (RAIZ / nome).read_text(encoding="utf-8"), nome
+    assert ARQUIVO_ULTIMA in (RAIZ / "Instalar_Banido_Studio.bat").read_text(encoding="utf-8")
+    assert ARQUIVO_ULTIMA in (RAIZ / "installer" / "Iniciar.ps1").read_text(encoding="ascii")
 
 
 def test_instalador_so_pergunta_o_local_quando_nao_recebe_install_dir():
@@ -153,28 +153,52 @@ def test_instalacao_pytorch_nvidia_respeita_teto_menor_que_2_8_0():
 
 
 def test_launcher_bat_encerra_sem_pause_no_codigo_de_atualizacao():
-    bat = (RAIZ / "Iniciar_Banido_Studio.bat").read_text(encoding="utf-8")
-    m_update = re.search(r"if !EXIT_CODE! equ 4 \((.*?)\)", bat, re.DOTALL)
-    assert m_update, "Bloco de tratamento do codigo 4 nao encontrado em Iniciar_Banido_Studio.bat"
+    ps1 = (RAIZ / "installer" / "Iniciar.ps1").read_text(encoding="ascii")
+    m_update = re.search(r"if \(\$exitCode -eq 4\) \{(.*?)\}", ps1, re.DOTALL)
+    assert m_update, "Bloco de tratamento do codigo 4 nao encontrado em installer/Iniciar.ps1"
     bloco = m_update.group(1)
-    assert "pause" not in bloco.lower()
-    assert "exit /b 0" in bloco.lower()
+    assert "AguardarSeInterativo" not in bloco
+    assert "Read-Host" not in bloco
+    assert "return 0" in bloco
 
 
 def test_iniciar_bat_usa_get_nettcpconnection_sem_depender_de_listening():
-    bat = (RAIZ / "Iniciar_Banido_Studio.bat").read_text(encoding="utf-8")
-    assert 'findstr "LISTENING"' not in bat
-    assert "netstat" not in bat
-    assert "Get-NetTCPConnection" in bat
-    assert "-LocalPort %PORT%" in bat
-    assert "-State Listen" in bat
-    assert "Get-Process" in bat
+    ps1 = (RAIZ / "installer" / "Iniciar.ps1").read_text(encoding="ascii")
+    assert 'findstr "LISTENING"' not in ps1
+    assert "netstat" not in ps1
+    assert "Get-NetTCPConnection" in ps1
+    assert "-LocalPort $Port" in ps1
+    assert "-State Listen" in ps1
+    assert "Get-Process" in ps1
     for nome_proc in ("'python'", "'pythonw'", "'uvicorn'"):
-        assert nome_proc in bat
-    assert "BANIDO_PORT" in bat
-    # Preserva o laco for /l que protege o reinicio com codigo de saida 3 apos auto-atualizacao.
-    assert "for /l %%N in (0,0,1) do (" in bat
-    assert "if !EXIT_CODE! neq 3 (" in bat
+        assert nome_proc in ps1
+    assert "BANIDO_PORT" in ps1
+    assert "BANIDO_HOST" in ps1
+    assert "while ($true)" in ps1
+    assert "if ($exitCode -ne 3)" in ps1
+
+
+def test_iniciar_bat_e_banido_studio_bat_sao_wrappers_minimos_com_pythonutf8_sem_delayed_expansion():
+    iniciar_bat = (RAIZ / "Iniciar_Banido_Studio.bat").read_text(encoding="utf-8")
+    assert "enabledelayedexpansion" not in iniciar_bat.lower()
+    assert 'set "PYTHONUTF8=1"' in iniciar_bat
+    assert r'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0installer\Iniciar.ps1"' in iniciar_bat
+    assert "exit /b %errorlevel%" in iniciar_bat
+
+    instalar_ps1 = (RAIZ / "installer" / "Instalar.ps1").read_text(encoding="ascii")
+    m_bat = re.search(r"\$bat\s*=\s*@\((.*?)\)", instalar_ps1, re.DOTALL)
+    assert m_bat, "Bloco $bat nao encontrado em installer/Instalar.ps1"
+    bloco_bat = m_bat.group(1)
+    assert "enabledelayedexpansion" not in bloco_bat.lower()
+    assert "'set \"PYTHONUTF8=1\"'" in bloco_bat
+    assert r'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%ROOT%codigo\installer\Iniciar.ps1"' in bloco_bat
+    assert "'exit /b %errorlevel%'" in bloco_bat
+
+    iniciar_ps1 = (RAIZ / "installer" / "Iniciar.ps1").read_text(encoding="ascii")
+    assert "0xFEFF" in iniciar_ps1
+    assert "WindowsApps" in iniciar_ps1
+    assert "import uvicorn, fastapi" in iniciar_ps1
+    assert "$env:PYTHONUTF8 = '1'" in iniciar_ps1
 
 
 def test_desinstalar_bat_detecta_install_dir_em_codigo_com_marcadores():
@@ -1111,3 +1135,196 @@ $res | ConvertTo-Json -Compress
     assert out["raiz_c"] is True
     assert out["dentro_fonte"] is True
     assert out["valida"] is False
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or shutil.which("pwsh") is None,
+    reason="Execucao real dos helpers PowerShell requer Windows com pwsh",
+)
+def test_iniciar_ps1_helpers_comportamento_launcher_windows(tmp_path):
+    iniciar_ps1 = RAIZ / "installer" / "Iniciar.ps1"
+
+    env_bom = tmp_path / ".env"
+    env_bom.write_bytes(
+        b"\xef\xbb\xbf"
+        + (
+            "BANIDO_HOST=192.168.1.50 # rede local\n"
+            "BANIDO_PORT=8765 # porta local\n"
+            'BANIDO_OBS_DIR="C:\\Videos\\Som & Voz!" # comentario\n'
+        ).encode("utf-8")
+    )
+
+    def _ps_quote(p: Path) -> str:
+        return "'" + str(p).replace("'", "''") + "'"
+
+    driver = tmp_path / "run_iniciar_helpers.ps1"
+    driver.write_text(
+        f""". {_ps_quote(iniciar_ps1)}
+$cfg = LerConfigEnv {_ps_quote(env_bom)}
+$urlsLan = ObterUrlsServidor $cfg.Host $cfg.Port
+$urlsWild4 = ObterUrlsServidor '0.0.0.0' 8765
+$urlsWild6 = ObterUrlsServidor '::' 8765
+$urlsLocal = ObterUrlsServidor '127.0.0.1' 8765
+$res = @{{
+    host = $cfg.Host
+    port = $cfg.Port
+    obs_dir = $cfg.Values['BANIDO_OBS_DIR']
+    lan_probe = $urlsLan.ProbeUrl
+    lan_open = $urlsLan.OpenUrl
+    wild4_probe = $urlsWild4.ProbeUrl
+    wild4_open = $urlsWild4.OpenUrl
+    wild6_probe = $urlsWild6.ProbeUrl
+    local_probe = $urlsLocal.ProbeUrl
+    local_open = $urlsLocal.OpenUrl
+    store_alias = EhAliasWindowsApps 'C:\\Users\\User\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe'
+    real_python = EhAliasWindowsApps 'C:\\Python311\\python.exe'
+}}
+$res | ConvertTo-Json -Compress
+""",
+        encoding="utf-8",
+    )
+
+    proc = subprocess.run(
+        ["pwsh", "-NoProfile", "-File", str(driver)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    out = json.loads(proc.stdout.strip())
+    assert out["host"] == "192.168.1.50"
+    assert out["port"] == 8765
+    assert out["obs_dir"] == r"C:\Videos\Som & Voz!"
+    assert out["lan_probe"] == "http://192.168.1.50:8765/api/status"
+    assert out["lan_open"] == "http://192.168.1.50:8765"
+    assert out["wild4_probe"] == "http://127.0.0.1:8765/api/status"
+    assert out["wild4_open"] == "http://localhost:8765"
+    assert out["wild6_probe"] == "http://127.0.0.1:8765/api/status"
+    assert out["local_probe"] == "http://127.0.0.1:8765/api/status"
+    assert out["local_open"] == "http://localhost:8765"
+    assert out["store_alias"] is True
+    assert out["real_python"] is False
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="Smoke test real de cmd.exe e PowerShell 5.1 requer Windows",
+)
+def test_launcher_windows_smoke_pasta_com_caracteres_especiais_e_utf8_bom(tmp_path):
+    import os
+
+    def _montar_app(app_dir: Path, resultado_json: Path) -> None:
+        (app_dir / "installer").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(RAIZ / "Iniciar_Banido_Studio.bat", app_dir / "Iniciar_Banido_Studio.bat")
+        shutil.copy2(RAIZ / "installer" / "Iniciar.ps1", app_dir / "installer" / "Iniciar.ps1")
+        (app_dir / ".env").write_bytes(
+            b"\xef\xbb\xbf"
+            + ("BANIDO_PORT=8765 # porta local\nBANIDO_HOST=192.168.1.50 # rede local\n").encode("utf-8")
+        )
+        # Stubs leves de fastapi/uvicorn no PYTHONPATH para validar argv e PYTHONUTF8 sem subir servidor real.
+        (app_dir / "fastapi.py").write_text("# stub\n", encoding="utf-8")
+        (app_dir / "uvicorn.py").write_text(
+            "import json, os, sys\n"
+            "from pathlib import Path\n"
+            "if __name__ == '__main__':\n"
+            f"    Path({str(resultado_json)!r}).write_text(\n"
+            "        json.dumps({'argv': sys.argv[1:], 'pythonutf8': os.environ.get('PYTHONUTF8'), 'cwd': os.getcwd()}),\n"
+            "        encoding='utf-8',\n"
+            "    )\n"
+            "    sys.exit(4)\n",
+            encoding="utf-8",
+        )
+
+    base_env = os.environ.copy()
+    base_env.pop("PYTHONUTF8", None)
+    base_env.pop("BANIDO_HOST", None)
+    base_env.pop("BANIDO_PORT", None)
+    base_env["BANIDO_NO_AUTOINSTALL"] = "1"
+
+    # 1. Iniciar_Banido_Studio.bat em pasta com espacos, & e !
+    pasta_especial = tmp_path / "Som & Voz!"
+    out_iniciar = tmp_path / "out_iniciar.json"
+    _montar_app(pasta_especial, out_iniciar)
+    env_iniciar = base_env.copy()
+    env_iniciar["BANIDO_PYTHON"] = sys.executable
+
+    proc1 = subprocess.run(
+        ["cmd.exe", "/d", "/c", "Iniciar_Banido_Studio.bat"],
+        cwd=str(pasta_especial),
+        env=env_iniciar,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+    assert proc1.returncode == 0, proc1.stdout + proc1.stderr
+    assert str(pasta_especial) in proc1.stdout
+    assert "http://192.168.1.50:8765" in proc1.stdout
+    dados1 = json.loads(out_iniciar.read_text(encoding="utf-8"))
+    assert dados1["pythonutf8"] == "1"
+    assert dados1["argv"] == ["app.main:app", "--host", "192.168.1.50", "--port", "8765"]
+    assert Path(dados1["cwd"]).resolve() == pasta_especial.resolve()
+
+    # 2. Banido_Studio.bat gerado por installer/Instalar.ps1 em pasta com espacos, & e !
+    inst_especial = tmp_path / "Instalar & Rodar!"
+    codigo_dir = inst_especial / "codigo"
+    out_banido = tmp_path / "out_banido.json"
+    _montar_app(codigo_dir, out_banido)
+    subprocess.run(
+        ["cmd.exe", "/d", "/c", "mklink", "/J", str(inst_especial / "runtime"), str(Path(sys.executable).parent)],
+        check=True,
+        capture_output=True,
+    )
+    instalar_ps1 = (RAIZ / "installer" / "Instalar.ps1").read_text(encoding="ascii")
+    m_bat = re.search(r"\$bat\s*=\s*@\((.*?)\)", instalar_ps1, re.DOTALL)
+    assert m_bat
+    linhas_bat = re.findall(r"'([^']*)'", m_bat.group(1))
+    banido_bat = inst_especial / "Banido_Studio.bat"
+    banido_bat.write_text("\r\n".join(linhas_bat) + "\r\n", encoding="ascii")
+
+    env_banido = base_env.copy()
+    env_banido.pop("BANIDO_PYTHON", None)
+    proc2 = subprocess.run(
+        ["cmd.exe", "/d", "/c", "Banido_Studio.bat"],
+        cwd=str(inst_especial),
+        env=env_banido,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+    assert proc2.returncode == 0, proc2.stdout + proc2.stderr
+    assert str(codigo_dir) in proc2.stdout
+    dados2 = json.loads(out_banido.read_text(encoding="utf-8"))
+    assert dados2["pythonutf8"] == "1"
+    assert dados2["argv"] == ["app.main:app", "--host", "192.168.1.50", "--port", "8765"]
+
+    # 3. Apenas stub WindowsApps\python.exe no PATH -> launcher ignora o alias e retorna erro esperado
+    fake_store_dir = tmp_path / "Microsoft" / "WindowsApps"
+    fake_store_dir.mkdir(parents=True)
+    (fake_store_dir / "python.exe").write_bytes(b"stub")
+
+    env_store = base_env.copy()
+    env_store.pop("BANIDO_PYTHON", None)
+    system_root = os.environ.get("SystemRoot", r"C:\Windows")
+    env_store["PATH"] = ";".join(
+        [
+            str(fake_store_dir),
+            rf"{system_root}\System32",
+            rf"{system_root}\System32\WindowsPowerShell\v1.0",
+        ]
+    )
+    proc3 = subprocess.run(
+        ["cmd.exe", "/d", "/c", "Iniciar_Banido_Studio.bat"],
+        cwd=str(pasta_especial),
+        env=env_store,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+    assert proc3.returncode == 1
+    assert "Python nao encontrado" in proc3.stdout
