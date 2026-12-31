@@ -4,6 +4,9 @@ Separado de app/voice_bank.py (issue #14). O comportamento é o mesmo; os nomes 
 trocam (pasta do banco, classificador, extração de embeddings) são lidos sempre por `vb.`.
 """
 
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+import os
 import subprocess
 import tempfile
 import shutil
@@ -25,11 +28,34 @@ from app.voice_bank import (
 )
 from app.win_subproc import run_silent
 
+_ORIG_EXTRACT_EMBEDDING_FOR_SEGMENT = extract_embedding_for_segment
+_ORIG_EXTRACT_EMBEDDINGS_BATCH = vb.extract_embeddings_batch
+
+
+@dataclass(frozen=True)
+class _ExtractJob:
+    job_id: int
+    group_idx: int
+    seg_idx: int
+    ts_tag: int
+    tmp_wav: Path
+    cmd: list[str]
+
 
 def _select_candidate_segments(
-    segments: list[dict], speaker_tag: str, friend_name: str, max_samples: int = 3
+    segments: list[dict],
+    speaker_tag: str,
+    friend_name: str,
+    max_samples: int = 3,
+    canonical_name: str | None = None,
 ) -> list[dict]:
-    clean_name = resolve_canonical_friend_name(friend_name) or friend_name.strip()
+    clean_name = (
+        canonical_name.strip()
+        if canonical_name is not None
+        else (resolve_canonical_friend_name(friend_name) or friend_name.strip())
+    )
+    if not clean_name:
+        clean_name = friend_name.strip()
     match_targets = {speaker_tag.strip().lower(), friend_name.strip().lower(), clean_name.lower()}
 
     def matches_speaker(seg: dict) -> bool:
@@ -172,72 +198,169 @@ def _build_sample_wav_path(friend_dir: Path, batch_ts: int, ts_tag: int, video_i
     return friend_dir / f"{prefix}{batch_ts}_{ts_tag}s_{idx}.wav"
 
 
-def _extract_voice_samples_with_context(
+def _build_ffmpeg_extract_cmd(
+    mkv_path: Path,
+    start_sec: float,
+    dur_sec: float,
+    map_spec: str,
+    tmp_wav: Path,
+    *,
+    use_discord_norm: bool,
+) -> list[str]:
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-ss",
+        f"{start_sec:.2f}",
+        "-t",
+        f"{dur_sec:.2f}",
+        "-i",
+        str(mkv_path),
+        "-map",
+        map_spec,
+        "-vn",
+    ]
+    if use_discord_norm:
+        cmd.extend(["-af", DISCORD_NORM_FILTER])
+    cmd.extend(
+        [
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-c:a",
+            "pcm_s16le",
+            str(tmp_wav),
+        ]
+    )
+    return cmd
+
+
+def _run_single_ffmpeg_job(job: _ExtractJob) -> tuple[np.ndarray, int] | None:
+    try:
+        res = run_silent(job.cmd, capture_output=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        job.tmp_wav.unlink(missing_ok=True)
+        return None
+    if res.returncode != 0 or not job.tmp_wav.exists():
+        return None
+    chunk, sr = sf.read(str(job.tmp_wav), dtype="float32")
+    if len(chunk) < sr * 1.0:
+        return None
+    return chunk, int(sr)
+
+
+def _run_ffmpeg_extract_jobs(
+    jobs: list[_ExtractJob],
+) -> tuple[list[tuple[_ExtractJob, np.ndarray, int]], dict[int, Exception]]:
+    if not jobs:
+        return [], {}
+    max_workers = min(4, max(1, os.cpu_count() or 2), len(jobs))
+    extracted_clips: list[tuple[_ExtractJob, np.ndarray, int]] = []
+    group_errors: dict[int, Exception] = {}
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        future_map = [(job, pool.submit(_run_single_ffmpeg_job, job)) for job in jobs]
+        for job, future in future_map:
+            try:
+                extracted = future.result()
+            except Exception as exc:
+                group_errors.setdefault(job.group_idx, exc)
+                continue
+            if extracted is not None:
+                chunk, sr = extracted
+                extracted_clips.append((job, chunk, sr))
+    return extracted_clips, group_errors
+
+
+def _extract_sample_embeddings(
+    classifier: Any,
+    items: list[tuple[int, np.ndarray, int]],
+) -> dict[int, np.ndarray]:
+    if not items:
+        return {}
+    if (
+        extract_embedding_for_segment is not _ORIG_EXTRACT_EMBEDDING_FOR_SEGMENT
+        and vb.extract_embeddings_batch is _ORIG_EXTRACT_EMBEDDINGS_BATCH
+    ):
+        embs: dict[int, np.ndarray] = {}
+        for item_id, chunk, sr in items:
+            emb = extract_embedding_for_segment(classifier, chunk, sr)
+            if emb is not None:
+                embs[item_id] = emb
+        return embs
+
+    by_sr: dict[int, list[tuple[int, np.ndarray]]] = {}
+    for item_id, chunk, sr in items:
+        by_sr.setdefault(int(sr), []).append((item_id, chunk))
+
+    embs = {}
+    for sr, sr_items in by_sr.items():
+        embs.update(
+            vb.extract_embeddings_batch(
+                classifier,
+                sr_items,
+                sample_rate=sr,
+                batch_size=12,
+                min_sec=MIN_TRAINING_SEC,
+            )
+        )
+    return embs
+
+
+def _extract_samples_with_context(
     mkv_path: Path,
     selected: list[dict[str, Any]],
     friend_dir: Path,
     clean_name: str,
     map_spec: str,
     classifier: Any,
-    *,
-    tmp_prefix: str,
-    audio_filter: str | None = None,
     video_id: int | None = None,
+    *,
+    use_discord_norm: bool = True,
+    tmp_prefix: str = "banido_harvest_",
 ) -> dict[str, Any]:
-    saved_files = []
-    collected_embs = []
+    saved_files: list[str] = []
+    collected_embs: list[np.ndarray] = []
     batch_ts = int(time.time())
     tmp_dir = Path(tempfile.mkdtemp(prefix=tmp_prefix))
 
     try:
+        jobs: list[_ExtractJob] = []
         for idx, seg in enumerate(selected):
             dur = max(1.0, float(seg["end"]) - float(seg["start"]))
             ts_tag = int(seg["start"])
-            out_wav = _build_sample_wav_path(friend_dir, batch_ts, ts_tag, video_id, idx)
             tmp_wav = tmp_dir / f"clip_{idx}.wav"
-
-            cmd = [
-                "ffmpeg",
-                "-y",
-                "-ss",
-                f"{float(seg['start']):.2f}",
-                "-t",
-                f"{dur:.2f}",
-                "-i",
-                str(mkv_path),
-                "-map",
-                map_spec,
-                "-vn",
-            ]
-            if audio_filter:
-                cmd.extend(["-af", audio_filter])
-            cmd.extend(
-                [
-                    "-ac",
-                    "1",
-                    "-ar",
-                    "16000",
-                    "-c:a",
-                    "pcm_s16le",
-                    str(tmp_wav),
-                ]
+            cmd = _build_ffmpeg_extract_cmd(
+                mkv_path=mkv_path,
+                start_sec=float(seg["start"]),
+                dur_sec=dur,
+                map_spec=map_spec,
+                tmp_wav=tmp_wav,
+                use_discord_norm=use_discord_norm,
             )
-            try:
-                res = run_silent(cmd, capture_output=True, timeout=60)
-            except subprocess.TimeoutExpired:
-                tmp_wav.unlink(missing_ok=True)
-                continue
-            if res.returncode != 0 or not tmp_wav.exists():
-                continue
+            jobs.append(
+                _ExtractJob(
+                    job_id=idx,
+                    group_idx=0,
+                    seg_idx=idx,
+                    ts_tag=ts_tag,
+                    tmp_wav=tmp_wav,
+                    cmd=cmd,
+                )
+            )
 
-            chunk, sr = sf.read(str(tmp_wav), dtype="float32")
-            if len(chunk) < sr * 1.0:
-                continue
+        extracted_clips, group_errors = _run_ffmpeg_extract_jobs(jobs)
+        if 0 in group_errors:
+            raise group_errors[0]
 
-            shutil.copyfile(str(tmp_wav), str(out_wav))
+        emb_inputs = [(job.job_id, chunk, sr) for job, chunk, sr in extracted_clips]
+        embs_by_id = _extract_sample_embeddings(classifier, emb_inputs)
+
+        for job, _chunk, _sr in extracted_clips:
+            out_wav = _build_sample_wav_path(friend_dir, batch_ts, job.ts_tag, video_id, job.seg_idx)
+            shutil.copyfile(str(job.tmp_wav), str(out_wav))
             saved_files.append(str(out_wav.name))
-
-            emb = extract_embedding_for_segment(classifier, chunk, sr)
+            emb = embs_by_id.get(job.job_id)
             if emb is not None:
                 collected_embs.append(emb)
     finally:
@@ -248,41 +371,25 @@ def _extract_voice_samples_with_context(
     return {"friend": clean_name, "samples_saved": saved_files, "profile_path": str(friend_dir / "embedding.npy")}
 
 
-def _harvest_voice_samples_from_mkv(
+def _extract_friend_samples_with_context(
     mkv_path: Path,
-    segments: list[dict],
-    *,
+    selected: list[dict[str, Any]],
+    friend_dir: Path,
     clean_name: str,
-    speaker_tag: str,
-    friend_name: str,
-    preferred_map: str,
-    min_streams: int,
-    tmp_prefix: str,
-    audio_filter: str | None = None,
-    max_samples: int = 3,
+    map_spec: str,
+    classifier: Any,
     video_id: int | None = None,
 ) -> dict[str, Any]:
-    friend_dir = vb.VOICE_BANK_DIR / clean_name
-    friend_dir.mkdir(parents=True, exist_ok=True)
-
-    selected = _select_candidate_segments(segments, speaker_tag, friend_name, max_samples=max_samples)
-    if not selected:
-        return {"friend": clean_name, "samples_saved": [], "profile_path": str(friend_dir / "embedding.npy")}
-
-    stream_count, _ = get_audio_stream_count_and_duration(mkv_path)
-    map_spec = preferred_map if stream_count >= min_streams else "0:a:0"
-
-    classifier = vb.get_classifier()
-    return _extract_voice_samples_with_context(
+    return _extract_samples_with_context(
         mkv_path=mkv_path,
         selected=selected,
         friend_dir=friend_dir,
         clean_name=clean_name,
         map_spec=map_spec,
         classifier=classifier,
-        tmp_prefix=tmp_prefix,
-        audio_filter=audio_filter,
         video_id=video_id,
+        use_discord_norm=True,
+        tmp_prefix="banido_harvest_",
     )
 
 
@@ -302,17 +409,26 @@ def harvest_friend_voice_samples_from_mkv(
     clean_name = resolve_canonical_friend_name(friend_name)
     if not clean_name:
         return {"friend": "", "samples_saved": [], "profile_path": ""}
-    return _harvest_voice_samples_from_mkv(
-        mkv_path,
-        segments,
+    friend_dir = vb.VOICE_BANK_DIR / clean_name
+    friend_dir.mkdir(parents=True, exist_ok=True)
+
+    selected = _select_candidate_segments(
+        segments, speaker_tag, friend_name, max_samples=max_samples, canonical_name=clean_name
+    )
+    if not selected:
+        return {"friend": clean_name, "samples_saved": [], "profile_path": str(friend_dir / "embedding.npy")}
+
+    stream_count, _ = get_audio_stream_count_and_duration(mkv_path)
+    map_spec = "0:a:2" if stream_count >= 3 else "0:a:0"
+
+    classifier = vb.get_classifier()
+    return _extract_friend_samples_with_context(
+        mkv_path=mkv_path,
+        selected=selected,
+        friend_dir=friend_dir,
         clean_name=clean_name,
-        speaker_tag=speaker_tag,
-        friend_name=friend_name,
-        preferred_map="0:a:2",
-        min_streams=3,
-        tmp_prefix="banido_harvest_",
-        audio_filter=DISCORD_NORM_FILTER,
-        max_samples=max_samples,
+        map_spec=map_spec,
+        classifier=classifier,
         video_id=video_id,
     )
 
@@ -326,85 +442,197 @@ def harvest_friends_batch_from_mkv(
 ) -> list[dict[str, Any]]:
     """
     Coleta amostras de múltiplos amigos em uma única passagem:
-    inspeciona o MKV uma vez, carrega vb.get_classifier() uma vez e isola exceções por item.
+    varre vozes_amigos/ uma vez, inspeciona o MKV uma vez, carrega vb.get_classifier() uma vez,
+    executa ffmpeg em paralelo limitado, agrupa a inferência em lote e isola exceções por item.
     """
-    results: list[dict[str, Any]] = []
     if not assignments:
-        return results
+        return []
+
+    results: list[dict[str, Any] | None] = [None] * len(assignments)
+    known_names = vb.list_known_voice_names(exclude_host=False)
+    known_keys = {_normalize_name_key(n) for n in known_names}
 
     map_spec: str | None = None
     classifier: Any = None
     mkv_probe_err: Exception | None = None
     classifier_err: Exception | None = None
 
-    for speaker_tag, friend_name in assignments:
+    # Fase de preparação: resolver nomes canônicos, selecionar trechos e preparar jobs
+    prepared_items: list[tuple[int, str, str, Path, list[dict[str, Any]]]] = []
+    for idx, (speaker_tag, friend_name) in enumerate(assignments):
         clean_name = ""
         try:
-            clean_name = resolve_canonical_friend_name(friend_name)
+            clean_name = resolve_canonical_friend_name(friend_name, known_names=known_names)
             if not clean_name:
                 res: dict[str, Any] = {"friend": "", "samples_saved": [], "profile_path": ""}
-            else:
-                friend_dir = vb.VOICE_BANK_DIR / clean_name
-                friend_dir.mkdir(parents=True, exist_ok=True)
-                selected = _select_candidate_segments(segments, speaker_tag, friend_name, max_samples=max_samples)
-                if not selected:
-                    res = {
-                        "friend": clean_name,
-                        "samples_saved": [],
-                        "profile_path": str(friend_dir / "embedding.npy"),
-                    }
-                else:
-                    if map_spec is None:
-                        if mkv_probe_err is not None:
-                            raise mkv_probe_err
-                        try:
-                            stream_count, _ = get_audio_stream_count_and_duration(mkv_path)
-                            map_spec = "0:a:2" if stream_count >= 3 else "0:a:0"
-                        except Exception as probe_exc:
-                            mkv_probe_err = probe_exc
-                            raise
-                    if classifier is None:
-                        if classifier_err is not None:
-                            raise classifier_err
-                        try:
-                            classifier = vb.get_classifier()
-                        except Exception as clf_exc:
-                            classifier_err = clf_exc
-                            raise
-                    res = _extract_voice_samples_with_context(
-                        mkv_path=mkv_path,
-                        selected=selected,
-                        friend_dir=friend_dir,
-                        clean_name=clean_name,
-                        map_spec=map_spec,
-                        classifier=classifier,
-                        tmp_prefix="banido_harvest_",
-                        audio_filter=DISCORD_NORM_FILTER,
-                        video_id=video_id,
-                    )
-            results.append(
-                {
+                results[idx] = {
                     "speaker_tag": speaker_tag,
-                    "friend_name": res.get("friend") or clean_name,
+                    "friend_name": "",
                     "ok": True,
                     "result": res,
                     "error": None,
                 }
+                continue
+
+            clean_key = _normalize_name_key(clean_name)
+            if clean_key and clean_key not in known_keys:
+                known_keys.add(clean_key)
+                known_names.append(clean_name)
+
+            friend_dir = vb.VOICE_BANK_DIR / clean_name
+            friend_dir.mkdir(parents=True, exist_ok=True)
+            selected = _select_candidate_segments(
+                segments, speaker_tag, friend_name, max_samples=max_samples, canonical_name=clean_name
             )
+            if not selected:
+                res = {
+                    "friend": clean_name,
+                    "samples_saved": [],
+                    "profile_path": str(friend_dir / "embedding.npy"),
+                }
+                results[idx] = {
+                    "speaker_tag": speaker_tag,
+                    "friend_name": clean_name,
+                    "ok": True,
+                    "result": res,
+                    "error": None,
+                }
+                continue
+
+            if map_spec is None:
+                if mkv_probe_err is not None:
+                    raise mkv_probe_err
+                try:
+                    stream_count, _ = get_audio_stream_count_and_duration(mkv_path)
+                    map_spec = "0:a:2" if stream_count >= 3 else "0:a:0"
+                except Exception as probe_exc:
+                    mkv_probe_err = probe_exc
+                    raise
+            if classifier is None:
+                if classifier_err is not None:
+                    raise classifier_err
+                try:
+                    classifier = vb.get_classifier()
+                except Exception as clf_exc:
+                    classifier_err = clf_exc
+                    raise
+
+            prepared_items.append((idx, speaker_tag, clean_name, friend_dir, selected))
         except Exception as e:
             raw_err = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
             print(f"[VOZES] Erro ao coletar amostras de '{clean_name or friend_name}': {raw_err}", flush=True)
-            results.append(
-                {
-                    "speaker_tag": speaker_tag,
-                    "friend_name": clean_name or friend_name,
-                    "ok": False,
-                    "result": {},
-                    "error": raw_err,
-                }
-            )
+            results[idx] = {
+                "speaker_tag": speaker_tag,
+                "friend_name": clean_name or friend_name,
+                "ok": False,
+                "result": {},
+                "error": raw_err,
+            }
 
-    return results
+    if prepared_items and map_spec is not None:
+        batch_ts = int(time.time())
+        tmp_dir = Path(tempfile.mkdtemp(prefix="banido_harvest_"))
+        try:
+            jobs: list[_ExtractJob] = []
+            next_job_id = 0
+            for idx, _speaker_tag, _clean_name, _friend_dir, selected in prepared_items:
+                for seg_idx, seg in enumerate(selected):
+                    dur = max(1.0, float(seg["end"]) - float(seg["start"]))
+                    ts_tag = int(seg["start"])
+                    tmp_wav = tmp_dir / f"clip_{next_job_id}.wav"
+                    cmd = _build_ffmpeg_extract_cmd(
+                        mkv_path=mkv_path,
+                        start_sec=float(seg["start"]),
+                        dur_sec=dur,
+                        map_spec=map_spec,
+                        tmp_wav=tmp_wav,
+                        use_discord_norm=True,
+                    )
+                    jobs.append(
+                        _ExtractJob(
+                            job_id=next_job_id,
+                            group_idx=idx,
+                            seg_idx=seg_idx,
+                            ts_tag=ts_tag,
+                            tmp_wav=tmp_wav,
+                            cmd=cmd,
+                        )
+                    )
+                    next_job_id += 1
+
+            # Fase 1: extração FFmpeg paralela com pool limitado
+            extracted_clips, group_errors = _run_ffmpeg_extract_jobs(jobs)
+
+            # Fase 2: inferência de embeddings em lote para todos os trechos válidos de itens sem erro
+            clips_by_group: dict[int, list[tuple[_ExtractJob, np.ndarray, int]]] = {}
+            emb_inputs: list[tuple[int, np.ndarray, int]] = []
+            for job, chunk, sr in extracted_clips:
+                if job.group_idx in group_errors:
+                    continue
+                clips_by_group.setdefault(job.group_idx, []).append((job, chunk, sr))
+                emb_inputs.append((job.job_id, chunk, sr))
+
+            embs_by_id: dict[int, np.ndarray] = {}
+            batch_emb_err: Exception | None = None
+            if emb_inputs:
+                try:
+                    embs_by_id = _extract_sample_embeddings(classifier, emb_inputs)
+                except Exception as emb_exc:
+                    batch_emb_err = emb_exc
+
+            # Finalização isolada por amigo
+            for idx, speaker_tag, clean_name, friend_dir, _selected in prepared_items:
+                err = group_errors.get(idx) or batch_emb_err
+                if err is not None:
+                    raw_err = f"{type(err).__name__}: {err}" if str(err) else type(err).__name__
+                    print(f"[VOZES] Erro ao coletar amostras de '{clean_name}': {raw_err}", flush=True)
+                    results[idx] = {
+                        "speaker_tag": speaker_tag,
+                        "friend_name": clean_name,
+                        "ok": False,
+                        "result": {},
+                        "error": raw_err,
+                    }
+                    continue
+
+                try:
+                    saved_files: list[str] = []
+                    collected_embs: list[np.ndarray] = []
+                    for job, _chunk, _sr in clips_by_group.get(idx, []):
+                        out_wav = _build_sample_wav_path(friend_dir, batch_ts, job.ts_tag, video_id, job.seg_idx)
+                        shutil.copyfile(str(job.tmp_wav), str(out_wav))
+                        saved_files.append(str(out_wav.name))
+                        emb = embs_by_id.get(job.job_id)
+                        if emb is not None:
+                            collected_embs.append(emb)
+
+                    _save_embeddings_to_bank(friend_dir, clean_name, collected_embs, saved_files)
+                    res = {
+                        "friend": clean_name,
+                        "samples_saved": saved_files,
+                        "profile_path": str(friend_dir / "embedding.npy"),
+                    }
+                    results[idx] = {
+                        "speaker_tag": speaker_tag,
+                        "friend_name": clean_name,
+                        "ok": True,
+                        "result": res,
+                        "error": None,
+                    }
+                except Exception as e:
+                    raw_err = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+                    print(f"[VOZES] Erro ao coletar amostras de '{clean_name}': {raw_err}", flush=True)
+                    results[idx] = {
+                        "speaker_tag": speaker_tag,
+                        "friend_name": clean_name,
+                        "ok": False,
+                        "result": {},
+                        "error": raw_err,
+                    }
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    return [item for item in results if item is not None]
 
 
 def harvest_host_voice_samples_from_mkv(
@@ -417,18 +645,29 @@ def harvest_host_voice_samples_from_mkv(
     Versão ultrarrápida para salvar amostras da voz do anfitrião direto da Faixa 2 do MKV (0:a:1).
     """
     clean_name = resolve_canonical_friend_name(HOST_SPEAKER_NAME) or HOST_SPEAKER_NAME
-    return _harvest_voice_samples_from_mkv(
-        mkv_path,
-        segments,
+    friend_dir = vb.VOICE_BANK_DIR / clean_name
+    friend_dir.mkdir(parents=True, exist_ok=True)
+
+    selected = _select_candidate_segments(
+        segments, HOST_SPEAKER_NAME, clean_name, max_samples=max_samples, canonical_name=clean_name
+    )
+    if not selected:
+        return {"friend": clean_name, "samples_saved": [], "profile_path": str(friend_dir / "embedding.npy")}
+
+    stream_count, _ = get_audio_stream_count_and_duration(mkv_path)
+    map_spec = "0:a:1" if stream_count >= 2 else "0:a:0"
+
+    classifier = vb.get_classifier()
+    return _extract_samples_with_context(
+        mkv_path=mkv_path,
+        selected=selected,
+        friend_dir=friend_dir,
         clean_name=clean_name,
-        speaker_tag=HOST_SPEAKER_NAME,
-        friend_name=clean_name,
-        preferred_map="0:a:1",
-        min_streams=2,
-        tmp_prefix="banido_harvest_host_",
-        audio_filter=None,
-        max_samples=max_samples,
+        map_spec=map_spec,
+        classifier=classifier,
         video_id=video_id,
+        use_discord_norm=False,
+        tmp_prefix="banido_harvest_host_",
     )
 
 
