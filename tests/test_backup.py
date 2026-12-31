@@ -686,3 +686,41 @@ def test_backup_rejeita_indice_adulterado_com_nome_da_allowlist(ambiente, tmp_pa
         bk.verify_backup(mal_zip)
     with pytest.raises(bk.BackupError, match="índice inesperado"):
         bk.restore_backup(mal_zip)
+
+
+def test_backup_ignora_arquivos_soltos_na_raiz_de_vozes(ambiente):
+    import json
+
+    notas = ambiente["voices"] / "notas.txt"
+    solto = ambiente["voices"] / "solto.wav"
+    notas.write_text("anotação solta", encoding="utf-8")
+    solto.write_bytes(b"WAV-SOLTO")
+
+    z = bk.create_backup()
+    info = bk.verify_backup(z)
+    assert info["vozes"] == ["Ana", "Bruno"]
+    assert info["arquivos_de_voz"] == 3
+
+    nomes = _nomes(z)
+    assert "vozes_amigos/notas.txt" not in nomes
+    assert "vozes_amigos/solto.wav" not in nomes
+    assert "vozes_amigos/Ana/embedding.npy" in nomes
+    assert "vozes_amigos/Ana/amostra1.wav" in nomes
+    assert "vozes_amigos/Bruno/embedding.npy" in nomes
+
+    with zipfile.ZipFile(z) as zf:
+        manifest = json.loads(zf.read(bk.MANIFEST).decode("utf-8"))
+    assert manifest["vozes"] == ["Ana", "Bruno"]
+    assert "notas.txt" not in manifest["vozes"]
+    assert "solto.wav" not in manifest["vozes"]
+
+    res = bk.restore_backup(z)
+    assert notas.read_text(encoding="utf-8") == "anotação solta"
+    assert solto.read_bytes() == b"WAV-SOLTO"
+
+    seg = bk.get_backup_dir() / res["backup_de_seguranca"]
+    assert seg.is_file()
+    seg_info = bk.verify_backup(seg)
+    assert seg_info["vozes"] == ["Ana", "Bruno"]
+    assert "vozes_amigos/notas.txt" not in _nomes(seg)
+    assert "vozes_amigos/solto.wav" not in _nomes(seg)
