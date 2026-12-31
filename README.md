@@ -232,12 +232,18 @@ O botão **Versão** no painel avisa quando há novidade no GitHub:
 
 ## 🧪 Testes Automatizados
 
-Os testes e linters rodam sem GPU, PyTorch, Whisper ou `node_modules` — apenas com `requirements-dev.txt`, Node.js e o binário do Biome `2.6.12`:
+Os testes e linters rodam sem GPU, PyTorch, Whisper ou `node_modules` — usando as dependências fixadas com hashes SHA-256 em `requirements-dev.lock` (gerado a partir de `requirements-dev.txt`), Node.js e o binário do Biome `2.6.12`:
 
 ```bash
-pip install -r requirements-dev.txt
+pip install --require-hashes -r requirements-dev.lock
 pre-commit install
 pre-commit run --all-files
+```
+
+Ao alterar `requirements-dev.txt`, regenere `requirements-dev.lock` (universal para Linux e Windows em Python 3.11):
+
+```bash
+uv pip compile --universal --python-version 3.11 --generate-hashes requirements-dev.txt -o requirements-dev.lock
 ```
 
 Para executar localmente o mesmo conjunto de verificações do CI (`.github/workflows/ci.yml`), usando diretórios isolados via `BANIDO_BASE_DIR`, `BANIDO_OBS_DIR` e `BANIDO_TEMP_DIR`:

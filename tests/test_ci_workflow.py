@@ -117,3 +117,39 @@ def test_ci_gate_script_avalia_resultados_corretamente(
         assert proc.returncode != 0, saida
     for termo in termos_esperados:
         assert termo in saida, f"Esperava '{termo}' na saída:\n{saida}"
+
+
+def test_ci_usa_lockfile_com_hashes_em_todos_os_jobs_python():
+    conteudo = _ler_ci()
+    for job_name in ("lint-and-test", "windows-test"):
+        bloco = _extrair_bloco_job(conteudo, job_name)
+        assert "cache-dependency-path: requirements-dev.lock" in bloco, (
+            f"Job '{job_name}' deve fazer cache do pip usando requirements-dev.lock"
+        )
+        assert "pip install --require-hashes -r requirements-dev.lock" in bloco, (
+            f"Job '{job_name}' deve instalar dependências com --require-hashes -r requirements-dev.lock"
+        )
+        assert "pip install --upgrade pip" not in bloco, f"Job '{job_name}' não deve executar upgrade flutuante do pip"
+        assert "pip install -r requirements-dev.txt" not in bloco, (
+            f"Job '{job_name}' não deve instalar diretamente de requirements-dev.txt sem lockfile"
+        )
+
+
+def test_requirements_dev_lock_tem_cabecalho_hashes_e_sem_dependencias_pesadas():
+    lockfile = RAIZ / "requirements-dev.lock"
+    assert lockfile.is_file(), "requirements-dev.lock deve existir na raiz do repositório"
+
+    conteudo = lockfile.read_text(encoding="utf-8")
+    assert (
+        "uv pip compile --universal --python-version 3.11 --generate-hashes requirements-dev.txt -o requirements-dev.lock"
+        in conteudo
+    ), "requirements-dev.lock deve documentar o comando exato de regeneração no cabeçalho"
+
+    pacotes_fixados = re.findall(r"(?m)^([A-Za-z0-9_.-]+)==[^\s\\]+", conteudo)
+    assert len(pacotes_fixados) >= 15, "requirements-dev.lock deve fixar todas as dependências diretas e transitivas"
+    assert "--hash=sha256:" in conteudo, "requirements-dev.lock deve conter hashes SHA-256"
+
+    for pesada in ("torch", "faster-whisper", "speechbrain"):
+        assert not any(nome.lower() == pesada for nome in pacotes_fixados), (
+            f"requirements-dev.lock não deve incluir dependência pesada '{pesada}'"
+        )
