@@ -525,7 +525,7 @@ def preview(layout: Any, roles: dict[str, str] | None, add_filters: bool) -> dic
         "plan": plan,
         "diff": diff,
         "base_hash": combined_hash(scene, profile_ini),
-        "obs_running": obs_fixer._is_obs_running(),
+        "obs_running": _is_obs_running(),
         **_profile_payload(profile_state),
     }
 
