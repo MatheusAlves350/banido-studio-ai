@@ -207,15 +207,8 @@
         if (!isReportReady()) return;
         const txt = $("diag-report-text").value || "";
         const blob = new Blob([txt], { type: "text/plain;charset=utf-8" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
         const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-        a.href = url;
-        a.download = `banido-studio-diagnostico-${stamp}.txt`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        triggerBlobDownload(blob, `banido-studio-diagnostico-${stamp}.txt`);
         if (typeof showInlineFeedback === "function") {
             showInlineFeedback(
                 "diag-feedback",
@@ -237,20 +230,9 @@
         const query = params.toString();
         const packageUrl = query ? `/api/diagnostics/package?${query}` : "/api/diagnostics/package";
         try {
-            const res = await fetch(packageUrl, { cache: "no-store" });
-            if (!res.ok) {
-                throw await apiErrorFromResponse(res);
-            }
-            const blob = await res.blob();
-            const match = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "");
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement("a");
-            a.href = url;
-            a.download = match ? match[1] : "banido-relatorio.zip";
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            const { blob, contentDisposition } = await apiBlob(packageUrl, { cache: "no-store" });
+            const filename = parseDownloadFilename(contentDisposition, "banido-relatorio.zip");
+            triggerBlobDownload(blob, filename);
             if (typeof showInlineFeedback === "function") {
                 showInlineFeedback(
                     "diag-feedback",

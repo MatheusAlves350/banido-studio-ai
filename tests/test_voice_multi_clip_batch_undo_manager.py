@@ -758,6 +758,26 @@ const sandbox = {{
     formatApiError(e) {{ return (e && e.message) ? e.message : String(e); }},
     formatHttpStatus(status) {{ return `HTTP ${{status}}`; }},
     apiErrorFromResponse(res) {{ return Promise.resolve(new Error(`HTTP ${{res.status}}`)); }},
+    async apiBlob(url, opts) {{
+        const res = await sandbox.fetch(url, opts);
+        if (!res.ok) {{
+            throw await sandbox.apiErrorFromResponse(res);
+        }}
+        const blob = await res.blob();
+        return {{
+            blob,
+            response: res,
+            headers: res.headers || null,
+            contentDisposition: res.headers && typeof res.headers.get === "function"
+                ? (res.headers.get("Content-Disposition") || "")
+                : "",
+        }};
+    }},
+    registerPreviewBlobUrl(blob) {{
+        const u = sandbox.URL.createObjectURL(blob);
+        sandbox.activePreviewUrls.push(u);
+        return u;
+    }},
     showToast(msg, opts) {{ toasts.push({{ msg, opts }}); }},
     showInlineFeedback(id, msg, kind) {{ inlineFeedbacks.push({{ id, msg, kind }}); }},
     closeDialog(el) {{ closedDialogs.push(el); }},

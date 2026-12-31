@@ -9,6 +9,7 @@ import pytest
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "app" / "static"
 API_JS = STATIC_DIR / "js" / "api.js"
+UTILS_JS = STATIC_DIR / "js" / "utils.js"
 DIAGNOSTICS_JS = STATIC_DIR / "diagnostics.js"
 
 
@@ -205,12 +206,25 @@ function createDiagEnv() {
 
 def test_diagnostics_zip_sync_privacy_race_and_export_locks():
     api_js = API_JS.read_text(encoding="utf-8")
+    utils_js = UTILS_JS.read_text(encoding="utf-8")
     diag_js = DIAGNOSTICS_JS.read_text(encoding="utf-8")
 
     script = (
-        _HARNESS_JS
+        f"const UTILS_SRC = {json.dumps(utils_js)};\n"
+        + _HARNESS_JS
         + r"""
 const env = createDiagEnv();
+const _vm = require("vm");
+const _utilsCtx = _vm.createContext({
+    URL,
+    document: env.document,
+    window: env.window,
+    setTimeout,
+    decodeURIComponent,
+});
+_vm.runInContext(UTILS_SRC, _utilsCtx, { filename: "utils.js" });
+global.parseDownloadFilename = _utilsCtx.parseDownloadFilename;
+global.triggerBlobDownload = _utilsCtx.triggerBlobDownload;
 global.activeHistoryJobId = 42;
 global.activeVideoId = 7;
 
