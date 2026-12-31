@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from app import config, cut_batch, security
+from app import api_errors, config, cut_batch, security
 
 from app.config import TEMP_DIR
 from app.database import get_video_by_id, get_video_data_fields, update_video_paths_after_rename
@@ -56,7 +56,13 @@ def rename_video(video_id: int, req: RenameRequest):
     effective_game = (req.game_name or "").strip() or video.get("game_name", "")
     res = rename_mkv_and_srt(mkv_path, req.title, effective_game)
     if not res["success"]:
-        raise HTTPException(status_code=500, detail=res["error"])
+        raise api_errors.api_error(
+            500,
+            res.get("error") or "Erro ao renomear MKV",
+            fallback_code="falha_gravacao_arquivo",
+            error_info=res.get("error_info"),
+            log_label="rename_video",
+        )
 
     update_video_paths_after_rename(
         video_id=video_id,
@@ -253,7 +259,13 @@ def cut_highlight(req: CutRequest):
         silence_margin_sec=req.silence_margin_sec,
     )
     if not res["success"]:
-        raise HTTPException(status_code=500, detail=res.get("error", "Erro ao exportar corte"))
+        raise api_errors.api_error(
+            500,
+            res.get("error") or "Erro ao exportar corte",
+            fallback_code="falha_ffmpeg",
+            error_info=res.get("error_info"),
+            log_label="cut_highlight",
+        )
     return res
 
 
@@ -383,7 +395,13 @@ def embed_chapters(video_id: int, req: EmbedChaptersRequest):
         mkv_path=mkv_path, chapters=chapters, highlights=data.get("highlights") or [], mode=mode
     )
     if not res.get("success"):
-        raise HTTPException(status_code=500, detail=res.get("error", "Erro ao embutir capítulos no MKV"))
+        raise api_errors.api_error(
+            500,
+            res.get("error") or "Erro ao embutir capítulos no MKV",
+            fallback_code="falha_ffmpeg",
+            error_info=res.get("error_info"),
+            log_label="embed_chapters",
+        )
     return res
 
 
@@ -450,5 +468,10 @@ def export_chapters_txt(video_id: int):
     try:
         safe_write_text_windows(out_path, text + "\n", encoding="utf-8")
     except OSError as e:
-        raise HTTPException(status_code=500, detail=f"Não foi possível salvar o arquivo de capítulos: {e}")
+        raise api_errors.api_error(
+            500,
+            e,
+            fallback_code="falha_gravacao_arquivo",
+            log_label="export_chapters_txt",
+        )
     return {"success": True, "path": str(out_path), "filename": out_path.name, "count": count, "warning": warning}

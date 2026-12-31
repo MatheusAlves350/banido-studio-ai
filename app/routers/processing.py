@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-from app import updater
+from app import api_errors, updater
 from app.config import OBS_RECORDINGS_DIR, TEMP_DIR, LOGS_DIR, VENV_PYTHON
 from app.database import (
     sync_obs_videos,
@@ -112,7 +112,13 @@ def remove_video_audio_backup(video_id: int):
     mkv_path = Path(video["file_path"])
     res = remove_original_mix_backup(mkv_path)
     if not res.get("success"):
-        raise HTTPException(status_code=500, detail=res.get("error", "Erro ao remover faixa de backup"))
+        raise api_errors.api_error(
+            500,
+            res.get("error") or "Erro ao remover faixa de backup",
+            fallback_code="falha_ffmpeg",
+            error_info=res.get("error_info"),
+            log_label="remove_video_audio_backup",
+        )
     AUDIO_NORM_CHECK_CACHE.pop(video_id, None)
     return res
 

@@ -5,7 +5,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from app import friendly_errors
+from app import api_errors, friendly_errors
 
 from app.database import (
     get_video_by_id,
@@ -161,7 +161,7 @@ def regenerate_video_title(video_id: int, req: RegenerateTitleRequest):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"A IA não respondeu: {e}")
+        raise api_errors.api_error(502, e, log_label="regenerate_video_title")
 
     _ensure_not_busy(video_id, "refazer título deste vídeo")
     ai_data["title_options"][req.index] = new_title
@@ -317,4 +317,10 @@ def import_claude_response(video_id: int, req: ClaudeImportRequest):
             ai_data["thumbnails"] = sanitize_thumbnails(ai_data.get("thumbnails"))
         return {"success": True, "data": ai_data}
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Erro ao interpretar resposta do Claude: {e}")
+        raise api_errors.api_error(
+            400,
+            e,
+            context_hint="Erro ao interpretar resposta do Claude",
+            fallback_code="erro_resposta_claude",
+            log_label="import_claude_response",
+        )

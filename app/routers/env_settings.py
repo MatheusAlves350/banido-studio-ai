@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from app import env_settings, first_run, security, updater
+from app import api_errors, env_settings, first_run, security, updater
 from app.config import (
     OBS_RECORDINGS_DIR,
     CLIPS_DIR,
@@ -60,7 +60,12 @@ def env_settings_pick_folder(title: str = "Escolha a pasta"):
     except first_run.FolderPickerBusyError as e:
         raise HTTPException(status_code=409, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Não consegui abrir a janela de pastas: {e}")
+        raise api_errors.api_error(
+            500,
+            e,
+            fallback_code="seletor_pastas",
+            log_label="env_settings_pick_folder",
+        )
     return {"folder": folder}
 
 
@@ -86,7 +91,12 @@ def save_env_settings(req: EnvSettingsModel):
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Não consegui gravar o arquivo .env: {e}")
+            raise api_errors.api_error(
+                500,
+                e,
+                fallback_code="falha_gravacao_arquivo",
+                log_label="save_env_settings",
+            )
     return {
         "success": True,
         "changed": sorted(changes),

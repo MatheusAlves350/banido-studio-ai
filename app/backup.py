@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from app import config, security
+from app import config, friendly_errors, security
 from app.database import get_setting, save_setting
 from app.win_fs import safe_replace_windows
 
@@ -60,6 +60,10 @@ PRIVACY_NOTICE = (
 class BackupError(Exception):
     """Erro com mensagem pronta para mostrar ao usuário."""
 
+    def __init__(self, message: str, *, error_info: dict[str, Any] | None = None):
+        super().__init__(message)
+        self.error_info = error_info
+
 
 def is_secret_key(key: str) -> bool:
     k = (key or "").lower()
@@ -92,7 +96,12 @@ def set_backup_dir(folder: str) -> Path:
         probe.write_text("ok", encoding="utf-8")
         probe.unlink()
     except Exception as e:
-        raise BackupError(f"Não consegui usar essa pasta ({e}). Escolha outra pasta com permissão de escrita.")
+        detail, info = friendly_errors.format_friendly_error(
+            e,
+            fallback_code="falha_gravacao_arquivo",
+        )
+        print(f"[BACKUP] Erro ao validar pasta de backup: {info['technical']}", flush=True)
+        raise BackupError(detail, error_info=info) from e
     save_setting(BACKUP_DIR_SETTING, str(p))
     return p
 

@@ -212,6 +212,9 @@ REGRAS: list[tuple[str, list[str], str, str, bool]] = [
             r"amostras vocais",
             r"embeddings_bank\.npy",
             r"embedding\.npy",
+            r"Subprocesso de voz falhou",
+            r"Subprocesso de recálculo falhou",
+            r"speechbrain",
         ],
         "Não foi possível atualizar as amostras ou o banco de vozes.",
         "Confira se a gravação ainda está na pasta e tente de novo ou use “Recalcular banco de vozes”.",
@@ -232,6 +235,16 @@ REGRAS: list[tuple[str, list[str], str, str, bool]] = [
         False,
     ),
     (
+        "falha_mkvpropedit",
+        [
+            r"mkvpropedit falhou",
+            r"mkvpropedit[^\n]*(?:exited|code \d+|código \d+|error)",
+        ],
+        "O MKVToolNix não conseguiu gravar os capítulos dentro do vídeo.",
+        "Feche players ou programas que estejam usando o arquivo e tente de novo. Se repetir, o vídeo pode estar danificado.",
+        True,
+    ),
+    (
         "falha_ffmpeg",
         [
             r"FFmpeg falhou",
@@ -239,10 +252,49 @@ REGRAS: list[tuple[str, list[str], str, str, bool]] = [
             r"Falha ao inspecionar[^\n]*ffprobe",
             r"ff(?:mpeg|probe)[^\n]*(exited|code \d+|código \d+)",
             r"Erro ao criar mix para Whisper",
+            r"FFmpeg excedeu o tempo limite",
+            r"Invalid data found when processing input",
+            r"Conversion failed!",
+            r"Error muxing a packet",
+            r"Error opening (?:input|output)",
+            r"moov atom not found",
+            r"Could not write header",
+            r"does not contain any stream",
+            r"Stream map [^\n]* matches no streams",
+            r"Error initializing complex filters",
+            r"\[(?:matroska|mov,mp4|h264|hevc|aac|opus)[^\]]*\]",
         ],
         "O FFmpeg (componente de vídeo) não conseguiu terminar a tarefa.",
         "Tente de novo. Se repetir com o mesmo vídeo, ele pode estar danificado: abra-o em um player para conferir.",
         True,
+    ),
+    (
+        "seletor_pastas",
+        [
+            r"Seletor de pastas retornou código",
+            r"win_folder_picker",
+            r"Não consegui abrir a janela de pastas",
+            r"FolderBrowserDialog",
+            r"IFileDialog",
+        ],
+        "Não foi possível abrir a janela para escolher a pasta no Windows.",
+        "Tente de novo ou digite o caminho da pasta diretamente no campo de texto.",
+        True,
+    ),
+    (
+        "falha_gravacao_arquivo",
+        [
+            r"Não consegui gravar o arquivo \.env",
+            r"Não foi possível salvar o glossário",
+            r"Não foi possível salvar o arquivo de capítulos",
+            r"Não consegui usar essa pasta",
+            r"Erro ao renomear MKV",
+            r"Read-only file system",
+            r"\[Errno 30\]",
+        ],
+        "Não foi possível salvar o arquivo ou gravar na pasta escolhida.",
+        "Confira se você tem permissão na pasta, feche programas que possam estar usando o arquivo ou tente escolher outra pasta.",
+        False,
     ),
     (
         "worker_caiu",
@@ -278,6 +330,26 @@ _COMPILADAS = [
     (cod, [re.compile(p, re.IGNORECASE) for p in pads], o_que, fazer, ajuda)
     for cod, pads, o_que, fazer, ajuda in REGRAS
 ]
+
+_REGRAS_POR_CODIGO: dict[str, tuple[str, str, bool]] = {
+    cod: (o_que, fazer, ajuda) for cod, _pads, o_que, fazer, ajuda in REGRAS
+}
+
+RAW_EXCEPTION_DETAIL_RE = re.compile(
+    r"(?:Traceback|JSONDecodeError|Expecting value|Unterminated string|"
+    r"\b(?:ValueError|TypeError|KeyError|AttributeError|RuntimeError|OSError|"
+    r"PermissionError|FileNotFoundError|FileExistsError|TimeoutError|"
+    r"ConnectionError|CalledProcessError|UnicodeDecodeError)\s*:|"
+    r"\[(?:Errno|WinError)\s+\d+\]|"
+    r"Erro ao interpretar resposta do Claude:|"
+    r"CUDA out of memory|No space left on device|"
+    r"RESOURCE_EXHAUSTED|API_KEY_INVALID|API key not valid|PERMISSION_DENIED|"
+    r"Invalid data found when processing input|Conversion failed!|"
+    r"mkvpropedit falhou|FFmpeg falhou|"
+    r"Subprocesso de (?:voz|recálculo) falhou|Seletor de pastas retornou código|"
+    r"Permission denied|Read-only file system|being used by another process)",
+    re.IGNORECASE,
+)
 
 GENERICA_O_QUE = "Algo deu errado e o programa não reconheceu o motivo."
 GENERICA_FAZER = "Tente de novo. Se o erro voltar, clique em “Relatar um problema” e envie ao Matheus."
@@ -365,21 +437,25 @@ def _dados_disco(tecnico: str = "") -> dict[str, str]:
     return {"pasta": pasta, "livre": livre, "porta": str(SERVER_PORT)}
 
 
+def _build_rule_info(cod: str, o_que: str, fazer: str, ajuda: bool, tecnico: str) -> dict[str, Any]:
+    precisa_disco = "{pasta}" in o_que or "{livre}" in o_que or "{pasta}" in fazer or "{livre}" in fazer
+    dados = _dados_disco(tecnico) if precisa_disco else {"porta": str(SERVER_PORT)}
+    return {
+        "known": True,
+        "code": cod,
+        "what": o_que.format(**dados),
+        "todo": fazer.format(**dados),
+        "report": ajuda,
+        "technical": tecnico,
+    }
+
+
 def explain(raw: str | None) -> dict[str, Any]:
     """Traduz o texto de um erro. Sempre devolve o texto original em "technical"."""
     tecnico = _limpar(raw or "")
     for cod, pads, o_que, fazer, ajuda in _COMPILADAS:
         if any(p.search(tecnico) for p in pads):
-            precisa_disco = "{pasta}" in o_que or "{livre}" in o_que or "{pasta}" in fazer or "{livre}" in fazer
-            dados = _dados_disco(tecnico) if precisa_disco else {"porta": str(SERVER_PORT)}
-            return {
-                "known": True,
-                "code": cod,
-                "what": o_que.format(**dados),
-                "todo": fazer.format(**dados),
-                "report": ajuda,
-                "technical": tecnico,
-            }
+            return _build_rule_info(cod, o_que, fazer, ajuda, tecnico)
     return {
         "known": False,
         "code": "desconhecido",
@@ -388,6 +464,60 @@ def explain(raw: str | None) -> dict[str, Any]:
         "report": True,
         "technical": tecnico,
     }
+
+
+def explain_with_fallback(
+    raw: str | None,
+    *,
+    fallback_code: str | None = None,
+    context_hint: str | None = None,
+) -> dict[str, Any]:
+    """Traduz o erro e, se não casar com nenhuma regra específica, aplica `context_hint` ou `fallback_code`."""
+    tecnico = _limpar(raw or "")
+    if context_hint:
+        combined = f"{context_hint}: {tecnico}" if tecnico else context_hint
+        info = explain(combined)
+        info["technical"] = tecnico
+        if info["known"]:
+            return info
+    info = explain(tecnico)
+    if not info["known"] and fallback_code and fallback_code in _REGRAS_POR_CODIGO:
+        o_que, fazer, ajuda = _REGRAS_POR_CODIGO[fallback_code]
+        return _build_rule_info(fallback_code, o_que, fazer, ajuda, tecnico)
+    return info
+
+
+def extract_raw_error_text(exc_or_msg: BaseException | str | None) -> str:
+    """Extrai o texto técnico original preservando o nome da exceção quando útil para diagnóstico."""
+    if isinstance(exc_or_msg, BaseException):
+        msg = str(exc_or_msg).strip()
+        exc_name = type(exc_or_msg).__name__
+        if not msg:
+            return exc_name
+        if exc_name in msg:
+            return msg
+        return f"{exc_name}: {msg}"
+    return str(exc_or_msg or "").strip()
+
+
+def format_friendly_error(
+    exc_or_msg: BaseException | str | None,
+    *,
+    fallback_code: str | None = None,
+    prefix: str | None = None,
+    context_hint: str | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """Traduz exceção ou mensagem crua em `(detail_amigavel, error_info)` preservando `technical`."""
+    raw_text = extract_raw_error_text(exc_or_msg)
+    info = explain_with_fallback(raw_text, fallback_code=fallback_code, context_hint=context_hint)
+    base_detail = f"{info['what']} {info['todo']}".strip()
+    clean_prefix = (prefix or "").strip()
+    if clean_prefix:
+        detail = f"{clean_prefix} {base_detail}".strip()
+        info = {**info, "what": f"{clean_prefix} {info['what']}".strip()}
+    else:
+        detail = base_detail
+    return detail, info
 
 
 def friendly_text(raw: str | None) -> str:

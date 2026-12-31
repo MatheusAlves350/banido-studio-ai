@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from app import backup, queue_manager, security, updater
+from app import api_errors, backup, queue_manager, security, updater
 from app.config import SERVER_HOST
 from app.win_fs import safe_replace_windows
 from app.worker_control import (
@@ -36,6 +36,8 @@ def _run(fn, *args):
     try:
         return fn(*args)
     except backup.BackupError as e:
+        if getattr(e, "error_info", None):
+            raise api_errors.api_error(400, str(e), error_info=e.error_info, log_label="backup")
         raise HTTPException(status_code=400, detail=str(e))
     except PermissionError:
         raise HTTPException(

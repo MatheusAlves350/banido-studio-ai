@@ -7,6 +7,9 @@ import sys
 import types
 import uuid
 
+import os
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -650,3 +653,413 @@ def test_textos_reescritos_sem_jargoes_tecnicos():
     cuda_text = (cuda_field["label"] + " " + cuda_field["help"]).lower()
     for termo in ("cuda", "ffmpeg", "nvdec"):
         assert termo not in cuda_text
+
+
+_FORBIDDEN_TECH_TOKENS = (
+    "Traceback",
+    "JSONDecodeError",
+    "Errno",
+    "WinError",
+    "RESOURCE_EXHAUSTED",
+    "API key not valid",
+    "Invalid data found when processing input",
+    "Conversion failed!",
+    "speechbrain",
+    "COMError",
+)
+
+
+def _assert_clean_friendly_text(text: str, forbidden: tuple[str, ...] = _FORBIDDEN_TECH_TOKENS) -> None:
+    assert isinstance(text, str) and text.strip()
+    for token in forbidden:
+        assert token not in text, f"Texto técnico vazou na mensagem amigável: {token!r} em {text!r}"
+
+
+def test_ai_router_regenerate_title_e_claude_import_traduzem_erros_crus(tmp_path, monkeypatch):
+    ai_data = {
+        "main_game": "CS2",
+        "title_options": ["Titulo 1"],
+        "segments": [{"start": 0.0, "end": 5.0, "speaker": "Matheus", "text": "opa"}],
+    }
+    vid, _ = _insert_video(tmp_path, ai_data=ai_data)
+    monkeypatch.setattr(db_mod, "get_setting", lambda k, d="": "chave-fake" if "key" in k else d)
+    monkeypatch.setattr(ai_titles, "make_generator", lambda *a, **k: object())
+
+    def _boom_sdk(*a, **k):
+        raise RuntimeError("429 RESOURCE_EXHAUSTED: quota exceeded on Gemini SDK")
+
+    monkeypatch.setattr(ai_titles, "regenerate_title", _boom_sdk)
+    r_title = client.post(
+        f"/api/titles/regenerate/{vid}",
+        headers=H,
+        json={"index": 0, "mode": "shorter", "engine": "gemini"},
+    )
+    assert r_title.status_code == 502
+    body_title = r_title.json()
+    info_title = _assert_error_shape(body_title)
+    assert info_title["code"] == "limite_ia"
+    _assert_clean_friendly_text(body_title["detail"])
+    assert "RESOURCE_EXHAUSTED" in info_title["technical"]
+
+    r_claude = client.post(
+        f"/api/claude-import/{vid}",
+        headers=H,
+        json={"claude_response": "{incompleto"},
+    )
+    assert r_claude.status_code == 400
+    body_claude = r_claude.json()
+    info_claude = _assert_error_shape(body_claude)
+    assert info_claude["code"] == "erro_resposta_claude"
+    _assert_clean_friendly_text(body_claude["detail"])
+    assert info_claude["technical"]
+
+
+def test_media_e_processing_routers_traduzem_stderr_e_oserror(tmp_path, monkeypatch):
+    import app.lossless_media as lm
+    import app.routers.processing as processing_router
+
+    monkeypatch.setattr(config, "OBS_RECORDINGS_DIR", tmp_path)
+    monkeypatch.setattr(cut_batch, "free_bytes", lambda d: None)
+    vid, arq = _insert_video(
+        tmp_path,
+        ai_data={
+            "chapters": [{"timestamp": "00:00:00", "title": "Intro"}],
+            "highlights": [],
+            "segments": [],
+        },
+    )
+
+    # 1. /api/rename com arquivo ausente não vaza caminho absoluto no detail
+    arq.unlink()
+    r_rename = client.post(f"/api/rename/{vid}", headers=H, json={"title": "Novo"})
+    assert r_rename.status_code == 500
+    body_rename = r_rename.json()
+    info_rename = _assert_error_shape(body_rename)
+    assert info_rename["code"] == "video_ausente"
+    assert str(tmp_path) not in body_rename["detail"]
+    assert str(arq) in info_rename["technical"]
+
+    # Recria arquivo para testar os demais endpoints
+    arq.write_bytes(b"fake-mkv")
+
+    # 2. /api/cut com stderr cru do FFmpeg
+    monkeypatch.setattr(
+        media_router,
+        "export_lossless_highlight",
+        lambda *a, **k: {
+            "success": False,
+            "error": "[matroska,webm @ 0x1] Invalid data found when processing input\nConversion failed!",
+        },
+    )
+    r_cut = client.post("/api/cut", headers=H, json={"video_id": vid, "start_sec": 0, "end_sec": 10, "title": "Clip"})
+    assert r_cut.status_code == 500
+    body_cut = r_cut.json()
+    info_cut = _assert_error_shape(body_cut)
+    assert info_cut["code"] == "falha_ffmpeg"
+    _assert_clean_friendly_text(body_cut["detail"])
+    assert "Invalid data found when processing input" in info_cut["technical"]
+
+    # 3. /api/embed-chapters com falha de mkvpropedit
+    monkeypatch.setattr(
+        media_router,
+        "embed_chapters_into_mkv",
+        lambda *a, **k: {"success": False, "error": "mkvpropedit falhou: Error: The file could not be opened"},
+    )
+    r_emb = client.post(f"/api/embed-chapters/{vid}", headers=H, json={"mode": "both"})
+    assert r_emb.status_code == 500
+    body_emb = r_emb.json()
+    info_emb = _assert_error_shape(body_emb)
+    assert info_emb["code"] == "falha_mkvpropedit"
+    _assert_clean_friendly_text(body_emb["detail"])
+    assert "mkvpropedit falhou" in info_emb["technical"]
+
+    # 4. /api/chapters/export com OSError de escrita
+    def _boom_write(self, *a, **k):
+        raise PermissionError("[Errno 13] Permission denied: '/tmp/capitulos.txt'")
+
+    monkeypatch.setattr(Path, "write_text", _boom_write)
+    r_exp = client.post(f"/api/chapters/export/{vid}", headers=H)
+    assert r_exp.status_code == 500
+    body_exp = r_exp.json()
+    info_exp = _assert_error_shape(body_exp)
+    assert info_exp["code"] == "arquivo_em_uso"
+    _assert_clean_friendly_text(body_exp["detail"])
+    assert "Permission denied" in info_exp["technical"]
+
+    # 5. /api/audio/remove-backup com stderr cru do FFmpeg
+    monkeypatch.setattr(
+        lm,
+        "remove_original_mix_backup",
+        lambda *a, **k: {"success": False, "error": "FFmpeg falhou ao remover backup: Conversion failed!"},
+    )
+    monkeypatch.setattr(processing_router, "_ensure_not_busy", lambda *a, **k: None)
+    r_bak = client.post(f"/api/audio/remove-backup/{vid}", headers=H)
+    assert r_bak.status_code == 500
+    body_bak = r_bak.json()
+    info_bak = _assert_error_shape(body_bak)
+    assert info_bak["code"] == "falha_ffmpeg"
+    _assert_clean_friendly_text(body_bak["detail"])
+    assert "Conversion failed!" in info_bak["technical"]
+
+
+def test_voices_router_traduz_stderr_e_preserva_aviso_parcial(tmp_path, monkeypatch):
+    vid, _ = _insert_video(
+        tmp_path,
+        ai_data={"segments": [{"start": 0.0, "end": 5.0, "speaker": "Matheus", "text": "ola"}]},
+    )
+    stderr_voz = "Subprocesso de voz falhou (código 1): Traceback (most recent call last): speechbrain error"
+
+    monkeypatch.setattr(
+        voices_router, "_run_voice_harvest_subprocess", lambda **kw: (_ for _ in ()).throw(RuntimeError(stderr_voz))
+    )
+    r_harv = client.post(f"/api/speakers/harvest-host/{vid}", headers=H)
+    assert r_harv.status_code == 500
+    body_harv = r_harv.json()
+    info_harv = _assert_error_shape(body_harv)
+    assert info_harv["code"] == "erro_banco_vozes"
+    _assert_clean_friendly_text(body_harv["detail"])
+    assert "speechbrain error" in info_harv["technical"]
+
+    stderr_rebuild = "Subprocesso de recálculo falhou (código 1): Traceback: speechbrain crash"
+    monkeypatch.setattr(
+        voices_router, "_run_voice_rebuild_subprocess", lambda **kw: (_ for _ in ()).throw(RuntimeError(stderr_rebuild))
+    )
+
+    r_reb = client.post("/api/speakers/rebuild-bank", headers=H, json={})
+    assert r_reb.status_code == 500
+    body_reb = r_reb.json()
+    info_reb = _assert_error_shape(body_reb)
+    assert info_reb["code"] == "erro_banco_vozes"
+    _assert_clean_friendly_text(body_reb["detail"])
+    assert "speechbrain crash" in info_reb["technical"]
+
+    # Falha parcial em delete-samples informa que as amostras já foram excluídas
+    monkeypatch.setattr(voices_router, "resolve_canonical_friend_name", lambda n: n)
+    monkeypatch.setattr(
+        voices_router,
+        "delete_voice_bank_samples",
+        lambda **kw: {"friend": "Lucas", "deleted_count": 1, "remaining_wavs": 2},
+    )
+    r_del = client.post(
+        "/api/speakers/bank/delete-samples",
+        headers=H,
+        json={"friend_name": "Lucas", "filenames": ["a.wav"]},
+    )
+    assert r_del.status_code == 500
+    body_del = r_del.json()
+    info_del = _assert_error_shape(body_del)
+    assert info_del["code"] == "erro_banco_vozes"
+    assert "Amostras excluídas" in body_del["detail"]
+    _assert_clean_friendly_text(body_del["detail"])
+    assert "speechbrain crash" in info_del["technical"]
+
+    # Falha parcial em profiles/merge informa que os perfis já foram mesclados
+    monkeypatch.setattr(
+        voices_router,
+        "merge_voice_profiles",
+        lambda src, dst: {"source_name": src, "target_name": dst, "total_target_wavs": 3},
+    )
+    r_merge = client.post(
+        "/api/speakers/profiles/merge",
+        headers=H,
+        json={"source_name": "Lucas", "target_name": "Pedro"},
+    )
+    assert r_merge.status_code == 500
+    body_merge = r_merge.json()
+    info_merge = _assert_error_shape(body_merge)
+    assert info_merge["code"] == "erro_banco_vozes"
+    assert "Perfis mesclados" in body_merge["detail"]
+    _assert_clean_friendly_text(body_merge["detail"])
+    assert "speechbrain crash" in info_merge["technical"]
+
+
+def test_obs_env_setup_glossary_e_backup_routers_traduzem_erros_crus(tmp_path, monkeypatch):
+    import app.backup as backup_mod
+    import app.first_run as first_run_mod
+    import app.routers.env_settings as env_router
+    import app.routers.glossary as glossary_router
+    import app.routers.setup as setup_router
+
+    # 1. OBS state
+    monkeypatch.setattr(obs_panel, "read_state", lambda: (_ for _ in ()).throw(OSError("[Errno 13] Permission denied")))
+    r_obs = client.get("/api/obs/state", headers=H)
+    assert r_obs.status_code == 500
+    body_obs = r_obs.json()
+    info_obs = _assert_error_shape(body_obs)
+    assert info_obs["code"] == "arquivo_em_uso"
+    _assert_clean_friendly_text(body_obs["detail"])
+    assert "Permission denied" in info_obs["technical"]
+
+    # 2. env_settings pick-folder + save
+    monkeypatch.setattr(env_router, "_can_pick_folder", lambda: True)
+    monkeypatch.setattr(
+        first_run_mod,
+        "pick_folder_windows",
+        lambda title="": (_ for _ in ()).throw(RuntimeError("Seletor de pastas retornou código 1: COMError")),
+    )
+    r_pick = client.post("/api/env-settings/pick-folder", headers=H)
+    assert r_pick.status_code == 500
+    body_pick = r_pick.json()
+    info_pick = _assert_error_shape(body_pick)
+    assert info_pick["code"] == "seletor_pastas"
+    _assert_clean_friendly_text(body_pick["detail"])
+    assert "COMError" in info_pick["technical"]
+
+    monkeypatch.setattr(env_settings, "validate", lambda vals, **kw: ({"BANIDO_HOST_NAME": "Novo"}, {}))
+    monkeypatch.setattr(env_settings, "changed_only", lambda clean, base: {"BANIDO_HOST_NAME": "Novo"})
+    monkeypatch.setattr(
+        first_run_mod,
+        "upsert_env",
+        lambda changes: (_ for _ in ()).throw(OSError("[Errno 30] Read-only file system")),
+    )
+    r_env = client.post("/api/env-settings", headers=H, json={"values": {"BANIDO_HOST_NAME": "Novo"}})
+    assert r_env.status_code == 500
+    body_env = r_env.json()
+    info_env = _assert_error_shape(body_env)
+    assert info_env["code"] == "falha_gravacao_arquivo"
+    _assert_clean_friendly_text(body_env["detail"])
+    assert "Read-only file system" in info_env["technical"]
+
+    # 3. setup pick-folder + post_setup
+    # Só o módulo do roteador enxerga "nt": trocar os.name global quebra o pathlib no Linux (Python 3.11).
+    monkeypatch.setattr(setup_router, "os", SimpleNamespace(name="nt", path=os.path, environ=os.environ))
+    monkeypatch.setattr(setup_router.security, "is_network_mode", lambda h: False)
+    r_spick = client.post("/api/setup/pick-folder", headers=H)
+    assert r_spick.status_code == 500
+    body_spick = r_spick.json()
+    info_spick = _assert_error_shape(body_spick)
+    assert info_spick["code"] == "seletor_pastas"
+    _assert_clean_friendly_text(body_spick["detail"])
+    assert "COMError" in info_spick["technical"]
+
+    monkeypatch.setattr(first_run_mod, "validate_folder", lambda p, **kw: (tmp_path, None))
+    r_setup = client.post("/api/setup", headers=H, json={"obs_dir": str(tmp_path), "host_name": "Matheus"})
+    assert r_setup.status_code == 500
+    body_setup = r_setup.json()
+    info_setup = _assert_error_shape(body_setup)
+    assert info_setup["code"] == "falha_gravacao_arquivo"
+    _assert_clean_friendly_text(body_setup["detail"])
+    assert "Read-only file system" in info_setup["technical"]
+
+    # 4. glossary
+    monkeypatch.setattr(
+        glossary_router,
+        "save_glossary",
+        lambda terms: (_ for _ in ()).throw(OSError("[Errno 28] No space left on device")),
+    )
+    r_gloss = client.post("/api/glossary", headers=H, json={"text": "Valorant"})
+    assert r_gloss.status_code == 500
+    body_gloss = r_gloss.json()
+    info_gloss = _assert_error_shape(body_gloss)
+    assert info_gloss["code"] == "sem_espaco_disco"
+    _assert_clean_friendly_text(body_gloss["detail"])
+    assert "No space left on device" in info_gloss["technical"]
+
+    # 5. backup folder (400 com OSError sanitizado na origem em app/backup.py)
+    def _boom_mkdir(self, *a, **k):
+        raise PermissionError("[WinError 5] Access is denied")
+
+    monkeypatch.setattr(Path, "mkdir", _boom_mkdir)
+    r_bfolder = client.post("/api/backup/folder", headers=H, json={"folder": str(tmp_path / "sem_perm")})
+    assert r_bfolder.status_code == 400
+    body_bfolder = r_bfolder.json()
+    info_bfolder = _assert_error_shape(body_bfolder)
+    assert info_bfolder["code"] == "arquivo_em_uso"
+    _assert_clean_friendly_text(body_bfolder["detail"])
+    assert "WinError 5" in info_bfolder["technical"]
+    assert backup_mod.BackupError is not None
+
+
+def test_cut_batch_sanitiza_stderr_e_oserror_nos_itens_http_200(tmp_path, monkeypatch):
+    import time
+
+    cut_batch._JOBS.clear()
+    monkeypatch.setattr(cut_batch, "check_free_space", lambda *a, **k: None)
+
+    def _fake_export(mkv, start, end, title, **kw):
+        if title == "ffmpeg_err":
+            return {
+                "success": False,
+                "error": "[matroska @ 0x1] Invalid data found when processing input\nConversion failed!",
+            }
+        raise OSError("[Errno 28] No space left on device")
+
+    monkeypatch.setattr(cut_batch, "export_lossless_highlight", _fake_export)
+    jid = cut_batch.start_batch(
+        1,
+        tmp_path / "v.mkv",
+        [
+            {"start_sec": 0, "end_sec": 10, "title": "ffmpeg_err"},
+            {"start_sec": 20, "end_sec": 30, "title": "disk_err"},
+        ],
+        {},
+    )
+    deadline = time.time() + 5
+    job = cut_batch.get_job(jid)
+    while job and job["state"] == "running" and time.time() < deadline:
+        time.sleep(0.02)
+        job = cut_batch.get_job(jid)
+    assert job is not None and job["state"] == "done"
+
+    item0, item1 = job["items"]
+    assert item0["status"] == "error"
+    _assert_clean_friendly_text(item0["error"])
+    assert item0["error_info"]["code"] == "falha_ffmpeg"
+    assert "Invalid data found when processing input" in item0["error_info"]["technical"]
+
+    assert item1["status"] == "error"
+    _assert_clean_friendly_text(item1["error"])
+    assert item1["error_info"]["code"] == "sem_espaco_disco"
+    assert "No space left on device" in item1["error_info"]["technical"]
+    cut_batch._JOBS.clear()
+
+
+def test_lossless_media_sanitiza_stderr_e_oserror_na_origem(tmp_path, monkeypatch):
+    import app.lossless_media as lm
+
+    mkv = tmp_path / "gravacao.mkv"
+    mkv.write_bytes(b"fake-mkv")
+
+    # 1. export_lossless_highlight CalledProcessError com stderr cru
+    monkeypatch.setattr(lm, "CLIPS_DIR", tmp_path / "cortes")
+    monkeypatch.setattr(lm, "inspect_mkv_audio_norm", lambda *a, **k: {"audio_streams": 1, "duration": 60.0})
+
+    def _boom_ffmpeg(*a, **k):
+        raise subprocess.CalledProcessError(
+            1,
+            ["ffmpeg"],
+            stderr=b"[matroska,webm @ 0x1] Invalid data found when processing input\nConversion failed!",
+        )
+
+    monkeypatch.setattr(lm, "run_silent", _boom_ffmpeg)
+    res_cut = lm.export_lossless_highlight(mkv, 0.0, 10.0, "Corte", boost_discord=False)
+    assert res_cut["success"] is False
+    _assert_clean_friendly_text(res_cut["error"])
+    assert res_cut["error_info"]["code"] == "falha_ffmpeg"
+    assert "Invalid data found when processing input" in res_cut["error_info"]["technical"]
+
+    # 2. embed_chapters_into_mkv com falha do mkvpropedit
+    monkeypatch.setattr(lm, "find_mkvpropedit", lambda: "mkvpropedit")
+    monkeypatch.setattr(lm, "get_audio_stream_count_and_duration", lambda *a, **k: (1, 60.0))
+    monkeypatch.setattr(
+        lm,
+        "run_silent",
+        lambda *a, **k: types.SimpleNamespace(returncode=2, stdout="", stderr="Error: The file could not be opened"),
+    )
+    res_ch = lm.embed_chapters_into_mkv(mkv, [{"timestamp": "00:00:00", "title": "Intro"}], [], mode="chapters")
+    assert res_ch["success"] is False
+    _assert_clean_friendly_text(res_ch["error"])
+    assert res_ch["error_info"]["code"] == "falha_mkvpropedit"
+    assert "The file could not be opened" in res_ch["error_info"]["technical"]
+
+    # 3. rename_mkv_and_srt com PermissionError
+    monkeypatch.setattr(
+        lm,
+        "safe_rename_windows",
+        lambda *a, **k: (_ for _ in ()).throw(PermissionError("[WinError 32] being used by another process")),
+    )
+    res_ren = lm.rename_mkv_and_srt(mkv, "Novo Titulo")
+    assert res_ren["success"] is False
+    _assert_clean_friendly_text(res_ren["error"])
+    assert res_ren["error_info"]["code"] == "arquivo_em_uso"
+    assert "WinError 32" in res_ren["error_info"]["technical"]

@@ -1,4 +1,3 @@
-import re
 import secrets
 import threading
 from contextlib import asynccontextmanager
@@ -83,14 +82,7 @@ init_db()
 app = FastAPI(title="Banido Studio AI", lifespan=lifespan)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
 
-_RAW_EXCEPTION_DETAIL_RE = re.compile(
-    r"(?:Traceback|JSONDecodeError|Expecting value|Unterminated string|"
-    r"\b(?:ValueError|TypeError|KeyError|AttributeError|RuntimeError|OSError|PermissionError|FileNotFoundError)\s*:|"
-    r"\[(?:Errno|WinError)\s+\d+\]|"
-    r"Erro ao interpretar resposta do Claude:|"
-    r"CUDA out of memory|No space left on device)",
-    re.IGNORECASE,
-)
+_RAW_EXCEPTION_DETAIL_RE = friendly_errors.RAW_EXCEPTION_DETAIL_RE
 
 
 def _is_api_path(request: Request) -> bool:
@@ -110,7 +102,19 @@ def _build_api_error_content(
     raw_detail: Any,
     *,
     preserve_domain_4xx: bool = False,
+    error_info: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    if (
+        isinstance(raw_detail, dict)
+        and isinstance(raw_detail.get("detail"), str)
+        and raw_detail["detail"].strip()
+        and isinstance(raw_detail.get("error_info"), dict)
+    ):
+        return {"detail": raw_detail["detail"].strip(), "error_info": raw_detail["error_info"]}
+
+    if isinstance(error_info, dict) and isinstance(raw_detail, str) and raw_detail.strip():
+        return {"detail": raw_detail.strip(), "error_info": error_info}
+
     raw_text = _normalize_detail_text(raw_detail, f"Erro HTTP {status_code}.")
     info = friendly_errors.explain(raw_text)
 
@@ -141,6 +145,7 @@ async def api_http_exception_handler(request: Request, exc: StarletteHTTPExcepti
         exc.status_code,
         exc.detail,
         preserve_domain_4xx=True,
+        error_info=getattr(exc, "error_info", None),
     )
     return JSONResponse(status_code=exc.status_code, content=content, headers=exc.headers)
 
