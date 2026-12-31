@@ -17,6 +17,9 @@ let transcriptAudioRequestSeq = 0;
 let activeTranscriptAudioIdx = null;
 let activeTranscriptAudioLoadingIdx = null;
 let transcriptTabChangeBound = false;
+let lastSyncedTranscriptAudioIdx = null;
+let lastSyncedTranscriptAudioLoadingIdx = null;
+const transcriptRenderedRowsByIdx = new Map();
 
 function notifyManualCutTimestampSet(boundary, formattedTs) {
     lastManualCutInputId = boundary === "end" ? "manual-cut-end" : "manual-cut-start";
@@ -370,52 +373,81 @@ function _transcriptA11yLabel(visibleLabel, contextText) {
     return `${String(visibleLabel ?? "").trim()} ${String(contextText ?? "").trim()}`.trim();
 }
 
-function syncTranscriptAudioRowsUI() {
-    const list = document.getElementById("transcript-results-list");
-    if (!list || typeof list.querySelectorAll !== "function") return;
-    const audioEl = document.getElementById("transcript-audio-el");
-    const isActuallyPlaying = Boolean(audioEl && !audioEl.paused && !audioEl.ended && audioEl.src);
-    list.querySelectorAll(".transcript-row").forEach(row => {
-        const idx = Number(row.dataset.segmentIndex);
-        const isCurrent = activeTranscriptAudioIdx !== null && idx === activeTranscriptAudioIdx;
-        const isLoading = activeTranscriptAudioLoadingIdx !== null && idx === activeTranscriptAudioLoadingIdx;
-        row.classList.toggle("is-playing", isCurrent && isActuallyPlaying);
-        const playBtn = row.querySelector('[data-act="play"]');
-        if (playBtn) {
-            const playContext = playBtn.dataset?.a11yContext || "";
-            if (isLoading) {
-                playBtn.textContent = "Carregando...";
-                playBtn.disabled = true;
-                playBtn.setAttribute("aria-pressed", "false");
-            } else if (isCurrent && isActuallyPlaying) {
-                playBtn.textContent = "Ouvindo";
-                playBtn.disabled = false;
-                playBtn.setAttribute("aria-pressed", "true");
-            } else {
-                playBtn.textContent = "Ouvir";
-                playBtn.disabled = false;
-                playBtn.setAttribute("aria-pressed", "false");
-            }
-            if (playContext) {
-                playBtn.setAttribute("aria-label", _transcriptA11yLabel(playBtn.textContent, playContext));
-            }
+function _applyTranscriptAudioRowState(row, idx, isActuallyPlaying) {
+    if (!row) return;
+    const isCurrent = activeTranscriptAudioIdx !== null && idx === activeTranscriptAudioIdx;
+    const isLoading = activeTranscriptAudioLoadingIdx !== null && idx === activeTranscriptAudioLoadingIdx;
+    row.classList.toggle("is-playing", isCurrent && isActuallyPlaying);
+    const playBtn = typeof row.querySelector === "function" ? row.querySelector('[data-act="play"]') : null;
+    if (!playBtn) return;
+    const a11yContext = playBtn.dataset?.a11yContext;
+    if (isLoading) {
+        playBtn.textContent = "Carregando...";
+        playBtn.disabled = true;
+        playBtn.setAttribute("aria-pressed", "false");
+        if (a11yContext) {
+            playBtn.setAttribute("aria-label", `Carregando áudio: ${a11yContext}`);
         }
-    });
+    } else if (isCurrent && isActuallyPlaying) {
+        playBtn.textContent = "Ouvindo";
+        playBtn.disabled = false;
+        playBtn.setAttribute("aria-pressed", "true");
+        if (a11yContext) {
+            playBtn.setAttribute("aria-label", `Pausar áudio: ${a11yContext}`);
+        }
+    } else {
+        playBtn.textContent = "Ouvir";
+        playBtn.disabled = false;
+        playBtn.setAttribute("aria-pressed", "false");
+        if (a11yContext) {
+            playBtn.setAttribute("aria-label", `Ouvir áudio: ${a11yContext}`);
+        }
+    }
+    if (a11yContext) {
+        playBtn.setAttribute("aria-label", _transcriptA11yLabel(playBtn.textContent, a11yContext));
+    }
 }
 
-function syncTranscriptAudioControls() {
+function _findTranscriptRowByIndex(list, idx) {
+    if (idx === null || idx === undefined) return null;
+    const cached = transcriptRenderedRowsByIdx.get(idx);
+    if (cached) return cached;
+    if (list && typeof list.querySelector === "function") {
+        return list.querySelector(`.transcript-row[data-segment-index="${idx}"]`);
+    }
+    return null;
+}
+
+function syncTranscriptAudioRowsUI() {
+    const list = document.getElementById("transcript-results-list");
+    if (!list) {
+        lastSyncedTranscriptAudioIdx = activeTranscriptAudioIdx;
+        lastSyncedTranscriptAudioLoadingIdx = activeTranscriptAudioLoadingIdx;
+        return;
+    }
     const audioEl = document.getElementById("transcript-audio-el");
-    const toggleBtn = document.getElementById("btn-transcript-audio-toggle");
+    const isActuallyPlaying = Boolean(audioEl && !audioEl.paused && !audioEl.ended && audioEl.src);
+    const indicesToSync = new Set();
+    if (lastSyncedTranscriptAudioIdx !== null) indicesToSync.add(lastSyncedTranscriptAudioIdx);
+    if (lastSyncedTranscriptAudioLoadingIdx !== null) indicesToSync.add(lastSyncedTranscriptAudioLoadingIdx);
+    if (activeTranscriptAudioIdx !== null) indicesToSync.add(activeTranscriptAudioIdx);
+    if (activeTranscriptAudioLoadingIdx !== null) indicesToSync.add(activeTranscriptAudioLoadingIdx);
+
+    for (const idx of indicesToSync) {
+        const row = _findTranscriptRowByIndex(list, idx);
+        if (row) {
+            _applyTranscriptAudioRowState(row, idx, isActuallyPlaying);
+        }
+    }
+    lastSyncedTranscriptAudioIdx = activeTranscriptAudioIdx;
+    lastSyncedTranscriptAudioLoadingIdx = activeTranscriptAudioLoadingIdx;
+}
+
+function syncTranscriptAudioProgress() {
+    const audioEl = document.getElementById("transcript-audio-el");
+    if (!audioEl) return;
     const seekEl = document.getElementById("transcript-audio-seek");
     const timeEl = document.getElementById("transcript-audio-time");
-    if (!audioEl) return;
-
-    const playing = !audioEl.paused && !audioEl.ended;
-    if (toggleBtn) {
-        toggleBtn.textContent = playing ? "❚❚" : "▶";
-        toggleBtn.setAttribute("aria-label", playing ? "Pausar áudio" : "Reproduzir áudio");
-        toggleBtn.setAttribute("aria-pressed", playing ? "true" : "false");
-    }
     const dur = Number.isFinite(audioEl.duration) && audioEl.duration > 0 ? audioEl.duration : 0;
     const cur = Number.isFinite(audioEl.currentTime) && audioEl.currentTime > 0 ? audioEl.currentTime : 0;
     if (seekEl) {
@@ -425,6 +457,20 @@ function syncTranscriptAudioControls() {
     if (timeEl) {
         timeEl.textContent = `${formatAudioClock(cur)} / ${formatAudioClock(dur)}`;
     }
+}
+
+function syncTranscriptAudioControls() {
+    const audioEl = document.getElementById("transcript-audio-el");
+    const toggleBtn = document.getElementById("btn-transcript-audio-toggle");
+    if (!audioEl) return;
+
+    const playing = !audioEl.paused && !audioEl.ended;
+    if (toggleBtn) {
+        toggleBtn.textContent = playing ? "❚❚" : "▶";
+        toggleBtn.setAttribute("aria-label", playing ? "Pausar áudio" : "Reproduzir áudio");
+        toggleBtn.setAttribute("aria-pressed", playing ? "true" : "false");
+    }
+    syncTranscriptAudioProgress();
     syncTranscriptAudioRowsUI();
 }
 
@@ -475,7 +521,7 @@ function ensureTranscriptAudioBindings() {
         syncTranscriptAudioControls();
     });
     audioEl.addEventListener("loadedmetadata", syncTranscriptAudioControls);
-    audioEl.addEventListener("timeupdate", syncTranscriptAudioControls);
+    audioEl.addEventListener("timeupdate", syncTranscriptAudioProgress);
 
     const toggleBtn = document.getElementById("btn-transcript-audio-toggle");
     if (toggleBtn && toggleBtn.dataset.bound !== "1") {
@@ -497,6 +543,7 @@ function ensureTranscriptAudioBindings() {
             const target = Number(seekEl.value);
             if (Number.isFinite(target) && Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
                 audioEl.currentTime = Math.max(0, Math.min(audioEl.duration, target));
+                syncTranscriptAudioProgress();
             }
         });
     }
@@ -507,7 +554,11 @@ function resetTranscriptAudioPlayer() {
     transcriptAudioUrlCache.clear();
     activeTranscriptAudioIdx = null;
     activeTranscriptAudioLoadingIdx = null;
-    if (typeof document === "undefined") return;
+    if (typeof document === "undefined") {
+        lastSyncedTranscriptAudioIdx = null;
+        lastSyncedTranscriptAudioLoadingIdx = null;
+        return;
+    }
     const audioEl = document.getElementById("transcript-audio-el");
     if (audioEl) {
         try { audioEl.pause(); } catch (_) { /* falha ignorada */ }
@@ -959,6 +1010,7 @@ function _buildTranscriptRowElement(entry, previewSpec = null) {
     actions.appendChild(btnSetStart);
     actions.appendChild(btnSetEnd);
     row.appendChild(actions);
+    transcriptRenderedRowsByIdx.set(idx, row);
     return row;
 }
 
@@ -1082,6 +1134,8 @@ function renderTranscriptResults() {
 
     _updateTranscriptCountAndPagination(shownCount, totalMatched, occurrenceInfo);
 
+    transcriptRenderedRowsByIdx.clear();
+
     if (shownCount === 0) {
         const hasActiveFilters = Boolean(rawQuery || spkFilter || overlapOnly);
         const emptyBox = document.createElement("div");
@@ -1116,6 +1170,8 @@ function renderTranscriptResults() {
         }
 
         list.replaceChildren(emptyBox);
+        lastSyncedTranscriptAudioIdx = activeTranscriptAudioIdx;
+        lastSyncedTranscriptAudioLoadingIdx = activeTranscriptAudioLoadingIdx;
         return;
     }
 
@@ -1124,6 +1180,8 @@ function renderTranscriptResults() {
         fragment.appendChild(_buildTranscriptRowElement(matched[i], lastTranscriptPreviewSpec));
     }
     list.replaceChildren(fragment);
+    lastSyncedTranscriptAudioIdx = activeTranscriptAudioIdx;
+    lastSyncedTranscriptAudioLoadingIdx = activeTranscriptAudioLoadingIdx;
 }
 
 function renderChapters(chapters) {
