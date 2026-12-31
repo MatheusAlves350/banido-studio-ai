@@ -1433,6 +1433,21 @@ progress.progress-bar::-moz-progress-bar {
     padding-top: 8px;
     border-top: 1px solid var(--line-soft);
 }
+.silence-profile-field {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.8125rem;
+    color: var(--muted);
+}
+.silence-profile-field[hidden] { display: none; }
+.silence-profile-field select {
+    width: auto;
+    min-width: 195px;
+    padding: 5px 10px;
+    font-size: 0.8125rem;
+}
 .cut-filename-preview {
     padding-top: 8px;
     border-top: 1px solid var(--line-soft);

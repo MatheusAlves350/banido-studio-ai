@@ -206,6 +206,10 @@ class CutRequest(BaseModel):
     cam_corner: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_left"
     name_pattern: Literal["padrao", "titulo_primeiro", "titulo_tempo"] = "padrao"
     group_by_source: bool = False
+    remove_silence: bool = False
+    silence_noise_db: float = Field(default=-35.0, ge=-80.0, le=-5.0, allow_inf_nan=False)
+    silence_min_duration: float = Field(default=1.0, ge=0.2, le=30.0, allow_inf_nan=False)
+    silence_margin_sec: float = Field(default=0.2, ge=0.0, le=2.0, allow_inf_nan=False)
 
 
 @router.post("/api/cut")
@@ -243,6 +247,10 @@ def cut_highlight(req: CutRequest):
         cam_corner=req.cam_corner,
         name_pattern=req.name_pattern,
         group_by_source=req.group_by_source,
+        remove_silence=req.remove_silence,
+        silence_noise_db=req.silence_noise_db,
+        silence_min_duration=req.silence_min_duration,
+        silence_margin_sec=req.silence_margin_sec,
     )
     if not res["success"]:
         raise HTTPException(status_code=500, detail=res.get("error", "Erro ao exportar corte"))
@@ -267,6 +275,10 @@ class CutBatchRequest(BaseModel):
     cam_corner: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_left"
     name_pattern: Literal["padrao", "titulo_primeiro", "titulo_tempo"] = "padrao"
     group_by_source: bool = False
+    remove_silence: bool = False
+    silence_noise_db: float = Field(default=-35.0, ge=-80.0, le=-5.0, allow_inf_nan=False)
+    silence_min_duration: float = Field(default=1.0, ge=0.2, le=30.0, allow_inf_nan=False)
+    silence_margin_sec: float = Field(default=0.2, ge=0.0, le=2.0, allow_inf_nan=False)
 
 
 @router.post("/api/cut/batch")
@@ -294,6 +306,10 @@ def start_cut_batch(req: CutBatchRequest):
                 "cam_corner": req.cam_corner,
                 "name_pattern": req.name_pattern,
                 "group_by_source": req.group_by_source,
+                "remove_silence": req.remove_silence,
+                "silence_noise_db": req.silence_noise_db,
+                "silence_min_duration": req.silence_min_duration,
+                "silence_margin_sec": req.silence_margin_sec,
             },
             busy_check=lambda: _ensure_not_busy(req.video_id, "exportar cortes deste vídeo"),
             source_bytes=int(video.get("file_size_bytes") or 0),
