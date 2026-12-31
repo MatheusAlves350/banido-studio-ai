@@ -560,23 +560,40 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 
         audioPrev.style.height = "30px";
         audioPrev.style.display = "none";
 
+        let previewReqSeq = 0;
+        const isPreviewStillValid = (reqId) => (
+            activeVideoId === videoId &&
+            audioPrev.isConnected === true &&
+            reqId === previewReqSeq
+        );
+
         btnPrev.addEventListener("click", async () => {
             const key = `${startSec.toFixed(1)}_${endSec.toFixed(1)}`;
             if (audioPrev.dataset.loadedKey === key) {
+                if (activeVideoId !== videoId || audioPrev.isConnected !== true) {
+                    return;
+                }
                 audioPrev.currentTime = 0;
                 audioPrev.play().catch(() => { /* autoplay bloqueado pelo navegador */ });
                 return;
             }
+            const reqId = ++previewReqSeq;
             const orig = btnPrev.textContent;
             btnPrev.disabled = true;
             btnPrev.textContent = "Carregando prévia...";
             try {
                 const url = `/api/audio/preview/${videoId}?start=${startSec.toFixed(1)}&end=${endSec.toFixed(1)}&t=${Date.now()}`;
                 const res = await fetch(url);
+                if (!isPreviewStillValid(reqId)) {
+                    return;
+                }
                 if (!res.ok) {
                     throw await apiErrorFromResponse(res);
                 }
                 const blob = await res.blob();
+                if (!isPreviewStillValid(reqId)) {
+                    return;
+                }
                 const objUrl = URL.createObjectURL(blob);
                 activePreviewUrls.push(objUrl);
                 audioPrev.src = objUrl;
@@ -585,10 +602,15 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 
                 btnPrev.textContent = "Ouvir de novo";
                 await audioPrev.play().catch(() => { /* autoplay bloqueado pelo navegador */ });
             } catch (e) {
+                if (!isPreviewStillValid(reqId)) {
+                    return;
+                }
                 showToast("Não foi possível carregar prévia do momento: " + formatApiError(e), { kind: "error" });
                 btnPrev.textContent = orig;
             } finally {
-                btnPrev.disabled = false;
+                if (reqId === previewReqSeq && btnPrev.isConnected === true) {
+                    btnPrev.disabled = false;
+                }
             }
         });
         previewWrap.appendChild(btnPrev);
