@@ -385,23 +385,14 @@ function _applyTranscriptAudioRowState(row, idx, isActuallyPlaying) {
         playBtn.textContent = "Carregando...";
         playBtn.disabled = true;
         playBtn.setAttribute("aria-pressed", "false");
-        if (a11yContext) {
-            playBtn.setAttribute("aria-label", `Carregando áudio: ${a11yContext}`);
-        }
     } else if (isCurrent && isActuallyPlaying) {
         playBtn.textContent = "Ouvindo";
         playBtn.disabled = false;
         playBtn.setAttribute("aria-pressed", "true");
-        if (a11yContext) {
-            playBtn.setAttribute("aria-label", `Pausar áudio: ${a11yContext}`);
-        }
     } else {
         playBtn.textContent = "Ouvir";
         playBtn.disabled = false;
         playBtn.setAttribute("aria-pressed", "false");
-        if (a11yContext) {
-            playBtn.setAttribute("aria-label", `Ouvir áudio: ${a11yContext}`);
-        }
     }
     if (a11yContext) {
         playBtn.setAttribute("aria-label", _transcriptA11yLabel(playBtn.textContent, a11yContext));
