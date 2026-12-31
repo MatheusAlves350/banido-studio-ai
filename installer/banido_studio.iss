@@ -51,11 +51,11 @@ Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Fil
 [UninstallDelete]
 Type: files; Name: "{autoprograms}\Banido Studio AI.lnk"
 Type: files; Name: "{autodesktop}\Banido Studio AI.lnk"
-Type: filesandordirs; Name: "{app}\runtime"
-Type: filesandordirs; Name: "{app}\tools"
-Type: filesandordirs; Name: "{app}\cache"
-Type: filesandordirs; Name: "{app}\fonte"
-Type: filesandordirs; Name: "{app}\codigo.bak"
+Type: dirifempty; Name: "{app}\runtime"
+Type: dirifempty; Name: "{app}\tools"
+Type: dirifempty; Name: "{app}\cache"
+Type: dirifempty; Name: "{app}\fonte"
+Type: dirifempty; Name: "{app}\codigo.bak"
 
 [Code]
 var
