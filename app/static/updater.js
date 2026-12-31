@@ -176,6 +176,10 @@
                 banner.hidden = false;
                 banner.querySelector("strong").textContent = "Atualizando...";
                 detail.textContent = "O instalador foi aberto. Este painel vai reabrir sozinho quando terminar; não feche a janela do instalador.";
+            } else if (apply.state === "done" && apply.deps_pending_restart) {
+                banner.hidden = false;
+                banner.querySelector("strong").textContent = "Atualizando dependências...";
+                detail.textContent = "O servidor vai fechar para instalar os novos componentes e reabrir este painel sozinho em alguns minutos.";
             } else if (apply.state === "done") {
                 banner.hidden = false;
                 banner.querySelector("strong").textContent = "Atualização baixada.";
@@ -248,7 +252,8 @@
         document.getElementById("upd-apply").hidden = !(info.update_available && info.can_apply) || apply.state === "done";
         document.getElementById("upd-apply").disabled = busy;
         document.getElementById("upd-apply").textContent = busy ? "Atualizando..." : "Atualizar agora";
-        document.getElementById("upd-restart").hidden = apply.state !== "done" || !!apply.installer_started;
+        document.getElementById("upd-restart").hidden =
+            apply.state !== "done" || !!apply.installer_started || !!apply.deps_pending_restart;
         document.getElementById("upd-check").disabled = busy;
     }
 
@@ -319,12 +324,15 @@
                 if (apply.state !== "running") {
                     clearInterval(state.pollTimer);
                     state.pollTimer = null;
-                    if (apply.state === "done" && apply.installer_started) {
-                        // O servidor vai fechar; o instalador reabre o painel. Espera até 15 min (downloads grandes).
+                    if (apply.state === "done" && (apply.installer_started || apply.deps_pending_restart)) {
+                        // O servidor vai fechar e voltar sozinho (instalador ou atualização de dependências pelo inicializador).
+                        const isDepsRestart = Boolean(apply.deps_pending_restart && !apply.installer_started);
                         render();
                         clearTimeout(state.reconnectWarnTimer);
                         state.reconnectWarnTimer = setTimeout(() => {
-                            const warnMsg = "A atualização está demorando mais que o normal. Se o instalador tiver fechado ou exibido erro, consulte instalacao.log na pasta do Banido Studio (geralmente %LOCALAPPDATA%\\BanidoStudio\\instalacao.log) e reabra o programa pelo atalho da Área de Trabalho.";
+                            const warnMsg = isDepsRestart
+                                ? "A instalação das dependências está demorando mais que o normal. Confira a janela do programa ou o arquivo pip_update.log na pasta de logs se o servidor não voltar."
+                                : "A atualização está demorando mais que o normal. Se o instalador tiver fechado ou exibido erro, consulte instalacao.log na pasta do Banido Studio (geralmente %LOCALAPPDATA%\\BanidoStudio\\instalacao.log) e reabra o programa pelo atalho da Área de Trabalho.";
                             const detail = document.getElementById("upd-banner-detail");
                             if (detail) detail.textContent = warnMsg;
                             setUpdFeedback(warnMsg, "warn");
@@ -332,7 +340,12 @@
                         waitForServerAndReload(15 * 60 * 1000, () => {
                             clearTimeout(state.reconnectWarnTimer);
                             state.reconnectWarnTimer = null;
-                            setUpdFeedback("O servidor não voltou a tempo. Consulte instalacao.log na pasta do Banido Studio e abra o programa de novo pelo atalho da Área de Trabalho.", "error");
+                            setUpdFeedback(
+                                isDepsRestart
+                                    ? "O servidor não voltou a tempo após atualizar as dependências. Verifique a janela do programa ou pip_update.log na pasta de logs e abra o Banido Studio novamente."
+                                    : "O servidor não voltou a tempo. Consulte instalacao.log na pasta do Banido Studio e abra o programa de novo pelo atalho da Área de Trabalho.",
+                                "error",
+                            );
                         });
                         return;
                     }

@@ -173,7 +173,7 @@ Todas as variáveis ficam centralizadas em [`app/config.py`](app/config.py) e a 
 
 O botão **Versão** no painel avisa quando há novidade no GitHub:
 - **Instalador (`BanidoStudio-Setup.exe`)**: consulta a última release, baixa o instalador, **confere tamanho e SHA-256** (`BanidoStudio-Setup.exe.sha256`) antes de executar e atualiza silenciosamente preservando `.env` e dados.
-- **Instalação via `git clone`**: baixa commits via `git merge --ff-only`, atualiza dependências se `requirements.txt` mudou e reinicia o servidor (com `Iniciar_Banido_Studio.bat`).
+- **Instalação via `git clone`**: baixa commits via `git merge --ff-only` e reinicia o servidor pelo `Iniciar_Banido_Studio.bat`. Quando `requirements.txt` muda, o servidor fecha automaticamente para que o `Iniciar_Banido_Studio.bat` execute `pip install` sem arquivos travados (preservando `torch` e `torchaudio` com CUDA) e reabra o painel sozinho.
 - **ZIP manual**: mostra aviso e link direto para download.
 
 ---
