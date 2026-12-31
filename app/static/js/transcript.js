@@ -15,6 +15,7 @@ let transcriptAudioUrlCache = new Map();
 let transcriptAudioRequestSeq = 0;
 let activeTranscriptAudioIdx = null;
 let activeTranscriptAudioLoadingIdx = null;
+let transcriptTabChangeBound = false;
 
 function notifyManualCutTimestampSet(boundary, formattedTs) {
     lastManualCutInputId = boundary === "end" ? "manual-cut-end" : "manual-cut-start";
@@ -201,7 +202,43 @@ function syncTranscriptAudioControls() {
     syncTranscriptAudioRowsUI();
 }
 
+function isTranscriptTabVisible() {
+    if (typeof document === "undefined") return true;
+    const panel = document.getElementById("tab-transcricao");
+    return !panel || !panel.hidden;
+}
+
+function pauseTranscriptAudioForTabChange() {
+    transcriptAudioRequestSeq++;
+    activeTranscriptAudioLoadingIdx = null;
+    if (typeof document === "undefined") return;
+    const audioEl = document.getElementById("transcript-audio-el");
+    if (audioEl) {
+        if (!audioEl.paused && typeof audioEl.pause === "function") {
+            try { audioEl.pause(); } catch (_) { /* falha ignorada */ }
+        }
+        syncTranscriptAudioControls();
+    } else {
+        syncTranscriptAudioRowsUI();
+    }
+}
+
+function ensureTranscriptTabChangeBinding() {
+    if (transcriptTabChangeBound) return;
+    if (typeof document === "undefined" || typeof document.addEventListener !== "function") return;
+    transcriptTabChangeBound = true;
+    document.addEventListener("guide:tabchange", (e) => {
+        const panelId = e?.detail?.panelId;
+        if (panelId && panelId !== "tab-transcricao") {
+            pauseTranscriptAudioForTabChange();
+        }
+    });
+}
+
+ensureTranscriptTabChangeBinding();
+
 function ensureTranscriptAudioBindings() {
+    ensureTranscriptTabChangeBinding();
     const audioEl = document.getElementById("transcript-audio-el");
     if (!audioEl || audioEl.dataset.bound === "1") return;
     audioEl.dataset.bound = "1";
@@ -255,6 +292,8 @@ function resetTranscriptAudioPlayer() {
     }
     const bar = document.getElementById("transcript-audio-bar");
     if (bar) bar.hidden = true;
+    const labelEl = document.getElementById("transcript-audio-label");
+    if (labelEl) labelEl.textContent = "";
     const seekEl = document.getElementById("transcript-audio-seek");
     if (seekEl) seekEl.value = "0";
     const timeEl = document.getElementById("transcript-audio-time");
@@ -273,6 +312,8 @@ async function playTranscriptSegment(seg, idx) {
     ensureTranscriptAudioBindings();
 
     if (activeTranscriptAudioIdx === idx && audioEl.src) {
+        transcriptAudioRequestSeq++;
+        activeTranscriptAudioLoadingIdx = null;
         if (audioEl.paused) {
             await audioEl.play().catch(() => { /* falha ignorada */ });
         } else {
@@ -289,25 +330,28 @@ async function playTranscriptSegment(seg, idx) {
         : startSec + 4;
     const speaker = (seg && seg.speaker) || "Discord";
     const cacheKey = `${currentVideoId}:${Math.floor(startSec)}:${Math.floor(endSec)}`;
+    const labelText = `${formatSecondsToHHMMSS(startSec)} · [${speaker}]`;
 
-    bar.hidden = false;
-    if (labelEl) {
-        labelEl.textContent = `${formatSecondsToHHMMSS(startSec)} · [${speaker}]`;
-    }
-
+    const reqSeq = ++transcriptAudioRequestSeq;
     const cachedUrl = transcriptAudioUrlCache.get(cacheKey);
     if (cachedUrl) {
         activeTranscriptAudioLoadingIdx = null;
         activeTranscriptAudioIdx = idx;
+        bar.hidden = false;
+        if (labelEl) {
+            labelEl.textContent = labelText;
+        }
         audioEl.src = cachedUrl;
         audioEl.currentTime = 0;
         syncTranscriptAudioControls();
         await audioEl.play().catch(() => { /* falha ignorada */ });
+        if (reqSeq !== transcriptAudioRequestSeq || !isTranscriptTabVisible()) {
+            try { audioEl.pause(); } catch (_) { /* falha ignorada */ }
+        }
         syncTranscriptAudioControls();
         return;
     }
 
-    const reqSeq = ++transcriptAudioRequestSeq;
     activeTranscriptAudioLoadingIdx = idx;
     syncTranscriptAudioRowsUI();
 
@@ -319,7 +363,7 @@ async function playTranscriptSegment(seg, idx) {
             throw new Error(err.detail || (typeof formatHttpStatus === "function" ? formatHttpStatus(res.status) : "Não foi possível concluir o pedido."));
         }
         const blob = await res.blob();
-        if (reqSeq !== transcriptAudioRequestSeq || currentVideoId !== activeVideoId) {
+        if (reqSeq !== transcriptAudioRequestSeq || currentVideoId !== activeVideoId || !isTranscriptTabVisible()) {
             return;
         }
         const objUrl = URL.createObjectURL(blob);
@@ -329,14 +373,25 @@ async function playTranscriptSegment(seg, idx) {
         transcriptAudioUrlCache.set(cacheKey, objUrl);
         activeTranscriptAudioLoadingIdx = null;
         activeTranscriptAudioIdx = idx;
+        bar.hidden = false;
+        if (labelEl) {
+            labelEl.textContent = labelText;
+        }
         audioEl.src = objUrl;
         audioEl.currentTime = 0;
         syncTranscriptAudioControls();
         await audioEl.play().catch(() => { /* falha ignorada */ });
+        if (reqSeq !== transcriptAudioRequestSeq || !isTranscriptTabVisible()) {
+            try { audioEl.pause(); } catch (_) { /* falha ignorada */ }
+        }
         syncTranscriptAudioControls();
     } catch (err) {
         if (reqSeq !== transcriptAudioRequestSeq) return;
         activeTranscriptAudioLoadingIdx = null;
+        if (!audioEl.src) {
+            bar.hidden = true;
+            if (labelEl) labelEl.textContent = "";
+        }
         syncTranscriptAudioRowsUI();
         if (typeof showToast === "function") {
             showToast("Não foi possível carregar o áudio desta fala: " + (err?.message || err), { kind: "error" });
@@ -441,6 +496,11 @@ function setupTranscriptExplorer(segments) {
     lastMatchedEntries = [];
     lastRenderedMatchCount = 0;
     if (videoChanged) {
+        lastTranscriptPreviewSpec = null;
+        const searchInp = document.getElementById("transcript-search-input");
+        if (searchInp) {
+            searchInp.value = "";
+        }
         resetTranscriptAudioPlayer();
         if (typeof resetTranscriptReplaceState === "function") {
             resetTranscriptReplaceState();
@@ -776,8 +836,39 @@ function renderTranscriptResults() {
     _updateTranscriptCountAndPagination(shownCount, totalMatched, occurrenceInfo);
 
     if (shownCount === 0) {
-        list.replaceChildren();
-        list.innerHTML = `<p class="ui-empty-note">Nenhuma fala encontrada com esse filtro.</p>`;
+        const hasActiveFilters = Boolean(rawQuery || spkFilter || overlapOnly);
+        const emptyBox = document.createElement("div");
+        emptyBox.className = "ui-empty-note ui-row-wrap";
+        emptyBox.style.alignItems = "center";
+
+        const note = document.createElement("span");
+        note.textContent = hasActiveFilters
+            ? "Nenhuma fala encontrada com esse filtro."
+            : "Nenhuma fala encontrada.";
+        emptyBox.appendChild(note);
+
+        if (hasActiveFilters) {
+            const clearBtn = document.createElement("button");
+            clearBtn.type = "button";
+            clearBtn.id = "btn-clear-transcript-filters";
+            clearBtn.className = "btn-secondary btn-sm";
+            clearBtn.textContent = "Limpar filtros";
+            clearBtn.addEventListener("click", () => {
+                const searchInp = document.getElementById("transcript-search-input");
+                if (searchInp) searchInp.value = "";
+                const speakerSel = document.getElementById("transcript-speaker-filter");
+                if (speakerSel) speakerSel.value = "";
+                const overlapChk = document.getElementById("transcript-overlap-only");
+                if (overlapChk) overlapChk.checked = false;
+                renderTranscriptResults();
+                if (searchInp && typeof searchInp.focus === "function") {
+                    searchInp.focus();
+                }
+            });
+            emptyBox.appendChild(clearBtn);
+        }
+
+        list.replaceChildren(emptyBox);
         return;
     }
 
