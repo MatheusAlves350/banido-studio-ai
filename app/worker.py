@@ -274,6 +274,10 @@ def _normalize_batch_item(
         print(f"[AUDIO LOTE] ({idx}/{total}) Arquivo ausente, pulando: {vname}", flush=True)
         return "skipped", None
 
+    if vpath.suffix.lower() != ".mkv":
+        print(f"[AUDIO LOTE] ({idx}/{total}) Formato sem ajuste de volume (só MKV), pulando: {vname}", flush=True)
+        return "skipped", None
+
     # Checagem rápida de tag já normalizada
     try:
         info = inspect_mkv_audio_norm(vpath)

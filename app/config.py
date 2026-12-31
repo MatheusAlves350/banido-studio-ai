@@ -161,6 +161,8 @@ def iter_supported_video_files(root_dir: Path) -> list[Path]:
     """Varre recursivamente root_dir por vídeos suportados, ignorando arquivos/pastas ocultas e temporários."""
     if not root_dir.exists():
         return []
+    # Cortes e temporários podem ter sido configurados dentro da pasta do OBS: não são gravações.
+    excluded = [d for d in (CLIPS_DIR, TEMP_DIR) if d != root_dir.resolve() and d.is_relative_to(root_dir.resolve())]
     found: list[Path] = []
     try:
         candidates = root_dir.rglob("*")
@@ -174,6 +176,8 @@ def iter_supported_video_files(root_dir: Path) -> list[Path]:
         except (OSError, ValueError):
             continue
         if any(part.startswith(".") for part in rel.parts):
+            continue
+        if excluded and any(path.resolve().is_relative_to(d) for d in excluded):
             continue
         if path.suffix.lower() not in SUPPORTED_VIDEO_EXTENSIONS:
             continue

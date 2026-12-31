@@ -793,6 +793,9 @@ def embed_chapters_into_mkv(
     if not entries:
         return {"success": False, "error": "Nenhum capítulo ou melhor momento válido para embutir."}
 
+    if mkv_path.suffix.lower() == ".ts":
+        return {"success": False, "error": "Arquivos .ts não guardam capítulos. Grave em MKV ou MP4."}
+
     tmp_dir = Path(tempfile.mkdtemp(prefix="banido_chapters_"))
     source_suffix = mkv_path.suffix or ".mkv"
     is_mkv_container = source_suffix.lower() == ".mkv"
@@ -953,6 +956,9 @@ def embed_chapters_into_mkv(
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+NON_MKV_AUDIO_MSG = "O ajuste de volume funciona somente em gravações MKV. O arquivo original não foi alterado."
+
+
 def prepare_single_pass_norm(mkv_path: Path) -> dict[str, Any]:
     """
     Valida pré-condições para a normalização YouTube Gold em Passada Única
@@ -961,6 +967,9 @@ def prepare_single_pass_norm(mkv_path: Path) -> dict[str, Any]:
     """
     if not mkv_path.exists():
         return {"should_run": False, "already_normalized": False, "error": f"Arquivo MKV não encontrado: {mkv_path}"}
+
+    if mkv_path.suffix.lower() != ".mkv":
+        return {"should_run": False, "already_normalized": False, "error": NON_MKV_AUDIO_MSG}
 
     try:
         with open(mkv_path, "rb") as tf:
@@ -1208,6 +1217,9 @@ def normalize_mkv_audio_lossless(
     """
     if not mkv_path.exists():
         return {"success": False, "error": f"Arquivo MKV não encontrado: {mkv_path}"}
+
+    if mkv_path.suffix.lower() != ".mkv":
+        return {"success": False, "error": NON_MKV_AUDIO_MSG}
 
     # 1. Testar acesso de leitura (captura arquivos bloqueados/sem permissão antes do FFmpeg)
     try:

@@ -275,7 +275,7 @@ def test_rename_mkv_and_srt_preserva_extensao_e_subpasta(tmp_path, monkeypatch):
 def test_embed_chapters_restringe_mkvpropedit_a_mkv_e_preserva_extensao(tmp_path, monkeypatch):
     import app.lossless_media as lm
 
-    for ext in (".mp4", ".mov", ".ts"):
+    for ext in (".mp4", ".mov"):
         src = tmp_path / f"gravacao{ext}"
         src.write_bytes(b"X" * 4096)
 
@@ -319,6 +319,13 @@ def test_embed_chapters_restringe_mkvpropedit_a_mkv_e_preserva_extensao(tmp_path
         assert ffmpeg_cmds[0][-1].endswith(f".chapters_tmp{ext}")
         assert res["filename"] == f"gravacao{ext}"
         assert src.exists()
+
+    # .ts não guarda capítulos (o FFmpeg os descarta em silêncio): recusar em vez de anunciar sucesso
+    ts = tmp_path / "gravacao_sem_capitulos.ts"
+    ts.write_bytes(b"X" * 4096)
+    res_ts = lm.embed_chapters_into_mkv(ts, [{"timestamp": "00:00:00", "title": "Intro"}], [])
+    assert res_ts["success"] is False
+    assert ts.read_bytes() == b"X" * 4096
 
     # Temporário truncado para .mp4 é descartado e o original é preservado
     mp4 = tmp_path / "truncado.mp4"
