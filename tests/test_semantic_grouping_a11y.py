@@ -98,7 +98,7 @@ def test_contrato_helpers_a11y_e_ordem_de_carregamento():
     assert "createAdjustmentGroup(" in highlights_js
     assert "composeAccessibleLabel(" in highlights_js
     assert "createAdjustmentGroup(" in clip_preview_js
-    assert 'timeline.setAttribute("role", "img")' in clip_preview_js
+    assert 'timeline.setAttribute("role", "group")' in clip_preview_js
     assert 'bar.setAttribute("role", "group")' in clip_preview_js
     assert "composeAccessibleLabel(" in transcript_js
 
@@ -334,7 +334,7 @@ def test_criterios_de_aceitacao_a11y_no_navegador():
                     assert card_data["cutBtn"]["ariaLabel"].startswith(card_data["cutBtn"]["text"])
                     assert expected_title in card_data["cutBtn"]["ariaLabel"]
 
-                # 3. Pré-visualização (clip_preview.js): timeline role="img", aria-label dinâmico, grupos de ajuste e zero div com aria-label sem role
+                # 3. Pré-visualização (clip_preview.js): timeline role="group", aria-label dinâmico, grupos de ajuste e zero div com aria-label sem role
                 preview_check = page.evaluate(
                     """() => {
                         activeSegments = [
@@ -376,7 +376,7 @@ def test_criterios_de_aceitacao_a11y_no_navegador():
                         return result;
                     }"""
                 )
-                assert preview_check["timelineRole"] == "img"
+                assert preview_check["timelineRole"] == "group"
                 assert "00:00:55" in preview_check["timelineAriaLabel"]
                 assert "00:01:35" in preview_check["timelineAriaLabel"]
                 assert "2 trechos de fala visíveis" in preview_check["timelineAriaLabel"]

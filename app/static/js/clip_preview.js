@@ -137,7 +137,7 @@ function _buildClipHandle(kind, label, title) {
 // Linha do tempo interativa (scrubber + faixa de recorte + alças + playhead)
 function _buildClipTimeline(ctx) {
     const timeline = _clipEl("div", "clip-preview-timeline");
-    timeline.setAttribute("role", "img");
+    timeline.setAttribute("role", "group");
     timeline.setAttribute("tabindex", "0");
     timeline.setAttribute("aria-label", "Linha do tempo interativa da pré-visualização");
     ctx.speechLayer = _clipEl("div", "clip-preview-speech-layer");
