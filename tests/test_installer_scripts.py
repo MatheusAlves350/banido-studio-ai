@@ -867,12 +867,14 @@ def test_instalador_faz_backup_codigo_copia_version_tardio_e_restaura_no_catch()
     for pasta in (".venv", "data", "__pycache__"):
         assert pasta in bak_cmd
 
-    idx_bat = ps1.index("Set-Content -Path $launcher -Value $bat -Encoding ASCII")
     idx_torch = ps1.index('ExecutarImportTorch "import torch; print(torch.__version__')
+    idx_bat = ps1.index("Set-Content -Path $launcher -Value $bat -Encoding ASCII")
+    idx_shortcut = ps1.index("$shell.CreateShortcut(")
+    idx_ultima = ps1.index("banido_ultima_instalacao.txt")
     idx_version = ps1.index("Copy-Item -LiteralPath $versionFonte -Destination $versionDestino -Force")
     idx_rm_bak = ps1.index("if ($script:BackupCodigoCriado -and (Test-Path -LiteralPath $script:BackupCodigoDir))")
     idx_concluida = ps1.index("INSTALACAO CONCLUIDA!")
-    assert idx_bat < idx_torch < idx_version < idx_rm_bak < idx_concluida
+    assert idx_torch < idx_bat < idx_shortcut < idx_ultima < idx_version < idx_rm_bak < idx_concluida
 
     m_rest = re.search(r"function RestaurarBackupCodigo\b.*?\r?\n\}", ps1, re.DOTALL)
     assert m_rest, "function RestaurarBackupCodigo nao encontrada"
@@ -916,6 +918,28 @@ def test_inno_setup_atalhos_condicionais_e_tela_final_de_falha():
     assert "WizardForm.FinishedHeadingLabel.Caption :=" in corpo_page
     assert "WizardForm.FinishedLabel.Caption :=" in corpo_page
     assert "instalacao.log" in corpo_page
+
+
+def test_inno_setup_registra_launcher_previo_e_limpa_orfaos_na_falha():
+    iss = (RAIZ / "installer" / "banido_studio.iss").read_text(encoding="utf-8")
+    m_step = re.search(r"procedure CurStepChanged\(CurStep: TSetupStep\);.*$", iss, re.DOTALL)
+    assert m_step, "procedure CurStepChanged nao encontrada"
+    corpo_step = m_step.group(0)
+
+    idx_exec = corpo_step.index("Exec('powershell.exe',")
+    idx_launcher_path = corpo_step.index("LauncherPath := ExpandConstant('{app}\\Banido_Studio.bat');")
+    idx_existia = corpo_step.index("LauncherExistiaAntes := FileExists(LauncherPath);")
+    assert idx_launcher_path < idx_existia < idx_exec
+
+    _, ramo_falha = corpo_step.split("else\n  begin", 1)
+    assert "(not IsAtualizacao) and (not LauncherExistiaAntes)" in ramo_falha
+    assert "(not IsAtualizacao) and (not FileExists(LauncherPath))" not in ramo_falha
+    idx_del_launcher = ramo_falha.index("DeleteFile(LauncherPath);")
+    idx_del_uninstall = ramo_falha.index(
+        "RegDeleteKeyIncludingSubkeys(HKA, 'Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
+    )
+    assert idx_del_launcher < idx_del_uninstall
+    assert "if IsAtualizacao and FileExists(LauncherPath) then" in ramo_falha
 
 
 @pytest.mark.skipif(

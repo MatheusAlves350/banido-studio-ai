@@ -377,6 +377,7 @@ var
   Params: String;
   LogPath: String;
   LauncherPath: String;
+  LauncherExistiaAntes: Boolean;
   ResultCode: Integer;
   ExecOk: Boolean;
   LaunchOk: Boolean;
@@ -386,6 +387,8 @@ begin
     Exit;
 
   InstalacaoPsOk := False;
+  LauncherPath := ExpandConstant('{app}\Banido_Studio.bat');
+  LauncherExistiaAntes := FileExists(LauncherPath);
   WizardForm.StatusLabel.Caption :=
     'Baixando e configurando Python, IA, FFmpeg e MKVToolNix (pode levar varios minutos)...';
 
@@ -424,9 +427,9 @@ begin
   else
   begin
     LogPath := ExpandConstant('{app}\instalacao.log');
-    LauncherPath := ExpandConstant('{app}\Banido_Studio.bat');
-    if (not IsAtualizacao) and (not FileExists(LauncherPath)) then
+    if (not IsAtualizacao) and (not LauncherExistiaAntes) then
     begin
+      DeleteFile(LauncherPath);
       DeleteFile(ExpandConstant('{autoprograms}\Banido Studio AI.lnk'));
       DeleteFile(ExpandConstant('{autodesktop}\Banido Studio AI.lnk'));
       RegDeleteKeyIncludingSubkeys(HKA, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{B7E0C8A4-5D61-4E0B-9C9B-BA41D0570A01}_is1');

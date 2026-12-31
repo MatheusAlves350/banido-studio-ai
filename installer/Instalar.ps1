@@ -796,6 +796,17 @@ try {
     # ------------------------------------------------------------------ 6. atalhos
     Etapa '6/6' 'Finalizando (atalhos e verificacao)...'
 
+    # Verificacao rapida (antes de criar o lancador e os atalhos, para nao deixar arquivos orfaos em caso de falha)
+    $info = ExecutarImportTorch "import torch; print(torch.__version__, 'sim' if torch.cuda.is_available() else 'nao')"
+    if ($script:CodigoSaida -ne 0) {
+        Write-Host '    Aviso: nao foi possivel importar o PyTorch. Instale o Microsoft Visual C++ Redistributable 2015-2022 (x64): https://aka.ms/vs/17/release/vc_redist.x64.exe' -ForegroundColor Yellow
+        throw "Falha ao importar PyTorch na verificacao final (codigo $($script:CodigoSaida)): $info"
+    }
+    $info = ($info -split "`r?`n" | Select-Object -Last 1)
+    Write-Host ""
+    Write-Host "PyTorch / CUDA disponivel: $info"
+    if ($temNvidia -and $info -notmatch 'sim$') { Write-Host 'Aviso: placa NVIDIA encontrada, mas o PyTorch nao a enxerga. Atualize o driver da NVIDIA.' -ForegroundColor Yellow }
+
     $launcher = Join-Path $InstallDir 'Banido_Studio.bat'
     $bat = @(
         '@echo off',
@@ -821,17 +832,6 @@ try {
     }
     # Informa aos .bat de onde abrir o programa (a instalacao pode estar fora da pasta padrao).
     try { [System.IO.File]::WriteAllText((Join-Path $env:TEMP 'banido_ultima_instalacao.txt'), $launcher, (New-Object System.Text.UTF8Encoding($false))) } catch { Write-Verbose "Nao foi possivel gravar banido_ultima_instalacao.txt: $($_.Exception.Message)" }
-
-    # Verificacao rapida
-    $info = ExecutarImportTorch "import torch; print(torch.__version__, 'sim' if torch.cuda.is_available() else 'nao')"
-    if ($script:CodigoSaida -ne 0) {
-        Write-Host '    Aviso: nao foi possivel importar o PyTorch. Instale o Microsoft Visual C++ Redistributable 2015-2022 (x64): https://aka.ms/vs/17/release/vc_redist.x64.exe' -ForegroundColor Yellow
-        throw "Falha ao importar PyTorch na verificacao final (codigo $($script:CodigoSaida)): $info"
-    }
-    $info = ($info -split "`r?`n" | Select-Object -Last 1)
-    Write-Host ""
-    Write-Host "PyTorch / CUDA disponivel: $info"
-    if ($temNvidia -and $info -notmatch 'sim$') { Write-Host 'Aviso: placa NVIDIA encontrada, mas o PyTorch nao a enxerga. Atualize o driver da NVIDIA.' -ForegroundColor Yellow }
 
     # Grava VERSION somente apos Banido_Studio.bat e verificacao de import torch passarem.
     $versionFonte = Join-Path $FonteDir 'VERSION'
