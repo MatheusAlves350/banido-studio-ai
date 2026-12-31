@@ -12,7 +12,7 @@ from app import config, cut_batch, security
 from app.config import TEMP_DIR
 from app.database import get_video_by_id, get_video_data_fields, update_video_paths_after_rename
 from app.ai.validator import probe_video_format
-from app.ai.youtube import build_chapters_text, format_chapters_list
+from app.ai.youtube import build_chapters_text
 from app.lossless_media import rename_mkv_and_srt, export_lossless_highlight, embed_chapters_into_mkv
 from app.clip_preview import build_preview_proxy, clamp_window
 from app.voice_bank import extract_highlight_preview_wav
@@ -158,6 +158,8 @@ class CutRequest(BaseModel):
     container: Literal["mkv", "mp4"] = "mkv"
     vertical_layout: Literal["center_crop", "blur_pad", "split_screen"] = "center_crop"
     cam_corner: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_left"
+    name_pattern: Literal["padrao", "titulo_primeiro", "titulo_tempo"] = "padrao"
+    group_by_source: bool = False
 
 
 @router.post("/api/cut")
@@ -193,6 +195,8 @@ def cut_highlight(req: CutRequest):
         container=req.container,
         vertical_layout=req.vertical_layout,
         cam_corner=req.cam_corner,
+        name_pattern=req.name_pattern,
+        group_by_source=req.group_by_source,
     )
     if not res["success"]:
         raise HTTPException(status_code=500, detail=res.get("error", "Erro ao exportar corte"))
@@ -215,6 +219,8 @@ class CutBatchRequest(BaseModel):
     container: Literal["mkv", "mp4"] = "mkv"
     vertical_layout: Literal["center_crop", "blur_pad", "split_screen"] = "center_crop"
     cam_corner: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_left"
+    name_pattern: Literal["padrao", "titulo_primeiro", "titulo_tempo"] = "padrao"
+    group_by_source: bool = False
 
 
 @router.post("/api/cut/batch")
@@ -240,6 +246,8 @@ def start_cut_batch(req: CutBatchRequest):
                 "container": req.container,
                 "vertical_layout": req.vertical_layout,
                 "cam_corner": req.cam_corner,
+                "name_pattern": req.name_pattern,
+                "group_by_source": req.group_by_source,
             },
             busy_check=lambda: _ensure_not_busy(req.video_id, "exportar cortes deste vídeo"),
             source_bytes=int(video.get("file_size_bytes") or 0),
@@ -250,6 +258,22 @@ def start_cut_batch(req: CutBatchRequest):
     except RuntimeError as e:
         raise HTTPException(status_code=409, detail=str(e))
     return cut_batch.get_job(job_id)
+
+
+@router.get("/api/cut/batch/active")
+def get_active_cut_batch():
+    """Retorna o payload completo da fila de cortes ativa, ou {'active': None}."""
+    job_id = cut_batch.running_job_id()
+    if not job_id:
+        return {"active": None}
+    job = cut_batch.get_job(job_id)
+    if not job or job.get("state") != "running":
+        return {"active": None}
+    video = get_video_by_id(job["video_id"], include_data=False)
+    if video:
+        job["video_filename"] = video.get("filename") or ""
+        job["video_game_name"] = video.get("game_name") or ""
+    return job
 
 
 @router.get("/api/cut/batch/{job_id}")
@@ -272,10 +296,17 @@ class EmbedChaptersRequest(BaseModel):
     mode: str | None = "both"  # "both" | "highlights" | "chapters"
 
 
+def _resolve_chapters_for_media(data: dict) -> tuple[list[dict], bool]:
+    overrides = data.get("youtube_overrides")
+    if isinstance(overrides, dict) and isinstance(overrides.get("chapters"), list):
+        return list(overrides["chapters"]), True
+    return list(data.get("chapters") or []), False
+
+
 @router.post("/api/embed-chapters/{video_id}")
 def embed_chapters(video_id: int, req: EmbedChaptersRequest):
     _ensure_not_busy(video_id, "embutir capítulos neste MKV")
-    video = get_video_data_fields(video_id, ("chapters", "highlights"))
+    video = get_video_data_fields(video_id, ("chapters", "highlights", "youtube_overrides"))
     if not video or not video.get("has_data"):
         raise HTTPException(status_code=404, detail="Vídeo ou dados de capítulos não encontrados")
 
@@ -285,8 +316,9 @@ def embed_chapters(video_id: int, req: EmbedChaptersRequest):
 
     mkv_path = Path(video["file_path"])
     data = video["data"]
+    chapters, _ = _resolve_chapters_for_media(data)
     res = embed_chapters_into_mkv(
-        mkv_path=mkv_path, chapters=data.get("chapters") or [], highlights=data.get("highlights") or [], mode=mode
+        mkv_path=mkv_path, chapters=chapters, highlights=data.get("highlights") or [], mode=mode
     )
     if not res.get("success"):
         raise HTTPException(status_code=500, detail=res.get("error", "Erro ao embutir capítulos no MKV"))
@@ -294,16 +326,24 @@ def embed_chapters(video_id: int, req: EmbedChaptersRequest):
 
 
 def _chapters_text_for_video(video_id: int):
-    video = get_video_data_fields(video_id, ("chapters", "publish_edited_fields"))
-    if not video or not video.get("has_data") or not video["data"].get("chapters"):
+    video = get_video_data_fields(video_id, ("chapters", "youtube_overrides"))
+    if not video or not video.get("has_data"):
         raise HTTPException(
             status_code=404, detail="Esta gravação ainda não tem capítulos. Analise o vídeo com a IA primeiro."
         )
-    edited_fields = video["data"].get("publish_edited_fields")
-    if isinstance(edited_fields, list) and "chapters" in edited_fields:
-        text = format_chapters_list(video["data"]["chapters"])
+    chapters, is_overridden = _resolve_chapters_for_media(video["data"])
+    if not chapters:
+        raise HTTPException(
+            status_code=404, detail="Esta gravação ainda não tem capítulos. Analise o vídeo com a IA primeiro."
+        )
+    if is_overridden:
+        text = "\n".join(
+            f"{str(c.get('timestamp') or c.get('time') or '00:00:00').strip()} - {str(c.get('title') or c.get('name') or 'Capítulo').strip()}"
+            for c in chapters
+            if isinstance(c, dict)
+        )
     else:
-        text = build_chapters_text(video["data"]["chapters"], duration_sec=video.get("duration_sec"))
+        text = build_chapters_text(chapters, duration_sec=video.get("duration_sec"))
     count = len(text.splitlines())
     warning = None
     if count < 3:

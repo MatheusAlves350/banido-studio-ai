@@ -43,6 +43,16 @@ async function regenerateTitle(index, mode, button) {
                 }
                 textEl.appendChild(document.createTextNode(newTitle));
             }
+            if (typeof targetItem.querySelectorAll === "function") {
+                targetItem.querySelectorAll("button[data-title-action]").forEach((actionBtn) => {
+                    const action = actionBtn.dataset?.titleAction;
+                    if (action === "shorter") {
+                        actionBtn.setAttribute?.("aria-label", `Mais curto: ${newTitle}`);
+                    } else if (action === "other_tone") {
+                        actionBtn.setAttribute?.("aria-label", `Outro tom: ${newTitle}`);
+                    }
+                });
+            }
             if (wasSelected) {
                 const titleInput = document.getElementById("custom-title-input");
                 if (titleInput) {

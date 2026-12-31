@@ -1,9 +1,9 @@
-// Validador de metadados do YouTube (B4): mostra avisos sobre título, descrição, tags e capítulos.
+// Validador de metadados do YouTube (B4): mostra avisos sobre título, descrição, tags e capítulos ao vivo.
 let validationTimer = null;
 
-function scheduleMetadataValidation() {
+function scheduleMetadataValidation(videoId) {
     clearTimeout(validationTimer);
-    validationTimer = setTimeout(() => refreshMetadataValidation(), 350);
+    validationTimer = setTimeout(() => refreshMetadataValidation(videoId), 400);
 }
 
 async function refreshMetadataValidation(videoId) {
@@ -21,8 +21,8 @@ async function refreshMetadataValidation(videoId) {
     const payload = {
         title: titleInput ? titleInput.value.trim() : "",
     };
-    if (descInput) payload.youtube_description = descInput.value;
-    if (tagsInput) payload.youtube_tags_csv = tagsInput.value;
+    if (descInput) payload.description = descInput.value;
+    if (tagsInput) payload.tags_csv = tagsInput.value;
     if (chaptersInput) payload.chapters_text = chaptersInput.value;
 
     try {
@@ -54,10 +54,8 @@ async function refreshMetadataValidation(videoId) {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-    for (const fieldId of ["custom-title-input", "pack-desc", "pack-tags", "pack-chapters"]) {
-        const el = document.getElementById(fieldId);
-        if (el) {
-            el.addEventListener("input", scheduleMetadataValidation);
-        }
+    const titleInput = document.getElementById("custom-title-input");
+    if (titleInput) {
+        titleInput.addEventListener("input", () => scheduleMetadataValidation());
     }
 });

@@ -184,6 +184,49 @@ function _setupCutAndTranscriptListeners() {
     if (trSpeaker) {
         trSpeaker.addEventListener("change", () => renderTranscriptResults());
     }
+    const trToggleReplace = document.getElementById("btn-toggle-transcript-replace");
+    if (trToggleReplace) {
+        trToggleReplace.addEventListener("click", () => {
+            const replaceRow = document.getElementById("transcript-replace-row");
+            if (typeof setTranscriptReplaceOpen === "function") {
+                setTranscriptReplaceOpen(Boolean(replaceRow?.hidden));
+            }
+        });
+    }
+    document.getElementById("btn-transcript-replace-close")?.addEventListener("click", () => {
+        if (typeof setTranscriptReplaceOpen === "function") {
+            setTranscriptReplaceOpen(false, { restoreFocus: true });
+        }
+    });
+    const trReplaceInput = document.getElementById("transcript-replace-input");
+    if (trReplaceInput) {
+        trReplaceInput.addEventListener("input", scheduleTranscriptSearchRender);
+        trReplaceInput.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter") {
+                ev.preventDefault();
+                if (typeof executeTranscriptReplaceAll === "function") {
+                    executeTranscriptReplaceAll();
+                }
+            } else if (ev.key === "Escape") {
+                ev.preventDefault();
+                if (typeof setTranscriptReplaceOpen === "function") {
+                    setTranscriptReplaceOpen(false, { restoreFocus: true });
+                }
+            }
+        });
+    }
+    document.getElementById("transcript-replace-whole-word")?.addEventListener("change", () => renderTranscriptResults());
+    document.getElementById("transcript-replace-case")?.addEventListener("change", () => renderTranscriptResults());
+    document.getElementById("btn-transcript-replace-all")?.addEventListener("click", () => {
+        if (typeof executeTranscriptReplaceAll === "function") {
+            executeTranscriptReplaceAll();
+        }
+    });
+    document.getElementById("btn-transcript-undo-batch")?.addEventListener("click", () => {
+        if (typeof undoLastTranscriptBatch === "function") {
+            undoLastTranscriptBatch();
+        }
+    });
     document.getElementById("btn-transcript-load-more")?.addEventListener("click", () => {
         if (typeof loadMoreTranscriptResults === "function") {
             loadMoreTranscriptResults();
@@ -350,141 +393,23 @@ function _setupConsoleListeners() {
     });
 }
 
-async function savePublishMetadata(options = {}) {
-    if (!activeVideoId) return false;
-    const reqVideoId = activeVideoId;
-    const silent = Boolean(options && options.silent);
-    const draft = typeof window.getPublishPackDraft === "function"
-        ? window.getPublishPackDraft()
-        : {
-            title: (document.getElementById("custom-title-input")?.value || "").trim(),
-            desc: document.getElementById("pack-desc")?.value || "",
-            tags: document.getElementById("pack-tags")?.value || "",
-            chapters: document.getElementById("pack-chapters")?.value || "",
-        };
-
-    if (typeof showInlineFeedback === "function") showInlineFeedback("pack-save-feedback", "");
-    if (typeof window.setPublishPackSaving === "function") window.setPublishPackSaving(true, "Salvando...");
-    try {
-        const res = await apiJson(`/api/video/${reqVideoId}/publish-metadata`, {
-            method: "PATCH",
-            body: {
-                title: draft.title,
-                youtube_description: draft.desc,
-                youtube_tags_csv: draft.tags,
-                chapters_text: draft.chapters,
-            },
-        });
-        if (String(reqVideoId) !== String(activeVideoId)) return false;
-        const cur = typeof allVideos !== "undefined" && Array.isArray(allVideos)
-            ? allVideos.find(v => String(v.id) === String(reqVideoId))
-            : null;
-        if (cur) {
-            cur.chosen_title = res.chosen_title;
-            if (cur.data && typeof cur.data === "object") {
-                cur.data.youtube_description = res.youtube_description;
-                cur.data.youtube_tags_csv = res.youtube_tags_csv;
-                cur.data.chapters = res.chapters;
-            }
-        }
-        if (typeof window.markPublishPackSaved === "function") {
-            window.markPublishPackSaved(res);
-        }
-        if (typeof renderChapters === "function" && Array.isArray(res.chapters)) {
-            renderChapters(res.chapters);
-        }
-        if (typeof refreshMetadataValidation === "function") {
-            refreshMetadataValidation(reqVideoId);
-        }
-        if (!silent) {
-            if (typeof showInlineFeedback === "function") {
-                showInlineFeedback("pack-save-feedback", "Alterações salvas no vídeo.", "ok");
-            }
-            if (typeof showToast === "function") {
-                showToast("Metadados de publicação salvos no vídeo.", { kind: "ok" });
-            }
-        }
-        return true;
-    } catch (err) {
-        const msg = "Não foi possível salvar as alterações: " + formatApiError(err);
-        if (typeof window.setPublishPackSaving === "function") window.setPublishPackSaving(false);
-        if (typeof showInlineFeedback === "function") {
-            showInlineFeedback("pack-save-feedback", msg, "error");
-        }
-        if (typeof showToast === "function") {
-            showToast(msg, { kind: "error" });
-        }
-        return false;
-    }
-}
-
-async function restoreOriginalPublishMetadata() {
-    if (!activeVideoId) return;
-    const reqVideoId = activeVideoId;
-    if (typeof showInlineFeedback === "function") showInlineFeedback("pack-save-feedback", "");
-    if (typeof window.setPublishPackSaving === "function") window.setPublishPackSaving(true, "Restaurando...");
-    try {
-        const res = await apiJson(`/api/video/${reqVideoId}/publish-metadata`, {
-            method: "PATCH",
-            body: { restore_original: true },
-        });
-        if (String(reqVideoId) !== String(activeVideoId)) return;
-        const cur = typeof allVideos !== "undefined" && Array.isArray(allVideos)
-            ? allVideos.find(v => String(v.id) === String(reqVideoId))
-            : null;
-        if (cur) {
-            cur.chosen_title = res.chosen_title;
-            if (cur.data && typeof cur.data === "object") {
-                cur.data.youtube_description = res.youtube_description;
-                cur.data.youtube_tags_csv = res.youtube_tags_csv;
-                cur.data.chapters = res.chapters;
-            }
-        }
-        if (typeof window.markPublishPackSaved === "function") {
-            window.markPublishPackSaved(res);
-        }
-        if (typeof renderChapters === "function" && Array.isArray(res.chapters)) {
-            renderChapters(res.chapters);
-        }
-        if (typeof refreshMetadataValidation === "function") {
-            refreshMetadataValidation(reqVideoId);
-        }
-        if (typeof showInlineFeedback === "function") {
-            showInlineFeedback("pack-save-feedback", "Texto original da IA restaurado.", "ok");
-        }
-        if (typeof showToast === "function") {
-            showToast("Metadados originais da IA restaurados.", { kind: "ok" });
-        }
-    } catch (err) {
-        const msg = "Não foi possível restaurar o original: " + formatApiError(err);
-        if (typeof window.setPublishPackSaving === "function") window.setPublishPackSaving(false);
-        if (typeof showInlineFeedback === "function") {
-            showInlineFeedback("pack-save-feedback", msg, "error");
-        }
-        if (typeof showToast === "function") {
-            showToast(msg, { kind: "error" });
-        }
-    }
-}
-
 function _setupPublishListeners() {
     // Rename, Embed Chapters & YouTube
     document.getElementById("btn-apply-rename").addEventListener("click", applyRename);
     document.getElementById("btn-embed-chapters").addEventListener("click", embedChaptersIntoMkv);
-    document.getElementById("btn-save-publish")?.addEventListener("click", () => savePublishMetadata());
-    document.getElementById("btn-restore-publish-original")?.addEventListener("click", restoreOriginalPublishMetadata);
 
-    // C5: capítulos prontos para colar na descrição do YouTube (usa rascunho atual quando disponível)
+    // C5: capítulos prontos para colar na descrição do YouTube (usa o texto editado atual quando presente)
     document.getElementById("btn-copy-chapters")?.addEventListener("click", async (e) => {
         if (!activeVideoId) return;
         const btn = e.currentTarget;
-        const localChapters = (document.getElementById("pack-chapters")?.value || "").trim();
-        if (localChapters) {
-            const count = localChapters.split(/\r?\n/).filter(line => line.trim().length > 0).length;
+        const chaptersEl = document.getElementById("pack-chapters");
+        const draftText = chaptersEl ? chaptersEl.value.trim() : "";
+        if (draftText) {
+            const count = draftText.split(/\r?\n/).map(line => line.trim()).filter(Boolean).length;
             const warning = count < 3
                 ? "O YouTube só cria capítulos com 3 ou mais marcações; esta lista tem menos que isso."
                 : "";
-            await copyWithFeedback(btn, localChapters, {
+            await copyWithFeedback(btn, draftText, {
                 okLabel: "Capítulos copiados!",
                 extraNote: warning ? `Atenção: ${warning}` : "",
             });
@@ -502,9 +427,13 @@ function _setupPublishListeners() {
     });
     document.getElementById("btn-save-chapters-txt")?.addEventListener("click", async () => {
         if (!activeVideoId) return;
-        if (typeof window.hasUnsavedPublishChanges === "function" && window.hasUnsavedPublishChanges()) {
-            const savedOk = await savePublishMetadata({ silent: true });
-            if (!savedOk) return;
+        if (
+            typeof window.hasUnsavedPublishChanges === "function" &&
+            window.hasUnsavedPublishChanges() &&
+            typeof window.savePublishOverrides === "function"
+        ) {
+            const savedOk = await window.savePublishOverrides({ silent: true });
+            if (savedOk === false) return;
         }
         try {
             const data = await apiJson(`/api/chapters/export/${activeVideoId}`, { method: "POST" });

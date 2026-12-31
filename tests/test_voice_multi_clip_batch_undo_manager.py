@@ -2,10 +2,13 @@
 
 import json
 import os
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 
@@ -476,3 +479,934 @@ def test_static_ui_exposes_multi_clip_batch_undo_and_manager_controls():
     assert "mergeSelectedVoiceProfile" in events_js
     assert "deleteSelectedVoiceProfile" in events_js
     assert os.linesep in ("\n", "\r\n")
+
+
+def _run_speakers_js_harness(body_js: str) -> dict[str, Any]:
+    repo_root = Path(__file__).resolve().parent.parent
+    speakers_js = (repo_root / "app" / "static" / "js" / "speakers.js").read_text(encoding="utf-8")
+    harness = f"""
+const vm = require("vm");
+const assert = require("assert");
+
+class FakeClassList {{
+    constructor() {{ this._set = new Set(); }}
+    add(...cls) {{ for (const c of cls) this._set.add(c); }}
+    remove(...cls) {{ for (const c of cls) this._set.delete(c); }}
+    contains(c) {{ return this._set.has(c); }}
+}}
+
+class FakeElement {{
+    constructor(tag) {{
+        this.tagName = tag.toUpperCase();
+        this.className = "";
+        this.classList = new FakeClassList();
+        this.textContent = "";
+        this.title = "";
+        this.style = {{}};
+        this.dataset = {{}};
+        this.attrs = {{}};
+        this.children = [];
+        this.listeners = {{}};
+        this.disabled = false;
+        this.hidden = false;
+        this.src = "";
+        this.paused = true;
+        this.currentTime = 0;
+        this.playCalls = 0;
+        this.pauseCalls = 0;
+    }}
+    setAttribute(k, v) {{ this.attrs[k] = String(v); }}
+    getAttribute(k) {{ return this.attrs[k] ?? null; }}
+    appendChild(n) {{ this.children.push(n); return n; }}
+    replaceChildren(...nodes) {{ this.children = [...nodes]; }}
+    addEventListener(type, fn) {{ (this.listeners[type] ||= []).push(fn); }}
+    dispatch(type, evt = {{}}) {{
+        const event = {{
+            preventDefault() {{}},
+            stopPropagation() {{}},
+            target: this,
+            ...evt,
+        }};
+        for (const fn of (this.listeners[type] || [])) fn(event);
+        return event;
+    }}
+    play() {{ this.paused = false; this.playCalls += 1; return Promise.resolve(); }}
+    pause() {{ this.paused = true; this.pauseCalls += 1; }}
+}}
+
+function findAll(node, pred, out = []) {{
+    if (pred(node)) out.push(node);
+    for (const c of (node.children || [])) findAll(c, pred, out);
+    return out;
+}}
+
+const flushMicrotasks = async (n = 8) => {{
+    for (let i = 0; i < n; i += 1) await Promise.resolve();
+}};
+
+const fetchQueue = [];
+const createdBlobUrls = [];
+const toasts = [];
+const inlineFeedbacks = [];
+const closedDialogs = [];
+const audioInstances = [];
+
+class FakeAudio {{
+    constructor() {{
+        this.src = "";
+        this.paused = true;
+        this.playCalls = 0;
+        this.pauseCalls = 0;
+        this.onended = null;
+        audioInstances.push(this);
+    }}
+    play() {{ this.paused = false; this.playCalls += 1; return Promise.resolve(); }}
+    pause() {{ this.paused = true; this.pauseCalls += 1; }}
+}}
+
+const modalEl = new FakeElement("dialog");
+const sandbox = {{
+    console,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    Map,
+    Set,
+    Date,
+    Promise,
+    Error,
+    encodeURIComponent,
+    activeVideoId: 42,
+    activePreviewUrls: [],
+    studioConfig: {{ host_name: "Host" }},
+    Audio: FakeAudio,
+    URL: {{
+        createObjectURL(blob) {{
+            const u = `blob:${{blob.id}}`;
+            createdBlobUrls.push(u);
+            return u;
+        }},
+    }},
+    document: {{
+        createElement(tag) {{ return new FakeElement(tag); }},
+        getElementById(id) {{ return id === "voice-cleanup-modal" ? modalEl : null; }},
+    }},
+    formatSecondsToHHMMSS(sec) {{
+        const s = Math.max(0, Math.floor(Number(sec) || 0));
+        const hh = String(Math.floor(s / 3600)).padStart(2, "0");
+        const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+        const ss = String(s % 60).padStart(2, "0");
+        return `${{hh}}:${{mm}}:${{ss}}`;
+    }},
+    formatApiError(e) {{ return (e && e.message) ? e.message : String(e); }},
+    formatHttpStatus(status) {{ return `HTTP ${{status}}`; }},
+    apiErrorFromResponse(res) {{ return Promise.resolve(new Error(`HTTP ${{res.status}}`)); }},
+    showToast(msg, opts) {{ toasts.push({{ msg, opts }}); }},
+    showInlineFeedback(id, msg, kind) {{ inlineFeedbacks.push({{ id, msg, kind }}); }},
+    closeDialog(el) {{ closedDialogs.push(el); }},
+    fetch(url) {{
+        return new Promise((resolve, reject) => {{
+            fetchQueue.push({{ url, resolve, reject }});
+        }});
+    }},
+}};
+sandbox.globalThis = sandbox;
+vm.createContext(sandbox);
+vm.runInContext(SPEAKERS_SRC, sandbox, {{ filename: "speakers.js" }});
+
+(async () => {{
+{body_js}
+    console.log(JSON.stringify({{ ok: true }}));
+}})().catch(err => {{
+    console.error(err);
+    process.exit(1);
+}});
+"""
+    script = f"const SPEAKERS_SRC = {json.dumps(speakers_js)};\n{harness}"
+    res = subprocess.run(
+        ["node"],
+        input=script,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert res.returncode == 0, f"Node test failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
+    return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node ausente")
+def test_speakers_js_preview_control_descarta_resposta_atrasada_e_preserva_cache():
+    result = _run_speakers_js_harness(
+        """
+    const quoteEl = new FakeElement("p");
+    const candidates = [
+        { start: 10, end: 14, text: "Primeira fala" },
+        { start: 40, end: 45, text: "Segunda fala" },
+    ];
+    const wrap = sandbox.createVoicePreviewControl(42, "Voz_1", candidates, quoteEl);
+    const btnPlay = findAll(wrap, n => n.className.includes("voice-play-btn"))[0];
+    const [btnPrev, btnNext] = findAll(wrap, n => n.className.includes("voice-clip-btn"));
+    const audioEl = findAll(wrap, n => n.tagName === "AUDIO")[0];
+
+    // 1. Inicia download do trecho 0 e troca rapido para o trecho 1 antes de terminar
+    btnPlay.dispatch("click");
+    assert.strictEqual(fetchQueue.length, 1);
+    assert.ok(fetchQueue[0].url.includes("clip_index=0"));
+    assert.strictEqual(btnPlay.disabled, true);
+    assert.strictEqual(btnPlay.textContent, "Carregando trecho...");
+
+    btnNext.dispatch("click");
+    assert.strictEqual(btnPlay.disabled, false);
+    assert.strictEqual(btnPlay.textContent, "Ouvir trecho [00:00:40]");
+    assert.strictEqual(quoteEl.textContent, "“Segunda fala”");
+
+    // 2. Resposta atrasada do trecho 0 chega e deve ser descartada sem poluir cache
+    fetchQueue[0].resolve({ ok: true, blob: async () => ({ id: "clip-0" }) });
+    await flushMicrotasks();
+    assert.strictEqual(createdBlobUrls.length, 0);
+    assert.strictEqual(sandbox.activePreviewUrls.length, 0);
+    assert.strictEqual(audioEl.src, "");
+    assert.strictEqual(audioEl.playCalls, 0);
+    assert.strictEqual(btnPlay.textContent, "Ouvir trecho [00:00:40]");
+
+    // 3. Clique seguinte no trecho 1 deve baixar clip_index=1 (cache intacto) e tocar
+    btnPlay.dispatch("click");
+    assert.strictEqual(fetchQueue.length, 2);
+    assert.ok(fetchQueue[1].url.includes("clip_index=1"));
+    fetchQueue[1].resolve({ ok: true, blob: async () => ({ id: "clip-1" }) });
+    await flushMicrotasks();
+    assert.deepStrictEqual(createdBlobUrls, ["blob:clip-1"]);
+    assert.strictEqual(audioEl.src, "blob:clip-1");
+    assert.strictEqual(audioEl.playCalls, 1);
+    assert.strictEqual(btnPlay.disabled, false);
+    assert.strictEqual(btnPlay.textContent, "Ouvir de novo [00:00:40]");
+
+    // 4. Clique repetido no trecho 1 reutiliza o cache intacto
+    btnPlay.dispatch("click");
+    await flushMicrotasks();
+    assert.strictEqual(fetchQueue.length, 2);
+    assert.strictEqual(audioEl.src, "blob:clip-1");
+    assert.strictEqual(audioEl.playCalls, 2);
+
+    // 5. Erro de rede em trecho abandonado nao exibe toast nem quebra o botao atual
+    btnPrev.dispatch("click"); // wasVisible=true -> dispara fetch do trecho 0
+    assert.strictEqual(fetchQueue.length, 3);
+    assert.ok(fetchQueue[2].url.includes("clip_index=0"));
+    btnNext.dispatch("click"); // volta para trecho 1 (ja em cache)
+    fetchQueue[2].reject(new Error("falha de rede"));
+    await flushMicrotasks();
+    assert.strictEqual(toasts.length, 0);
+    assert.strictEqual(btnPlay.disabled, false);
+    assert.strictEqual(btnPlay.textContent, "Ouvir de novo [00:00:40]");
+
+    // 6. Mudanca de activeVideoId durante download descarta resposta atrasada
+    btnPrev.dispatch("click"); // dispara fetch do trecho 0
+    assert.strictEqual(fetchQueue.length, 4);
+    sandbox.activeVideoId = 999;
+    fetchQueue[3].resolve({ ok: true, blob: async () => ({ id: "clip-0-stale-video" }) });
+    await flushMicrotasks();
+    assert.deepStrictEqual(createdBlobUrls, ["blob:clip-1"]);
+    assert.strictEqual(audioEl.src, "blob:clip-1");
+"""
+    )
+    assert result == {"ok": True}
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node ausente")
+def test_speakers_js_voice_bank_sample_descarta_atraso_e_respeita_fechamento_modal():
+    result = _run_speakers_js_harness(
+        """
+    const btnA = new FakeElement("button");
+    btnA.textContent = "Ouvir";
+    const btnB = new FakeElement("button");
+    btnB.textContent = "Ouvir";
+    const btnC = new FakeElement("button");
+    btnC.textContent = "Ouvir";
+
+    // 1. Clique rapido entre duas amostras: A inicia, depois B inicia antes de A responder
+    sandbox.playVoiceBankSample("Kaio", "a.wav", btnA);
+    assert.strictEqual(fetchQueue.length, 1);
+    assert.strictEqual(btnA.disabled, true);
+    assert.strictEqual(btnA.textContent, "Carregando...");
+
+    sandbox.playVoiceBankSample("Kaio", "b.wav", btnB);
+    assert.strictEqual(fetchQueue.length, 2);
+    assert.strictEqual(btnA.disabled, false);
+    assert.strictEqual(btnA.textContent, "Ouvir");
+    assert.strictEqual(btnA.classList.contains("is-playing"), false);
+    assert.strictEqual(btnB.disabled, true);
+    assert.strictEqual(btnB.textContent, "Carregando...");
+
+    // B termina primeiro e comeca a tocar
+    fetchQueue[1].resolve({ ok: true, blob: async () => ({ id: "sample-b" }) });
+    await flushMicrotasks();
+    assert.strictEqual(audioInstances.length, 1);
+    assert.strictEqual(audioInstances[0].src, "blob:sample-b");
+    assert.strictEqual(audioInstances[0].playCalls, 1);
+    assert.strictEqual(btnB.disabled, false);
+    assert.strictEqual(btnB.textContent, "Parar");
+    assert.strictEqual(btnB.classList.contains("is-playing"), true);
+
+    // A termina atrasada e deve ser descartada sem sobrescrever src nem prender botoes
+    fetchQueue[0].resolve({ ok: true, blob: async () => ({ id: "sample-a-late" }) });
+    await flushMicrotasks();
+    assert.deepStrictEqual(createdBlobUrls, ["blob:sample-b"]);
+    assert.strictEqual(audioInstances[0].src, "blob:sample-b");
+    assert.strictEqual(audioInstances[0].playCalls, 1);
+    assert.strictEqual(btnA.textContent, "Ouvir");
+    assert.strictEqual(btnA.classList.contains("is-playing"), false);
+    assert.strictEqual(btnB.textContent, "Parar");
+    assert.strictEqual(btnB.classList.contains("is-playing"), true);
+
+    // 2. Erro atrasado de requisicao abandonada nao interrompe a nova amostra
+    sandbox.playVoiceBankSample("Kaio", "a.wav", btnA);
+    sandbox.playVoiceBankSample("Kaio", "b.wav", btnB);
+    assert.strictEqual(fetchQueue.length, 4);
+    fetchQueue[2].reject(new Error("timeout amostra A"));
+    await flushMicrotasks();
+    assert.strictEqual(inlineFeedbacks.length, 0);
+    assert.strictEqual(btnB.disabled, true);
+    assert.strictEqual(btnB.textContent, "Carregando...");
+    fetchQueue[3].resolve({ ok: true, blob: async () => ({ id: "sample-b-2" }) });
+    await flushMicrotasks();
+    assert.strictEqual(audioInstances[0].src, "blob:sample-b-2");
+    assert.strictEqual(btnB.textContent, "Parar");
+
+    // 3. Fechamento do modal durante carregamento restaura botao e descarta resposta atrasada
+    const playCallsBeforeClose = audioInstances[0].playCalls;
+    sandbox.playVoiceBankSample("Kaio", "c.wav", btnC);
+    assert.strictEqual(fetchQueue.length, 5);
+    assert.strictEqual(btnC.disabled, true);
+    assert.strictEqual(btnC.textContent, "Carregando...");
+
+    sandbox.closeVoiceCleanupModal();
+    assert.strictEqual(closedDialogs.length, 1);
+    assert.strictEqual(btnC.disabled, false);
+    assert.strictEqual(btnC.textContent, "Ouvir");
+    assert.strictEqual(btnC.classList.contains("is-playing"), false);
+    assert.strictEqual(audioInstances[0].src, "");
+
+    fetchQueue[4].resolve({ ok: true, blob: async () => ({ id: "sample-c-late" }) });
+    await flushMicrotasks();
+    assert.deepStrictEqual(createdBlobUrls, ["blob:sample-b", "blob:sample-b-2"]);
+    assert.strictEqual(audioInstances[0].src, "");
+    assert.strictEqual(audioInstances[0].playCalls, playCallsBeforeClose);
+    assert.strictEqual(btnC.textContent, "Ouvir");
+    assert.strictEqual(btnC.classList.contains("is-playing"), false);
+"""
+    )
+    assert result == {"ok": True}
+
+
+def test_confirm_batch_e_undo_cinco_amigos_usam_um_unico_subprocesso_e_gravam_segmentos_uma_vez(tmp_path, monkeypatch):
+    import subprocess
+    import app.worker_control as wc
+
+    obs_dir = tmp_path / "obs"
+    obs_dir.mkdir(parents=True)
+    mkv_file = obs_dir / "sessao_longa.mkv"
+    mkv_file.write_bytes(b"mkv")
+    srt_file = obs_dir / "sessao_longa.srt"
+
+    bank_dir = tmp_path / "vozes_amigos"
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", bank_dir)
+    monkeypatch.setattr(app_config, "OBS_RECORDINGS_DIR", obs_dir)
+    monkeypatch.setattr(voices_router, "ACTIVE_PROCESSES", {})
+    monkeypatch.setattr(voices_router, "reconcile_worker_processes", lambda: None)
+
+    friends = ["Kaio", "Rafa", "Léo", "Bia", "Duda"]
+    for friend in friends:
+        _write_wav(bank_dir / friend / "antiga.wav", seconds=2.0)
+
+    segments = [
+        {
+            "start": float(i * 10 + 1),
+            "end": float(i * 10 + 5),
+            "text": f"Fala {i + 1}",
+            "speaker": f"Voz_{i + 1}",
+            "cluster_tag": f"Voz_{i + 1}",
+        }
+        for i in range(len(friends))
+    ]
+    speaker_samples = {
+        f"Voz_{i + 1}": {
+            "start": float(i * 10 + 1),
+            "end": float(i * 10 + 5),
+            "text": f"Fala {i + 1}",
+            "known": False,
+            "avg_confidence": 0.6,
+            "segment_count": 1,
+        }
+        for i in range(len(friends))
+    }
+
+    state: dict[str, Any] = {
+        "id": 99,
+        "file_path": str(mkv_file),
+        "srt_path": str(srt_file),
+        "game_name": "Valorant",
+        "duration_sec": 7200.0,
+        "mosaic_path": "",
+        "session_context": "",
+        "data": {
+            "segments": segments,
+            "speaker_samples": speaker_samples,
+            "speaker_mapping": {},
+            "hype_scores": [],
+        },
+    }
+
+    monkeypatch.setattr(voices_router, "get_video_by_id", lambda vid: state if vid == 99 else None)
+    monkeypatch.setattr(voices_router, "format_transcript_for_ai", lambda *a, **k: "prompt")
+    monkeypatch.setattr(voices_router, "build_youtube_description", lambda *a, **k: "desc")
+    monkeypatch.setattr(
+        voices_router,
+        "save_video_result",
+        lambda video_id, game_name, duration, mosaic_path, srt_path, ai_data: state.__setitem__("data", ai_data),
+    )
+
+    subproc_calls: list[tuple[list[str], dict[str, Any], dict[str, Any] | None]] = []
+
+    def fake_run_silent_tree(cmd, **kwargs):
+        mode = cmd[cmd.index("--mode") + 1]
+        if mode == "friend-batch":
+            in_path = Path(cmd[cmd.index("--input-json") + 1])
+            out_path = Path(cmd[cmd.index("--output-json") + 1])
+            payload = json.loads(in_path.read_text(encoding="utf-8"))
+            subproc_calls.append((list(cmd), dict(kwargs), payload))
+            items = []
+            for idx, item in enumerate(payload["assignments"]):
+                fname = f"amostra_v{payload['video_id']}_999_{idx + 1}s.wav"
+                _write_wav(bank_dir / item["friend_name"] / fname, seconds=2.0)
+                items.append(
+                    {
+                        "speaker_tag": item["speaker_tag"],
+                        "friend_name": item["friend_name"],
+                        "ok": True,
+                        "result": {"friend": item["friend_name"], "samples_saved": [fname]},
+                        "error": None,
+                    }
+                )
+            out_path.write_text(json.dumps({"items": items}, ensure_ascii=False), encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        if mode == "rebuild":
+            subproc_calls.append((list(cmd), dict(kwargs), None))
+            req_names = [cmd[i + 1] for i, tok in enumerate(cmd) if tok == "--friend-name" and i + 1 < len(cmd)]
+            out_payload = {"rebuilt_friends": req_names, "skipped_friends": [], "details": []}
+            return subprocess.CompletedProcess(
+                cmd, 0, "BANIDO_HARVEST_JSON:" + json.dumps(out_payload, ensure_ascii=False) + "\n", ""
+            )
+
+        raise AssertionError(f"Modo inesperado no subprocesso: {mode}")
+
+    monkeypatch.setattr(wc, "run_silent_tree", fake_run_silent_tree)
+
+    client = TestClient(app_main.app, headers={"X-Banido-Token": app_main.API_AUTH_TOKEN})
+
+    res = client.post(
+        "/api/speakers/confirm-batch",
+        json={
+            "video_id": 99,
+            "assignments": [{"speaker_tag": f"Voz_{i + 1}", "friend_name": name} for i, name in enumerate(friends)],
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["success"] is True
+    assert len(body["confirmed"]) == 5
+    assert body["total_samples_saved"] == 5
+    assert [s["speaker"] for s in state["data"]["segments"]] == friends
+
+    # Exatamente 1 subprocesso para os 5 amigos e 1 payload contendo os segmentos
+    assert len(subproc_calls) == 1
+    harvest_cmd, harvest_kwargs, harvest_payload = subproc_calls[0]
+    assert "--mode" in harvest_cmd and harvest_cmd[harvest_cmd.index("--mode") + 1] == "friend-batch"
+    assert harvest_kwargs["timeout"] == 480
+    assert harvest_payload is not None
+    assert len(harvest_payload["segments"]) == 5
+    assert len(harvest_payload["assignments"]) == 5
+
+    # Desfazer o lote com 5 amigos afetados -> exatamente 1 subprocesso de rebuild
+    subproc_calls.clear()
+    undo_res = client.post(
+        "/api/speakers/undo",
+        json={"video_id": 99, "receipt_id": body["receipt_id"]},
+    )
+    assert undo_res.status_code == 200
+    undo_body = undo_res.json()
+    assert undo_body["success"] is True
+    assert undo_body["restored_segments"] == 5
+    assert undo_body["rebuilt_friends"] == friends
+    assert [s["speaker"] for s in state["data"]["segments"]] == [f"Voz_{i + 1}" for i in range(5)]
+
+    assert len(subproc_calls) == 1
+    rebuild_cmd, rebuild_kwargs, _ = subproc_calls[0]
+    assert rebuild_cmd[rebuild_cmd.index("--mode") + 1] == "rebuild"
+    assert rebuild_kwargs["timeout"] == 600
+    passed_friends = [
+        rebuild_cmd[i + 1] for i, tok in enumerate(rebuild_cmd) if tok == "--friend-name" and i + 1 < len(rebuild_cmd)
+    ]
+    assert passed_friends == friends
+    for friend in friends:
+        assert (bank_dir / friend / "antiga.wav").is_file()
+        assert len(list((bank_dir / friend).glob("amostra_v99_*.wav"))) == 0
+
+
+def test_harvest_friends_batch_from_mkv_inspeciona_uma_vez_e_isola_falha_parcial(tmp_path, monkeypatch):
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
+
+    probe_calls = 0
+    clf_calls = 0
+
+    def fake_probe(path):
+        nonlocal probe_calls
+        probe_calls += 1
+        return (3, 180.0)
+
+    def fake_clf():
+        nonlocal clf_calls
+        clf_calls += 1
+        return object()
+
+    monkeypatch.setattr(vb_samples, "get_audio_stream_count_and_duration", fake_probe)
+    monkeypatch.setattr(vb, "get_classifier", fake_clf)
+    monkeypatch.setattr(
+        vb_samples,
+        "extract_embedding_for_segment",
+        lambda clf, chunk, sr: np.ones(16, dtype=np.float32),
+    )
+
+    def fake_run_silent(cmd, capture_output=True, timeout=None):
+        ss_val = cmd[cmd.index("-ss") + 1]
+        if ss_val == "20.00":
+            raise RuntimeError("falha simulada no ffmpeg para Voz_2")
+        out_path = Path(cmd[-1])
+        _write_wav(out_path, seconds=2.5)
+        return type("Res", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    monkeypatch.setattr(vb_samples, "run_silent", fake_run_silent)
+
+    mkv_path = tmp_path / "video.mkv"
+    mkv_path.write_bytes(b"mkv")
+    segs = [
+        {"start": 10.0, "end": 14.0, "speaker": "Voz_1", "cluster_tag": "Voz_1", "text": "Fala 1"},
+        {"start": 20.0, "end": 24.0, "speaker": "Voz_2", "cluster_tag": "Voz_2", "text": "Fala 2"},
+        {"start": 30.0, "end": 34.0, "speaker": "Voz_3", "cluster_tag": "Voz_3", "text": "Fala 3"},
+    ]
+
+    items = vb_samples.harvest_friends_batch_from_mkv(
+        mkv_path=mkv_path,
+        segments=segs,
+        assignments=[("Voz_1", "Kaio"), ("Voz_2", "Rafa"), ("Voz_3", "Léo")],
+        max_samples=2,
+        video_id=12,
+    )
+
+    assert probe_calls == 1
+    assert clf_calls == 1
+    assert len(items) == 3
+
+    assert items[0]["ok"] is True
+    assert items[0]["error"] is None
+    assert len(items[0]["result"]["samples_saved"]) == 1
+
+    assert items[1]["ok"] is False
+    assert "falha simulada no ffmpeg para Voz_2" in str(items[1]["error"])
+    assert items[1]["result"] == {}
+
+    assert items[2]["ok"] is True
+    assert items[2]["error"] is None
+    assert len(items[2]["result"]["samples_saved"]) == 1
+
+
+def test_confirm_batch_retorna_erro_explicado_apenas_para_participante_que_falhou(tmp_path, monkeypatch):
+    import subprocess
+    import app.worker_control as wc
+
+    obs_dir = tmp_path / "obs"
+    obs_dir.mkdir(parents=True)
+    mkv_file = obs_dir / "sessao.mkv"
+    mkv_file.write_bytes(b"mkv")
+    srt_file = obs_dir / "sessao.srt"
+
+    bank_dir = tmp_path / "vozes_amigos"
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", bank_dir)
+    monkeypatch.setattr(app_config, "OBS_RECORDINGS_DIR", obs_dir)
+    monkeypatch.setattr(voices_router, "ACTIVE_PROCESSES", {})
+    monkeypatch.setattr(voices_router, "reconcile_worker_processes", lambda: None)
+
+    state: dict[str, Any] = {
+        "id": 77,
+        "file_path": str(mkv_file),
+        "srt_path": str(srt_file),
+        "game_name": "CS2",
+        "duration_sec": 300.0,
+        "mosaic_path": "",
+        "session_context": "",
+        "data": {
+            "segments": [
+                {"start": 1.0, "end": 4.0, "text": "Oi", "speaker": "Voz_1", "cluster_tag": "Voz_1"},
+                {"start": 6.0, "end": 9.0, "text": "Bora", "speaker": "Voz_2", "cluster_tag": "Voz_2"},
+            ],
+            "speaker_samples": {},
+            "speaker_mapping": {},
+            "hype_scores": [],
+        },
+    }
+    monkeypatch.setattr(voices_router, "get_video_by_id", lambda vid: state if vid == 77 else None)
+    monkeypatch.setattr(voices_router, "format_transcript_for_ai", lambda *a, **k: "prompt")
+    monkeypatch.setattr(voices_router, "build_youtube_description", lambda *a, **k: "desc")
+    monkeypatch.setattr(
+        voices_router,
+        "save_video_result",
+        lambda video_id, game_name, duration, mosaic_path, srt_path, ai_data: state.__setitem__("data", ai_data),
+    )
+
+    def fake_run_silent_tree(cmd, **kwargs):
+        out_path = Path(cmd[cmd.index("--output-json") + 1])
+        out_path.write_text(
+            json.dumps(
+                {
+                    "items": [
+                        {
+                            "speaker_tag": "Voz_1",
+                            "friend_name": "Kaio",
+                            "ok": True,
+                            "result": {"friend": "Kaio", "samples_saved": ["amostra_v77_1.wav"]},
+                            "error": None,
+                        },
+                        {
+                            "speaker_tag": "Voz_2",
+                            "friend_name": "Rafa",
+                            "ok": False,
+                            "result": {},
+                            "error": "RuntimeError: erro ao decodificar audio",
+                        },
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(wc, "run_silent_tree", fake_run_silent_tree)
+
+    client = TestClient(app_main.app, headers={"X-Banido-Token": app_main.API_AUTH_TOKEN})
+    res = client.post(
+        "/api/speakers/confirm-batch",
+        json={
+            "video_id": 77,
+            "assignments": [
+                {"speaker_tag": "Voz_1", "friend_name": "Kaio"},
+                {"speaker_tag": "Voz_2", "friend_name": "Rafa"},
+            ],
+        },
+    )
+    assert res.status_code == 200
+    confirmed = res.json()["confirmed"]
+    assert confirmed[0]["harvest_ok"] is True
+    assert confirmed[0]["harvest_error"] is None
+    assert confirmed[1]["harvest_ok"] is False
+    assert isinstance(confirmed[1]["harvest_error"], dict)
+    assert "erro ao decodificar audio" in confirmed[1]["harvest_error"].get("technical", "")
+
+
+def test_rebuild_voice_bank_from_folders_aceita_friend_names_e_carrega_classificador_uma_vez(tmp_path, monkeypatch):
+    bank_dir = tmp_path / "vozes_amigos"
+    for name in ("Kaio", "Rafa", "Outro"):
+        _write_wav(bank_dir / name / "a1.wav", seconds=2.0)
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", bank_dir)
+    clf_calls = 0
+
+    def fake_clf():
+        nonlocal clf_calls
+        clf_calls += 1
+        return object()
+
+    monkeypatch.setattr(vb, "get_classifier", fake_clf)
+    monkeypatch.setattr(
+        vb,
+        "extract_embeddings_batch",
+        lambda clf, items, sample_rate=16000, batch_size=12, min_sec=1.0: {
+            idx: np.ones(16, dtype=np.float32) for idx, _ in items
+        },
+    )
+
+    res = vb_samples.rebuild_voice_bank_from_folders(friend_names=["Kaio", "Rafa"])
+    assert clf_calls == 1
+    assert res["rebuilt_friends"] == ["Kaio", "Rafa"]
+    assert (bank_dir / "Kaio" / "embedding.npy").is_file()
+    assert (bank_dir / "Rafa" / "embedding.npy").is_file()
+    assert not (bank_dir / "Outro" / "embedding.npy").exists()
+
+    # Lista vazia explícita não deve reconstruir o banco inteiro
+    clf_calls = 0
+    empty_res = vb_samples.rebuild_voice_bank_from_folders(friend_names=[])
+    assert clf_calls == 0
+    assert empty_res["rebuilt_friends"] == []
+
+
+def test_cli_main_suporta_friend_batch_e_rebuild_multi_amigo(tmp_path, monkeypatch):
+    import io
+    import sys
+
+    in_batch = tmp_path / "batch_in.json"
+    out_batch = tmp_path / "batch_out.json"
+    in_batch.write_text(
+        json.dumps(
+            {
+                "mkv_path": str(tmp_path / "video.mkv"),
+                "segments": [{"start": 1.0, "end": 4.0, "speaker": "Voz_1"}],
+                "assignments": [{"speaker_tag": "Voz_1", "friend_name": "Kaio"}],
+                "max_samples": 2,
+                "video_id": 5,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    captured_batch: list[dict[str, Any]] = []
+
+    def fake_batch(**kwargs):
+        captured_batch.append(kwargs)
+        return [
+            {"speaker_tag": "Voz_1", "friend_name": "Kaio", "ok": True, "result": {"samples_saved": []}, "error": None}
+        ]
+
+    monkeypatch.setattr(vb_samples, "harvest_friends_batch_from_mkv", fake_batch)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["voice_bank", "--mode", "friend-batch", "--input-json", str(in_batch), "--output-json", str(out_batch)],
+    )
+    vb._cli_main()
+
+    assert len(captured_batch) == 1
+    assert captured_batch[0]["assignments"] == [("Voz_1", "Kaio")]
+    assert captured_batch[0]["max_samples"] == 2
+    assert captured_batch[0]["video_id"] == 5
+    out_data = json.loads(out_batch.read_text(encoding="utf-8"))
+    assert len(out_data["items"]) == 1
+
+    # Modo rebuild com múltiplos --friend-name
+    captured_rebuild: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        vb_samples,
+        "rebuild_voice_bank_from_folders",
+        lambda friend_name=None, friend_names=None: (
+            captured_rebuild.append({"friend_name": friend_name, "friend_names": friend_names})
+            or {"rebuilt_friends": friend_names or [], "skipped_friends": [], "details": []}
+        ),
+    )
+    fake_out = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", fake_out)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["voice_bank", "--mode", "rebuild", "--friend-name", "Kaio", "--friend-name", "Rafa"],
+    )
+    vb._cli_main()
+    assert captured_rebuild[-1] == {"friend_name": None, "friend_names": ["Kaio", "Rafa"]}
+
+    # Modo rebuild com --input-json contendo friend_names
+    rebuild_in = tmp_path / "rebuild_in.json"
+    rebuild_in.write_text(json.dumps({"friend_names": ["Bia", "Duda"]}), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["voice_bank", "--mode", "rebuild", "--input-json", str(rebuild_in)])
+    vb._cli_main()
+    assert captured_rebuild[-1] == {"friend_name": None, "friend_names": ["Bia", "Duda"]}
+
+
+def test_voice_profile_mutations_return_scoped_plan_update_without_global_rescan(tmp_path, monkeypatch):
+    import numpy as np
+    import soundfile as sf
+    from fastapi.testclient import TestClient
+    import app.main as app_main
+    import app.routers.voices as voices_router
+    import app.voice_bank as vb
+    import app.voice_bank_cleanup as vb_cleanup
+
+    bank_dir = tmp_path / "vozes_amigos"
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", bank_dir)
+    monkeypatch.setattr(voices_router, "reconcile_worker_processes", lambda: None)
+    monkeypatch.setattr(voices_router, "ACTIVE_PROCESSES", {})
+    monkeypatch.setattr(
+        voices_router,
+        "_run_voice_rebuild_subprocess",
+        lambda friend_name=None: {"rebuilt_friends": [friend_name] if friend_name else []},
+    )
+
+    sr = 16000
+    for friend, files in [
+        ("Kaio", ["k1.wav", "k2.wav"]),
+        ("Rafa", ["r1.wav"]),
+        ("Intocado", ["i1.wav", "i2.wav"]),
+    ]:
+        fdir = bank_dir / friend
+        fdir.mkdir(parents=True, exist_ok=True)
+        for fname in files:
+            sf.write(str(fdir / fname), np.full(sr * 2, 0.1, dtype=np.float32), sr, subtype="FLOAT")
+        np.save(str(fdir / "embedding.npy"), np.ones(16, dtype=np.float32))
+        np.save(str(fdir / "embeddings_bank.npy"), np.ones((2, 16), dtype=np.float32))
+
+    sf_calls: list[str] = []
+    orig_sf_info = vb_cleanup.sf.info
+
+    def tracked_sf_info(path, *args, **kwargs):
+        sf_calls.append(str(path))
+        return orig_sf_info(path, *args, **kwargs)
+
+    plan_calls: list[str | None] = []
+    orig_plan = vb_cleanup.plan_voice_bank_cleanup
+
+    def tracked_plan(friend_name=None):
+        plan_calls.append(friend_name)
+        return orig_plan(friend_name=friend_name)
+
+    monkeypatch.setattr(vb_cleanup.sf, "info", tracked_sf_info)
+    monkeypatch.setattr(voices_router, "plan_voice_bank_cleanup", tracked_plan)
+
+    client = TestClient(app_main.app, headers={"X-Banido-Token": app_main.API_AUTH_TOKEN})
+
+    # 1. delete-samples parcial em Kaio não abre arquivos de Intocado nem Rafa
+    del_one = client.post("/api/speakers/bank/delete-samples", json={"friend_name": "Kaio", "filenames": ["k1.wav"]})
+    assert del_one.status_code == 200
+    body = del_one.json()
+    assert "plan" not in body
+    assert plan_calls == ["Kaio"]
+    assert all("Intocado" not in c and "Rafa" not in c for c in sf_calls)
+    assert body["plan_update"]["removed_friends"] == []
+    assert [f["friend"] for f in body["plan_update"]["updated_friends"]] == ["Kaio"]
+    assert body["plan_update"]["updated_friends"][0]["total_wavs"] == 1
+
+    # 2. delete-samples apagando o último .wav retorna total_wavs=0 e flags de embedding zeradas
+    sf_calls.clear()
+    plan_calls.clear()
+    del_last = client.post("/api/speakers/bank/delete-samples", json={"friend_name": "Kaio", "filenames": ["k2.wav"]})
+    assert del_last.status_code == 200
+    body = del_last.json()
+    assert plan_calls == ["Kaio"]
+    assert sf_calls == []
+    assert body["plan_update"]["removed_friends"] == []
+    assert len(body["plan_update"]["updated_friends"]) == 1
+    kaio_empty = body["plan_update"]["updated_friends"][0]
+    assert kaio_empty["friend"] == "Kaio"
+    assert kaio_empty["total_wavs"] == 0
+    assert kaio_empty["has_embedding"] is False
+    assert kaio_empty["has_prototypes_bank"] is False
+
+    # 3. rename escaneia apenas o novo nome e marca o antigo em removed_friends
+    sf_calls.clear()
+    plan_calls.clear()
+    ren_res = client.post("/api/speakers/profiles/rename", json={"old_name": "Rafa", "new_name": "Rafa Novo"})
+    assert ren_res.status_code == 200
+    body = ren_res.json()
+    assert "plan" not in body
+    assert plan_calls == ["Rafa Novo"]
+    assert all("Intocado" not in c for c in sf_calls)
+    assert body["plan_update"]["removed_friends"] == ["Rafa"]
+    assert [f["friend"] for f in body["plan_update"]["updated_friends"]] == ["Rafa Novo"]
+
+    # 4. merge escaneia apenas o destino e marca a origem em removed_friends
+    sf_calls.clear()
+    plan_calls.clear()
+    merge_res = client.post("/api/speakers/profiles/merge", json={"source_name": "Rafa Novo", "target_name": "Kaio"})
+    assert merge_res.status_code == 200
+    body = merge_res.json()
+    assert "plan" not in body
+    assert plan_calls == ["Kaio"]
+    assert all("Intocado" not in c for c in sf_calls)
+    assert body["plan_update"]["removed_friends"] == ["Rafa Novo"]
+    assert [f["friend"] for f in body["plan_update"]["updated_friends"]] == ["Kaio"]
+    assert body["plan_update"]["updated_friends"][0]["total_wavs"] == 1
+
+    # 5. delete de perfil não escaneia o disco nem chama sf.info
+    sf_calls.clear()
+    plan_calls.clear()
+    del_prof = client.delete("/api/speakers/profiles/Kaio")
+    assert del_prof.status_code == 200
+    body = del_prof.json()
+    assert "plan" not in body
+    assert plan_calls == []
+    assert sf_calls == []
+    assert body["plan_update"] == {"updated_friends": [], "removed_friends": ["Kaio"]}
+
+
+def test_frontend_apply_voice_cleanup_plan_update_merges_and_sorts():
+    import subprocess
+
+    speakers_js_path = Path(__file__).resolve().parent.parent / "app" / "static" / "js" / "speakers.js"
+    speakers_src = speakers_js_path.read_text(encoding="utf-8")
+    assert "_applyVoiceCleanupPlanUpdate" in speakers_src
+
+    node_script = (
+        f"const speakersPath = {json.dumps(str(speakers_js_path))};\n"
+        """
+const fs = require("fs");
+const vm = require("vm");
+const src = fs.readFileSync(speakersPath, "utf8");
+const ctx = {
+    voiceCleanupPlan: null,
+    voiceCleanupSelectedFriend: null,
+    document: { getElementById: () => null },
+    window: {},
+    console,
+};
+vm.createContext(ctx);
+vm.runInContext(src, ctx);
+
+// 1. Sem voiceCleanupPlan carregado deve retornar false (aciona fallback)
+if (vm.runInContext('_applyVoiceCleanupPlanUpdate({ updated_friends: [], removed_friends: ["A"] })', ctx) !== false) {
+    throw new Error("Esperava false quando voiceCleanupPlan é null");
+}
+
+// 2. Mescla atualização, remove excluído, reordena e recalcula totais
+vm.runInContext(`
+    voiceCleanupPlan = {
+        keep_max: 20,
+        total_delete_count: 5,
+        total_delete_bytes: 500,
+        friends: [
+            { friend: "Bruno", delete_count: 3, delete_bytes: 300, total_bytes: 1000 },
+            { friend: "Ana", delete_count: 2, delete_bytes: 200, total_bytes: 800 },
+            { friend: "Carlos", delete_count: 0, delete_bytes: 0, total_bytes: 800 },
+        ],
+    };
+`, ctx);
+
+const applied = vm.runInContext(`
+    _applyVoiceCleanupPlanUpdate({
+        removed_friends: ["Bruno"],
+        updated_friends: [
+            { friend: "Ana", delete_count: 0, delete_bytes: 0, total_bytes: 800 },
+            { friend: "Zeca", delete_count: 1, delete_bytes: 150, total_bytes: 400 },
+        ],
+    });
+`, ctx);
+if (applied !== true) {
+    throw new Error("Esperava true ao aplicar plan_update");
+}
+const plan = vm.runInContext("voiceCleanupPlan", ctx);
+const names = plan.friends.map(f => f.friend);
+if (JSON.stringify(names) !== JSON.stringify(["Zeca", "Ana", "Carlos"])) {
+    throw new Error("Ordem inesperada: " + JSON.stringify(names));
+}
+if (plan.total_delete_count !== 1 || plan.total_delete_bytes !== 150) {
+    throw new Error("Totais inesperados: " + JSON.stringify(plan));
+}
+"""
+    )
+    proc = subprocess.run(
+        ["node"],
+        input=node_script,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert proc.returncode == 0, f"Node falhou:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"

@@ -172,3 +172,27 @@ def test_tour_adapta_alvos_na_tela_inicial_e_respeita_setup_em_linha():
     assert "function sincronizarBotaoReabrir()" in js
     assert '$("setup-inline-card")' in js
     assert '$("how-steps")' in js
+
+
+def test_tour_foca_titulo_do_passo_e_contem_tab_no_dialogo():
+    js = _js()
+
+    mostrar_bloco = js[js.index("function mostrarPasso") : js.index("function abrirTour")]
+    assert '<h4 id="tour-step-title" tabindex="-1">' in mostrar_bloco
+    assert 'card.querySelector("#tour-step-title")?.focus()' in mostrar_bloco
+    assert 'card.querySelector(".btn-primary[data-tour]")?.focus()' not in mostrar_bloco
+    assert 'card.addEventListener("keydown", onCardKeydown)' in mostrar_bloco
+
+    focaveis_bloco = js[js.index("function focaveisNoCard") : js.index("function onCardKeydown")]
+    assert "_isFocusableVisible" in focaveis_bloco
+    assert "visivel" in focaveis_bloco
+    assert '[tabindex]:not([tabindex="-1"])' in focaveis_bloco
+
+    tab_bloco = js[js.index("function onCardKeydown") : js.index("function limparDestaque")]
+    assert 'e.key !== "Tab"' in tab_bloco
+    assert "haModalAberto()" in tab_bloco
+    assert "haHelpPopoverAberto()" in tab_bloco
+    assert "e.shiftKey" in tab_bloco
+    assert "ultimo.focus()" in tab_bloco
+    assert "primeiro.focus()" in tab_bloco
+    assert "e.preventDefault()" in tab_bloco

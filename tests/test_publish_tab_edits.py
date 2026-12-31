@@ -1,4 +1,4 @@
-"""Testes de persistência, atualização parcial e validação em tempo real da aba Publicar."""
+"""Testes de preservação do título escolhido, atualização parcial e integração da aba Publicar."""
 
 import json
 import subprocess
@@ -8,12 +8,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import config, database, main
-from app.ai.youtube import parse_chapters_text
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "app" / "static"
 
 
-def _seed_completed_video(tmp_path: Path, *, legacy: bool = False) -> tuple[int, Path]:
+def _seed_completed_video(tmp_path: Path) -> tuple[int, Path]:
     obs_dir = tmp_path / "obs"
     obs_dir.mkdir(parents=True, exist_ok=True)
     mkv = obs_dir / "2026-12-20 20-00-00.mkv"
@@ -30,7 +29,7 @@ def _seed_completed_video(tmp_path: Path, *, legacy: bool = False) -> tuple[int,
         """,
         (mkv.name, str(mkv), str(srt)),
     )
-    video_id = int(c.lastrowid)
+    video_id = int(c.lastrowid or 0)
     conn.commit()
     conn.close()
 
@@ -51,12 +50,9 @@ def _seed_completed_video(tmp_path: Path, *, legacy: bool = False) -> tuple[int,
         "highlights": [],
         "segments": [{"start": 0.0, "end": 4.0, "speaker": "Matheus", "text": "Olá pessoal"}],
         "video_info": {"width": 3840, "height": 2160, "fps": 60.0},
+        "youtube_tags_csv": "GTA V, golpe, plano errado, Grupo Banido",
+        "youtube_description": "🎮 Tentamos um golpe no GTA V e tudo deu errado em 10 segundos.\n\n00:00:00 - Abertura",
     }
-    if not legacy:
-        ai_data["youtube_tags_csv"] = "GTA V, golpe, plano errado, Grupo Banido"
-        ai_data["youtube_description"] = (
-            "🎮 Tentamos um golpe no GTA V e tudo deu errado em 10 segundos.\n\n00:00:00 - Abertura"
-        )
 
     database.save_video_result(
         video_id=video_id,
@@ -79,165 +75,13 @@ def _setup_isolated_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Test
     return TestClient(main.app, headers={"X-Banido-Token": main.API_AUTH_TOKEN})
 
 
-def test_parse_chapters_text_aceita_hhmmss_e_mmss_e_rejeita_linha_malformada():
-    parsed = parse_chapters_text("0:00 - Abertura\n\n02:15 – Preparação\n01:05:40 - Final")
-    assert parsed == [
-        {"timestamp": "00:00:00", "title": "Abertura"},
-        {"timestamp": "00:02:15", "title": "Preparação"},
-        {"timestamp": "01:05:40", "title": "Final"},
-    ]
-    assert parse_chapters_text("") == []
-
-    with pytest.raises(ValueError, match="Linha 2"):
-        parse_chapters_text("00:00:00 - Abertura\nlinha sem horario")
-
-    with pytest.raises(ValueError, match="Linha 1"):
-        parse_chapters_text("00:75:00 - Horário impossível")
-
-
-def test_patch_publish_metadata_persiste_recarrega_exporta_e_restaura_original(tmp_path, monkeypatch):
-    client = _setup_isolated_app(tmp_path, monkeypatch)
-    video_id, mkv = _seed_completed_video(tmp_path)
-
-    initial = client.get(f"/api/video/{video_id}").json()
-    orig_desc = initial["data"]["youtube_description"]
-    orig_tags = initial["data"]["youtube_tags_csv"]
-    orig_chapters = initial["data"]["chapters"]
-    orig_first_title = initial["data"]["title_options"][0]
-
-    # 1. Linha de capítulo malformada retorna 400 claro sem corromper banco
-    bad = client.patch(
-        f"/api/video/{video_id}/publish-metadata",
-        json={"chapters_text": "00:00:00 - Abertura\nsem timestamp aqui"},
-    )
-    assert bad.status_code == 400
-    assert "Linha 2" in bad.json()["detail"]
-
-    # 2. Salvar título escolhido, descrição, tags e capítulos editados
-    custom_title = "GTA V - O plano deu errado em 10 segundos!"
-    custom_desc = "Tentamos um golpe no GTA V e tudo deu errado em 10 segundos.\nDescrição editada manualmente."
-    custom_tags = "GTA V, golpe, banido studio"
-    custom_chapters = "00:00:00 - Intro editada\n00:01:30 - Plano novo\n00:04:00 - Caos total"
-
-    res = client.patch(
-        f"/api/video/{video_id}/publish-metadata",
-        json={
-            "title": custom_title,
-            "youtube_description": custom_desc,
-            "youtube_tags_csv": custom_tags,
-            "chapters_text": custom_chapters,
-        },
-    )
-    assert res.status_code == 200
-    body = res.json()
-    assert body["success"] is True
-    assert body["chosen_title"] == custom_title
-    assert body["youtube_description"] == custom_desc
-    assert body["youtube_tags_csv"] == custom_tags
-    assert body["chapters_text"] == custom_chapters
-
-    # 3. Recarregar o vídeo preserva todos os metadados editados
-    reloaded = client.get(f"/api/video/{video_id}").json()
-    assert reloaded["chosen_title"] == custom_title
-    assert reloaded["data"]["youtube_description"] == custom_desc
-    assert reloaded["data"]["youtube_tags_csv"] == custom_tags
-    assert [c["title"] for c in reloaded["data"]["chapters"]] == ["Intro editada", "Plano novo", "Caos total"]
-
-    # 4. Exportar capítulos em .txt grava no disco os capítulos editados e salvos
-    exp = client.post(f"/api/chapters/export/{video_id}")
-    assert exp.status_code == 200
-    txt_path = mkv.with_name(f"{mkv.stem} - capitulos.txt")
-    assert txt_path.exists()
-    assert txt_path.read_text(encoding="utf-8").strip() == custom_chapters
-
-    # 5. Restaurar original recupera o conteúdo gerado pela IA
-    restored = client.patch(
-        f"/api/video/{video_id}/publish-metadata",
-        json={"restore_original": True},
-    )
-    assert restored.status_code == 200
-    rbody = restored.json()
-    assert rbody["restored"] is True
-    assert rbody["chosen_title"] == orig_first_title
-    assert rbody["youtube_description"] == orig_desc
-    assert rbody["youtube_tags_csv"] == orig_tags
-    assert rbody["chapters"] == orig_chapters
-
-
-def test_restore_original_funciona_em_video_legado_sem_snapshot(tmp_path, monkeypatch):
-    client = _setup_isolated_app(tmp_path, monkeypatch)
-    video_id, _ = _seed_completed_video(tmp_path, legacy=True)
-
-    res = client.patch(f"/api/video/{video_id}/publish-metadata", json={"restore_original": True})
-    assert res.status_code == 200
-    body = res.json()
-    assert body["restored"] is True
-    assert body["chosen_title"] == "GTA V - Como planejamos o golpe e tudo deu errado"
-    assert "GTA V" in body["youtube_tags_csv"]
-    assert "Tentamos um golpe" in body["youtube_description"]
-
-
-def test_post_validate_metadata_valida_rascunho_em_tempo_real_e_get_continua_compativel(tmp_path, monkeypatch):
-    client = _setup_isolated_app(tmp_path, monkeypatch)
-    video_id, _ = _seed_completed_video(tmp_path)
-
-    # GET compatível
-    get_res = client.get(f"/api/validate-metadata/{video_id}?title=GTA%20V%20-%20Teste")
-    assert get_res.status_code == 200
-    assert get_res.json()["ok"] is True
-
-    # POST com rascunho contendo descrição > 5000, tags repetidas e capítulo fora de 00:00:00
-    bad_res = client.post(
-        f"/api/validate-metadata/{video_id}",
-        json={
-            "title": "GTA V - Teste",
-            "youtube_description": "x" * 5005,
-            "youtube_tags_csv": "GTA V, gta v",
-            "chapters_text": "00:00:10 - Atrasado\n00:01:00 - Meio",
-        },
-    )
-    assert bad_res.status_code == 200
-    bad_data = bad_res.json()
-    assert bad_data["ok"] is False
-    fields = {i["field"] for i in bad_data["issues"]}
-    assert {"descricao", "tags", "capitulos"}.issubset(fields)
-
-    # POST com linha malformada nos capítulos devolve erro claro no validador (HTTP 200)
-    syntax_res = client.post(
-        f"/api/validate-metadata/{video_id}",
-        json={
-            "title": "GTA V - Teste",
-            "youtube_description": "Tentamos um golpe no GTA V e tudo deu errado em 10 segundos.",
-            "youtube_tags_csv": "GTA V, Discord",
-            "chapters_text": "00:00:00 - Abertura\nlinha quebrada",
-        },
-    )
-    assert syntax_res.status_code == 200
-    syntax_data = syntax_res.json()
-    assert syntax_data["ok"] is False
-    assert any("Linha 2" in i["message"] for i in syntax_data["issues"] if i["field"] == "capitulos")
-
-    # POST corrigido zera todos os alertas
-    ok_res = client.post(
-        f"/api/validate-metadata/{video_id}",
-        json={
-            "title": "GTA V - Plano perfeito",
-            "youtube_description": "Tentamos um golpe no GTA V e tudo deu errado em 10 segundos.",
-            "youtube_tags_csv": "GTA V, Discord",
-            "chapters_text": "00:00:00 - Abertura\n00:01:00 - Meio\n00:02:00 - Fim",
-        },
-    )
-    assert ok_res.status_code == 200
-    assert ok_res.json() == {"ok": True, "issues": []}
-
-
-def test_edicao_de_transcricao_preserva_descricao_editada_manualmente(tmp_path, monkeypatch):
+def test_edicao_de_transcricao_preserva_descricao_manual_em_youtube_overrides(tmp_path, monkeypatch):
     client = _setup_isolated_app(tmp_path, monkeypatch)
     video_id, _ = _seed_completed_video(tmp_path)
 
     custom_desc = "Descrição manual que não deve ser sobrescrita pela legenda."
     patch_res = client.patch(
-        f"/api/video/{video_id}/publish-metadata",
+        f"/api/video/{video_id}/youtube-metadata",
         json={"youtube_description": custom_desc},
     )
     assert patch_res.status_code == 200
@@ -247,10 +91,46 @@ def test_edicao_de_transcricao_preserva_descricao_editada_manualmente(tmp_path, 
         json={"index": 0, "start": 0.0, "text": "Olá pessoal editado"},
     )
     assert edit_res.status_code == 200
-    assert edit_res.json()["youtube_description"] == custom_desc
 
     reloaded = client.get(f"/api/video/{video_id}").json()
     assert reloaded["data"]["youtube_description"] == custom_desc
+    assert reloaded["data"]["youtube_overrides_active"]["youtube_description"] is True
+
+
+def test_import_claude_response_limpa_youtube_overrides_antigos(tmp_path, monkeypatch):
+    client = _setup_isolated_app(tmp_path, monkeypatch)
+    video_id, _ = _seed_completed_video(tmp_path)
+
+    patch_res = client.patch(
+        f"/api/video/{video_id}/youtube-metadata",
+        json={"youtube_description": "Override antigo"},
+    )
+    assert patch_res.status_code == 200
+
+    claude_json = json.dumps(
+        {
+            "main_game": "GTA V",
+            "session_summary": "Nova análise do Claude.",
+            "title_options": ["GTA V - Novo título"],
+            "chapters": [
+                {"timestamp": "00:00:00", "title": "Início"},
+                {"timestamp": "00:01:00", "title": "Meio"},
+                {"timestamp": "00:02:00", "title": "Fim"},
+            ],
+            "topics": [],
+            "highlights": [],
+            "speaker_mapping": {},
+        }
+    )
+    imp_res = client.post(
+        f"/api/claude-import/{video_id}",
+        json={"claude_response": claude_json},
+    )
+    assert imp_res.status_code == 200
+
+    reloaded = client.get(f"/api/video/{video_id}").json()
+    assert reloaded["data"]["youtube_overrides_active"]["youtube_description"] is False
+    assert "Nova análise do Claude." in reloaded["data"]["youtube_description"]
 
 
 def _run_node(script: str) -> dict:
@@ -267,6 +147,7 @@ def _run_node(script: str) -> dict:
 
 
 def test_frontend_partial_updates_rename_regenerate_e_pacote():
+    utils_js = (STATIC_DIR / "js" / "utils.js").read_text(encoding="utf-8")
     processing_js = (STATIC_DIR / "js" / "processing.js").read_text(encoding="utf-8")
     titles_js = (STATIC_DIR / "js" / "titles.js").read_text(encoding="utf-8")
     pacote_js = (STATIC_DIR / "pacote.js").read_text(encoding="utf-8")
@@ -284,12 +165,17 @@ def test_frontend_partial_updates_rename_regenerate_e_pacote():
                 this.disabled = false;
                 this.hidden = false;
                 this.checked = false;
+                this.isConnected = true;
                 this.dataset = {};
                 this.style = {};
+                this.attrs = new Map();
                 this.children = [];
                 this.listeners = {};
                 this.className = "";
             }
+            setAttribute(k, v) { this.attrs.set(k, String(v)); }
+            getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+            removeAttribute(k) { this.attrs.delete(k); }
             addEventListener(t, fn) { (this.listeners[t] ||= []).push(fn); }
             dispatchEvent(ev) {
                 const target = ev.currentTarget || this;
@@ -306,6 +192,9 @@ def test_frontend_partial_updates_rename_regenerate_e_pacote():
             }
             querySelectorAll(sel) {
                 if (sel === ".title-option-item") return this.children;
+                if (sel === "button[data-title-action]") {
+                    return this.children.filter(c => c.tagName === "BUTTON" && c.dataset.titleAction);
+                }
                 return [];
             }
         }
@@ -317,16 +206,19 @@ def test_frontend_partial_updates_rename_regenerate_e_pacote():
         const titleList = getEl("title-options-list");
         const options = ["Opção 1", "Opção 2", "Opção 3"];
         options.forEach((opt, idx) => {
-            const item = new FakeEl(`opt-${idx}`, "label");
-            item.className = "title-option-item";
+            const item = new FakeEl(`opt-${idx}`, "div");
+            item.className = "radio-action-row title-option-item";
             const radio = new FakeEl(`radio-${idx}`, "input");
             radio.value = opt;
             radio.checked = idx === 2;
             const span = new FakeEl(`text-${idx}`, "span");
             span.className = "title-option-text";
             span.textContent = opt;
+            const btnShort = new FakeEl(`short-${idx}`, "button");
+            btnShort.dataset.titleAction = "shorter";
             item.appendChild(radio);
             item.appendChild(span);
+            item.appendChild(btnShort);
             titleList.appendChild(item);
         });
         getEl("custom-title-input", "input").value = "Opção 3";
@@ -335,14 +227,15 @@ def test_frontend_partial_updates_rename_regenerate_e_pacote():
         getEl("pack-chapters", "textarea");
         getEl("select-engine", "select").value = "gemini";
         getEl("btn-apply-rename", "button").textContent = "Renomear arquivo";
-        getEl("btn-save-publish", "button");
-        getEl("btn-restore-publish-original", "button");
+        getEl("btn-pack-save", "button");
+        getEl("btn-pack-reset", "button");
         getEl("pack-save-status", "span");
         getEl("pack-copy-all", "button");
 
         global.Event = class Event { constructor(type) { this.type = type; } };
         global.document = {
             getElementById: (id) => getEl(id),
+            querySelector: (sel) => (sel && sel.startsWith("#") ? getEl(sel.slice(1)) : null),
             createElement: (tag) => new FakeEl("", tag),
             createTextNode: (txt) => ({ nodeType: 3, textContent: txt }),
             querySelectorAll: (sel) => {
@@ -380,6 +273,8 @@ def test_frontend_partial_updates_rename_regenerate_e_pacote():
         };
         """
         + "\n"
+        + utils_js
+        + "\n"
         + processing_js
         + "\n"
         + titles_js
@@ -392,7 +287,7 @@ def test_frontend_partial_updates_rename_regenerate_e_pacote():
                 youtube_description: "Desc inicial",
                 youtube_tags_csv: "GTA V",
                 chapters: [{ timestamp: "00:00:00", title: "Abertura" }],
-            }, { chosenTitle: "Opção 3" });
+            });
 
             // 1. Renomear mantém título e não chama selectVideo/resetBatchCutState
             await applyRename();
@@ -414,6 +309,7 @@ def test_frontend_partial_updates_rename_regenerate_e_pacote():
                 titleInput: getEl("custom-title-input").value,
                 radio0Value: titleList.children[0].querySelector('input[type="radio"]').value,
                 radio2Checked: titleList.children[2].querySelector('input[type="radio"]').checked,
+                shortAriaLabel: titleList.children[0].querySelectorAll("button[data-title-action]")[0].getAttribute("aria-label"),
                 fetchDetailsCalls: calls.fetchDetails,
             };
 
@@ -430,7 +326,7 @@ def test_frontend_partial_updates_rename_regenerate_e_pacote():
                 dirtyBeforeTranscript,
                 descAfterTranscript,
                 statusText: getEl("pack-save-status").textContent,
-                saveBtnDisabled: getEl("btn-save-publish").disabled,
+                saveBtnDisabled: getEl("btn-pack-save").disabled,
             }));
         })();
         """
@@ -449,9 +345,10 @@ def test_frontend_partial_updates_rename_regenerate_e_pacote():
     assert out["afterRegenOther"]["titleInput"] == "Opção 3"
     assert out["afterRegenOther"]["radio0Value"] == "Opção 1 mais curta"
     assert out["afterRegenOther"]["radio2Checked"] is True
+    assert out["afterRegenOther"]["shortAriaLabel"] == "Mais curto: Opção 1 mais curta"
     assert out["afterRegenOther"]["fetchDetailsCalls"] == 0
 
     assert out["dirtyBeforeTranscript"] is True
     assert out["descAfterTranscript"] == "Desc editada manualmente"
-    assert out["statusText"] == "Alterações pendentes"
+    assert out["statusText"] == "Alterações não salvas"
     assert out["saveBtnDisabled"] is False

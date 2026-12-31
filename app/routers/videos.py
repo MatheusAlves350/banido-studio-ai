@@ -1,8 +1,9 @@
 """Rotas de status, lista de vídeos, jogos e detalhes do vídeo."""
 
-from fastapi import APIRouter
 from pathlib import Path
-from fastapi import HTTPException
+from typing import Any
+
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app.config import (
@@ -27,16 +28,17 @@ from app.database import (
     record_game_history,
     delete_game_from_history,
     update_video_game_and_context,
-    update_video_publish_metadata,
     has_video_data,
+    update_video_youtube_overrides,
+    clear_video_youtube_overrides,
 )
 from app.ai.youtube import (
+    apply_youtube_overrides,
     build_youtube_description,
     build_youtube_tags_csv,
-    format_chapters_list,
-    parse_chapters_text,
     sanitize_video_title,
     normalize_youtube_chapters,
+    parse_chapters_text,
 )
 from app.lossless_media import inspect_mkv_audio_norm
 from app.thumbnails import sanitize_thumbnails
@@ -73,6 +75,7 @@ def server_status():
                 "last_step": job["last_step"],
                 "progress_pct": job["progress_pct"],
                 "elapsed_sec": job["elapsed_sec"],
+                "eta_sec": job.get("eta_sec"),
             }
             active_jobs.append(entry)
             if vid == 0 and info.get("mode") == "normalize_batch":
@@ -159,6 +162,98 @@ def save_video_game_and_context(video_id: int, req: VideoGameContextRequest):
     }
 
 
+def _apply_effective_youtube_metadata(data: dict[str, Any], duration_sec: float | None = None) -> dict[str, bool]:
+    """Recomputa os metadados padrão da IA e aplica `youtube_overrides` por cima sem sobrescrever edições manuais."""
+    if isinstance(data.get("title_options"), list):
+        data["title_options"] = [sanitize_video_title(t) for t in data["title_options"] if str(t or "").strip()]
+    if isinstance(data.get("chapters"), list) and data["chapters"]:
+        data["chapters"] = normalize_youtube_chapters(data["chapters"], duration_sec=duration_sec)
+    data["youtube_tags_csv"] = build_youtube_tags_csv(data)
+    data["youtube_description"] = build_youtube_description(data)
+    active = apply_youtube_overrides(data)
+    data["youtube_overrides_active"] = active
+    return active
+
+
+class YoutubeMetadataPatchRequest(BaseModel):
+    youtube_description: str | None = None
+    youtube_tags_csv: str | None = None
+    chapters: list[dict[str, Any]] | None = None
+    chapters_text: str | None = None
+
+
+@router.patch("/api/video/{video_id}/youtube-metadata")
+def update_video_youtube_metadata(video_id: int, req: YoutubeMetadataPatchRequest):
+    """Persiste sobrescritas manuais de descrição, tags e capítulos em `youtube_overrides`."""
+    _ensure_not_busy(video_id, "salvar metadados deste vídeo")
+    video = get_video_by_id(video_id, include_data=True)
+    if not video or not video.get("data"):
+        raise HTTPException(status_code=404, detail="Vídeo ou dados de metadados não encontrados")
+
+    data = video["data"]
+    existing_overrides = data.get("youtube_overrides")
+    overrides: dict[str, Any] = dict(existing_overrides) if isinstance(existing_overrides, dict) else {}
+
+    if req.youtube_description is not None:
+        overrides["youtube_description"] = req.youtube_description
+    if req.youtube_tags_csv is not None:
+        overrides["youtube_tags_csv"] = req.youtube_tags_csv
+    if req.chapters is not None:
+        cleaned_chapters: list[dict[str, str]] = []
+        for item in req.chapters:
+            if not isinstance(item, dict):
+                continue
+            ts = str(item.get("timestamp") or item.get("time") or "").strip()
+            title = str(item.get("title") or item.get("name") or "").strip()
+            if ts and title:
+                cleaned_chapters.append({"timestamp": ts, "title": title})
+        overrides["chapters"] = cleaned_chapters
+    elif req.chapters_text is not None:
+        parsed_chapters, invalid_lines = parse_chapters_text(req.chapters_text)
+        if invalid_lines:
+            raise HTTPException(
+                status_code=400,
+                detail=f'Linha de capítulo inválida: "{invalid_lines[0]}". Use o formato 00:00:00 - Título ou 00:00 - Título.',
+            )
+        overrides["chapters"] = parsed_chapters
+
+    if not update_video_youtube_overrides(video_id, overrides):
+        raise HTTPException(status_code=500, detail="Não foi possível salvar os metadados no banco de dados.")
+
+    data["youtube_overrides"] = overrides
+    active = _apply_effective_youtube_metadata(data, duration_sec=video.get("duration_sec"))
+    return {
+        "success": True,
+        "youtube_description": data.get("youtube_description", ""),
+        "youtube_tags_csv": data.get("youtube_tags_csv", ""),
+        "chapters": data.get("chapters", []),
+        "youtube_overrides_active": active,
+    }
+
+
+@router.delete("/api/video/{video_id}/youtube-metadata")
+def reset_video_youtube_metadata(video_id: int):
+    """Remove `youtube_overrides` e devolve os metadados recomputados a partir da saída original da IA."""
+    _ensure_not_busy(video_id, "restaurar metadados deste vídeo")
+    video = get_video_by_id(video_id, include_data=True)
+    if not video or not video.get("data"):
+        raise HTTPException(status_code=404, detail="Vídeo ou dados de metadados não encontrados")
+
+    if not clear_video_youtube_overrides(video_id):
+        raise HTTPException(status_code=500, detail="Não foi possível restaurar os metadados no banco de dados.")
+
+    data = video["data"]
+    data.pop("youtube_overrides", None)
+    active = _apply_effective_youtube_metadata(data, duration_sec=video.get("duration_sec"))
+    return {
+        "success": True,
+        "youtube_description": data.get("youtube_description", ""),
+        "youtube_tags_csv": data.get("youtube_tags_csv", ""),
+        "chapters": data.get("chapters", []),
+        "youtube_overrides_active": active,
+    }
+
+
 @router.get("/api/video/{video_id}")
 def get_video_details(video_id: int, include_data: bool = True):
     reconcile_worker_processes()
@@ -195,140 +290,11 @@ def get_video_details(video_id: int, include_data: bool = True):
         except Exception:
             pass
 
-    # Garantir que descrição, capítulos (regra 00:00:00 do YouTube), tags e títulos sigam sempre o formato mais recente,
-    # preservando campos editados manualmente pelo usuário na aba Publicar.
+    # Garantir que descrição, capítulos (regra 00:00:00 do YouTube), tags e títulos sigam sempre o formato mais recente
+    # preservando eventuais sobrescritas manuais salvas em youtube_overrides
     data = video.get("data")
     if include_data and isinstance(data, dict) and data:
-        edited_fields = set(data.get("publish_edited_fields") or [])
-        if isinstance(data.get("title_options"), list):
-            data["title_options"] = [sanitize_video_title(t) for t in data["title_options"] if str(t or "").strip()]
-        if "chapters" not in edited_fields and isinstance(data.get("chapters"), list) and data["chapters"]:
-            data["chapters"] = normalize_youtube_chapters(data["chapters"], duration_sec=video.get("duration_sec"))
-        if "youtube_tags_csv" not in edited_fields:
-            data["youtube_tags_csv"] = build_youtube_tags_csv(data)
-        if "youtube_description" not in edited_fields:
-            data["youtube_description"] = build_youtube_description(data)
+        _apply_effective_youtube_metadata(data, duration_sec=video.get("duration_sec"))
         if "thumbnails" in data:
             data["thumbnails"] = sanitize_thumbnails(data.get("thumbnails"))
     return video
-
-
-class PublishMetadataUpdateRequest(BaseModel):
-    title: str | None = None
-    youtube_description: str | None = None
-    youtube_tags_csv: str | None = None
-    chapters_text: str | None = None
-    chapters: list[dict[str, str]] | None = None
-    restore_original: bool = False
-
-
-def _build_publish_original_snapshot(video: dict, ai_data: dict) -> dict:
-    """Monta cópia original gerada pela IA para restauração segura (inclusive em vídeos legados)."""
-    existing = ai_data.get("publish_original")
-    if isinstance(existing, dict) and existing:
-        return {
-            "title": str(existing.get("title") or ""),
-            "youtube_description": str(existing.get("youtube_description") or ""),
-            "youtube_tags_csv": str(existing.get("youtube_tags_csv") or ""),
-            "chapters": list(existing.get("chapters") or []),
-        }
-    title_options = [sanitize_video_title(t) for t in (ai_data.get("title_options") or []) if str(t or "").strip()]
-    base_data = dict(ai_data)
-    base_data.pop("publish_edited_fields", None)
-    norm_chapters = (
-        normalize_youtube_chapters(base_data.get("chapters") or [], duration_sec=video.get("duration_sec"))
-        if base_data.get("chapters")
-        else []
-    )
-    base_data["chapters"] = norm_chapters
-    base_tags = build_youtube_tags_csv(base_data)
-    base_data["youtube_tags_csv"] = base_tags
-    base_desc = build_youtube_description(base_data)
-    return {
-        "title": title_options[0] if title_options else "",
-        "youtube_description": base_desc,
-        "youtube_tags_csv": base_tags,
-        "chapters": norm_chapters,
-    }
-
-
-@router.patch("/api/video/{video_id}/publish-metadata")
-def update_publish_metadata(video_id: int, req: PublishMetadataUpdateRequest):
-    """Persiste edições da aba Publicar (título, descrição, tags e capítulos) ou restaura o original da IA."""
-    _ensure_not_busy(video_id, "salvar metadados de publicação deste vídeo")
-    video = get_video_by_id(video_id, include_data=True)
-    if not video or not video.get("data"):
-        raise HTTPException(status_code=404, detail="Dados de publicação não encontrados para este vídeo.")
-
-    ai_data = dict(video["data"])
-    original = _build_publish_original_snapshot(video, ai_data)
-    if not isinstance(ai_data.get("publish_original"), dict) or not ai_data.get("publish_original"):
-        ai_data["publish_original"] = original
-
-    if req.restore_original:
-        restored_title = str(original.get("title") or "")
-        restored_desc = str(original.get("youtube_description") or "")
-        restored_tags = str(original.get("youtube_tags_csv") or "")
-        restored_chapters = list(original.get("chapters") or [])
-        ai_data["youtube_description"] = restored_desc
-        ai_data["youtube_tags_csv"] = restored_tags
-        ai_data["chapters"] = restored_chapters
-        ai_data.pop("publish_edited_fields", None)
-        update_video_publish_metadata(video_id, ai_data=ai_data, chosen_title=restored_title)
-        return {
-            "success": True,
-            "restored": True,
-            "chosen_title": restored_title,
-            "youtube_description": restored_desc,
-            "youtube_tags_csv": restored_tags,
-            "chapters": restored_chapters,
-            "chapters_text": format_chapters_list(restored_chapters),
-        }
-
-    edited_fields = set(ai_data.get("publish_edited_fields") or [])
-    new_chosen_title: str | None = None
-    if req.title is not None:
-        new_chosen_title = req.title.strip()
-
-    if req.youtube_description is not None:
-        ai_data["youtube_description"] = req.youtube_description
-        edited_fields.add("youtube_description")
-
-    if req.youtube_tags_csv is not None:
-        ai_data["youtube_tags_csv"] = req.youtube_tags_csv
-        edited_fields.add("youtube_tags_csv")
-
-    if req.chapters_text is not None:
-        try:
-            parsed_chapters = parse_chapters_text(req.chapters_text)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        ai_data["chapters"] = parsed_chapters
-        edited_fields.add("chapters")
-    elif req.chapters is not None:
-        normalized_input: list[dict[str, str]] = []
-        for idx, ch in enumerate(req.chapters, start=1):
-            ts = str(ch.get("timestamp") or "").strip()
-            ch_title = str(ch.get("title") or "").strip()
-            try:
-                parsed_one = parse_chapters_text(f"{ts} - {ch_title}")
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc).replace("Linha 1 ", f"Linha {idx} ")) from exc
-            normalized_input.extend(parsed_one)
-        ai_data["chapters"] = normalized_input
-        edited_fields.add("chapters")
-
-    ai_data["publish_edited_fields"] = sorted(edited_fields)
-    update_video_publish_metadata(video_id, ai_data=ai_data, chosen_title=new_chosen_title)
-
-    final_title = new_chosen_title if new_chosen_title is not None else str(video.get("chosen_title") or "")
-    final_chapters = ai_data.get("chapters") or []
-    return {
-        "success": True,
-        "restored": False,
-        "chosen_title": final_title,
-        "youtube_description": str(ai_data.get("youtube_description") or ""),
-        "youtube_tags_csv": str(ai_data.get("youtube_tags_csv") or ""),
-        "chapters": final_chapters,
-        "chapters_text": format_chapters_list(final_chapters),
-    }

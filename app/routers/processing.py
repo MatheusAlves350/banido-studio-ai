@@ -6,6 +6,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from pydantic import BaseModel
 
+from app import updater
 from app.config import OBS_RECORDINGS_DIR, TEMP_DIR, LOGS_DIR, VENV_PYTHON
 from app.database import (
     sync_obs_videos,
@@ -124,6 +125,11 @@ def normalize_all_videos_audio():
 
 def _start_normalize_batch_locked():
     reconcile_worker_processes()
+    if updater.is_update_in_progress():
+        raise HTTPException(
+            status_code=409,
+            detail="Há uma atualização em andamento. Aguarde a atualização terminar antes de iniciar a normalização em lote.",
+        )
     if 0 in ACTIVE_PROCESSES:
         existing = ACTIVE_PROCESSES[0]
         return {

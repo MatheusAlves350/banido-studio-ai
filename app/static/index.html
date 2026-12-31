@@ -86,7 +86,7 @@
                         <button type="button" class="help" popovertarget="help-voice-cleanup-sidebar" popovertargetaction="toggle" interestfor="help-voice-cleanup-sidebar" aria-label="Mais sobre limpar amostras antigas" aria-expanded="false">?</button>
                         <div id="help-voice-cleanup-sidebar" class="help-popover" popover="hint" role="tooltip">Mostra e permite remover amostras de áudio antigas ou curtas de cada amigo, liberando espaço sem perder o reconhecimento.</div>
                     </div>
-                    <div id="batch-audio-status" class="batch-status" style="display: none;"></div>
+                    <div id="batch-audio-status" class="batch-status" role="status" aria-atomic="true" style="display: none;"></div>
                 </details>
             </div>
         </aside>
@@ -429,6 +429,22 @@
                                             </select>
                                         </div>
                                     </div>
+                                    <div class="cut-naming-row">
+                                        <label class="cut-pattern-field" for="select-name-pattern">
+                                            <span>Padrão de nome</span>
+                                            <select id="select-name-pattern">
+                                                <option value="padrao" selected>Data - Corte - Título</option>
+                                                <option value="titulo_primeiro">Título - Data</option>
+                                                <option value="titulo_tempo">Título (início)</option>
+                                            </select>
+                                        </label>
+                                        <div class="check-line" id="group-subfolder-line">
+                                            <label class="check-row" for="chk-group-subfolder">
+                                                <input type="checkbox" id="chk-group-subfolder">
+                                                <span>Organizar em subpasta da gravação</span>
+                                            </label>
+                                        </div>
+                                    </div>
                                     <div class="cut-checks-row">
                                         <div class="check-line" id="keep-all-tracks-line">
                                             <label class="check-row" for="chk-keep-all-tracks">
@@ -447,6 +463,7 @@
                                             <div id="help-exact-cut" class="help-popover" popover="hint" role="tooltip">Refaz a imagem do corte para começar exatamente no segundo escolhido. Em 16:9, deixar desmarcado mantém a qualidade original sem recodificar (-c:v copy). Em 9:16, o corte exato é aplicado automaticamente.</div>
                                         </div>
                                     </div>
+                                    <div class="cut-filename-preview" id="cut-filename-preview" aria-live="polite"></div>
                                     <span class="field-hint" id="cut-options-hint">Em 16:9 MKV sem corte exato, o vídeo é copiado sem perda de qualidade e pode começar 1 ou 2 segundos antes (no quadro-chave anterior).</span>
                                 </div>
                                 <div class="manual-cut-bar batch-cut-bar">
@@ -454,6 +471,10 @@
                                     <button type="button" id="btn-batch-select-all" class="btn-secondary btn-sm">Selecionar todos</button>
                                     <button type="button" id="btn-batch-export" class="btn-secondary btn-sm" disabled>Exportar selecionados (0)</button>
                                     <button type="button" id="btn-batch-cancel" class="btn-secondary btn-sm" hidden>Cancelar fila</button>
+                                </div>
+                                <div class="batch-active-notice" id="batch-active-notice" role="status" hidden>
+                                    <span class="batch-active-notice-text" id="batch-active-notice-text"></span>
+                                    <button type="button" id="btn-batch-goto-video" class="btn-secondary btn-sm">Ver gravação</button>
                                 </div>
                                 <p class="field-hint" id="batch-cut-status" role="status"></p>
                                 <ul class="batch-cut-list" id="batch-cut-list"></ul>
@@ -464,29 +485,26 @@
                         <!-- ABA: PUBLICAR -->
                         <div class="tab-panel" role="tabpanel" id="tab-publicar" aria-labelledby="tab-btn-publicar" hidden="until-found">
                             <section class="card pack">
-                                <div class="card-title-group pack-header-group">
-                                    <div class="pack-header-title">
-                                        <h3>Tudo para publicar no YouTube</h3>
-                                        <span class="tag-badge is-ok" id="pack-save-status" role="status">Salvo no vídeo</span>
-                                    </div>
-                                    <div class="copy-anchor pack-header-actions">
-                                        <button type="button" id="btn-restore-publish-original" class="btn-secondary">Restaurar original</button>
-                                        <button type="button" id="btn-save-publish" class="btn-secondary" disabled>Salvar alterações</button>
-                                        <button type="button" id="pack-copy-all" class="btn-primary">Copiar tudo</button>
+                                <div class="card-title-group pack-header">
+                                    <h3>Tudo para publicar no YouTube</h3>
+                                    <div class="pack-header-actions">
+                                        <span id="pack-save-status" class="pack-save-status" role="status" aria-live="polite" hidden></span>
+                                        <button type="button" id="btn-pack-reset" class="btn-ghost btn-sm" disabled>Restaurar padrão da IA</button>
+                                        <button type="button" id="btn-pack-save" class="btn-secondary" disabled>Salvar alterações</button>
+                                        <div class="copy-anchor"><button type="button" id="pack-copy-all" class="btn-primary">Copiar tudo</button></div>
                                     </div>
                                 </div>
                                 <p class="section-desc">Cada bloco tem o seu botão de copiar. A ordem é a do formulário do YouTube Studio: título, descrição e tags. O programa não envia nada para lugar nenhum: a publicação é feita por você.</p>
-                                <p id="pack-save-feedback" class="inline-feedback" role="status" hidden></p>
                                 <div id="yt-validation" class="validation-box" role="status" hidden></div>
                                 <p id="pack-empty" class="section-desc" hidden>Este vídeo ainda não tem título, descrição e capítulos. Processe o vídeo primeiro.</p>
                             </section>
                             <section class="card pack-block">
                                 <div class="card-title-group">
-                                    <h3>Título</h3>
+                                    <h3 id="title-options-heading">Título</h3>
                                     <span class="tag-badge" id="pack-title-count">0 / 100</span>
                                 </div>
                                 <p class="section-desc">Escolha uma sugestão ou escreva o seu título. Ao renomear, o arquivo do vídeo e a legenda (.srt) mantêm a data da gravação no começo.</p>
-                                <div class="title-options-list" id="title-options-list"></div>
+                                <div class="title-options-list" id="title-options-list" role="radiogroup" aria-labelledby="title-options-heading"></div>
                                 <p id="title-regen-status" class="field-hint" role="status"></p>
                                 <div class="pack-title-editor">
                                     <label class="sr-only" for="custom-title-input">Título personalizado</label>
@@ -500,7 +518,10 @@
                             </section>
                             <section class="card pack-block">
                                 <div class="card-title-group">
-                                    <h3>Descrição</h3>
+                                    <div class="pack-heading-group">
+                                        <h3>Descrição</h3>
+                                        <span id="pack-desc-edited" class="pack-edited-badge" hidden>Editado</span>
+                                    </div>
                                     <span class="tag-badge" id="pack-desc-count">0 / 5.000</span>
                                 </div>
                                 <p class="section-desc">Já inclui o resumo, a ficha técnica e os capítulos com horário.</p>
@@ -509,7 +530,10 @@
                             </section>
                             <section class="card pack-block">
                                 <div class="card-title-group">
-                                    <h3>Tags</h3>
+                                    <div class="pack-heading-group">
+                                        <h3>Tags</h3>
+                                        <span id="pack-tags-edited" class="pack-edited-badge" hidden>Editado</span>
+                                    </div>
                                     <span class="tag-badge" id="pack-tags-count">0 / 500</span>
                                 </div>
                                 <textarea id="pack-tags" rows="2" aria-label="Tags"></textarea>
@@ -517,7 +541,10 @@
                             </section>
                             <section class="card pack-block">
                                 <div class="card-title-group">
-                                    <h3>Capítulos</h3>
+                                    <div class="pack-heading-group">
+                                        <h3>Capítulos</h3>
+                                        <span id="pack-chapters-edited" class="pack-edited-badge" hidden>Editado</span>
+                                    </div>
                                     <span class="tag-badge" id="pack-chapters-count">0 capítulos</span>
                                 </div>
                                 <p class="section-desc">Só os capítulos, para quem prefere colar separado. O primeiro precisa começar em 00:00:00 e o YouTube exige pelo menos 3.</p>
@@ -529,12 +556,12 @@
                             </section>
                             <section class="card pack-block" id="thumbnail-card">
                                 <div class="card-title-group">
-                                    <h3>Sugestão de miniatura</h3>
+                                    <h3 id="thumbnail-texts-heading">Sugestão de miniatura</h3>
                                     <button type="button" id="btn-suggest-thumbnails" class="btn-secondary">Sugerir miniaturas</button>
                                 </div>
                                 <p class="section-desc">Separa de 3 a 5 quadros nítidos dos momentos mais agitados (1280x720, prontos para o YouTube) e sugere dois textos curtos de chamada. Escolha, baixe e monte a capa no editor que preferir.</p>
                                 <span id="thumbnail-status" class="field-hint" role="status"></span>
-                                <div id="thumbnail-texts" class="thumbnail-texts"></div>
+                                <div id="thumbnail-texts" class="thumbnail-texts" role="radiogroup" aria-labelledby="thumbnail-texts-heading"></div>
                                 <div id="thumbnail-grid" class="thumbnail-grid"></div>
                             </section>
                         </div>
@@ -556,10 +583,9 @@
                                     </div>
                                 </div>
                                 <p class="section-desc">Ache aquela frase ou piada, ouça o trecho na hora e corrija texto ou quem falou: o arquivo .srt ao lado do vídeo é refeito e dá para desfazer.</p>
-                                <div id="glossary-suggestions" class="field-hint" style="display: none;"></div>
                                 <div id="transcript-explorer-body" class="transcript-explorer-body">
                                     <div class="transcript-search-bar">
-                                        <label class="sr-only" for="transcript-search-input">Buscar na legenda</label>
+                                        <label class="sr-only" for="transcript-search-input">Buscar ou localizar na legenda</label>
                                         <input type="search" id="transcript-search-input" placeholder="Digite uma palavra ou frase">
                                         <label class="sr-only" for="transcript-speaker-filter">Filtrar por pessoa</label>
                                         <select id="transcript-speaker-filter">
@@ -569,7 +595,28 @@
                                             <input type="checkbox" id="transcript-overlap-only">
                                             <span>Só sobrepostas</span>
                                         </label>
-                                        <span id="transcript-match-count" class="field-hint"></span>
+                                        <button type="button" id="btn-toggle-transcript-replace" class="btn-secondary btn-sm" aria-pressed="false" aria-expanded="false" aria-controls="transcript-replace-row">Substituir</button>
+                                        <span id="transcript-match-count" class="field-hint transcript-match-count" role="status" aria-atomic="true"></span>
+                                    </div>
+                                    <div id="transcript-replace-row" class="transcript-replace-bar" hidden>
+                                        <label class="sr-only" for="transcript-replace-input">Substituir por</label>
+                                        <input type="text" id="transcript-replace-input" placeholder="Substituir por" maxlength="1000">
+                                        <label class="check-row transcript-replace-option" for="transcript-replace-whole-word">
+                                            <input type="checkbox" id="transcript-replace-whole-word">
+                                            <span>Palavra inteira</span>
+                                        </label>
+                                        <label class="check-row transcript-replace-option" for="transcript-replace-case">
+                                            <input type="checkbox" id="transcript-replace-case">
+                                            <span>Diferenciar maiúsculas</span>
+                                        </label>
+                                        <div class="transcript-replace-actions">
+                                            <button type="button" id="btn-transcript-replace-all" class="btn-primary btn-sm" disabled>Substituir tudo</button>
+                                            <button type="button" id="btn-transcript-replace-close" class="btn-secondary btn-sm">Fechar</button>
+                                        </div>
+                                    </div>
+                                    <div id="transcript-feedback-strip" class="transcript-feedback-strip" hidden>
+                                        <div id="glossary-suggestions" class="transcript-glossary-suggestions" style="display: none;"></div>
+                                        <button type="button" id="btn-transcript-undo-batch" class="btn-secondary btn-sm" hidden>Desfazer último lote</button>
                                     </div>
                                     <div id="transcript-audio-bar" class="transcript-audio-bar" hidden>
                                         <span id="transcript-audio-label" class="transcript-audio-label"></span>
@@ -614,7 +661,7 @@
                                     </div>
                                     <div class="claude-import-area">
                                         <label class="sr-only" for="claude-response-input">Resposta do Claude</label>
-                                        <textarea id="claude-response-input" rows="4" placeholder="Cole aqui a resposta do Claude (o bloco JSON inteiro)"></textarea>
+                                        <textarea id="claude-response-input" rows="4" placeholder="Cole aqui a resposta completa do Claude"></textarea>
                                         <button type="button" id="btn-import-claude-response" class="btn-primary">2. Aplicar resposta</button>
                                         <p id="claude-import-feedback" class="inline-feedback" role="status" hidden></p>
                                     </div>
@@ -770,7 +817,7 @@
                         <span class="form-label">Avisos ao terminar</span>
                         <small>O Windows mostra um aviso quando o processamento termina ou falha, e o PC não entra em suspensão enquanto processa. Se quiser, o aviso também chega em um canal do Discord.</small>
                         <div class="form-sub">
-                            <label for="input-discord-webhook">Link do webhook do Discord <span class="optional">(opcional)</span></label>
+                            <label for="input-discord-webhook">Link de avisos do Discord <span class="optional">(opcional)</span></label>
                             <div class="key-row">
                                 <input type="password" id="input-discord-webhook" placeholder="https://discord.com/api/webhooks/..." autocomplete="off">
                                 <button type="button" id="btn-clear-discord-webhook" class="btn-secondary" style="display: none;" title="Remover o link salvo">Remover</button>
@@ -786,13 +833,13 @@
                     <div class="form-group form-group-sep">
                         <label for="input-glossary">Glossário do grupo <span class="optional">(opcional)</span></label>
                         <textarea id="input-glossary" rows="6" placeholder="Um termo por linha, com a grafia certa. Ex.: nome de personagem, apelido, gíria do grupo"></textarea>
-                        <small id="glossary-feedback" role="status">Ajuda o Whisper a escrever esses nomes certo na próxima transcrição.</small>
+                        <small id="glossary-feedback" role="status">Ajuda o programa a escrever esses nomes certo na próxima transcrição.</small>
                     </div>
                 </div>
 
                 <!-- ABA 3: PASTAS E TRANSCRIÇÃO (.env) -->
                 <div class="settings-tab-panel" role="tabpanel" id="settings-panel-env" aria-labelledby="settings-tab-btn-env" hidden>
-                    <p class="setup-intro">Aqui você muda pastas, identidade, modelo de transcrição e opções do arquivo <code>.env</code>. Alterações nesta aba exigem reiniciar o programa para entrar em vigor.</p>
+                    <p class="setup-intro">Aqui você muda pastas, identidade, modelo de transcrição e opções avançadas do programa. Alterações nesta aba exigem reiniciar o programa para entrar em vigor.</p>
                     <div class="form-group">
                         <span class="form-label">Pastas em uso</span>
                         <div id="instance-paths-info" class="paths-info">Carregando...</div>
@@ -811,7 +858,10 @@
                     <p class="ui-text-small">Uma cópia automática é feita a cada 7 dias ao abrir o programa (as 4 últimas são mantidas).</p>
                     <div class="form-group">
                         <label for="backup-folder-input">Pasta dos backups (de preferência em outro disco)</label>
-                        <input type="text" id="backup-folder-input" placeholder="Ex.: E:\Backups\BanidoStudio" autocomplete="off">
+                        <div class="setup-row">
+                            <input type="text" id="backup-folder-input" placeholder="Ex.: E:\Backups\BanidoStudio" autocomplete="off">
+                            <button type="button" id="backup-pick-folder" class="btn-secondary ui-nowrap" hidden>Escolher pasta...</button>
+                        </div>
                     </div>
                     <div class="ui-row-wrap settings-backup-actions">
                         <button type="button" id="backup-create" class="btn-secondary">Fazer backup agora</button>

@@ -1,53 +1,68 @@
-// Pacote de publicação (E2): título, descrição, tags e capítulos em blocos, cada um com botão de copiar.
-// A publicação continua manual: nada é enviado a lugar nenhum.
+// Pacote de publicação (E2): título, descrição, tags e capítulos em blocos editáveis, cada um com botão de copiar.
+// A publicação continua manual: nada é enviado para APIs externas do YouTube.
 (function () {
     "use strict";
 
     const LIMITS = { title: 100, desc: 5000, tags: 500 };
-    let pack = { desc: "", tags: "", chapters: [] };
-    let saved = { title: "", desc: "", tags: "", chapters: "" };
+    let savedPack = { desc: "", tags: "", chapters: "" };
+    let overridesActive = { youtube_description: false, youtube_tags_csv: false, chapters: false };
+    let hasLoadedData = false;
     let isSaving = false;
+    let justSaved = false;
 
     function $(id) { return document.getElementById(id); }
     function fmt(n) { return Number(n).toLocaleString("pt-BR"); }
 
-    function chaptersTextFromList(list) {
-        return (list || [])
+    function formatChapters(chapters) {
+        return (Array.isArray(chapters) ? chapters : [])
             .map(c => `${c.timestamp || c.time || "00:00:00"} - ${c.title || c.name || "Capítulo"}`)
             .join("\n");
-    }
-
-    function countChapterLines(text) {
-        return String(text || "")
-            .split(/\r?\n/)
-            .filter(line => line.trim().length > 0)
-            .length;
     }
 
     function currentTitle() {
         return ($("custom-title-input")?.value || "").trim();
     }
 
+    function currentDesc() {
+        const el = $("pack-desc");
+        return el ? el.value : savedPack.desc;
+    }
+
+    function currentTags() {
+        const el = $("pack-tags");
+        return el ? el.value : savedPack.tags;
+    }
+
+    function currentChapters() {
+        const el = $("pack-chapters");
+        return el ? el.value : savedPack.chapters;
+    }
+
+    function countChapterLines(text) {
+        return String(text || "")
+            .split(/\r?\n/)
+            .map(line => line.trim())
+            .filter(Boolean).length;
+    }
+
     function values() {
-        const descEl = $("pack-desc");
-        const tagsEl = $("pack-tags");
-        const chaptersEl = $("pack-chapters");
         return {
             title: currentTitle(),
-            desc: descEl ? descEl.value : pack.desc,
-            tags: tagsEl ? tagsEl.value : pack.tags,
-            chapters: chaptersEl ? chaptersEl.value : chaptersTextFromList(pack.chapters),
+            desc: currentDesc(),
+            tags: currentTags(),
+            chapters: currentChapters(),
         };
     }
 
+    function isFieldDirty(field) {
+        if (field === "desc") return currentDesc() !== savedPack.desc;
+        if (field === "tags") return currentTags() !== savedPack.tags;
+        if (field === "chapters") return currentChapters() !== savedPack.chapters;
+        return false;
+    }
+
     function isDirty() {
-        const v = values();
-        return (
-            v.title !== saved.title ||
-            v.desc !== saved.desc ||
-            v.tags !== saved.tags ||
-            v.chapters !== saved.chapters
-        );
+        return isFieldDirty("desc") || isFieldDirty("tags") || isFieldDirty("chapters");
     }
 
     function syncTitleRadios(titleVal) {
@@ -57,21 +72,12 @@
         });
     }
 
-    function updateSaveStatusUI(customText) {
-        const badgeEl = $("pack-save-status");
-        const saveBtn = $("btn-save-publish");
-        const restoreBtn = $("btn-restore-publish-original");
-        const dirty = isDirty();
-        if (saveBtn) saveBtn.disabled = isSaving || !dirty;
-        if (restoreBtn) restoreBtn.disabled = isSaving;
-        if (!badgeEl) return;
-        const status = isSaving ? "accent" : (dirty ? "warn" : "ok");
-        const text = customText || (isSaving ? "Salvando..." : (dirty ? "Alterações pendentes" : "Salvo no vídeo"));
-        if (typeof updateStatusBadge === "function") {
-            updateStatusBadge(badgeEl, { status, text });
-        } else {
-            badgeEl.textContent = text;
-        }
+    function hasAnyOverride() {
+        return Boolean(
+            overridesActive.youtube_description ||
+            overridesActive.youtube_tags_csv ||
+            overridesActive.chapters
+        );
     }
 
     function badge(id, len, limit, unit) {
@@ -90,7 +96,52 @@
         updateStatusBadge(el, { status, text, statusLabel });
     }
 
-    function refresh() {
+    function updateEditState() {
+        const descEdited = $("pack-desc-edited");
+        if (descEdited) descEdited.hidden = !(overridesActive.youtube_description || isFieldDirty("desc"));
+        const tagsEdited = $("pack-tags-edited");
+        if (tagsEdited) tagsEdited.hidden = !(overridesActive.youtube_tags_csv || isFieldDirty("tags"));
+        const chaptersEdited = $("pack-chapters-edited");
+        if (chaptersEdited) chaptersEdited.hidden = !(overridesActive.chapters || isFieldDirty("chapters"));
+
+        const dirty = isDirty();
+        const custom = hasAnyOverride();
+        const statusEl = $("pack-save-status");
+        if (statusEl) {
+            if (!hasLoadedData) {
+                statusEl.hidden = true;
+                statusEl.textContent = "";
+                statusEl.className = "pack-save-status";
+            } else if (isSaving) {
+                statusEl.hidden = false;
+                statusEl.textContent = "Salvando...";
+                statusEl.className = "pack-save-status is-saving";
+            } else if (dirty) {
+                statusEl.hidden = false;
+                statusEl.textContent = "Alterações não salvas";
+                statusEl.className = "pack-save-status is-dirty";
+            } else if (justSaved) {
+                statusEl.hidden = false;
+                statusEl.textContent = "Salvo";
+                statusEl.className = "pack-save-status is-saved";
+            } else if (custom) {
+                statusEl.hidden = false;
+                statusEl.textContent = "Personalizado";
+                statusEl.className = "pack-save-status is-custom";
+            } else {
+                statusEl.hidden = false;
+                statusEl.textContent = "Salvo";
+                statusEl.className = "pack-save-status is-saved";
+            }
+        }
+
+        const saveBtn = $("btn-pack-save");
+        if (saveBtn) saveBtn.disabled = !hasLoadedData || isSaving || !dirty;
+        const resetBtn = $("btn-pack-reset");
+        if (resetBtn) resetBtn.disabled = !hasLoadedData || isSaving || (!dirty && !custom);
+    }
+
+    function refreshCountersAndState() {
         const v = values();
         badge("pack-title-count", v.title.length, LIMITS.title);
         badge("pack-desc-count", v.desc.length, LIMITS.desc);
@@ -108,16 +159,138 @@
         }
         const emptyEl = $("pack-empty");
         if (emptyEl) emptyEl.hidden = Boolean(v.title || v.desc || v.tags || n);
-        updateSaveStatusUI();
+        updateEditState();
     }
 
-    function syncFieldsToDom(v) {
+    function syncFieldsFromSaved() {
         const descEl = $("pack-desc");
-        if (descEl) descEl.value = v.desc;
+        if (descEl) descEl.value = savedPack.desc;
         const tagsEl = $("pack-tags");
-        if (tagsEl) tagsEl.value = v.tags;
+        if (tagsEl) tagsEl.value = savedPack.tags;
         const chaptersEl = $("pack-chapters");
-        if (chaptersEl) chaptersEl.value = v.chapters;
+        if (chaptersEl) chaptersEl.value = savedPack.chapters;
+        refreshCountersAndState();
+    }
+
+    function onEditableInput() {
+        justSaved = false;
+        refreshCountersAndState();
+        if (typeof scheduleMetadataValidation === "function") {
+            scheduleMetadataValidation();
+        }
+    }
+
+    async function savePublishOverrides(options = {}) {
+        const videoId = typeof activeVideoId !== "undefined" ? activeVideoId : null;
+        if (!videoId || isSaving || typeof apiJson !== "function") return false;
+        const silent = Boolean(options && options.silent);
+
+        const payload = {};
+        if (isFieldDirty("desc") || overridesActive.youtube_description) {
+            payload.youtube_description = currentDesc();
+        }
+        if (isFieldDirty("tags") || overridesActive.youtube_tags_csv) {
+            payload.youtube_tags_csv = currentTags();
+        }
+        if (isFieldDirty("chapters") || overridesActive.chapters) {
+            payload.chapters_text = currentChapters();
+        }
+        if (!Object.keys(payload).length) return true;
+
+        isSaving = true;
+        updateEditState();
+        try {
+            const res = await apiJson(`/api/video/${videoId}/youtube-metadata`, {
+                method: "PATCH",
+                body: payload,
+            });
+            savedPack = {
+                desc: typeof res.youtube_description === "string" ? res.youtube_description : currentDesc(),
+                tags: typeof res.youtube_tags_csv === "string" ? res.youtube_tags_csv : currentTags(),
+                chapters: Array.isArray(res.chapters) ? formatChapters(res.chapters) : currentChapters(),
+            };
+            overridesActive = {
+                youtube_description: Boolean(res.youtube_overrides_active?.youtube_description),
+                youtube_tags_csv: Boolean(res.youtube_overrides_active?.youtube_tags_csv),
+                chapters: Boolean(res.youtube_overrides_active?.chapters),
+            };
+            justSaved = true;
+            syncFieldsFromSaved();
+            if (typeof renderChapters === "function" && Array.isArray(res.chapters)) {
+                renderChapters(res.chapters);
+            }
+            if (typeof refreshMetadataValidation === "function") {
+                refreshMetadataValidation(videoId);
+            }
+            if (!silent && typeof showToast === "function") {
+                showToast("Alterações salvas.", { kind: "ok" });
+            }
+            return true;
+        } catch (err) {
+            const msg = typeof formatApiError === "function" ? formatApiError(err) : String(err);
+            if (typeof showToast === "function") {
+                showToast("Não foi possível salvar as alterações: " + msg, { kind: "error" });
+            }
+            return false;
+        } finally {
+            isSaving = false;
+            updateEditState();
+        }
+    }
+
+    async function resetPublishOverrides() {
+        const videoId = typeof activeVideoId !== "undefined" ? activeVideoId : null;
+        if (!videoId || isSaving) return;
+
+        if (!hasAnyOverride()) {
+            justSaved = false;
+            syncFieldsFromSaved();
+            if (typeof refreshMetadataValidation === "function") {
+                refreshMetadataValidation(videoId);
+            }
+            if (typeof showToast === "function") {
+                showToast("Alterações não salvas descartadas.", { kind: "info" });
+            }
+            return;
+        }
+
+        if (typeof apiJson !== "function") return;
+        isSaving = true;
+        updateEditState();
+        try {
+            const res = await apiJson(`/api/video/${videoId}/youtube-metadata`, {
+                method: "DELETE",
+            });
+            savedPack = {
+                desc: typeof res.youtube_description === "string" ? res.youtube_description : "",
+                tags: typeof res.youtube_tags_csv === "string" ? res.youtube_tags_csv : "",
+                chapters: formatChapters(res.chapters || []),
+            };
+            overridesActive = {
+                youtube_description: false,
+                youtube_tags_csv: false,
+                chapters: false,
+            };
+            justSaved = false;
+            syncFieldsFromSaved();
+            if (typeof renderChapters === "function" && Array.isArray(res.chapters)) {
+                renderChapters(res.chapters);
+            }
+            if (typeof refreshMetadataValidation === "function") {
+                refreshMetadataValidation(videoId);
+            }
+            if (typeof showToast === "function") {
+                showToast("Padrão da IA restaurado.", { kind: "ok" });
+            }
+        } catch (err) {
+            const msg = typeof formatApiError === "function" ? formatApiError(err) : String(err);
+            if (typeof showToast === "function") {
+                showToast("Não foi possível restaurar o padrão da IA: " + msg, { kind: "error" });
+            }
+        } finally {
+            isSaving = false;
+            updateEditState();
+        }
     }
 
     async function copyText(text, button, label) {
@@ -166,101 +339,68 @@
     }
 
     // Chamada por videos.js quando um vídeo pronto é exibido.
-    window.renderPublishPack = function (data, opts) {
-        const chaptersList = (data && data.chapters) || [];
-        const chaptersStr = chaptersTextFromList(chaptersList);
-        const titleStr = opts && typeof opts.chosenTitle === "string"
-            ? opts.chosenTitle.trim()
-            : currentTitle();
-        pack = {
+    window.renderPublishPack = function (data) {
+        savedPack = {
             desc: (data && data.youtube_description) || "",
             tags: (data && data.youtube_tags_csv) || "",
-            chapters: chaptersList,
+            chapters: formatChapters(data && data.chapters),
         };
-        saved = {
-            title: titleStr,
-            desc: pack.desc,
-            tags: pack.tags,
-            chapters: chaptersStr,
+        const active = (data && data.youtube_overrides_active) || {};
+        overridesActive = {
+            youtube_description: Boolean(active.youtube_description),
+            youtube_tags_csv: Boolean(active.youtube_tags_csv),
+            chapters: Boolean(active.chapters),
         };
-        isSaving = false;
-        syncFieldsToDom({ desc: pack.desc, tags: pack.tags, chapters: chaptersStr });
-        if (typeof showInlineFeedback === "function") {
-            showInlineFeedback("pack-save-feedback", "");
-        }
-        refresh();
+        hasLoadedData = Boolean(
+            data && (
+                savedPack.desc ||
+                savedPack.tags ||
+                savedPack.chapters ||
+                (Array.isArray(data.title_options) && data.title_options.length > 0)
+            )
+        );
+        justSaved = false;
+        syncFieldsFromSaved();
     };
 
-    // Chamada por transcript_edit.js: atualiza só a descrição se não houver edição manual não salva.
+    // Chamada por transcript_edit.js: atualiza só a descrição se não houver sobrescrita manual ativa.
     window.updatePublishPackDescription = function (desc) {
-        const nextDesc = typeof desc === "string" ? desc : "";
-        const descEl = $("pack-desc");
-        const hasUnsavedDescEdit = Boolean(descEl && descEl.value !== saved.desc);
-        if (hasUnsavedDescEdit) {
+        if (overridesActive.youtube_description || isFieldDirty("desc")) {
             return;
         }
-        pack.desc = nextDesc;
-        saved.desc = nextDesc;
-        if (descEl) descEl.value = nextDesc;
-        refresh();
+        savedPack.desc = typeof desc === "string" ? desc : "";
+        const descEl = $("pack-desc");
+        if (descEl) descEl.value = savedPack.desc;
+        refreshCountersAndState();
     };
 
+    // Expõe o rascunho atual, estado de edição e salvamento para validação ao vivo e exportação de capítulos.
     window.getPublishPackDraft = function () {
         return values();
     };
-
     window.hasUnsavedPublishChanges = function () {
         return isDirty();
     };
-
-    window.syncSavedPublishTitle = function (title) {
-        saved.title = String(title || "").trim();
-        refresh();
-    };
-
-    window.setPublishPackSaving = function (saving, statusText) {
-        isSaving = Boolean(saving);
-        updateSaveStatusUI(statusText);
-    };
-
-    window.markPublishPackSaved = function (payload) {
-        const nextTitle = typeof payload?.chosen_title === "string" ? payload.chosen_title.trim() : currentTitle();
-        const nextDesc = typeof payload?.youtube_description === "string" ? payload.youtube_description : values().desc;
-        const nextTags = typeof payload?.youtube_tags_csv === "string" ? payload.youtube_tags_csv : values().tags;
-        const nextChapters = Array.isArray(payload?.chapters) ? payload.chapters : pack.chapters;
-        const nextChaptersText = typeof payload?.chapters_text === "string"
-            ? payload.chapters_text
-            : chaptersTextFromList(nextChapters);
-
-        pack = { desc: nextDesc, tags: nextTags, chapters: nextChapters };
-        saved = { title: nextTitle, desc: nextDesc, tags: nextTags, chapters: nextChaptersText };
-        isSaving = false;
-
-        const titleEl = $("custom-title-input");
-        if (titleEl && typeof payload?.chosen_title === "string") {
-            titleEl.value = nextTitle;
-            syncTitleRadios(nextTitle);
-        }
-        syncFieldsToDom({ desc: nextDesc, tags: nextTags, chapters: nextChaptersText });
-        refresh();
-    };
+    window.savePublishOverrides = savePublishOverrides;
 
     document.addEventListener("DOMContentLoaded", () => {
         $("pack-copy-all")?.addEventListener("click", e => copyText(allText(), e.currentTarget, "Tudo copiado!"));
+        $("btn-pack-save")?.addEventListener("click", savePublishOverrides);
+        $("btn-pack-reset")?.addEventListener("click", resetPublishOverrides);
         document.querySelectorAll("[data-pack-copy]").forEach(btn => {
             if (btn.id === "btn-copy-chapters") return;
             btn.addEventListener("click", () => copyText(values()[btn.dataset.packCopy], btn));
         });
         $("custom-title-input")?.addEventListener("input", (e) => {
             syncTitleRadios(e.currentTarget.value);
-            refresh();
+            refreshCountersAndState();
         });
-        $("pack-desc")?.addEventListener("input", refresh);
-        $("pack-tags")?.addEventListener("input", refresh);
-        $("pack-chapters")?.addEventListener("input", refresh);
+        $("pack-desc")?.addEventListener("input", onEditableInput);
+        $("pack-tags")?.addEventListener("input", onEditableInput);
+        $("pack-chapters")?.addEventListener("input", onEditableInput);
         // O título pode ter sido trocado na outra aba: atualiza ao abrir esta.
         document.addEventListener("guide:tabchange", (e) => {
-            if (e.detail?.panelId === "tab-publicar") refresh();
+            if (e.detail?.panelId === "tab-publicar") refreshCountersAndState();
         });
     });
 })();

@@ -175,13 +175,20 @@ def check_highlights(ai_data: dict[str, Any], duration_sec: float | None = None)
     Ajusta ai_data["highlights"] em lugar, com base em ai_data["segments"] e ["hype_scores"].
     Devolve linhas de log (o que foi ajustado, marcado ou descartado). Sem segmentos, não mexe em nada.
     """
-    segments = [s for s in (ai_data.get("segments") or []) if isinstance(s, dict) and "start" in s and "end" in s]
-    highlights = ai_data.get("highlights") or []
+    raw_segments = ai_data.get("segments")
+    raw_highlights = ai_data.get("highlights")
+    segments = [
+        s
+        for s in (raw_segments if isinstance(raw_segments, list) else [])
+        if isinstance(s, dict) and "start" in s and "end" in s
+    ]
+    highlights = [h for h in (raw_highlights if isinstance(raw_highlights, list) else []) if isinstance(h, dict)]
     log: list[str] = []
     if not segments or not highlights:
         return log
 
-    hype = ai_data.get("hype_scores") or []
+    raw_hype = ai_data.get("hype_scores")
+    hype = raw_hype if isinstance(raw_hype, list) else []
     kept: list[dict[str, Any]] = []
     for h in highlights:
         new_h, why = refine_highlight(h, segments, hype, duration_sec)
