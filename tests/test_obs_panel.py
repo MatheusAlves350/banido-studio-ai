@@ -710,15 +710,46 @@ def test_read_state_sem_profile_ini_infere_layout_2_e_1(obs_dir):
 def test_preview_api_retorna_obs_running(obs_dir, monkeypatch):
     client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
 
-    monkeypatch.setattr(obs_fixer, "_is_obs_running", lambda: False)
+    monkeypatch.setattr(obs_panel, "_is_obs_running", lambda: False)
     res_false = client.post("/api/obs/preview", json={"layout": "6", "roles": {}, "add_filters": True})
     assert res_false.status_code == 200
     assert res_false.json()["obs_running"] is False
 
-    monkeypatch.setattr(obs_fixer, "_is_obs_running", lambda: True)
+    monkeypatch.setattr(obs_panel, "_is_obs_running", lambda: True)
     res_true = client.post("/api/obs/preview", json={"layout": "2", "roles": {}, "add_filters": True})
     assert res_true.status_code == 200
     assert res_true.json()["obs_running"] is True
+
+
+def test_preview_usa_sonda_local_sem_chamar_obs_fixer(obs_dir, monkeypatch):
+    def _nao_chamar_obs_fixer():
+        raise AssertionError("preview() não deve chamar obs_fixer._is_obs_running()")
+
+    chamadas: list[bool] = []
+
+    def _sonda_local_falsa():
+        chamadas.append(False)
+        return False
+
+    def _sonda_local_verdadeira():
+        chamadas.append(True)
+        return True
+
+    monkeypatch.setattr(obs_fixer, "_is_obs_running", _nao_chamar_obs_fixer)
+
+    monkeypatch.setattr(obs_panel, "_is_obs_running", _sonda_local_falsa)
+    prev_false = obs_panel.preview("6", None, True)
+    assert prev_false["obs_running"] is False
+
+    monkeypatch.setattr(obs_panel, "_is_obs_running", _sonda_local_verdadeira)
+    prev_true = obs_panel.preview("2", None, True)
+    assert prev_true["obs_running"] is True
+
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+    res_api = client.post("/api/obs/preview", json={"layout": "2", "roles": {}, "add_filters": True})
+    assert res_api.status_code == 200
+    assert res_api.json()["obs_running"] is True
+    assert chamadas == [False, True, True]
 
 
 def test_obs_js_preserva_feedback_ok_e_destrava_apply_em_node():
