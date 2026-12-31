@@ -11,7 +11,7 @@ from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from app import config, security, worker_control
+from app import api_errors, config, security, worker_control
 from app import voice_bank as vb
 from app.friendly_errors import explain
 from app.ai.prompt import format_transcript_for_ai
@@ -643,7 +643,12 @@ def harvest_host_samples(video_id: int):
                 video_id=video_id,
             )
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Erro ao salvar amostras de {HOST_SPEAKER_NAME}: {e}")
+            raise api_errors.api_error(
+                500,
+                e,
+                fallback_code="erro_banco_vozes",
+                log_label="harvest_host_samples",
+            )
 
     return {"success": True, "harvest": harvest_res}
 
@@ -671,7 +676,12 @@ def rebuild_voice_bank(req: VoiceBankRebuildRequest | None = Body(default=None))
         try:
             rebuild_res = _run_voice_rebuild_subprocess(friend_name=friend_target)
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Erro ao recalcular banco de vozes: {e}")
+            raise api_errors.api_error(
+                500,
+                e,
+                fallback_code="erro_banco_vozes",
+                log_label="rebuild_voice_bank",
+            )
 
     return {
         "success": True,
@@ -827,8 +837,12 @@ def delete_voice_bank_samples_route(req: VoiceBankDeleteSamplesRequest):
             try:
                 rebuild_res = _run_voice_rebuild_subprocess(friend_name=del_res["friend"])
             except Exception as e:
-                raise HTTPException(
-                    status_code=500, detail=f"Amostras excluídas, mas erro ao atualizar o banco de vozes: {e}"
+                raise api_errors.api_error(
+                    500,
+                    e,
+                    prefix="Amostras excluídas, mas erro ao atualizar o banco de vozes.",
+                    fallback_code="erro_banco_vozes",
+                    log_label="delete_voice_bank_samples",
                 )
 
     scoped_plan = plan_voice_bank_cleanup(friend_name=del_res["friend"])
@@ -899,8 +913,12 @@ def merge_voice_profiles_route(req: VoiceProfileMergeRequest):
             try:
                 rebuild_res = _run_voice_rebuild_subprocess(friend_name=res["target_name"])
             except Exception as e:
-                raise HTTPException(
-                    status_code=500, detail=f"Perfis mesclados, mas erro ao atualizar o banco de vozes: {e}"
+                raise api_errors.api_error(
+                    500,
+                    e,
+                    prefix="Perfis mesclados, mas erro ao atualizar o banco de vozes.",
+                    fallback_code="erro_banco_vozes",
+                    log_label="merge_voice_profiles",
                 )
 
     scoped_plan = plan_voice_bank_cleanup(friend_name=res["target_name"])

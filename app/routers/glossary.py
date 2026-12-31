@@ -3,6 +3,8 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from app import api_errors
+
 from app.transcription.glossary import (
     MAX_TERMS,
     MAX_TERM_LEN,
@@ -34,5 +36,10 @@ def update_glossary(req: GlossaryRequest):
     try:
         saved = save_glossary(parse_glossary_text(req.text))
     except OSError as e:
-        raise HTTPException(status_code=500, detail=f"Não foi possível salvar o glossário: {e}")
+        raise api_errors.api_error(
+            500,
+            e,
+            fallback_code="falha_gravacao_arquivo",
+            log_label="update_glossary",
+        )
     return _response(saved)

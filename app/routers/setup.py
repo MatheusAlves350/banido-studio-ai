@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 import os
 from pathlib import Path
 from pydantic import BaseModel
-from app import security
+from app import api_errors, security
 
 from app.config import BASE_DIR, OBS_RECORDINGS_DIR, HOST_SPEAKER_NAME, GROUP_NAME, SERVER_HOST
 from app.database import save_setting, get_setting
@@ -69,7 +69,12 @@ def setup_pick_folder():
     except first_run.FolderPickerBusyError as e:
         raise HTTPException(status_code=409, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Não consegui abrir a janela de pastas: {e}")
+        raise api_errors.api_error(
+            500,
+            e,
+            fallback_code="seletor_pastas",
+            log_label="setup_pick_folder",
+        )
     return {"folder": folder}
 
 
@@ -106,7 +111,12 @@ def post_setup(req: SetupModel):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Não consegui gravar o arquivo .env: {e}")
+        raise api_errors.api_error(
+            500,
+            e,
+            fallback_code="falha_gravacao_arquivo",
+            log_label="post_setup",
+        )
 
     key = (req.google_api_key or "").strip()
     if key:

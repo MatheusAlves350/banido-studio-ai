@@ -10,6 +10,7 @@ from typing import Any
 from collections.abc import Callable
 from xml.sax.saxutils import escape as xml_escape
 from app import config as _app_config
+from app import friendly_errors
 from app.clip_verify import verify_clip
 from app.config import CLIPS_DIR
 from app.audio_pipeline import (
@@ -172,7 +173,11 @@ def _truncate_stem_for_windows_max_path(
 
 def rename_mkv_and_srt(original_mkv_path: Path, title: str, game_name: str = "") -> dict[str, Any]:
     if not original_mkv_path.exists():
-        return {"success": False, "error": f"Arquivo não encontrado: {original_mkv_path}"}
+        detail, info = friendly_errors.format_friendly_error(
+            f"Arquivo MKV não encontrado: {original_mkv_path}",
+            fallback_code="video_ausente",
+        )
+        return {"success": False, "error": detail, "error_info": info}
 
     parent_dir = original_mkv_path.parent
     base_name = original_mkv_path.stem
@@ -196,7 +201,9 @@ def rename_mkv_and_srt(original_mkv_path: Path, title: str, game_name: str = "")
             safe_rename_windows(original_mkv_path, new_mkv_path)
             print(f"Vídeo renomeado para: {new_mkv_path.name}")
     except Exception as e:
-        return {"success": False, "error": f"Erro ao renomear MKV: {e}"}
+        detail, info = friendly_errors.format_friendly_error(e, fallback_code="falha_gravacao_arquivo")
+        print(f"[MEDIA] Erro ao renomear MKV: {info['technical']}", flush=True)
+        return {"success": False, "error": detail, "error_info": info}
 
     old_srt = original_mkv_path.with_suffix(".srt")
     new_srt = new_mkv_path.with_suffix(".srt")
@@ -539,7 +546,10 @@ def export_lossless_highlight(
             pass
         return {"success": False, "error": f"FFmpeg excedeu o tempo limite ({export_timeout}s) ao exportar o corte."}
     except subprocess.CalledProcessError as e:
-        return {"success": False, "error": e.stderr.decode("utf-8", errors="ignore")[-500:]}
+        raw_stderr = (e.stderr or b"").decode("utf-8", errors="ignore")[-500:].strip()
+        detail, info = friendly_errors.format_friendly_error(raw_stderr or e, fallback_code="falha_ffmpeg")
+        print(f"[MEDIA] FFmpeg falhou ao exportar corte: {info['technical']}", flush=True)
+        return {"success": False, "error": detail, "error_info": info}
     except FileNotFoundError:
         return {"success": False, "error": "FFmpeg não encontrado. Abra o Diagnóstico para conferir a instalação."}
 
@@ -723,7 +733,10 @@ def embed_chapters_into_mkv(
             )
             if mkv_res.returncode != 0:
                 err_msg = (mkv_res.stderr or mkv_res.stdout or "").strip()[-400:]
-                return {"success": False, "error": f"mkvpropedit falhou: {err_msg}"}
+                raw_err = f"mkvpropedit falhou: {err_msg}" if err_msg else "mkvpropedit falhou"
+                detail, info = friendly_errors.format_friendly_error(raw_err, fallback_code="falha_mkvpropedit")
+                print(f"[MEDIA] {raw_err}", flush=True)
+                return {"success": False, "error": detail, "error_info": info}
 
             try:
                 os.utime(str(mkv_path), (orig_atime, orig_mtime))
@@ -784,10 +797,12 @@ def embed_chapters_into_mkv(
         if ff_res.returncode != 0 or not temp_mkv.exists():
             if temp_mkv.exists():
                 safe_unlink_windows(temp_mkv, missing_ok=True)
-            return {
-                "success": False,
-                "error": f"FFmpeg falhou ao embutir capítulos: {ff_res.stderr.decode('utf-8', errors='ignore')[-400:]}",
-            }
+            raw_err = (
+                f"FFmpeg falhou ao embutir capítulos: {(ff_res.stderr or b'').decode('utf-8', errors='ignore')[-400:]}"
+            )
+            detail, info = friendly_errors.format_friendly_error(raw_err, fallback_code="falha_ffmpeg")
+            print(f"[MEDIA] {raw_err}", flush=True)
+            return {"success": False, "error": detail, "error_info": info}
 
         # Verificação completa (tamanho, vídeo, áudio e duração) antes de substituir o original
         rep = _validate_and_replace_mkv(
@@ -1387,7 +1402,10 @@ def remove_original_mix_backup(mkv_path: Path) -> dict[str, Any]:
         res = run_silent(cmd, capture_output=True, timeout=strip_timeout)
         if res.returncode != 0 or not temp_mkv.exists():
             err = (res.stderr or b"").decode("utf-8", errors="ignore")[-400:]
-            return {"success": False, "error": f"FFmpeg falhou ao remover backup: {err}"}
+            raw_err = f"FFmpeg falhou ao remover backup: {err}"
+            detail, info = friendly_errors.format_friendly_error(raw_err, fallback_code="falha_ffmpeg")
+            print(f"[MEDIA] {raw_err}", flush=True)
+            return {"success": False, "error": detail, "error_info": info}
 
         fin_res = _finalize_stripped_backup_mkv(
             mkv_path=mkv_path,
@@ -1408,7 +1426,9 @@ def remove_original_mix_backup(mkv_path: Path) -> dict[str, Any]:
             "error": f"FFmpeg excedeu o tempo limite ({strip_timeout}s) ao remover faixa de backup. Original preservado.",
         }
     except Exception as e:
-        return {"success": False, "error": f"Erro ao remover faixa de backup: {e}"}
+        detail, info = friendly_errors.format_friendly_error(e, fallback_code="falha_ffmpeg")
+        print(f"[MEDIA] Erro ao remover faixa de backup: {info['technical']}", flush=True)
+        return {"success": False, "error": detail, "error_info": info}
     finally:
         if not replaced and not preserve_temp and temp_mkv.exists():
             try:
