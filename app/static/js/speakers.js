@@ -543,17 +543,14 @@ async function rebuildVoiceBank() {
         return;
     }
 
-    const buttons = [
-        document.getElementById("btn-rebuild-voice-bank"),
-        document.getElementById("btn-rebuild-voice-bank-sidebar")
-    ].filter(Boolean);
-    const origLabels = buttons.map(b => b.textContent);
+    const btn = document.getElementById("btn-rebuild-voice-bank");
+    const origLabel = btn ? btn.textContent : "";
 
     try {
-        buttons.forEach(b => {
-            b.disabled = true;
-            b.textContent = "Recalculando banco...";
-        });
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = "Recalculando banco...";
+        }
         const d = await apiJson("/api/speakers/rebuild-bank", {
             method: "POST",
             body: {}
@@ -579,10 +576,10 @@ async function rebuildVoiceBank() {
     } catch (e) {
         showToast("Erro ao recalcular banco de vozes: " + formatApiError(e), { kind: "error" });
     } finally {
-        buttons.forEach((b, i) => {
-            b.disabled = false;
-            b.textContent = origLabels[i];
-        });
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = origLabel;
+        }
     }
 }
 

@@ -66,28 +66,18 @@
             </div>
 
             <div class="sidebar-footer">
-                <button type="button" id="btn-open-settings" class="btn-settings">Configurações</button>
-                <button type="button" id="btn-open-history" class="btn-settings">Histórico de processamentos</button>
-                <details class="sidebar-batch">
-                    <summary>Ferramentas em lote</summary>
-                    <p>Ajusta o volume de todas as gravações da pasta, uma por vez. Pode levar horas.</p>
-                    <div class="btn-with-help">
-                        <button type="button" id="btn-normalize-batch" class="btn-settings">Ajustar volume de todas</button>
-                        <button type="button" class="help" popovertarget="help-normalize-batch" popovertargetaction="toggle" interestfor="help-normalize-batch" aria-label="Mais sobre ajustar volume de todas" aria-expanded="false">?</button>
-                        <div id="help-normalize-batch" class="help-popover" popover="hint" role="tooltip">Ajusta o volume (Faixa 1) de todos os vídeos pendentes no padrão do YouTube, sem mexer na imagem.</div>
-                    </div>
-                    <div class="btn-with-help">
-                        <button type="button" id="btn-rebuild-voice-bank-sidebar" class="btn-settings">Recalcular banco de vozes</button>
-                        <button type="button" class="help" popovertarget="help-rebuild-voices-sidebar" popovertargetaction="toggle" interestfor="help-rebuild-voices-sidebar" aria-label="Mais sobre recalcular banco de vozes" aria-expanded="false">?</button>
-                        <div id="help-rebuild-voices-sidebar" class="help-popover" popover="hint" role="tooltip">Reprocessa o perfil de voz de cada amigo usando as amostras de áudio salvas, para melhorar o reconhecimento nas próximas gravações.</div>
-                    </div>
-                    <div class="btn-with-help">
-                        <button type="button" id="btn-open-voice-cleanup-sidebar" class="btn-settings">Gerenciar banco de vozes</button>
-                        <button type="button" class="help" popovertarget="help-voice-cleanup-sidebar" popovertargetaction="toggle" interestfor="help-voice-cleanup-sidebar" aria-label="Mais sobre limpar amostras antigas" aria-expanded="false">?</button>
-                        <div id="help-voice-cleanup-sidebar" class="help-popover" popover="hint" role="tooltip">Mostra e permite remover amostras de áudio antigas ou curtas de cada amigo, liberando espaço sem perder o reconhecimento.</div>
-                    </div>
+                <div class="sidebar-footer-actions">
+                    <button type="button" id="btn-open-settings" class="btn-settings">Configurações</button>
+                    <button type="button" id="btn-sidebar-tools" class="btn-settings" popovertarget="sidebar-tools-menu" popovertargetaction="toggle" aria-haspopup="menu" aria-controls="sidebar-tools-menu" aria-expanded="false">Ferramentas</button>
+                </div>
+                <div id="sidebar-tools-menu" class="sidebar-tools-menu" popover="auto" role="menu" aria-label="Menu de ferramentas">
+                    <button type="button" id="btn-normalize-batch" class="sidebar-tool-item" role="menuitem" title="Ajusta o volume (Faixa 1) de todos os vídeos pendentes no padrão do YouTube, sem mexer na imagem.">Ajustar volume de todas</button>
                     <div id="batch-audio-status" class="batch-status" role="status" aria-atomic="true" style="display: none;"></div>
-                </details>
+                    <div id="sidebar-tool-slot-obs" class="sidebar-tool-slot" role="none"></div>
+                    <div id="sidebar-tool-slot-tour" class="sidebar-tool-slot" role="none"></div>
+                    <div id="sidebar-tool-slot-diagnostics" class="sidebar-tool-slot" role="none"></div>
+                </div>
+                <div class="sidebar-footer-version" id="sidebar-footer-version"></div>
             </div>
         </aside>
 
@@ -107,7 +97,9 @@
                     </div>
                 </div>
                 <div class="topbar-right">
-                    <button type="button" id="btn-topbar-history" class="btn-secondary btn-sm">Histórico (<span id="history-count-badge">0</span>)</button>
+                    <div class="topbar-actions" id="topbar-actions">
+                        <button type="button" id="btn-topbar-history" class="btn-secondary btn-sm">Histórico (<span id="history-count-badge">0</span>)</button>
+                    </div>
                     <div class="status-indicator" id="server-health-pill">
                         <span class="pulse-dot" id="server-pulse-dot"></span>
                         <span id="connection-status">Conectando...</span>

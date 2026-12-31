@@ -29,8 +29,8 @@
     }
 
     function buildDom() {
-        const footer = document.querySelector(".sidebar-footer");
-        if (footer && !document.getElementById("upd-version-btn")) {
+        const versionHost = document.getElementById("sidebar-footer-version") || document.querySelector(".sidebar-footer");
+        if (versionHost && !document.getElementById("upd-version-btn")) {
             const btn = document.createElement("button");
             btn.id = "upd-version-btn";
             btn.className = "upd-version-btn";
@@ -38,7 +38,7 @@
             btn.title = "Ver versão instalada e atualizações";
             btn.innerHTML = `<span class="upd-version-label">Versão</span><span id="upd-version-sha">...</span><span id="upd-version-dot" class="upd-dot" hidden></span>`;
             btn.addEventListener("click", openModal);
-            footer.appendChild(btn);
+            versionHost.appendChild(btn);
         }
 
         const main = document.querySelector(".main-content");

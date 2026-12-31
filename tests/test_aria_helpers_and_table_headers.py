@@ -508,6 +508,7 @@ def test_fluxo_erro_env_settings_e_tabelas_backup_obs_no_navegador():
                     page.evaluate('() => document.getElementById("settings-modal").close()')
 
                     # 5. Tabela do modal do OBS: 4 <th> com scope="col"
+                    page.click("#btn-sidebar-tools")
                     page.click("#btn-open-obs")
                     page.wait_for_selector("#obs-body table.obs-table thead th")
                     obs_headers = page.evaluate(

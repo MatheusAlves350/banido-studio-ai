@@ -591,8 +591,26 @@
     }
 
     function addOpenButton() {
+        if ($("btn-open-fila")) return;
+        const topbarActions = $("topbar-actions");
+        if (topbarActions) {
+            const btn = document.createElement("button");
+            btn.id = "btn-open-fila";
+            btn.type = "button";
+            btn.className = "btn-secondary btn-sm";
+            btn.textContent = "Fila de vídeos";
+            btn.title = "Processar várias gravações em sequência, inclusive à noite";
+            btn.addEventListener("click", open);
+            const historyBtn = $("btn-topbar-history");
+            if (historyBtn && historyBtn.parentNode === topbarActions) {
+                topbarActions.insertBefore(btn, historyBtn);
+            } else {
+                topbarActions.appendChild(btn);
+            }
+            return;
+        }
         const host = $("btn-open-history");
-        if (!host || $("btn-open-fila")) return;
+        if (!host) return;
         const btn = document.createElement("button");
         btn.id = "btn-open-fila";
         btn.type = "button";

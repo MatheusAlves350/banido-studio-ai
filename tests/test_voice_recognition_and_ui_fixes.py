@@ -603,11 +603,11 @@ def test_api_rebuild_voice_bank_and_ui_buttons(monkeypatch):
     events_js = (static_dir / "js" / "events.js").read_text(encoding="utf-8")
 
     assert 'id="btn-rebuild-voice-bank"' in html
-    assert 'id="btn-rebuild-voice-bank-sidebar"' in html
+    assert 'id="btn-rebuild-voice-bank-sidebar"' not in html
     assert "async function rebuildVoiceBank()" in speakers_js
     assert '"/api/speakers/rebuild-bank"' in speakers_js
     assert "btn-rebuild-voice-bank" in events_js
-    assert "btn-rebuild-voice-bank-sidebar" in events_js
+    assert "btn-rebuild-voice-bank-sidebar" not in events_js
 
     monkeypatch.setattr(voices_router, "reconcile_worker_processes", lambda: None)
     monkeypatch.setattr(voices_router, "ACTIVE_PROCESSES", {})
@@ -712,7 +712,7 @@ def test_api_voice_bank_cleanup_preview_and_per_friend_execution(tmp_path, monke
 
     assert 'id="voice-cleanup-modal"' in html
     assert 'id="btn-open-voice-cleanup"' in html
-    assert 'id="btn-open-voice-cleanup-sidebar"' in html
+    assert 'id="btn-open-voice-cleanup-sidebar"' not in html
     assert 'id="btn-execute-voice-cleanup"' in html
     assert ".cleanup-lists-grid" in css
     assert "/api/speakers/cleanup-preview" in speakers_js

@@ -60,19 +60,30 @@
             copyHistBtn.parentElement.insertBefore(b, copyHistBtn);
         }
 
-        // Botão no rodapé da barra lateral
-        const footer = document.querySelector(".sidebar-footer");
-        if (footer && !$("btn-open-diagnostics")) {
+        // Botão no menu de ferramentas da barra lateral (com fallback para o rodapé legado)
+        const toolsSlot = $("sidebar-tool-slot-diagnostics") || $("sidebar-tools-menu");
+        if (toolsSlot && !$("btn-open-diagnostics")) {
             const b = document.createElement("button");
             b.id = "btn-open-diagnostics";
             b.type = "button";
-            b.className = "btn-settings";
-            b.style.marginTop = "8px";
+            b.className = "sidebar-tool-item";
+            b.setAttribute("role", "menuitem");
             b.textContent = "Relatar um problema";
             b.addEventListener("click", () => openModal({ videoId: typeof activeVideoId !== "undefined" ? activeVideoId : null }));
-            const updBtn = $("upd-version-btn");
-            if (updBtn) footer.insertBefore(b, updBtn);
-            else footer.appendChild(b);
+            toolsSlot.appendChild(b);
+        } else {
+            const footer = document.querySelector(".sidebar-footer");
+            if (footer && !$("btn-open-diagnostics")) {
+                const b = document.createElement("button");
+                b.id = "btn-open-diagnostics";
+                b.type = "button";
+                b.className = "btn-settings";
+                b.textContent = "Relatar um problema";
+                b.addEventListener("click", () => openModal({ videoId: typeof activeVideoId !== "undefined" ? activeVideoId : null }));
+                const updBtn = $("upd-version-btn");
+                if (updBtn) footer.insertBefore(b, updBtn);
+                else footer.appendChild(b);
+            }
         }
 
         if (!$("diag-modal")) {
