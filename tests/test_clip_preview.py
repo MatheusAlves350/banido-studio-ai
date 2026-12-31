@@ -8,7 +8,15 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app.clip_preview import MAX_PREVIEW_SEC, build_preview_proxy, clamp_window
+from app.clip_preview import (
+    MAX_PREVIEW_SEC,
+    WAVEFORM_MAX_BINS,
+    WAVEFORM_MIN_BINS,
+    build_preview_proxy,
+    build_preview_waveform,
+    clamp_waveform_bins,
+    clamp_window,
+)
 from app.main import API_AUTH_TOKEN, app
 from app.routers import media as media_router
 
@@ -492,4 +500,382 @@ vm.runInNewContext(CLIP_PREVIEW_SRC, sandbox);
         check=False,
     )
     assert res.returncode == 0, f"Node test failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
+    assert '"ok":true' in res.stdout
+
+
+def test_waveform_bins_limites():
+    assert clamp_waveform_bins(5) == WAVEFORM_MIN_BINS
+    assert clamp_waveform_bins(5000) == WAVEFORM_MAX_BINS
+    assert clamp_waveform_bins(180) == 180
+
+
+def test_waveform_original_inexistente(tmp_path):
+    assert build_preview_waveform(tmp_path / "nao_existe.mkv", 0, 5, tmp_path / "w.json") is None
+
+
+def test_gera_waveform_com_ffmpeg_ou_mock_sem_alterar_original(monkeypatch, tmp_path):
+    src = tmp_path / "src_audio.mkv"
+    out_json = tmp_path / "previews" / "wave.json"
+    if shutil.which("ffmpeg"):
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=160x90:rate=10:duration=4",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=4",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-c:a",
+                "aac",
+                str(src),
+            ],
+            check=True,
+        )
+    else:
+        src.write_bytes(b"fake-mkv-audio")
+        pcm = (b"\x00\x20" * 400) + (b"\x00\x60" * 400)
+        monkeypatch.setattr(
+            "app.clip_preview.run_silent",
+            lambda *_a, **_kw: subprocess.CompletedProcess(["ffmpeg"], 0, stdout=pcm, stderr=b""),
+        )
+
+    antes = src.read_bytes()
+    payload = build_preview_waveform(src, 0.0, 4.0, out_json, bins=64)
+    assert payload is not None
+    assert payload["has_audio"] is True
+    assert len(payload["peaks"]) == 64
+    assert all(0.0 <= p <= 1.0 for p in payload["peaks"])
+    assert max(payload["peaks"]) == 1.0
+    assert out_json.exists()
+    assert not list(out_json.parent.glob("*.part.json"))
+    assert src.read_bytes() == antes
+
+
+def test_gera_waveform_video_sem_audio_retorna_has_audio_false(monkeypatch, tmp_path):
+    src = tmp_path / "mudo.mkv"
+    out_json = tmp_path / "previews" / "wave_mudo.json"
+    if shutil.which("ffmpeg"):
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=160x90:rate=10:duration=3",
+                "-an",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                str(src),
+            ],
+            check=True,
+        )
+    else:
+        src.write_bytes(b"fake-mkv-mute")
+        monkeypatch.setattr(
+            "app.clip_preview.run_silent",
+            lambda *_a, **_kw: subprocess.CompletedProcess(
+                ["ffmpeg"], 1, stdout=b"", stderr=b"Output file does not contain any stream"
+            ),
+        )
+
+    payload = build_preview_waveform(src, 0.0, 3.0, out_json, bins=48)
+    assert payload is not None
+    assert payload["has_audio"] is False
+    assert payload["peaks"] == []
+    assert out_json.exists()
+
+
+def test_rota_waveform_cache_auth_e_validacao(monkeypatch, tmp_path):
+    src = _setup_preview_fixture(monkeypatch, tmp_path, build_real_mp4=False)
+    calls = {"count": 0}
+
+    def _fake_waveform(_mkv, s, e, out_json: Path, bins: int = 240):
+        calls["count"] += 1
+        data = {
+            "start": round(s, 3),
+            "end": round(e, 3),
+            "bins": bins,
+            "peaks": [0.1, 0.5, 1.0, 0.25],
+            "has_audio": True,
+        }
+        out_json.parent.mkdir(parents=True, exist_ok=True)
+        out_json.write_text(json.dumps(data), encoding="utf-8")
+        return data
+
+    monkeypatch.setattr(media_router, "build_preview_waveform", _fake_waveform)
+    client = TestClient(app)
+    headers = {"X-Banido-Token": API_AUTH_TOKEN}
+
+    # Sem token -> 403
+    assert client.get("/api/video/waveform/1?start=0&end=10").status_code == 403
+    # Tempos inválidos -> 400
+    assert client.get("/api/video/waveform/1?start=nan&end=10", headers=headers).status_code == 400
+    assert client.get("/api/video/waveform/1?start=0&end=inf", headers=headers).status_code == 400
+
+    # Primeira chamada gera e grava cache em TEMP_DIR/previews
+    res1 = client.get("/api/video/waveform/1?start=5&end=15&bins=120", headers=headers)
+    assert res1.status_code == 200
+    body1 = res1.json()
+    assert body1["has_audio"] is True
+    assert body1["peaks"] == [0.1, 0.5, 1.0, 0.25]
+    assert calls["count"] == 1
+    cache_files = list((media_router.TEMP_DIR / "previews").glob("wave_v1_*.json"))
+    assert len(cache_files) == 1
+
+    # Segunda chamada com mesma janela reutiliza cache sem chamar build_preview_waveform de novo
+    res2 = client.get("/api/video/waveform/1?start=5&end=15&bins=120", headers=headers)
+    assert res2.status_code == 200
+    assert res2.json() == body1
+    assert calls["count"] == 1
+
+    # Vídeo sem áudio devolve has_audio: false sem erro
+    def _fake_mute_waveform(_mkv, s, e, out_json: Path, bins: int = 240):
+        data = {"start": round(s, 3), "end": round(e, 3), "bins": bins, "peaks": [], "has_audio": False}
+        out_json.parent.mkdir(parents=True, exist_ok=True)
+        out_json.write_text(json.dumps(data), encoding="utf-8")
+        return data
+
+    monkeypatch.setattr(media_router, "build_preview_waveform", _fake_mute_waveform)
+    res_mute = client.get("/api/video/waveform/1?start=20&end=30&bins=64", headers=headers)
+    assert res_mute.status_code == 200
+    assert res_mute.json()["has_audio"] is False
+    assert res_mute.json()["peaks"] == []
+    assert src.exists()
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node ausente")
+def test_clip_preview_js_waveform_canvas_abort_e_resize():
+    repo_root = Path(__file__).resolve().parent.parent
+    clip_preview_js = (repo_root / "app" / "static" / "js" / "clip_preview.js").read_text(encoding="utf-8")
+
+    harness = """
+const vm = require("vm");
+const assert = require("assert");
+
+class FakeCanvasContext2D {
+    constructor() {
+        this.fillStyle = "";
+        this.clearCalls = 0;
+        this.rects = [];
+    }
+    clearRect() { this.clearCalls += 1; this.rects = []; }
+    fillRect(x, y, w, h) { this.rects.push({ x, y, w, h, fillStyle: this.fillStyle }); }
+}
+
+class FakeElement {
+    constructor(tag) {
+        this.tagName = tag.toUpperCase();
+        this.className = "";
+        this.textContent = "";
+        this.title = "";
+        this.style = {};
+        this.attrs = {};
+        this.children = [];
+        this.listeners = {};
+        this.hidden = false;
+        this.disabled = false;
+        this.open = false;
+        this.paused = true;
+        this.currentTime = 0;
+        this.duration = 20;
+        this.playbackRate = 1;
+        this.src = "";
+        this.width = 0;
+        this.height = 0;
+        this._ctx2d = this.tagName === "CANVAS" ? new FakeCanvasContext2D() : null;
+    }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    getAttribute(k) { return this.attrs[k] ?? null; }
+    removeAttribute(k) { delete this.attrs[k]; if (k === "src") this.src = ""; }
+    append(...nodes) { for (const n of nodes) { if (typeof n !== "string") this.children.push(n); } }
+    appendChild(n) { this.children.push(n); return n; }
+    prepend(n) { this.children.unshift(n); return n; }
+    replaceChildren(...nodes) { this.children = [...nodes]; }
+    contains(node) {
+        if (node === this) return true;
+        return this.children.some(c => typeof c.contains === "function" && c.contains(node));
+    }
+    remove() { this.removed = true; }
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+    dispatch(type, evt = {}) {
+        const event = { preventDefault() {}, stopPropagation() {}, target: this, ...evt };
+        for (const fn of (this.listeners[type] || [])) fn(event);
+        return event;
+    }
+    getBoundingClientRect() {
+        if (this.tagName === "CANVAS") return { left: 0, top: 4, width: 300, height: 40 };
+        return { left: 100, width: 300, top: 0, height: 58 };
+    }
+    getContext(kind) { return kind === "2d" ? this._ctx2d : null; }
+    play() { this.paused = false; return Promise.resolve(); }
+    pause() { this.paused = true; }
+    load() {}
+}
+
+function findAll(node, pred, out = []) {
+    if (pred(node)) out.push(node);
+    for (const c of (node.children || [])) findAll(c, pred, out);
+    return out;
+}
+
+const body = new FakeElement("body");
+const windowListeners = {};
+const waveformCalls = [];
+let waveformResolvers = [];
+let currentThemeColor = "rgb(141, 149, 160)";
+
+const sandbox = {
+    console,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    Promise,
+    AbortController,
+    encodeURIComponent,
+    URLSearchParams,
+    setInterval,
+    clearInterval,
+    BANIDO_API_TOKEN: "tok-secret",
+    activeSegments: [{ start: 12, end: 15, speaker: "Matheus", text: "Risada" }],
+    formatSecondsToHHMMSS(s) {
+        const total = Math.max(0, Math.floor(s));
+        return `00:00:${String(total % 60).padStart(2, "0")}`;
+    },
+    openDialogModal(d) { d.open = true; },
+    closeDialog(d) { d.open = false; d.dispatch("close"); },
+    getComputedStyle() { return { color: currentThemeColor }; },
+    document: {
+        body,
+        documentElement: new FakeElement("html"),
+        createElement: (tag) => new FakeElement(tag),
+    },
+    window: {
+        devicePixelRatio: 1,
+        addEventListener(t, fn) { (windowListeners[t] ||= []).push(fn); },
+        removeEventListener(t, fn) {
+            windowListeners[t] = (windowListeners[t] || []).filter(x => x !== fn);
+        },
+        dispatch(t, evt = {}) { for (const fn of [...(windowListeners[t] || [])]) fn(evt); },
+    },
+    fetch() {
+        return Promise.resolve({
+            ok: true,
+            status: 206,
+            headers: { get: () => "30" },
+            body: { cancel: () => Promise.resolve() },
+        });
+    },
+    apiJson(url, opts = {}) {
+        const rec = { url, opts, aborted: false };
+        waveformCalls.push(rec);
+        if (opts.signal) {
+            opts.signal.addEventListener("abort", () => { rec.aborted = true; });
+        }
+        return new Promise((resolve, reject) => {
+            waveformResolvers.push({ resolve, reject, rec });
+        });
+    },
+};
+
+vm.runInNewContext(CLIP_PREVIEW_SRC, sandbox);
+
+(async () => {
+    sandbox.openClipPreview({
+        videoId: 42,
+        title: "Risada no chefe final",
+        startSec: 10,
+        endSec: 20,
+        totalDurationSec: 120,
+        fps: 60,
+    });
+
+    const dialog = body.children[0];
+    const timeline = findAll(dialog, el => el.className.includes("clip-preview-timeline"))[0];
+    const canvas = findAll(timeline, el => el.tagName === "CANVAS")[0];
+    assert.ok(canvas, "canvas da forma de onda deve existir");
+    assert.strictEqual(canvas.className, "clip-preview-waveform");
+    assert.strictEqual(canvas.getAttribute("aria-hidden"), "true");
+
+    // Verifica ordem de camadas: speechLayer < waveformCanvas < selectionBand < handles < playhead
+    const childClasses = timeline.children.map(c => c.className);
+    assert.ok(childClasses.indexOf("clip-preview-speech-layer") < childClasses.indexOf("clip-preview-waveform"));
+    assert.ok(childClasses.indexOf("clip-preview-waveform") < childClasses.indexOf("clip-preview-selection"));
+    assert.ok(childClasses.indexOf("clip-preview-selection") < childClasses.indexOf("clip-preview-playhead"));
+
+    assert.strictEqual(waveformCalls.length, 1);
+    assert.ok(waveformCalls[0].url.includes("/api/video/waveform/42?start=5.00&end=25.00&bins=240"));
+    assert.ok(waveformCalls[0].opts.signal, "requisição de waveform deve enviar AbortSignal");
+
+    // Resolve forma de onda com picos -> desenha no canvas com a cor do tema ativo
+    waveformResolvers.shift().resolve({ has_audio: true, peaks: [0.2, 0.8, 1.0, 0.4] });
+    await new Promise(r => setImmediate(r));
+    assert.strictEqual(canvas.hidden, false);
+    assert.strictEqual(canvas._ctx2d.rects.length, 4);
+    assert.strictEqual(canvas._ctx2d.rects[0].fillStyle, "rgb(141, 149, 160)");
+
+    // Resize redesenha com a nova cor computada do tema
+    currentThemeColor = "rgb(107, 114, 125)";
+    const clearsBefore = canvas._ctx2d.clearCalls;
+    sandbox.window.dispatch("resize");
+    assert.ok(canvas._ctx2d.clearCalls > clearsBefore);
+    assert.strictEqual(canvas._ctx2d.rects[0].fillStyle, "rgb(107, 114, 125)");
+
+    // Trocar de janela dispara nova requisição e cancela a anterior se pendente
+    const btnTestStart = findAll(dialog, el => el.tagName === "BUTTON" && el.textContent.includes("Testar o início"))[0];
+    const btnTestEnd = findAll(dialog, el => el.tagName === "BUTTON" && el.textContent.includes("Testar o fim"))[0];
+    btnTestStart.dispatch("click");
+    assert.strictEqual(waveformCalls.length, 2);
+    const req2 = waveformCalls[1];
+    const resolver2 = waveformResolvers.shift();
+
+    btnTestEnd.dispatch("click");
+    assert.strictEqual(waveformCalls.length, 3);
+    assert.strictEqual(req2.aborted, true, "requisição antiga deve ser abortada ao trocar de janela");
+
+    // Resposta atrasada da requisição antiga (loadSeq obsoleto) é ignorada
+    resolver2.resolve({ has_audio: true, peaks: [0.9, 0.9] });
+    await new Promise(r => setImmediate(r));
+    assert.strictEqual(canvas.hidden, true);
+
+    // Resposta has_audio: false mantém canvas oculto sem quebrar blocos de fala
+    waveformResolvers.shift().resolve({ has_audio: false, peaks: [] });
+    await new Promise(r => setImmediate(r));
+    assert.strictEqual(canvas.hidden, true);
+
+    // Fechar o modal limpa ouvintes de resize
+    sandbox.closeDialog(dialog);
+    assert.strictEqual((windowListeners.resize || []).length, 0);
+    console.log(JSON.stringify({ ok: true }));
+})().catch(err => {
+    console.error(err);
+    process.exit(1);
+});
+"""
+    script = f"const CLIP_PREVIEW_SRC = {json.dumps(clip_preview_js)};\n{harness}"
+    res = subprocess.run(
+        ["node"],
+        input=script,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert res.returncode == 0, f"Node waveform test failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
     assert '"ok":true' in res.stdout
