@@ -9,7 +9,13 @@ permissions:
   contents: read
 
 jobs:
+  ci:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
   build-installer:
+    needs: ci
     runs-on: windows-latest
     timeout-minutes: 45
     permissions:
