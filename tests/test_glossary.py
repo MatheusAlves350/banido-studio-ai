@@ -3,7 +3,13 @@
 from fastapi.testclient import TestClient
 
 from app.transcription import glossary
-from app.transcription.prompt import MAX_PROMPT_CHARS, build_whisper_initial_prompt
+from app.config import HOST_SPEAKER_NAME
+from app.transcription.prompt import (
+    MAX_HOTWORDS_CHARS,
+    MAX_PROMPT_CHARS,
+    build_whisper_hotwords,
+    build_whisper_initial_prompt,
+)
 
 
 def test_normaliza_termos():
@@ -32,27 +38,26 @@ def test_carregar_ignora_bom_do_bloco_de_notas(tmp_path):
     assert glossary.load_glossary(arq) == ["Banido", "Gaules"]
 
 
-def test_prompt_inclui_glossario(monkeypatch):
-    monkeypatch.setattr("app.transcription.prompt.list_known_voice_names", lambda exclude_host=False: [])
-    p = build_whisper_initial_prompt(manual_game="Valorant", glossary_terms=["Jett", "Sova"])
-    assert "Termos do grupo: Jett, Sova." in p
-    assert "Jogo: Valorant." in p
+def test_hotwords_tem_nomes_jogo_e_glossario(monkeypatch):
+    monkeypatch.setattr("app.transcription.prompt.list_known_voice_names", lambda exclude_host=False: ["Ana", "Beto"])
+    h = build_whisper_hotwords(manual_game="Valorant", glossary_terms=["Jett", "ana", "Sova"])
+    assert h == f"{HOST_SPEAKER_NAME}, Ana, Beto, Valorant, Jett, Sova"
 
 
-def test_prompt_sem_glossario_igual_ao_antigo(monkeypatch):
-    monkeypatch.setattr("app.transcription.prompt.list_known_voice_names", lambda exclude_host=False: [])
-    p = build_whisper_initial_prompt(manual_game="Valorant", glossary_terms=[])
-    assert "Termos do grupo" not in p
+def test_prompt_fica_so_com_o_contexto(monkeypatch):
+    monkeypatch.setattr("app.transcription.prompt.list_known_voice_names", lambda exclude_host=False: ["Ana"])
+    p = build_whisper_initial_prompt(manual_game="Valorant", extra_context="mapa novo")
+    assert "Jogo: Valorant." in p and "Contexto e termos: mapa novo." in p
+    assert "Ana" not in p
 
 
-def test_prompt_respeita_limite_e_nao_corta_termo(monkeypatch):
+def test_hotwords_respeita_limite_e_nao_corta_termo(monkeypatch):
     monkeypatch.setattr("app.transcription.prompt.list_known_voice_names", lambda exclude_host=False: [])
     termos = [f"Personagem{i:03d}" for i in range(200)]
-    p = build_whisper_initial_prompt(manual_game="Valorant", extra_context="x" * 400, glossary_terms=termos)
-    assert len(p) <= MAX_PROMPT_CHARS
-    assert "Contexto e termos:" in p
-    grupo = p.split("Termos do grupo: ")[1].split(". Contexto")[0]
-    assert all(t in termos for t in grupo.split(", "))
+    h = build_whisper_hotwords(manual_game="gameplay", glossary_terms=termos)
+    assert len(h) <= MAX_HOTWORDS_CHARS
+    assert all(t in [HOST_SPEAKER_NAME, *termos] for t in h.split(", "))
+    assert len(build_whisper_initial_prompt(extra_context="x" * 400)) <= MAX_PROMPT_CHARS
 
 
 def test_rotas(tmp_path, monkeypatch):

@@ -65,6 +65,17 @@ def _normalize_for_hallucination(text: str) -> str:
     return " ".join(low.split())
 
 
+def _is_hotwords_echo(text: str, hotwords: str) -> bool:
+    """
+    Detecta o Whisper "recitando" a própria lista de hotwords num trecho sem fala.
+    Exige 5 ou mais palavras na mesma ordem da lista, para não apagar quem só chama os amigos.
+    """
+    norm = _normalize_for_hallucination(text)
+    if len(norm.split()) < 5:
+        return False
+    return f" {norm} " in f" {_normalize_for_hallucination(hotwords)} "
+
+
 def _is_whisper_hallucination(
     text: str,
     seg_dur: float,
