@@ -914,3 +914,608 @@ global.fetch = async (url, init) => {
     assert out["selectedTab"] == "tab-momentos"
     assert out["focusedManualStart"] is True
     assert out["manualCutStartValue"] == "00:00:08"
+
+
+def test_audio_legenda_pausa_ao_trocar_aba_e_invalida_fetch_pendente():
+    utils_js = (STATIC_JS / "utils.js").read_text(encoding="utf-8")
+    transcript_js = (STATIC_JS / "transcript.js").read_text(encoding="utf-8")
+
+    node_code = (
+        _dom_harness_js()
+        + r"""
+MockElement.prototype.querySelector = function (sel) {
+    if (sel === ".transcript-row-text") {
+        if (!this._textBox) this._textBox = new MockElement("div");
+        return this._textBox;
+    }
+    if (sel === ".transcript-row-body") {
+        if (!this._bodySpan) this._bodySpan = new MockElement("span");
+        return this._bodySpan;
+    }
+    if (sel === '[data-act="play"]') {
+        const actions = this.children.find(c => c.className === "transcript-row-actions");
+        if (!actions) return null;
+        return actions.children.find(c => c.dataset && c.dataset.act === "play") || null;
+    }
+    return null;
+};
+MockElement.prototype.querySelectorAll = function (sel) {
+    if (sel === ".transcript-row") {
+        return this.children.filter(c => c.className === "transcript-row");
+    }
+    return [];
+};
+
+const docListeners = {};
+global.document = createMockDocument([
+    "tab-transcricao",
+    "transcript-count-badge",
+    "transcript-overlap-badge",
+    "transcript-overlap-only",
+    "transcript-speaker-filter",
+    "transcript-explorer-body",
+    "transcript-search-input",
+    "transcript-results-list",
+    "transcript-match-count",
+    "transcript-audio-bar",
+    "transcript-audio-label",
+    "transcript-audio-el",
+    "btn-transcript-audio-toggle",
+    "transcript-audio-seek",
+    "transcript-audio-time",
+]);
+global.document.addEventListener = (type, fn) => {
+    if (!docListeners[type]) docListeners[type] = [];
+    docListeners[type].push(fn);
+};
+global.document.dispatch = (type, ev) => {
+    for (const fn of docListeners[type] || []) fn(ev);
+};
+
+const audioEl = document.getElementById("transcript-audio-el");
+audioEl.src = "";
+audioEl.paused = true;
+audioEl.ended = false;
+audioEl.duration = 4;
+audioEl.currentTime = 0;
+let pauseCalls = 0;
+audioEl.play = async () => {
+    audioEl.paused = false;
+    audioEl.dispatch("play");
+};
+audioEl.pause = () => {
+    pauseCalls++;
+    audioEl.paused = true;
+    audioEl.dispatch("pause");
+};
+audioEl.removeAttribute = (attr) => {
+    if (attr === "src") audioEl.src = "";
+};
+
+document.getElementById("transcript-audio-bar").hidden = true;
+document.getElementById("tab-transcricao").hidden = false;
+
+global.activeSegments = [];
+global.activeVideoId = 10;
+global.activePreviewUrls = [];
+global.getSegmentEdit = () => null;
+global.startTranscriptEdit = () => {};
+global.showToast = () => {};
+
+let urlSeq = 0;
+global.URL = {
+    createObjectURL: () => `blob:audio-${++urlSeq}`,
+    revokeObjectURL: () => {},
+};
+
+const pendingFetches = [];
+global.fetch = () =>
+    new Promise((resolve) => {
+        pendingFetches.push(resolve);
+    });
+"""
+        + utils_js
+        + "\n"
+        + transcript_js
+        + r"""
+(async () => {
+    setupTranscriptExplorer([
+        { start: 1, end: 5, speaker: "Ana", text: "primeira fala" },
+        { start: 10, end: 14, speaker: "Beto", text: "segunda fala" },
+    ]);
+
+    const list = document.getElementById("transcript-results-list");
+    const toggleBtn = document.getElementById("btn-transcript-audio-toggle");
+    const tabPanel = document.getElementById("tab-transcricao");
+
+    // 1. Tocar fala 0
+    const playPromise0 = playTranscriptSegment(activeSegments[0], 0);
+    pendingFetches.shift()({
+        ok: true,
+        status: 200,
+        blob: async () => ({ size: 12 }),
+    });
+    await playPromise0;
+
+    const row0BtnPlaying = list.children[0].querySelector('[data-act="play"]');
+    const playingState = {
+        paused: audioEl.paused,
+        src: audioEl.src,
+        btnText: row0BtnPlaying.textContent,
+        ariaPressed: row0BtnPlaying.attributes["aria-pressed"],
+        rowPlaying: list.children[0].classList.contains("is-playing"),
+        toggleText: toggleBtn.textContent,
+    };
+
+    // 2. Disparar guide:tabchange para a própria aba não pausa
+    document.dispatch("guide:tabchange", { detail: { panelId: "tab-transcricao" } });
+    const pausedAfterSameTab = audioEl.paused;
+
+    // 3. Disparar guide:tabchange para outra aba pausa e sincroniza UI
+    const pauseCallsBeforeLeave = pauseCalls;
+    tabPanel.hidden = "until-found";
+    document.dispatch("guide:tabchange", { detail: { panelId: "tab-momentos" } });
+    const afterLeaveTab = {
+        paused: audioEl.paused,
+        pauseCallsDelta: pauseCalls - pauseCallsBeforeLeave,
+        btnText: row0BtnPlaying.textContent,
+        ariaPressed: row0BtnPlaying.attributes["aria-pressed"],
+        rowPlaying: list.children[0].classList.contains("is-playing"),
+        toggleText: toggleBtn.textContent,
+    };
+
+    // 4. Voltar para a aba, iniciar fetch da fala 1 e sair antes de concluir
+    tabPanel.hidden = false;
+    const playPromise1 = playTranscriptSegment(activeSegments[1], 1);
+    const row1Btn = list.children[1].querySelector('[data-act="play"]');
+    const loadingTextBeforeLeave = row1Btn.textContent;
+    const srcBeforePendingLeave = audioEl.src;
+
+    tabPanel.hidden = "until-found";
+    document.dispatch("guide:tabchange", { detail: { panelId: "tab-vozes" } });
+    const loadingTextAfterLeave = row1Btn.textContent;
+    const loadingDisabledAfterLeave = row1Btn.disabled;
+
+    pendingFetches.shift()({
+        ok: true,
+        status: 200,
+        blob: async () => ({ size: 18 }),
+    });
+    await playPromise1;
+
+    console.log(JSON.stringify({
+        tabChangeListenerCount: (docListeners["guide:tabchange"] || []).length,
+        playingState,
+        pausedAfterSameTab,
+        afterLeaveTab,
+        loadingTextBeforeLeave,
+        loadingTextAfterLeave,
+        loadingDisabledAfterLeave,
+        srcUnchangedAfterPendingLeave: audioEl.src === srcBeforePendingLeave,
+        pausedAfterPendingResolve: audioEl.paused,
+    }));
+})();
+"""
+    )
+
+    out = _run_node(node_code)
+    assert out["tabChangeListenerCount"] == 1
+    assert out["playingState"] == {
+        "paused": False,
+        "src": "blob:audio-1",
+        "btnText": "Ouvindo",
+        "ariaPressed": "true",
+        "rowPlaying": True,
+        "toggleText": "❚❚",
+    }
+    assert out["pausedAfterSameTab"] is False
+    assert out["afterLeaveTab"] == {
+        "paused": True,
+        "pauseCallsDelta": 1,
+        "btnText": "Ouvir",
+        "ariaPressed": "false",
+        "rowPlaying": False,
+        "toggleText": "▶",
+    }
+    assert out["loadingTextBeforeLeave"] == "Carregando..."
+    assert out["loadingTextAfterLeave"] == "Ouvir"
+    assert out["loadingDisabledAfterLeave"] is False
+    assert out["srcUnchangedAfterPendingLeave"] is True
+    assert out["pausedAfterPendingResolve"] is True
+
+
+def test_audio_legenda_corrida_cache_vs_fetch_e_erro_restaura_barra():
+    utils_js = (STATIC_JS / "utils.js").read_text(encoding="utf-8")
+    transcript_js = (STATIC_JS / "transcript.js").read_text(encoding="utf-8")
+
+    node_code = (
+        _dom_harness_js()
+        + r"""
+MockElement.prototype.querySelector = function (sel) {
+    if (sel === ".transcript-row-text") {
+        if (!this._textBox) this._textBox = new MockElement("div");
+        return this._textBox;
+    }
+    if (sel === ".transcript-row-body") {
+        if (!this._bodySpan) this._bodySpan = new MockElement("span");
+        return this._bodySpan;
+    }
+    if (sel === '[data-act="play"]') {
+        const actions = this.children.find(c => c.className === "transcript-row-actions");
+        if (!actions) return null;
+        return actions.children.find(c => c.dataset && c.dataset.act === "play") || null;
+    }
+    return null;
+};
+MockElement.prototype.querySelectorAll = function (sel) {
+    if (sel === ".transcript-row") {
+        return this.children.filter(c => c.className === "transcript-row");
+    }
+    return [];
+};
+
+global.document = createMockDocument([
+    "tab-transcricao",
+    "transcript-count-badge",
+    "transcript-overlap-badge",
+    "transcript-overlap-only",
+    "transcript-speaker-filter",
+    "transcript-explorer-body",
+    "transcript-search-input",
+    "transcript-results-list",
+    "transcript-match-count",
+    "transcript-audio-bar",
+    "transcript-audio-label",
+    "transcript-audio-el",
+    "btn-transcript-audio-toggle",
+    "transcript-audio-seek",
+    "transcript-audio-time",
+]);
+
+const audioEl = document.getElementById("transcript-audio-el");
+audioEl.src = "";
+audioEl.paused = true;
+audioEl.ended = false;
+audioEl.duration = 4;
+audioEl.currentTime = 0;
+audioEl.play = async () => {
+    audioEl.paused = false;
+    audioEl.dispatch("play");
+};
+audioEl.pause = () => {
+    audioEl.paused = true;
+    audioEl.dispatch("pause");
+};
+audioEl.removeAttribute = (attr) => {
+    if (attr === "src") audioEl.src = "";
+};
+
+const bar = document.getElementById("transcript-audio-bar");
+const labelEl = document.getElementById("transcript-audio-label");
+bar.hidden = true;
+document.getElementById("tab-transcricao").hidden = false;
+
+global.activeSegments = [];
+global.activeVideoId = 20;
+global.activePreviewUrls = [];
+global.getSegmentEdit = () => null;
+global.startTranscriptEdit = () => {};
+
+const toasts = [];
+global.showToast = (msg, opts) => {
+    toasts.push({ msg, kind: opts?.kind || "" });
+};
+
+let urlSeq = 0;
+global.URL = {
+    createObjectURL: () => `blob:race-${++urlSeq}`,
+    revokeObjectURL: () => {},
+};
+
+const pendingFetches = [];
+global.fetch = (url) =>
+    new Promise((resolve) => {
+        pendingFetches.push({ url, resolve });
+    });
+"""
+        + utils_js
+        + "\n"
+        + transcript_js
+        + r"""
+(async () => {
+    setupTranscriptExplorer([
+        { start: 1, end: 5, speaker: "Ana", text: "fala zero" },
+        { start: 10, end: 14, speaker: "Beto", text: "fala um lenta" },
+        { start: 20, end: 24, speaker: "Caio", text: "fala dois" },
+        { start: 30, end: 34, speaker: "Duda", text: "fala tres falha" },
+    ]);
+
+    // 1. Falha de fetch SEM áudio prévio: barra permanece oculta e erro só no toast
+    const failNoPrev = playTranscriptSegment(activeSegments[3], 3);
+    pendingFetches.shift().resolve({
+        ok: false,
+        status: 500,
+        json: async () => ({ detail: "Erro simulado de áudio" }),
+    });
+    await failNoPrev;
+
+    const afterFailNoPrev = {
+        barHidden: bar.hidden,
+        labelText: labelEl.textContent,
+        audioSrc: audioEl.src,
+        toastCount: toasts.length,
+        toastKind: toasts[0]?.kind,
+    };
+
+    // 2. Carregar fala 0 (fica em cache) e depois fala 2 (muda activeTranscriptAudioIdx para 2)
+    const load0 = playTranscriptSegment(activeSegments[0], 0);
+    pendingFetches.shift().resolve({
+        ok: true,
+        status: 200,
+        blob: async () => ({ size: 10 }),
+    });
+    await load0;
+    const cachedUrl0 = audioEl.src;
+
+    const load2 = playTranscriptSegment(activeSegments[2], 2);
+    pendingFetches.shift().resolve({
+        ok: true,
+        status: 200,
+        blob: async () => ({ size: 10 }),
+    });
+    await load2;
+
+    // 3. Iniciar fetch lento para fala 1 e clicar na fala 0 em cache antes de fala 1 responder
+    const slowFetch1 = playTranscriptSegment(activeSegments[1], 1);
+    const seqBeforeCachedClick = transcriptAudioRequestSeq;
+    await playTranscriptSegment(activeSegments[0], 0);
+    const seqAfterCachedClick = transcriptAudioRequestSeq;
+
+    // Resolver fetch atrasado da fala 1: não deve sobrescrever audioEl.src nem labelEl
+    pendingFetches.shift().resolve({
+        ok: true,
+        status: 200,
+        blob: async () => ({ size: 10 }),
+    });
+    await slowFetch1;
+
+    const afterRace = {
+        seqIncrementedOnCache: seqAfterCachedClick > seqBeforeCachedClick,
+        srcStillCached0: audioEl.src === cachedUrl0,
+        labelStill0: labelEl.textContent,
+        barHidden: bar.hidden,
+    };
+
+    // 4. Falha de fetch COM áudio prévio carregado preserva barra e rótulo anteriores
+    const failWithPrev = playTranscriptSegment(activeSegments[3], 3);
+    pendingFetches.shift().resolve({
+        ok: false,
+        status: 500,
+        json: async () => ({ detail: "Falha com áudio anterior" }),
+    });
+    await failWithPrev;
+
+    const afterFailWithPrev = {
+        barHidden: bar.hidden,
+        labelText: labelEl.textContent,
+        srcStillCached0: audioEl.src === cachedUrl0,
+        toastCount: toasts.length,
+    };
+
+    console.log(JSON.stringify({
+        afterFailNoPrev,
+        afterRace,
+        afterFailWithPrev,
+    }));
+})();
+"""
+    )
+
+    out = _run_node(node_code)
+    assert out["afterFailNoPrev"] == {
+        "barHidden": True,
+        "labelText": "",
+        "audioSrc": "",
+        "toastCount": 1,
+        "toastKind": "error",
+    }
+    assert out["afterRace"] == {
+        "seqIncrementedOnCache": True,
+        "srcStillCached0": True,
+        "labelStill0": "00:00:01 · [Ana]",
+        "barHidden": False,
+    }
+    assert out["afterFailWithPrev"] == {
+        "barHidden": False,
+        "labelText": "00:00:01 · [Ana]",
+        "srcStillCached0": True,
+        "toastCount": 2,
+    }
+
+
+def test_troca_video_limpa_busca_substituicao_e_botao_limpar_filtros():
+    utils_js = (STATIC_JS / "utils.js").read_text(encoding="utf-8")
+    transcript_js = (STATIC_JS / "transcript.js").read_text(encoding="utf-8")
+    edit_js = (STATIC_JS / "transcript_edit.js").read_text(encoding="utf-8")
+
+    node_code = (
+        _dom_harness_js()
+        + r"""
+MockElement.prototype.querySelector = function (sel) {
+    if (sel === ".transcript-row-text") {
+        if (!this._textBox) this._textBox = new MockElement("div");
+        return this._textBox;
+    }
+    if (sel === ".transcript-row-body") {
+        if (!this._bodySpan) this._bodySpan = new MockElement("span");
+        return this._bodySpan;
+    }
+    return null;
+};
+
+global.document = createMockDocument([
+    "transcript-count-badge",
+    "transcript-overlap-badge",
+    "transcript-overlap-only",
+    "transcript-speaker-filter",
+    "transcript-explorer-body",
+    "transcript-search-input",
+    "transcript-results-list",
+    "transcript-match-count",
+    "transcript-replace-row",
+    "transcript-replace-input",
+    "transcript-replace-whole-word",
+    "transcript-replace-case",
+    "btn-toggle-transcript-replace",
+    "btn-transcript-replace-all",
+    "transcript-feedback-strip",
+    "glossary-suggestions",
+    "btn-transcript-undo-batch",
+]);
+global.document.getElementById("transcript-explorer-body").style.display = "block";
+global.document.getElementById("transcript-replace-row").hidden = true;
+global.document.getElementById("transcript-search-input").placeholder = "Digite uma palavra ou frase";
+global.document.createTextNode = (text) => ({ textContent: String(text) });
+global.activeSegments = [];
+global.activeVideoId = 101;
+global.getSegmentEdit = () => null;
+global.startTranscriptEdit = () => {};
+"""
+        + utils_js
+        + "\n"
+        + transcript_js
+        + "\n"
+        + edit_js
+        + r"""
+setupTranscriptExplorer([
+    { start: 0, end: 2, speaker: "Ana", text: "alpha no video um" },
+    { start: 3, end: 5, speaker: "Beto", text: "beta sobreposta", overlap: true },
+]);
+
+const list = document.getElementById("transcript-results-list");
+const searchInp = document.getElementById("transcript-search-input");
+const speakerSel = document.getElementById("transcript-speaker-filter");
+const overlapChk = document.getElementById("transcript-overlap-only");
+const replaceRow = document.getElementById("transcript-replace-row");
+const replaceInp = document.getElementById("transcript-replace-input");
+const wholeWordChk = document.getElementById("transcript-replace-whole-word");
+const caseChk = document.getElementById("transcript-replace-case");
+const toggleReplaceBtn = document.getElementById("btn-toggle-transcript-replace");
+
+// 1. Estado vazio com filtros ativos exibe botão Limpar filtros funcional
+searchInp.value = "termo-inexistente";
+speakerSel.value = "Ana";
+overlapChk.checked = true;
+renderTranscriptResults();
+
+const emptyWrap = list.children[0];
+const clearBtn = emptyWrap ? emptyWrap.children.find(c => c.id === "btn-clear-transcript-filters") : null;
+const clearBtnLabel = clearBtn ? clearBtn.textContent : null;
+clearBtn.dispatch("click");
+
+const afterClearFilters = {
+    searchVal: searchInp.value,
+    speakerVal: speakerSel.value,
+    overlapChecked: overlapChk.checked,
+    renderedRows: list.children.length,
+};
+
+// 2. Armar busca + substituição no vídeo 101
+searchInp.value = "alpha";
+setTranscriptReplaceOpen(true);
+replaceInp.value = "omega";
+wholeWordChk.checked = true;
+caseChk.checked = true;
+renderTranscriptResults();
+
+const armedReplaceState = {
+    replaceHidden: replaceRow.hidden,
+    ariaPressed: toggleReplaceBtn.attributes["aria-pressed"],
+    ariaExpanded: toggleReplaceBtn.attributes["aria-expanded"],
+    placeholder: searchInp.placeholder,
+    hasPreviewRegex: Boolean(lastTranscriptPreviewSpec && lastTranscriptPreviewSpec.regex),
+};
+
+// 3. Re-renderizar o MESMO vídeo preserva busca e painel de substituição
+setupTranscriptExplorer([
+    { start: 0, end: 2, speaker: "Ana", text: "alpha no video um atualizado" },
+    { start: 3, end: 5, speaker: "Beto", text: "beta sobreposta", overlap: true },
+]);
+const sameVideoPreserved = {
+    searchVal: searchInp.value,
+    replaceVal: replaceInp.value,
+    replaceHidden: replaceRow.hidden,
+};
+
+// 4. Trocar para vídeo 202 limpa busca, substituição, opções e fecha painel antes da 1ª renderização
+activeVideoId = 202;
+setupTranscriptExplorer([
+    { start: 0, end: 2, speaker: "Caio", text: "fala do video dois" },
+    { start: 4, end: 6, speaker: "Duda", text: "outra fala do video dois" },
+]);
+
+const afterVideoSwitch = {
+    searchVal: searchInp.value,
+    placeholder: searchInp.placeholder,
+    replaceVal: replaceInp.value,
+    wholeWordChecked: wholeWordChk.checked,
+    caseChecked: caseChk.checked,
+    replaceHidden: replaceRow.hidden,
+    ariaPressed: toggleReplaceBtn.attributes["aria-pressed"],
+    ariaExpanded: toggleReplaceBtn.attributes["aria-expanded"],
+    previewRegexIsNull: Boolean(lastTranscriptPreviewSpec && lastTranscriptPreviewSpec.regex === null),
+    renderedRows: list.children.length,
+};
+
+// 5. Vídeo sem falas e sem filtros ativos não exibe botão Limpar filtros
+activeVideoId = 303;
+setupTranscriptExplorer([]);
+const emptyNoFiltersWrap = list.children[0];
+const hasClearBtnWithoutFilters = Boolean(
+    emptyNoFiltersWrap && emptyNoFiltersWrap.children.some(c => c.id === "btn-clear-transcript-filters")
+);
+
+console.log(JSON.stringify({
+    clearBtnLabel,
+    afterClearFilters,
+    armedReplaceState,
+    sameVideoPreserved,
+    afterVideoSwitch,
+    hasClearBtnWithoutFilters,
+}));
+"""
+    )
+
+    out = _run_node(node_code)
+    assert out["clearBtnLabel"] == "Limpar filtros"
+    assert out["afterClearFilters"] == {
+        "searchVal": "",
+        "speakerVal": "",
+        "overlapChecked": False,
+        "renderedRows": 2,
+    }
+    assert out["armedReplaceState"] == {
+        "replaceHidden": False,
+        "ariaPressed": "true",
+        "ariaExpanded": "true",
+        "placeholder": "Localizar na legenda",
+        "hasPreviewRegex": True,
+    }
+    assert out["sameVideoPreserved"] == {
+        "searchVal": "alpha",
+        "replaceVal": "omega",
+        "replaceHidden": False,
+    }
+    assert out["afterVideoSwitch"] == {
+        "searchVal": "",
+        "placeholder": "Digite uma palavra ou frase",
+        "replaceVal": "",
+        "wholeWordChecked": False,
+        "caseChecked": False,
+        "replaceHidden": True,
+        "ariaPressed": "false",
+        "ariaExpanded": "false",
+        "previewRegexIsNull": True,
+        "renderedRows": 2,
+    }
+    assert out["hasClearBtnWithoutFilters"] is False
