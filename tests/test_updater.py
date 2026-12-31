@@ -656,6 +656,8 @@ def test_launcher_bat_e_updater_js_suportam_codigo_5_e_deps_pending_restart():
     js = (raiz / "app" / "static" / "updater.js").read_text(encoding="utf-8")
     assert "deps_pending_restart" in js
     assert "waitForServerAndReload(15 * 60 * 1000" in js
+
+
 def test_run_apply_installer_repassa_dir_da_instalacao_atual_para_popen(tmp_path, monkeypatch):
     from app import updater
 

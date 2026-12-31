@@ -777,7 +777,7 @@ def test_media_e_processing_routers_traduzem_stderr_e_oserror(tmp_path, monkeypa
     def _boom_write(self, *a, **k):
         raise PermissionError("[Errno 13] Permission denied: '/tmp/capitulos.txt'")
 
-    monkeypatch.setattr(Path, "write_text", _boom_write)
+    monkeypatch.setattr(media_router, "safe_write_text_windows", _boom_write)
     r_exp = client.post(f"/api/chapters/export/{vid}", headers=H)
     assert r_exp.status_code == 500
     body_exp = r_exp.json()

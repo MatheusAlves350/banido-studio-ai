@@ -1016,6 +1016,8 @@ global.fetch = () =>
 """
         + utils_js
         + "\n"
+        + (STATIC_JS / "api.js").read_text(encoding="utf-8")
+        + "\n"
         + transcript_js
         + r"""
 (async () => {
@@ -1219,6 +1221,8 @@ global.fetch = (url) =>
     });
 """
         + utils_js
+        + "\n"
+        + (STATIC_JS / "api.js").read_text(encoding="utf-8")
         + "\n"
         + transcript_js
         + r"""

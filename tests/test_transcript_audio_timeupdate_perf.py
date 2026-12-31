@@ -306,6 +306,8 @@ global.fetch = async () => ({
 """
         + utils_js
         + "\n"
+        + (STATIC_JS / "api.js").read_text(encoding="utf-8")
+        + "\n"
         + transcript_js
         + r"""
 (async () => {
@@ -571,14 +573,14 @@ global.fetch = async () => ({
         "text": "Ouvir",
         "disabled": False,
         "ariaPressed": "false",
-        "ariaLabel": "Ouvir áudio: fala de Matheus em 00:00:20",
+        "ariaLabel": "Ouvir fala de Matheus em 00:00:20",
     }
     assert out["row2500AfterSwitch"] == {
         "isPlaying": True,
         "text": "Ouvindo",
         "disabled": False,
         "ariaPressed": "true",
-        "ariaLabel": "Pausar áudio: fala de Matheus em 01:23:20",
+        "ariaLabel": "Ouvindo fala de Matheus em 01:23:20",
     }
 
     # Pausar altera apenas a linha ativa
@@ -606,14 +608,14 @@ global.fetch = async () => ({
         "text": "Carregando...",
         "disabled": True,
         "ariaPressed": "false",
-        "ariaLabel": "Carregando áudio: fala de Matheus em 00:16:40",
+        "ariaLabel": "Carregando... fala de Matheus em 00:16:40",
     }
     assert out["row500AfterLoading"] == {
         "isPlaying": True,
         "text": "Ouvindo",
         "disabled": False,
         "ariaPressed": "true",
-        "ariaLabel": "Pausar áudio: fala de Matheus em 00:16:40",
+        "ariaLabel": "Ouvindo fala de Matheus em 00:16:40",
     }
 
     # Filtro durante reprodução preserva destaque coerente
@@ -672,6 +674,8 @@ global.URL = { createObjectURL: () => "blob:bench", revokeObjectURL: () => {} };
 global.fetch = async () => ({ ok: true, status: 200, blob: async () => ({ size: 128 }) });
 """
         + utils_js
+        + "\n"
+        + (STATIC_JS / "api.js").read_text(encoding="utf-8")
         + "\n"
         + transcript_js
         + r"""

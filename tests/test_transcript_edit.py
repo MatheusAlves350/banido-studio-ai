@@ -1066,6 +1066,8 @@ def test_download_webvtt_e_filtros_preservam_srt_em_disco(tmp_path, monkeypatch)
         "oi gente",
         "o jet chegou",
     ]
+
+
 def test_transcript_batch_troca_de_video_restaura_rotulos_e_descarta_resposta_atrasada():
     js_path = Path(__file__).resolve().parent.parent / "app" / "static" / "js" / "transcript_edit.js"
     transcript_edit_js = js_path.read_text(encoding="utf-8")

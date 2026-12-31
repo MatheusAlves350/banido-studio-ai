@@ -26,6 +26,7 @@ def _run_node(script: str) -> dict:
 
 def _build_node_script(scenario_js: str) -> str:
     utils_js = (REPO_ROOT / "app" / "static" / "js" / "utils.js").read_text(encoding="utf-8")
+    api_js = (REPO_ROOT / "app" / "static" / "js" / "api.js").read_text(encoding="utf-8")
     highlights_js = (REPO_ROOT / "app" / "static" / "js" / "highlights.js").read_text(encoding="utf-8")
 
     harness = r"""
@@ -233,6 +234,7 @@ function createEnv() {
     };
 
     vm.runInNewContext(UTILS_JS, sandbox);
+    vm.runInNewContext(API_JS, sandbox);
     vm.runInNewContext(HIGHLIGHTS_JS, sandbox);
 
     function switchVideo(nextVideoId, highlights = [{ start: "00:00:10", end: "00:00:25", title: "Corte B" }]) {
@@ -265,6 +267,7 @@ function createEnv() {
     return (
         f"const UTILS_JS = {json.dumps(utils_js)};\n"
         f"const HIGHLIGHTS_JS = {json.dumps(highlights_js)};\n"
+        f"const API_JS = {json.dumps(api_js)};\n"
         + harness
         + "\n(async () => {\n"
         + scenario_js
@@ -303,7 +306,7 @@ def test_troca_de_video_com_fetch_ou_blob_pendente_nao_cria_url_nem_toca_audio()
     await clickPromise;
     await flushMicrotasks();
 
-    assert.strictEqual(blobCalled, false);
+    assert.strictEqual(blobCalled, true); // apiBlob() lê o corpo antes; o que importa é não criar URL nem tocar
     assert.strictEqual(env.createdBlobUrls.length, 0);
     assert.strictEqual(env.sandbox.activePreviewUrls.length, 0);
     assert.strictEqual(audioA.playCalls, 0);

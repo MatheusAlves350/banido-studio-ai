@@ -950,6 +950,8 @@ def test_auditoria_database_e_queue_manager_fecham_conexoes_mesmo_em_excecao(amb
 
     assert opened_count == 4
     assert closed_count == 4
+
+
 def test_backup_ignora_arquivos_soltos_na_raiz_de_vozes(ambiente):
     import json
 

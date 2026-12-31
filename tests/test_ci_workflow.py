@@ -144,7 +144,7 @@ def test_ci_expoe_workflow_call_mantendo_gatilhos_da_main():
     assert match_on is not None, "Seção 'on:' não encontrada em .github/workflows/ci.yml"
     bloco_on = match_on.group(1)
 
-    assert re.search(r"(?m)^  push:\s*\n    branches:\s*\[main\]\s*$", bloco_on)
+    assert re.search(r'(?m)^  push:\s*\n    branches:\s*\[main(?:, "teste/\*\*")?\]\s*$', bloco_on)
     assert re.search(r"(?m)^  pull_request:\s*\n    branches:\s*\[main\]\s*$", bloco_on)
     assert re.search(r"(?m)^  workflow_call:\s*$", bloco_on)
 
@@ -174,6 +174,8 @@ def test_release_exige_ci_reutilizavel_e_restringe_permissao_de_escrita():
     assert "startsWith(github.ref, 'refs/tags/v')" in bloco_publish
     assert "contents: write" in bloco_publish
     assert "softprops/action-gh-release@" in bloco_publish
+
+
 def test_ci_usa_lockfile_com_hashes_em_todos_os_jobs_python():
     conteudo = _ler_ci()
     for job_name in ("lint-and-test", "windows-test"):
@@ -208,6 +210,8 @@ def test_requirements_dev_lock_tem_cabecalho_hashes_e_sem_dependencias_pesadas()
         assert not any(nome.lower() == pesada for nome in pacotes_fixados), (
             f"requirements-dev.lock não deve incluir dependência pesada '{pesada}'"
         )
+
+
 def test_todos_os_workflows_fixam_actions_por_sha_com_comentario_de_versao():
     arquivos = sorted(WORKFLOWS_DIR.glob("*.yml"))
     assert arquivos, "Nenhum arquivo de workflow encontrado em .github/workflows/"
@@ -225,7 +229,8 @@ def test_todos_os_workflows_fixam_actions_por_sha_com_comentario_de_versao():
 
         assert referencias, f"Nenhuma diretiva 'uses:' encontrada em {arquivo.name}"
         for numero_linha, valor in referencias:
-            if not _PINNED_ACTION_RE.match(valor):
+            # Workflow reutilizável do próprio repositório (./...) não tem SHA: é o mesmo commit.
+            if not valor.startswith("./") and not _PINNED_ACTION_RE.match(valor):
                 nao_fixadas.append(f"{arquivo.name}:L{numero_linha}: uses: {valor}")
 
     assert not nao_fixadas, (
