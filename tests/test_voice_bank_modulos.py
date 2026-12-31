@@ -501,3 +501,303 @@ def test_rota_banco_de_vozes_nao_converte_enospc_em_409(tmp_path, monkeypatch):
     client = TestClient(m.app, headers={"X-Banido-Token": m.API_AUTH_TOKEN}, raise_server_exceptions=False)
     resp = client.delete("/api/speakers/profiles/Joao")
     assert resp.status_code == 500
+
+
+# ------------------------------------------------------------------ Pool paralelo de FFmpeg e inferência em lote
+
+
+def _write_test_wav(path, seconds: float = 2.0, sr: int = 16000) -> None:
+    import soundfile as sf
+
+    t = np.linspace(0.0, seconds, int(sr * seconds), endpoint=False, dtype=np.float32)
+    audio = (0.15 * np.sin(2.0 * np.pi * 220.0 * t)).astype(np.float32)
+    sf.write(str(path), audio, sr, subtype="PCM_16")
+
+
+def test_harvest_friends_batch_paraleliza_ffmpeg_em_pool_limitado_usa_batch_e_varre_uma_vez(tmp_path, monkeypatch):
+    import threading
+    import time
+    from pathlib import Path
+
+    from app import voice_bank as vb
+    from app import voice_bank_samples as vb_samples
+
+    bank_dir = tmp_path / "vozes_amigos"
+    (bank_dir / "Kaio").mkdir(parents=True)
+    (bank_dir / "Rafa").mkdir(parents=True)
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", bank_dir)
+    monkeypatch.setattr(vb_samples.os, "cpu_count", lambda: 8)
+    monkeypatch.setattr(vb_samples, "get_audio_stream_count_and_duration", lambda _p: (3, 300.0))
+    monkeypatch.setattr(vb, "get_classifier", lambda: object())
+
+    iterdir_calls = 0
+    path_cls = type(bank_dir)
+    orig_iterdir = path_cls.iterdir
+
+    def tracked_iterdir(self):
+        nonlocal iterdir_calls
+        if self == bank_dir:
+            iterdir_calls += 1
+        return orig_iterdir(self)
+
+    monkeypatch.setattr(path_cls, "iterdir", tracked_iterdir)
+
+    lock = threading.Lock()
+    active = 0
+    peak_active = 0
+    cmds_seen: list[list[str]] = []
+
+    def fake_run_silent(cmd, capture_output=True, timeout=None):
+        nonlocal active, peak_active
+        assert timeout == 60
+        with lock:
+            active += 1
+            if active > peak_active:
+                peak_active = active
+            cmds_seen.append(list(cmd))
+        try:
+            time.sleep(0.04)
+            _write_test_wav(Path(cmd[-1]), seconds=2.2)
+        finally:
+            with lock:
+                active -= 1
+        return type("Res", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    monkeypatch.setattr(vb_samples, "run_silent", fake_run_silent)
+
+    unit_calls = 0
+
+    def forbid_unit_extract(*_args, **_kwargs):
+        nonlocal unit_calls
+        unit_calls += 1
+        raise AssertionError(
+            "extract_embedding_for_segment não deve ser chamado quando extract_embeddings_batch está ativo"
+        )
+
+    monkeypatch.setattr(vb, "extract_embedding_for_segment", forbid_unit_extract)
+    monkeypatch.setattr(vb_samples, "extract_embedding_for_segment", forbid_unit_extract)
+
+    batch_calls: list[dict] = []
+
+    def fake_batch(classifier, items, sample_rate=16000, batch_size=12, min_sec=vb.MIN_TRAINING_SEC):
+        batch_calls.append(
+            {
+                "count": len(items),
+                "sample_rate": sample_rate,
+                "batch_size": batch_size,
+                "min_sec": min_sec,
+            }
+        )
+        return {item_id: _unit_vec(16, {item_id % 8: 1.0}) for item_id, _arr in items}
+
+    monkeypatch.setattr(vb, "extract_embeddings_batch", fake_batch)
+
+    mkv_path = tmp_path / "sessao.mkv"
+    mkv_path.write_bytes(b"mkv")
+
+    assignments = [
+        ("Voz_1", "kaio"),
+        ("Voz_2", "rafa"),
+        ("Voz_3", "Léo"),
+        ("Voz_4", "Bia"),
+        ("Voz_5", "Gui"),
+    ]
+    segs = []
+    for i, (tag, _name) in enumerate(assignments):
+        base_t = float(10 + i * 20)
+        segs.append({"start": base_t, "end": base_t + 3.5, "speaker": tag, "cluster_tag": tag, "text": f"fala {i}a"})
+        segs.append(
+            {"start": base_t + 5.0, "end": base_t + 8.5, "speaker": tag, "cluster_tag": tag, "text": f"fala {i}b"}
+        )
+
+    items = vb_samples.harvest_friends_batch_from_mkv(
+        mkv_path=mkv_path,
+        segments=segs,
+        assignments=assignments,
+        max_samples=2,
+        video_id=7,
+    )
+
+    assert iterdir_calls == 1, f"esperado 1 varredura de VOICE_BANK_DIR.iterdir(), ocorreu {iterdir_calls}"
+    assert len(cmds_seen) == 10
+    assert all(vb_samples.DISCORD_NORM_FILTER in cmd for cmd in cmds_seen)
+    assert 2 <= peak_active <= 4, f"esperado paralelismo limitado entre 2 e 4, pico observado={peak_active}"
+    assert unit_calls == 0
+    assert len(batch_calls) == 1
+    assert batch_calls[0]["count"] == 10
+    assert batch_calls[0]["batch_size"] == 12
+    assert batch_calls[0]["min_sec"] == vb.MIN_TRAINING_SEC
+
+    assert len(items) == 5
+    assert [it["friend_name"] for it in items] == ["Kaio", "Rafa", "Léo", "Bia", "Gui"]
+    for it in items:
+        assert it["ok"] is True
+        assert it["error"] is None
+        assert len(it["result"]["samples_saved"]) == 2
+        fdir = bank_dir / it["friend_name"]
+        assert (fdir / "embedding.npy").is_file()
+        assert (fdir / "embeddings_bank.npy").is_file()
+
+
+def test_harvest_friend_e_host_usam_pool_e_batch_com_filtro_correto(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from app import voice_bank as vb
+    from app import voice_bank_samples as vb_samples
+
+    bank_dir = tmp_path / "vozes_amigos"
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", bank_dir)
+    monkeypatch.setattr(vb_samples, "get_audio_stream_count_and_duration", lambda _p: (3, 180.0))
+    monkeypatch.setattr(vb, "get_classifier", lambda: object())
+
+    cmds_seen: list[list[str]] = []
+
+    def fake_run_silent(cmd, capture_output=True, timeout=None):
+        assert timeout == 60
+        cmds_seen.append(list(cmd))
+        _write_test_wav(Path(cmd[-1]), seconds=2.0)
+        return type("Res", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    monkeypatch.setattr(vb_samples, "run_silent", fake_run_silent)
+
+    def forbid_unit(*_args, **_kwargs):
+        raise AssertionError("não deve chamar extract_embedding_for_segment")
+
+    monkeypatch.setattr(vb, "extract_embedding_for_segment", forbid_unit)
+    monkeypatch.setattr(vb_samples, "extract_embedding_for_segment", forbid_unit)
+
+    batch_calls: list[tuple[int, int, float]] = []
+
+    def fake_batch(classifier, items, sample_rate=16000, batch_size=12, min_sec=vb.MIN_TRAINING_SEC):
+        batch_calls.append((len(items), batch_size, min_sec))
+        return {item_id: _unit_vec(16, {0: 1.0}) for item_id, _arr in items}
+
+    monkeypatch.setattr(vb, "extract_embeddings_batch", fake_batch)
+
+    mkv_path = tmp_path / "video.mkv"
+    mkv_path.write_bytes(b"mkv")
+
+    friend_segs = [
+        {"start": 5.0, "end": 8.0, "speaker": "Voz_1", "cluster_tag": "Voz_1", "text": "fala 1"},
+        {"start": 12.0, "end": 15.0, "speaker": "Voz_1", "cluster_tag": "Voz_1", "text": "fala 2"},
+    ]
+    res_friend = vb_samples.harvest_friend_voice_samples_from_mkv(
+        mkv_path=mkv_path,
+        segments=friend_segs,
+        speaker_tag="Voz_1",
+        friend_name="Danilo",
+        max_samples=2,
+        video_id=3,
+    )
+    assert len(res_friend["samples_saved"]) == 2
+    assert len(cmds_seen) == 2
+    assert all(vb_samples.DISCORD_NORM_FILTER in c for c in cmds_seen)
+    assert all(c[c.index("-map") + 1] == "0:a:2" for c in cmds_seen)
+
+    cmds_seen.clear()
+    host_name = vb_samples.HOST_SPEAKER_NAME
+    host_segs = [
+        {"start": 20.0, "end": 23.0, "speaker": host_name, "cluster_tag": host_name, "text": "host 1"},
+        {"start": 30.0, "end": 33.0, "speaker": host_name, "cluster_tag": host_name, "text": "host 2"},
+    ]
+    res_host = vb_samples.harvest_host_voice_samples_from_mkv(
+        mkv_path=mkv_path,
+        segments=host_segs,
+        max_samples=2,
+        video_id=3,
+    )
+    assert len(res_host["samples_saved"]) == 2
+    assert len(cmds_seen) == 2
+    assert all("-af" not in c for c in cmds_seen)
+    assert all(c[c.index("-map") + 1] == "0:a:1" for c in cmds_seen)
+    assert batch_calls == [(2, 12, vb.MIN_TRAINING_SEC), (2, 12, vb.MIN_TRAINING_SEC)]
+
+
+def test_load_friend_prototypes_usa_extract_embeddings_batch_e_preserva_filtros(tmp_path, monkeypatch):
+    import os
+
+    from app import voice_bank as vb
+
+    friend_dir = tmp_path / "Kaio"
+    friend_dir.mkdir(parents=True)
+
+    # 1 curto (< 1.0s) -> ignorado antes da inferência
+    # 3 limpos longos (>= 2.4s) -> sub-janelas consistentes -> mantidos
+    # 1 contaminado longo (>= 2.4s) -> sub-janelas divergentes (dot < 0.25) -> descartado
+    # 1 outlier (1.5s, < 2.4s) -> dot com mediana < 0.35 -> descartado
+    files_spec = [
+        ("01_curto.wav", 0.5),
+        ("02_limpo_a.wav", 2.8),
+        ("03_limpo_b.wav", 2.8),
+        ("04_limpo_c.wav", 2.8),
+        ("05_misturado.wav", 2.8),
+        ("06_outlier.wav", 1.5),
+    ]
+    base_mtime = 1_700_000_000
+    for offset, (fname, secs) in enumerate(files_spec):
+        p = friend_dir / fname
+        _write_test_wav(p, seconds=secs)
+        # mtime decrescente para ordem determinística exatamente igual a files_spec
+        ts = base_mtime - offset * 10
+        os.utime(p, (ts, ts))
+
+    def forbid_unit(*_args, **_kwargs):
+        raise AssertionError("_load_friend_prototypes não deve chamar extract_embedding_for_segment")
+
+    monkeypatch.setattr(vb, "extract_embedding_for_segment", forbid_unit)
+
+    v_clean = _unit_vec(16, {0: 1.0})
+    v_other = _unit_vec(16, {1: 1.0})
+    v_outlier = _unit_vec(16, {2: 1.0})
+
+    batch_calls: list[dict] = []
+
+    def fake_batch(classifier, items, sample_rate=16000, batch_size=12, min_sec=vb.MIN_TRAINING_SEC):
+        batch_calls.append({"count": len(items), "batch_size": batch_size, "min_sec": min_sec, "sr": sample_rate})
+        out = {}
+        if len(batch_calls) == 1:
+            # main_items: idx 1,2,3 (limpos), 4 (misturado), 5 (outlier)
+            for idx, _arr in items:
+                out[idx] = v_outlier if idx == 5 else v_clean
+        else:
+            # half_items: idx 1,2,3 consistentes; idx 4 divergente (dot = 0.0 < 0.25)
+            for key, _arr in items:
+                orig_idx = key // 2
+                if orig_idx == 4 and (key % 2) == 1:
+                    out[key] = v_other
+                else:
+                    out[key] = v_clean
+        return out
+
+    monkeypatch.setattr(vb, "extract_embeddings_batch", fake_batch)
+
+    base_centroid = _unit_vec(16, {0: 1.0})
+    centroid, mat = vb._load_friend_prototypes(friend_dir, base_centroid, classifier=object())
+
+    assert len(batch_calls) == 2
+    assert batch_calls[0] == {"count": 5, "batch_size": 12, "min_sec": vb.MIN_TRAINING_SEC, "sr": 16000}
+    assert batch_calls[1] == {"count": 8, "batch_size": 12, "min_sec": 1.0, "sr": 16000}
+    assert mat is not None
+    assert mat.shape == (3, 16)
+    assert np.allclose(centroid, v_clean, atol=1e-5)
+    assert (friend_dir / "embeddings_bank.npy").is_file()
+    assert (friend_dir / "embedding.npy").is_file()
+
+    # Garante respeito ao teto MAX_PROTOTYPES_PER_FRIEND = 48
+    big_dir = tmp_path / "MuitasAmostras"
+    big_dir.mkdir(parents=True)
+    for i in range(vb.MAX_PROTOTYPES_PER_FRIEND + 4):
+        _write_test_wav(big_dir / f"s_{i:02d}.wav", seconds=1.2)
+
+    batch_calls.clear()
+
+    def fake_batch_cap(classifier, items, sample_rate=16000, batch_size=12, min_sec=vb.MIN_TRAINING_SEC):
+        batch_calls.append({"count": len(items), "batch_size": batch_size, "min_sec": min_sec})
+        return {idx: v_clean for idx, _arr in items}
+
+    monkeypatch.setattr(vb, "extract_embeddings_batch", fake_batch_cap)
+    _c2, mat2 = vb._load_friend_prototypes(big_dir, base_centroid, classifier=object())
+    assert len(batch_calls) == 1
+    assert batch_calls[0]["count"] == vb.MAX_PROTOTYPES_PER_FRIEND
+    assert mat2 is not None
+    assert mat2.shape == (vb.MAX_PROTOTYPES_PER_FRIEND, 16)

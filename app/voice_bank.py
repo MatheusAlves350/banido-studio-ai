@@ -90,7 +90,7 @@ def _sanitize_friend_folder_name(raw_name: str, auto_title: bool = True) -> str:
     return cleaned
 
 
-def resolve_canonical_friend_name(raw_name: str) -> str:
+def resolve_canonical_friend_name(raw_name: str, known_names: list[str] | None = None) -> str:
     """
     Resolve o nome do amigo preservando EXATAMENTE a grafia da pasta já existente
     em vozes_amigos/ (comparação sem diferenciar maiúsculas/acentos).
@@ -101,7 +101,8 @@ def resolve_canonical_friend_name(raw_name: str) -> str:
         return ""
 
     target_key = _normalize_name_key(cleaned)
-    for existing in list_known_voice_names(exclude_host=False):
+    names = list_known_voice_names(exclude_host=False) if known_names is None else known_names
+    for existing in names:
         if _normalize_name_key(existing) == target_key:
             return existing
 
@@ -468,26 +469,65 @@ def _load_friend_prototypes(
     if not wav_files:
         return centroid, None
 
-    extracted: list[np.ndarray] = []
-    for wav_p in wav_files[:MAX_PROTOTYPES_PER_FRIEND]:
+    sr_target = 16000
+    min_samples = int(sr_target * MIN_TRAINING_SEC)
+    split_check_samples = int(sr_target * 2.4)
+    split_win_samples = int(sr_target * 1.4)
+
+    main_items: list[tuple[int, np.ndarray]] = []
+    half_items: list[tuple[int, np.ndarray]] = []
+
+    for idx, wav_p in enumerate(wav_files[:MAX_PROTOTYPES_PER_FRIEND]):
         try:
             audio, sr = sf.read(str(wav_p), dtype="float32")
             if audio.ndim > 1:
                 audio = audio.mean(axis=1)
-            if len(audio) < int(sr * MIN_TRAINING_SEC):
+            if sr and sr != sr_target and len(audio) > 1:
+                new_len = max(1, int(round(len(audio) * float(sr_target) / float(sr))))
+                audio = np.interp(
+                    np.linspace(0.0, len(audio) - 1, num=new_len, dtype=np.float32),
+                    np.arange(len(audio), dtype=np.float32),
+                    audio,
+                ).astype(np.float32)
+            else:
+                audio = np.asarray(audio, dtype=np.float32)
+
+            if len(audio) < min_samples:
                 continue
+
+            main_items.append((idx, audio))
             # Em amostras antigas longas (>= 2.4s), descarta trechos com troca/sobreposição de vozes
-            if len(audio) >= int(sr * 2.4):
-                w_len = int(sr * 1.4)
-                e1 = extract_embedding_for_segment(classifier, audio[:w_len], sr, min_sec=1.0)
-                e2 = extract_embedding_for_segment(classifier, audio[-w_len:], sr, min_sec=1.0)
-                if e1 is not None and e2 is not None and float(np.dot(e1, e2)) < 0.25:
-                    continue
-            emb = extract_embedding_for_segment(classifier, audio, sr, min_sec=MIN_TRAINING_SEC)
-            if emb is not None:
-                extracted.append(emb)
+            if len(audio) >= split_check_samples:
+                half_items.append((idx * 2, audio[:split_win_samples]))
+                half_items.append((idx * 2 + 1, audio[-split_win_samples:]))
         except Exception:
             continue
+
+    if not main_items:
+        return centroid, None
+
+    try:
+        main_embs = extract_embeddings_batch(
+            classifier, main_items, sample_rate=sr_target, batch_size=12, min_sec=MIN_TRAINING_SEC
+        )
+        half_embs = (
+            extract_embeddings_batch(classifier, half_items, sample_rate=sr_target, batch_size=12, min_sec=1.0)
+            if half_items
+            else {}
+        )
+    except Exception:
+        return centroid, None
+
+    extracted: list[np.ndarray] = []
+    for idx, _ in main_items:
+        emb = _normalize_vec(main_embs[idx]) if idx in main_embs else None
+        if emb is None:
+            continue
+        e1 = _normalize_vec(half_embs[idx * 2]) if (idx * 2) in half_embs else None
+        e2 = _normalize_vec(half_embs[idx * 2 + 1]) if (idx * 2 + 1) in half_embs else None
+        if e1 is not None and e2 is not None and float(np.dot(e1, e2)) < 0.25:
+            continue
+        extracted.append(emb)
 
     if not extracted:
         return centroid, None
