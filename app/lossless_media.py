@@ -36,6 +36,11 @@ WINDOWS_MAX_PATH_LEN = 259
 _MAX_TEMP_SUFFIX_RESERVE = len(".") + len(".strip_backup_tmp.mkv") + len(" (99)")
 
 
+def select_audio_norm_filter(audio_streams: int) -> str:
+    """Escolhe o filtro FFmpeg de normalização para gravações multi-faixa (>=3) ou simples (1-2)."""
+    return YOUTUBE_GOLD_FILTER_MULTI if audio_streams >= 3 else YOUTUBE_GOLD_FILTER_SINGLE
+
+
 def inspect_mkv_audio_norm(mkv_path: Path) -> dict[str, Any]:
     """
     Inspeciona streams de vídeo/áudio, duração e verifica se o MKV já recebeu
@@ -784,26 +789,37 @@ def embed_chapters_into_mkv(
                 "error": f"FFmpeg falhou ao embutir capítulos: {ff_res.stderr.decode('utf-8', errors='ignore')[-400:]}",
             }
 
-        # Verificação de integridade antes de substituir o arquivo original
-        orig_size = mkv_path.stat().st_size
-        new_size = temp_mkv.stat().st_size
-        if new_size < orig_size * 0.90:
+        # Verificação completa (tamanho, vídeo, áudio e duração) antes de substituir o original
+        rep = _validate_and_replace_mkv(
+            mkv_path=mkv_path,
+            temp_mkv=temp_mkv,
+            orig_size=orig_stat.st_size,
+            orig_duration=total_dur,
+            orig_atime=orig_atime,
+            orig_mtime=orig_mtime,
+            min_size_ratio=0.90,
+            valid_audio_counts=(orig_streams,),
+            missing_error="Arquivo temporário de capítulos não encontrado. Original preservado.",
+            size_error=lambda _new, _orig: (
+                "Verificação de integridade falhou (arquivo resultante menor que o esperado). Original preservado."
+            ),
+            streams_error=lambda new_info: (
+                f"Contagem de streams divergiu após remux (vídeo={new_info['video_streams']}, "
+                f"áudio={new_info['audio_streams']} vs esperado {orig_streams}). Original preservado."
+            ),
+            duration_error=lambda new_dur, orig_dur: (
+                f"Duração divergiu após remux ({new_dur:.1f}s vs {orig_dur:.1f}s). Original preservado."
+            ),
+            locked_error=lambda replace_err: (
+                f"Arquivo original está bloqueado ou em uso ({replace_err}). "
+                "Feche players ou programas usando o vídeo e tente novamente."
+            ),
+            generic_error_prefix="Erro ao embutir capítulos",
+        )
+        if not rep["success"]:
+            # Não há retomada para capítulos: não deixar uma cópia oculta do vídeo ocupando o disco.
             safe_unlink_windows(temp_mkv, missing_ok=True)
-            return {
-                "success": False,
-                "error": "Verificação de integridade falhou (arquivo resultante menor que o esperado). Original preservado.",
-            }
-
-        new_streams, _ = get_audio_stream_count_and_duration(temp_mkv)
-        if new_streams != orig_streams:
-            safe_unlink_windows(temp_mkv, missing_ok=True)
-            return {"success": False, "error": "Contagem de faixas de áudio divergiu após remux. Original preservado."}
-
-        safe_replace_windows(temp_mkv, mkv_path)
-        try:
-            os.utime(str(mkv_path), (orig_atime, orig_mtime))
-        except Exception:
-            pass
+            return {"success": False, "error": rep["error"]}
 
         elapsed = round(time.time() - t0, 2)
         return {
@@ -1141,7 +1157,7 @@ def normalize_mkv_audio_lossless(
     total_dur = info["duration"]
     total_str = format_seconds_to_hhmmss(total_dur, mode="truncate")
 
-    filter_complex = YOUTUBE_GOLD_FILTER_MULTI if orig_audio >= 3 else YOUTUBE_GOLD_FILTER_SINGLE
+    filter_complex = select_audio_norm_filter(orig_audio)
     mode_label = (
         f"Multi-faixa ({orig_audio} faixas: Mix Geral + Discord isolado)"
         if orig_audio >= 3

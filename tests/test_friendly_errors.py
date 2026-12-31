@@ -262,3 +262,27 @@ def test_explain_nao_falha_quando_os_name_simulado_como_nt(monkeypatch, tmp_path
     info_disco = explain("OSError: [Errno 28] No space left on device")
     assert info_disco["code"] == "sem_espaco_disco"
     assert temp_simulado in info_disco["todo"]
+
+
+def test_explain_cobre_ffprobe_ausente_e_falha() -> None:
+    for msg in (
+        "ffprobe não encontrado",
+        "ffprobe not found",
+        "No such file or directory: 'ffprobe'",
+        "[WinError 2] O sistema não pode encontrar o arquivo especificado: 'ffprobe'",
+        "'ffprobe' is not recognized as an internal or external command",
+    ):
+        info = explain(msg)
+        assert info["code"] == "ffmpeg_ausente", msg
+        assert info["known"] is True
+        assert info["what"] and info["todo"]
+
+    for msg in (
+        "ffprobe falhou (código 1): Invalid data found",
+        "Falha ao inspecionar MKV com ffprobe: timeout",
+        "ffprobe exited with code 1",
+    ):
+        info = explain(msg)
+        assert info["code"] == "falha_ffmpeg", msg
+        assert info["known"] is True
+        assert info["what"] and info["todo"]
