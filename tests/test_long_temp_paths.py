@@ -13,12 +13,21 @@ from app.database import _is_temp_mkv_file
 
 def _make_path_of_length(base_dir: Path, total_len: int, ext: str) -> Path:
     """Cria um caminho real dentro de ``base_dir`` com comprimento exato ``total_len``."""
-    sub1 = base_dir / ("obs_gravacoes_" + "a" * 60)
-    sub2 = sub1 / ("temporada_profunda_" + "b" * 55)
-    sub2.mkdir(parents=True, exist_ok=True)
-    stem_len = total_len - len(str(sub2)) - 1 - len(ext)
+    parent = base_dir
+    target_parent_len = total_len - 1 - len(ext) - 40
+    idx = 1
+    while len(str(parent)) < target_parent_len:
+        remaining = target_parent_len - len(str(parent)) - 1
+        if remaining < 1:
+            break
+        seg_len = min(55, remaining)
+        seg = (f"sub{idx}_" + "a" * seg_len)[:seg_len]
+        parent = parent / seg
+        idx += 1
+    parent.mkdir(parents=True, exist_ok=True)
+    stem_len = total_len - len(str(parent)) - 1 - len(ext)
     assert stem_len >= 10, f"base_dir muito longo para montar caminho de {total_len} chars"
-    path = sub2 / f"{'g' * stem_len}{ext}"
+    path = parent / f"{'g' * stem_len}{ext}"
     assert len(str(path)) == total_len
     return path
 
