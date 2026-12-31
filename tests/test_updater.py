@@ -506,3 +506,140 @@ def test_run_apply_installer_erro_define_estado_e_invalida_cache(tmp_path, monke
     assert Path(st["log_file"]).exists()
     assert scheduled == []
     assert invalidated == [True]
+
+
+def test_launcher_version_helpers(monkeypatch):
+    from app import updater
+
+    monkeypatch.delenv("BANIDO_LAUNCHER", raising=False)
+    assert updater.launched_by_launcher() is False
+    assert updater.launcher_supports_offline_deps() is False
+
+    for val, launched, offline_deps in (
+        ("", False, False),
+        ("0", False, False),
+        ("invalido", False, False),
+        ("1", True, False),
+        ("2", True, True),
+        ("3", True, True),
+    ):
+        monkeypatch.setenv("BANIDO_LAUNCHER", val)
+        assert updater.launched_by_launcher() is launched
+        assert updater.launcher_supports_offline_deps() is offline_deps
+
+
+def test_run_apply_delega_pip_install_ao_launcher_com_codigo_5(repos, tmp_path, monkeypatch):
+    from app import updater
+
+    _publish(repos["seed"], "requirements.txt", "fastapi\nhttpx\n", "Atualiza dependencias")
+    logs_dir = tmp_path / "logs"
+    scheduled: list[tuple[float, int]] = []
+    real_run_silent = updater.run_silent
+
+    def fake_run_silent(cmd, **kwargs):
+        if len(cmd) >= 4 and cmd[1:3] == ["-m", "pip"]:
+            if cmd[3] == "install":
+                raise AssertionError("pip install não deve ser executado dentro do processo do servidor ativo")
+            if cmd[3] == "freeze":
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout="fastapi==0.115.0\ntorch==2.5.1+cu121\ntorchaudio==2.5.1+cu121\n",
+                    stderr="",
+                )
+        return real_run_silent(cmd, **kwargs)
+
+    monkeypatch.setenv("BANIDO_LAUNCHER", "2")
+    monkeypatch.setattr(updater, "LOGS_DIR", logs_dir)
+    monkeypatch.setattr(updater, "run_silent", fake_run_silent)
+    monkeypatch.setattr(updater, "schedule_restart", lambda delay_sec=0.8, code=0: scheduled.append((delay_sec, code)))
+
+    updater.start_apply(root=repos["local"], python_exe="python", background=False)
+    st = updater.get_apply_state()
+
+    assert updater.UPDATE_DEPS_EXIT_CODE == 5
+    assert st["state"] == "done", st
+    assert st["needs_restart"] is False
+    assert st["deps_pending_restart"] is True
+    assert updater.is_update_in_progress() is True
+    assert scheduled == [(2.5, updater.UPDATE_DEPS_EXIT_CODE)]
+    assert (repos["local"] / "requirements.txt").read_text(encoding="utf-8") == "fastapi\nhttpx\n"
+
+    constraints_file = logs_dir / "pending_torch_constraints.txt"
+    assert constraints_file.exists()
+    assert constraints_file.read_text(encoding="ascii").splitlines() == [
+        "torch==2.5.1+cu121",
+        "torchaudio==2.5.1+cu121",
+    ]
+
+
+@pytest.mark.parametrize("launcher_env", [None, "1"])
+def test_run_apply_bloqueia_requirements_sem_launcher_v2_antes_do_git_merge(repos, tmp_path, monkeypatch, launcher_env):
+    from app import updater
+
+    _publish(repos["seed"], "requirements.txt", "fastapi\nhttpx\n", "Atualiza dependencias")
+    head_antes = _git(repos["local"], "rev-parse", "HEAD")
+    scheduled: list[tuple[float, int]] = []
+
+    if launcher_env is None:
+        monkeypatch.delenv("BANIDO_LAUNCHER", raising=False)
+    else:
+        monkeypatch.setenv("BANIDO_LAUNCHER", launcher_env)
+    monkeypatch.setattr(updater, "LOGS_DIR", tmp_path / "logs")
+    monkeypatch.setattr(updater, "schedule_restart", lambda delay_sec=0.8, code=0: scheduled.append((delay_sec, code)))
+
+    updater.start_apply(root=repos["local"], background=False)
+    st = updater.get_apply_state()
+
+    assert st["state"] == "error"
+    assert st["deps_pending_restart"] is False
+    assert "Iniciar_Banido_Studio.bat" in st["error"]
+    assert "pip install -r requirements.txt" in st["error"]
+    assert _git(repos["local"], "rev-parse", "HEAD") == head_antes
+    assert (repos["local"] / "requirements.txt").read_text(encoding="utf-8") == "fastapi\n"
+    assert scheduled == []
+
+
+def test_run_apply_recusa_requirements_com_worker_ativo_antes_do_git_merge(repos, tmp_path, monkeypatch):
+    from app import updater, worker_control
+
+    _publish(repos["seed"], "requirements.txt", "fastapi\nhttpx\n", "Atualiza dependencias")
+    head_antes = _git(repos["local"], "rev-parse", "HEAD")
+    scheduled: list[tuple[float, int]] = []
+
+    class _ProcAtivo:
+        pid = 54321
+
+        def poll(self):
+            return None
+
+    monkeypatch.setenv("BANIDO_LAUNCHER", "2")
+    monkeypatch.setattr(updater, "LOGS_DIR", tmp_path / "logs")
+    monkeypatch.setattr(updater, "schedule_restart", lambda delay_sec=0.8, code=0: scheduled.append((delay_sec, code)))
+
+    with worker_control.PROCESS_LOCK:
+        worker_control.ACTIVE_PROCESSES[778] = {"proc": _ProcAtivo(), "job_id": 9, "mode": "full"}
+    try:
+        updater.start_apply(root=repos["local"], background=False)
+    finally:
+        with worker_control.PROCESS_LOCK:
+            worker_control.ACTIVE_PROCESSES.pop(778, None)
+
+    st = updater.get_apply_state()
+    assert st["state"] == "error"
+    assert "processamento" in st["error"].lower()
+    assert _git(repos["local"], "rev-parse", "HEAD") == head_antes
+    assert scheduled == []
+
+
+def test_launcher_bat_e_updater_js_suportam_codigo_5_e_deps_pending_restart():
+    raiz = Path(__file__).resolve().parent.parent
+    bat = (raiz / "Iniciar_Banido_Studio.bat").read_text(encoding="utf-8")
+    assert 'set "BANIDO_LAUNCHER=2"' in bat
+    assert "if !EXIT_CODE! equ 5 (" in bat
+    assert "pending_torch_constraints.txt" in bat
+    assert "pip_update.log" in bat
+    assert 'set "EXIT_CODE=3"' in bat
+
+    js = (raiz / "app" / "static" / "updater.js").read_text(encoding="utf-8")
+    assert "deps_pending_restart" in js
+    assert "waitForServerAndReload(15 * 60 * 1000" in js
