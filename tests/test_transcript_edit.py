@@ -1,7 +1,10 @@
 """Editor de transcrição (A6): arquivo de edições, sugestões para o glossário e rotas."""
 
+import json
 import os
+import subprocess
 import time
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -697,3 +700,322 @@ def test_update_transcript_segment_e_prompt_fallback_operational_error(tmp_path,
     assert full["data"]["segments"][1]["speaker"] == "Lucas"
     assert full["data"]["youtube_description"] == "DESC_FALLBACK"
     assert full["data"]["raw_transcript_prompt"] == "PROMPT_RECONSTRUIDO_FALLBACK"
+
+
+def test_transcript_batch_troca_de_video_restaura_rotulos_e_descarta_resposta_atrasada():
+    js_path = Path(__file__).resolve().parent.parent / "app" / "static" / "js" / "transcript_edit.js"
+    transcript_edit_js = js_path.read_text(encoding="utf-8")
+
+    script = (
+        transcript_edit_js
+        + "\n"
+        + r"""
+(async () => {
+    function makeEl(id, text = "") {
+        return {
+            id,
+            value: "",
+            checked: false,
+            disabled: false,
+            hidden: false,
+            textContent: text,
+            style: {},
+            children: [],
+            focus() {},
+            replaceChildren() { this.children = []; },
+            appendChild(child) { this.children.push(child); },
+        };
+    }
+
+    const elements = new Map([
+        ["transcript-search-input", makeEl("transcript-search-input")],
+        ["transcript-replace-input", makeEl("transcript-replace-input")],
+        ["transcript-replace-whole-word", makeEl("transcript-replace-whole-word")],
+        ["transcript-replace-case", makeEl("transcript-replace-case")],
+        ["transcript-speaker-filter", makeEl("transcript-speaker-filter")],
+        ["transcript-overlap-only", makeEl("transcript-overlap-only")],
+        ["btn-transcript-replace-all", makeEl("btn-transcript-replace-all", "Substituir tudo")],
+        ["btn-transcript-undo-batch", makeEl("btn-transcript-undo-batch", "Desfazer último lote")],
+        ["transcript-feedback-strip", makeEl("transcript-feedback-strip")],
+        ["glossary-suggestions", makeEl("glossary-suggestions")],
+    ]);
+    elements.get("transcript-search-input").value = "jet";
+    elements.get("transcript-replace-input").value = "Jett";
+
+    global.document = {
+        getElementById(id) { return elements.get(id) || null; },
+        createElement() { return makeEl(""); },
+    };
+
+    let renderCalls = 0;
+    const toasts = [];
+    const requests = [];
+
+    global.activeVideoId = 1;
+    global.activeSegments = [{ start: 0, text: "o jet entrou" }];
+    global.allVideos = [
+        { id: 1, data: { youtube_description: "" } },
+        { id: 2, data: { youtube_description: "" } },
+    ];
+    global.renderTranscriptResults = () => {
+        renderCalls++;
+        const btn = elements.get("btn-transcript-replace-all");
+        btn.disabled = Boolean(isTranscriptBatchBusy);
+    };
+    global.showToast = (msg, opts) => { toasts.push({ msg, kind: opts?.kind || "" }); };
+    global.dismissToast = () => {};
+    global.formatApiError = (err) => String(err?.message || err);
+    global.apiJson = (url, opts) => new Promise((resolve, reject) => {
+        requests.push({ url, method: opts?.method || "GET", resolve, reject });
+    });
+
+    const replaceBtn = elements.get("btn-transcript-replace-all");
+    const undoBtn = elements.get("btn-transcript-undo-batch");
+    const flushMicrotasks = () => new Promise((r) => setTimeout(r, 0));
+
+    // Cenário 1: replace-all pendente no vídeo 1 -> troca para vídeo 2 -> novo replace-all no vídeo 2
+    const pReplaceV1 = executeTranscriptReplaceAll();
+    const duringV1 = {
+        busy: isTranscriptBatchBusy,
+        label: replaceBtn.textContent,
+        disabled: replaceBtn.disabled,
+    };
+
+    global.activeVideoId = 2;
+    global.activeSegments = [{ start: 0, text: "o jet no video 2" }];
+    resetTranscriptReplaceState();
+    renderTranscriptResults();
+    const afterSwitchToV2 = {
+        busy: isTranscriptBatchBusy,
+        label: replaceBtn.textContent,
+        disabled: replaceBtn.disabled,
+        undoLabel: undoBtn.textContent,
+        undoDisabled: undoBtn.disabled,
+    };
+
+    const pReplaceV2 = executeTranscriptReplaceAll();
+    // Resposta atrasada do vídeo 1 chega enquanto vídeo 2 está em andamento
+    requests[0].resolve({
+        batch_id: "batch-v1",
+        replaced_segments: 1,
+        replaced_occurrences: 1,
+        edits: { "0": { start: 0, text: "CORROMPIDO" } },
+        updated_segments: [{ index: 0, text: "CORROMPIDO" }],
+        glossary_suggestions: [],
+    });
+    await pReplaceV1;
+    await flushMicrotasks();
+
+    // Tenta disparar uma segunda requisição concorrente no vídeo 2 (deve ser bloqueada)
+    await executeTranscriptReplaceAll();
+    const afterStaleV1WhileV2Busy = {
+        busy: isTranscriptBatchBusy,
+        label: replaceBtn.textContent,
+        disabled: replaceBtn.disabled,
+        postCount: requests.length,
+        v2Text: activeSegments[0].text,
+        lastBatchId: lastTranscriptBatchId,
+        toastCount: toasts.length,
+    };
+
+    // Agora a requisição ativa do vídeo 2 conclui normalmente
+    requests[1].resolve({
+        batch_id: "batch-v2",
+        replaced_segments: 1,
+        replaced_occurrences: 1,
+        edits: { "0": { start: 0, text: "o Jett no video 2" } },
+        updated_segments: [{ index: 0, text: "o Jett no video 2" }],
+        glossary_suggestions: [],
+    });
+    await pReplaceV2;
+    await flushMicrotasks();
+
+    const afterV2Done = {
+        busy: isTranscriptBatchBusy,
+        label: replaceBtn.textContent,
+        disabled: replaceBtn.disabled,
+        v2Text: activeSegments[0].text,
+        lastBatchId: lastTranscriptBatchId,
+        toastCount: toasts.length,
+    };
+
+    // Cenário 2: A -> B -> A antes de a requisição antiga concluir (sucesso e erro atrasados descartados)
+    global.activeVideoId = 1;
+    global.activeSegments = [{ start: 0, text: "fala original v1" }];
+    resetTranscriptReplaceState();
+    const toastsBeforeABA = toasts.length;
+
+    const pABA = executeTranscriptReplaceAll();
+    const reqABA = requests[requests.length - 1];
+    global.activeVideoId = 2;
+    resetTranscriptReplaceState();
+    global.activeVideoId = 1;
+    resetTranscriptReplaceState();
+
+    reqABA.resolve({
+        batch_id: "batch-aba-stale",
+        replaced_segments: 1,
+        replaced_occurrences: 1,
+        edits: { "0": { start: 0, text: "STALE_ABA" } },
+        updated_segments: [{ index: 0, text: "STALE_ABA" }],
+        glossary_suggestions: [],
+    });
+    await pABA;
+    await flushMicrotasks();
+
+    // Erro atrasado após troca de vídeo também não exibe toast
+    const pStaleErr = executeTranscriptReplaceAll();
+    const reqStaleErr = requests[requests.length - 1];
+    global.activeVideoId = 2;
+    resetTranscriptReplaceState();
+    reqStaleErr.reject(new Error("falha de rede antiga"));
+    await pStaleErr;
+    await flushMicrotasks();
+
+    const afterABAAndStaleErr = {
+        v1Text: activeSegments[0].text,
+        lastBatchId: lastTranscriptBatchId,
+        newToasts: toasts.length - toastsBeforeABA,
+        label: replaceBtn.textContent,
+        busy: isTranscriptBatchBusy,
+    };
+
+    // Cenário 3: undoLastTranscriptBatch pendente -> troca de vídeo -> nova operação no vídeo 2
+    global.activeVideoId = 1;
+    global.activeSegments = [{ start: 0, text: "o Jett no v1" }];
+    resetTranscriptReplaceState();
+    lastTranscriptBatchId = "batch-to-undo";
+    syncTranscriptFeedbackStrip();
+    const toastsBeforeUndo = toasts.length;
+
+    const pUndoV1 = undoLastTranscriptBatch();
+    const reqUndoV1 = requests[requests.length - 1];
+    const duringUndoV1 = {
+        busy: isTranscriptBatchBusy,
+        undoLabel: undoBtn.textContent,
+        undoDisabled: undoBtn.disabled,
+    };
+
+    global.activeVideoId = 2;
+    global.activeSegments = [{ start: 0, text: "o jet no v2 novamente" }];
+    resetTranscriptReplaceState();
+    const afterUndoSwitchToV2 = {
+        busy: isTranscriptBatchBusy,
+        undoLabel: undoBtn.textContent,
+        undoDisabled: undoBtn.disabled,
+        undoHidden: undoBtn.hidden,
+    };
+
+    const pReplaceV2AfterUndo = executeTranscriptReplaceAll();
+    const reqReplaceV2AfterUndo = requests[requests.length - 1];
+    const postCountBeforeStaleUndo = requests.length;
+
+    // Undo atrasado do vídeo 1 falha enquanto vídeo 2 está ocupado
+    reqUndoV1.reject(new Error("undo antigo falhou"));
+    await pUndoV1;
+    await flushMicrotasks();
+
+    // Nova tentativa concorrente no vídeo 2 deve continuar bloqueada
+    await executeTranscriptReplaceAll();
+    const afterStaleUndoWhileV2Busy = {
+        busy: isTranscriptBatchBusy,
+        replaceLabel: replaceBtn.textContent,
+        undoLabel: undoBtn.textContent,
+        postCountDelta: requests.length - postCountBeforeStaleUndo,
+        newToasts: toasts.length - toastsBeforeUndo,
+    };
+
+    reqReplaceV2AfterUndo.resolve({
+        batch_id: "batch-v2-final",
+        replaced_segments: 1,
+        replaced_occurrences: 1,
+        edits: { "0": { start: 0, text: "o Jett no v2 novamente" } },
+        updated_segments: [{ index: 0, text: "o Jett no v2 novamente" }],
+        glossary_suggestions: [],
+    });
+    await pReplaceV2AfterUndo;
+    await flushMicrotasks();
+
+    console.log(JSON.stringify({
+        duringV1,
+        afterSwitchToV2,
+        afterStaleV1WhileV2Busy,
+        afterV2Done,
+        afterABAAndStaleErr,
+        duringUndoV1,
+        afterUndoSwitchToV2,
+        afterStaleUndoWhileV2Busy,
+        finalBusy: isTranscriptBatchBusy,
+        finalReplaceLabel: replaceBtn.textContent,
+        finalUndoLabel: undoBtn.textContent,
+        renderCalls,
+    }));
+})();
+"""
+    )
+
+    proc = subprocess.run(
+        ["node"],
+        input=script,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert proc.returncode == 0, f"Node falhou:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    res = json.loads(proc.stdout.strip().splitlines()[-1])
+
+    assert res["duringV1"] == {"busy": True, "label": "Substituindo...", "disabled": True}
+    assert res["afterSwitchToV2"] == {
+        "busy": False,
+        "label": "Substituir tudo",
+        "disabled": False,
+        "undoLabel": "Desfazer último lote",
+        "undoDisabled": False,
+    }
+    assert res["afterStaleV1WhileV2Busy"] == {
+        "busy": True,
+        "label": "Substituindo...",
+        "disabled": True,
+        "postCount": 2,
+        "v2Text": "o jet no video 2",
+        "lastBatchId": None,
+        "toastCount": 0,
+    }
+    assert res["afterV2Done"] == {
+        "busy": False,
+        "label": "Substituir tudo",
+        "disabled": False,
+        "v2Text": "o Jett no video 2",
+        "lastBatchId": "batch-v2",
+        "toastCount": 1,
+    }
+    assert res["afterABAAndStaleErr"] == {
+        "v1Text": "fala original v1",
+        "lastBatchId": None,
+        "newToasts": 0,
+        "label": "Substituir tudo",
+        "busy": False,
+    }
+    assert res["duringUndoV1"] == {
+        "busy": True,
+        "undoLabel": "Desfazendo...",
+        "undoDisabled": True,
+    }
+    assert res["afterUndoSwitchToV2"] == {
+        "busy": False,
+        "undoLabel": "Desfazer último lote",
+        "undoDisabled": False,
+        "undoHidden": True,
+    }
+    assert res["afterStaleUndoWhileV2Busy"] == {
+        "busy": True,
+        "replaceLabel": "Substituindo...",
+        "undoLabel": "Desfazer último lote",
+        "postCountDelta": 0,
+        "newToasts": 0,
+    }
+    assert res["finalBusy"] is False
+    assert res["finalReplaceLabel"] == "Substituir tudo"
+    assert res["finalUndoLabel"] == "Desfazer último lote"
+    assert res["renderCalls"] > 0
