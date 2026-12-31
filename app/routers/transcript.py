@@ -41,6 +41,7 @@ from app.worker_control import RESTORE_RWLOCK, _ensure_not_busy, get_video_lock
 router = APIRouter()
 
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._ -]+")
+_SPEAKER_EDIT_KEYS = ("original_speaker", "speaker", "original_multi_speaker", "multi_speaker")
 
 
 class TranscriptEditRequest(BaseModel):
@@ -438,7 +439,7 @@ def replace_all_transcript(video_id: int, req: TranscriptReplaceAllRequest):
                     "batch_id": batch_id,
                 }
                 if previous_edit:
-                    for extra_key in ("original_speaker", "speaker", "original_multi_speaker", "multi_speaker"):
+                    for extra_key in _SPEAKER_EDIT_KEYS:
                         if extra_key in previous_edit:
                             entry[extra_key] = previous_edit[extra_key]
                 edits[key] = entry
@@ -504,9 +505,34 @@ def undo_transcript_batch(video_id: int, req: TranscriptUndoBatchRequest):
             prev_text = str(item.get("previous_text", ""))
             segments[idx]["text"] = prev_text
             key = str(idx)
+            current_edit = edits.get(key)
+            speaker_fields: dict[str, Any] = {}
+            if edit_matches_segment(current_edit, segments[idx]) and isinstance(current_edit, dict):
+                for extra_key in _SPEAKER_EDIT_KEYS:
+                    if extra_key in current_edit:
+                        speaker_fields[extra_key] = current_edit[extra_key]
+
             prev_edit = item.get("previous_edit")
             if isinstance(prev_edit, dict):
-                edits[key] = dict(prev_edit)
+                restored_edit = dict(prev_edit)
+                for extra_key in _SPEAKER_EDIT_KEYS:
+                    restored_edit.pop(extra_key, None)
+                restored_edit.update(speaker_fields)
+                if (
+                    not speaker_fields
+                    and str(restored_edit.get("text", "")).strip() == str(restored_edit.get("original", "")).strip()
+                ):
+                    edits.pop(key, None)
+                else:
+                    edits[key] = restored_edit
+            elif speaker_fields:
+                edits[key] = {
+                    "start": segments[idx].get("start", start),
+                    "original": prev_text.strip(),
+                    "text": prev_text,
+                    "edited_at": now_str(),
+                    **speaker_fields,
+                }
             else:
                 edits.pop(key, None)
             restored_segments.append({"index": idx, "text": prev_text})
