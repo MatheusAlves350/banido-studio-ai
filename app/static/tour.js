@@ -275,8 +275,37 @@
     }
 
     function removerDica() {
-        $("dica-card")?.remove();
+        const card = $("dica-card");
+        const tela = dicaAtual || telaAtual();
         dicaAtual = null;
+        if (card) {
+            if (typeof removeOrHideWithFocus === "function") {
+                removeOrHideWithFocus(card, {
+                    mode: "remove",
+                    useSiblings: false,
+                    fallbacks: [
+                        '.tab[role="tab"][aria-selected="true"]',
+                        () => {
+                            const panelId = tela === "publicar"
+                                ? "tab-publicar"
+                                : tela === "vozes"
+                                    ? "tab-vozes"
+                                    : tela === "processar"
+                                        ? "step-setup"
+                                        : null;
+                            const panel = panelId ? $(panelId) : null;
+                            return panel
+                                ? panel.querySelector("button:not([disabled]):not([hidden]), input:not([disabled]):not([hidden]), select:not([disabled]):not([hidden]), textarea:not([disabled]):not([hidden])")
+                                : null;
+                        },
+                        "#content-panel",
+                    ],
+                    preventScroll: true,
+                });
+            } else {
+                card.remove();
+            }
+        }
         if (typeof layoutToastStack === "function") layoutToastStack();
     }
 

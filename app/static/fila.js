@@ -326,14 +326,27 @@
                 const tirar = i.status === "waiting"
                     ? `<div class="fila-item-actions"><button type="button" class="btn-secondary fila-move-btn" data-move-id="${escapeHtml(i.id)}" data-move-dir="up" aria-label="Subir ${escapeHtml(itemName)} na fila"${isFirstWaiting ? " disabled" : ""}>Subir</button><button type="button" class="btn-secondary fila-move-btn" data-move-id="${escapeHtml(i.id)}" data-move-dir="down" aria-label="Descer ${escapeHtml(itemName)} na fila"${isLastWaiting ? " disabled" : ""}>Descer</button><button type="button" class="btn-link" data-remove="${escapeHtml(i.id)}" aria-label="Tirar ${escapeHtml(itemName)} da fila">Tirar</button></div>`
                     : "";
-                return `<div class="fila-item is-${escapeHtml(i.status)}">
+                return `<div class="fila-item is-${escapeHtml(i.status)}" data-item-id="${escapeHtml(i.id)}">
                     <span class="fila-item-name">${escapeHtml(itemName)}${erro}</span>
                     <span class="fila-item-state">${escapeHtml(STATE_LABEL[i.status] || i.status)}</span>${tirar}
                 </div>`;
             }).join("");
         if (nextHtml !== lastQueueHtml) {
             lastQueueHtml = nextHtml;
-            box.innerHTML = nextHtml;
+            const applyHtml = () => {
+                box.innerHTML = nextHtml;
+            };
+            if (typeof rebuildListWithFocus === "function") {
+                rebuildListWithFocus(box, applyHtml, {
+                    itemSelector: ".fila-item",
+                    getItemKey: (item) => item?.dataset?.itemId ?? null,
+                    focusSelector: "button[data-remove]:not(:disabled), button:not(:disabled)",
+                    fallbacks: ["#fila-add", "#fila-videos input", "#fila-close"],
+                    preventScroll: true,
+                });
+            } else {
+                applyHtml();
+            }
         }
         const s = snap?.settings || {};
         const waiting = waitingIds.length > 0;
