@@ -14,6 +14,12 @@ import pytest
 RAIZ = Path(__file__).resolve().parent.parent
 CI_WORKFLOW = RAIZ / ".github" / "workflows" / "ci.yml"
 RELEASE_WORKFLOW = RAIZ / ".github" / "workflows" / "release.yml"
+WORKFLOWS_DIR = RAIZ / ".github" / "workflows"
+CI_WORKFLOW = WORKFLOWS_DIR / "ci.yml"
+DEPENDABOT_CONFIG = RAIZ / ".github" / "dependabot.yml"
+
+_USES_LINE_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*(.+?)\s*$")
+_PINNED_ACTION_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}\s+#\s*v\d+(?:\.\d+)*\b")
 
 
 def _ler_ci() -> str:
@@ -202,3 +208,52 @@ def test_requirements_dev_lock_tem_cabecalho_hashes_e_sem_dependencias_pesadas()
         assert not any(nome.lower() == pesada for nome in pacotes_fixados), (
             f"requirements-dev.lock não deve incluir dependência pesada '{pesada}'"
         )
+def test_todos_os_workflows_fixam_actions_por_sha_com_comentario_de_versao():
+    arquivos = sorted(WORKFLOWS_DIR.glob("*.yml"))
+    assert arquivos, "Nenhum arquivo de workflow encontrado em .github/workflows/"
+
+    nao_fixadas: list[str] = []
+    for arquivo in arquivos:
+        linhas = arquivo.read_text(encoding="utf-8").splitlines()
+        referencias: list[tuple[int, str]] = []
+        for numero_linha, linha in enumerate(linhas, start=1):
+            if linha.lstrip().startswith("#"):
+                continue
+            match = _USES_LINE_RE.match(linha)
+            if match:
+                referencias.append((numero_linha, match.group(1)))
+
+        assert referencias, f"Nenhuma diretiva 'uses:' encontrada em {arquivo.name}"
+        for numero_linha, valor in referencias:
+            if not _PINNED_ACTION_RE.match(valor):
+                nao_fixadas.append(f"{arquivo.name}:L{numero_linha}: uses: {valor}")
+
+    assert not nao_fixadas, (
+        "Todas as diretivas 'uses:' nos workflows devem fixar SHA de 40 caracteres "
+        "com comentário de versão (# v...):\n" + "\n".join(nao_fixadas)
+    )
+
+
+def test_dependabot_configurado_para_github_actions_semanal():
+    assert DEPENDABOT_CONFIG.is_file(), "Arquivo .github/dependabot.yml não encontrado"
+    conteudo = DEPENDABOT_CONFIG.read_text(encoding="utf-8")
+
+    assert re.search(r"(?m)^version:\s*2\s*$", conteudo), "dependabot.yml deve usar version: 2"
+    assert re.search(
+        r'(?m)^\s*-\s*package-ecosystem:\s*["\']?github-actions["\']?\s*$',
+        conteudo,
+    ), "dependabot.yml deve configurar package-ecosystem: github-actions"
+    assert re.search(r'(?m)^\s+directory:\s*["\']?/["\']?\s*$', conteudo), (
+        'dependabot.yml deve configurar directory: "/"'
+    )
+    assert re.search(r'(?m)^\s+interval:\s*["\']?weekly["\']?\s*$', conteudo), (
+        "dependabot.yml deve agendar atualizações semanais (interval: weekly)"
+    )
+    assert re.search(r"(?m)^\s+groups:\s*$", conteudo), "dependabot.yml deve agrupar atualizações com groups:"
+    assert re.search(r"(?m)^\s+open-pull-requests-limit:\s*[1-9]\d*\s*$", conteudo), (
+        "dependabot.yml deve definir open-pull-requests-limit positivo"
+    )
+    assert not re.search(
+        r'(?m)^\s*-\s*package-ecosystem:\s*["\']?pip["\']?\s*$',
+        conteudo,
+    ), "dependabot.yml não deve incluir o ecossistema pip (decisão em AGENTS.md)"
