@@ -56,13 +56,15 @@ def format_txt_content(segments: list[dict]) -> str:
 def export_srt_file(segments: list[dict], srt_path: Path):
     srt_path = Path(srt_path)
     content = format_srt_content(segments)
+    expected_size = len(content.encode("utf-8"))
     srt_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = srt_path.with_name(f".{srt_path.name}.{uuid.uuid4().hex[:8]}.tmp")
     try:
-        with open(tmp_path, "w", encoding="utf-8") as f:
+        with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
             f.write(content)
             f.flush()
-        if not tmp_path.exists() or tmp_path.stat().st_size <= 0:
+        actual_size = tmp_path.stat().st_size if tmp_path.exists() else -1
+        if actual_size != expected_size or (segments and actual_size <= 0):
             raise OSError(f"Arquivo temporário de legenda vazio ou truncado: {tmp_path}")
         safe_replace_windows(tmp_path, srt_path)
     except Exception:

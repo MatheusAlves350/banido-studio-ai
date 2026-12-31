@@ -419,6 +419,57 @@ def test_export_srt_file_protege_contra_temporario_truncado(tmp_path, monkeypatc
     assert list(tmp_path.glob("*.tmp")) == []
 
 
+def test_export_srt_file_permite_lista_vazia_de_falas(tmp_path):
+    from app.transcription import srt as srt_mod
+
+    srt_path = tmp_path / "sem_falas.srt"
+    srt_mod.export_srt_file([], srt_path)
+
+    assert srt_path.exists()
+    assert srt_path.stat().st_size == 0
+    assert srt_path.read_text(encoding="utf-8") == ""
+    assert list(tmp_path.glob("*.tmp")) == []
+    assert list(tmp_path.glob(".*.tmp")) == []
+
+
+def test_finalize_transcription_result_aceita_gravacao_sem_falas(tmp_path):
+    import json
+
+    from app.transcription.checkpoint import FINAL_TRANSCRIPTION_CHECKPOINT
+    from app.transcription.pipeline import _finalize_transcription_result
+
+    ckpt_dir = tmp_path / "ckpt"
+    ckpt_dir.mkdir()
+    srt_path = tmp_path / "silencio.srt"
+    mkv_sig = "silencio.mkv|1024|1700000000"
+
+    result = _finalize_transcription_result(
+        audio_source_path=tmp_path / "audio.wav",
+        raw_segments=[],
+        has_isolated_mic=True,
+        hype_scores=[],
+        total_duration=12.5,
+        mkv_sig=mkv_sig,
+        temp_dir=ckpt_dir,
+        output_srt_path=srt_path,
+    )
+
+    assert result["segments"] == []
+    assert result["speaker_samples"] == {}
+    assert result["srt_path"] == str(srt_path)
+    assert srt_path.exists()
+    assert srt_path.stat().st_size == 0
+    assert list(tmp_path.glob("*.tmp")) == []
+    assert list(tmp_path.glob(".*.tmp")) == []
+
+    ckpt_path = ckpt_dir / FINAL_TRANSCRIPTION_CHECKPOINT
+    assert ckpt_path.exists()
+    ckpt = json.loads(ckpt_path.read_text(encoding="utf-8"))
+    assert ckpt["mkv_sig"] == mkv_sig
+    assert ckpt["segments"] == []
+    assert ckpt["duration"] == 12.5
+
+
 def _setup_optimized_video(tmp_path, monkeypatch, *, write_srt: bool = True):
     from app import config
     from app import database as db
