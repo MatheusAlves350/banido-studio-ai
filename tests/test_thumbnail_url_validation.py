@@ -331,3 +331,246 @@ if (texts.children.length !== 1) {
         check=False,
     )
     assert res.returncode == 0, f"Falha no teste JS:\nstdout: {res.stdout}\nstderr: {res.stderr}"
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node ausente")
+def test_frontend_thumbnail_state_and_video_switch_guards():
+    videos_js = ROOT / "app" / "static" / "js" / "videos.js"
+    assert "resetThumbnailState" in videos_js.read_text(encoding="utf-8")
+
+    script = r"""
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+
+function makeEl(tag) {
+    return {
+        tagName: tag.toUpperCase(),
+        children: [],
+        attrs: {},
+        className: "",
+        textContent: "",
+        value: "",
+        disabled: false,
+        replaceChildren() { this.children = []; },
+        append(...items) { this.children.push(...items); },
+        appendChild(item) { this.children.push(item); return item; },
+        addEventListener() {},
+        setAttribute(k, v) { this.attrs[k] = v; },
+    };
+}
+
+function deferred() {
+    let resolve;
+    let reject;
+    const promise = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    return { promise, resolve, reject };
+}
+
+function buildContext(apiImpl) {
+    const grid = makeEl("div");
+    const texts = makeEl("div");
+    const status = makeEl("span");
+    const btn = makeEl("button");
+    const engine = makeEl("select");
+    engine.value = "gemini";
+    const model = makeEl("select");
+    model.value = "gemini-2.5-flash";
+    const toasts = [];
+    const calls = [];
+
+    const elements = {
+        "thumbnail-grid": grid,
+        "thumbnail-texts": texts,
+        "thumbnail-status": status,
+        "btn-suggest-thumbnails": btn,
+        "select-engine": engine,
+        "select-active-model": model,
+    };
+
+    const context = {
+        Date,
+        Array,
+        String,
+        Object,
+        Promise,
+        activeVideoId: 101,
+        setTimeout() {},
+        apiJson(url, opts) {
+            calls.push({ url, opts });
+            return apiImpl(url, opts);
+        },
+        formatApiError(e, fallback) {
+            return (e && e.message) || fallback;
+        },
+        showToast(msg, opts) {
+            toasts.push({ msg, opts });
+        },
+        document: {
+            getElementById(id) { return elements[id] || null; },
+            createElement(tag) { return makeEl(tag); },
+            addEventListener() {},
+        },
+    };
+    const code = fs.readFileSync(process.argv[1], "utf8");
+    vm.runInNewContext(code, context);
+    return { context, grid, texts, status, btn, toasts, calls };
+}
+
+(async () => {
+    // 1. Resposta atrasada após troca de vídeo é descartada sem sobrescrever o vídeo atual
+    {
+        const reqA = deferred();
+        const env = buildContext(() => reqA.promise);
+        const pA = env.context.suggestThumbnails();
+        assert.strictEqual(env.calls[0].url, "/api/thumbnails/101");
+        assert.strictEqual(env.btn.disabled, true);
+        assert.ok(env.status.textContent.includes("Escolhendo quadros"));
+
+        // Simula troca de vídeo (selectVideo -> activeVideoId = 202 + resetThumbnailState + renderThumbnails de B)
+        env.context.activeVideoId = 202;
+        env.context.resetThumbnailState();
+        assert.strictEqual(env.status.textContent, "");
+        assert.strictEqual(env.btn.disabled, false);
+
+        env.context.renderThumbnails({
+            frames: [{ name: "202_thumb_1.jpg", url: "/mosaics/202_thumb_1.jpg", time_label: "00:00:10" }],
+            texts: ["TEXTO B"],
+        });
+        assert.strictEqual(env.grid.children.length, 1);
+        assert.strictEqual(env.texts.children.length, 1);
+
+        // Resposta atrasada do vídeo 101 chega agora e deve ser ignorada
+        reqA.resolve({
+            frames: [{ name: "101_thumb_1.jpg", url: "/mosaics/101_thumb_1.jpg", time_label: "00:01:00" }],
+            texts: ["TEXTO A"],
+        });
+        await pA;
+
+        assert.strictEqual(env.grid.children.length, 1);
+        assert.ok(env.grid.children[0].children[0].src.startsWith("/mosaics/202_thumb_1.jpg?t="));
+        assert.strictEqual(env.status.textContent, "");
+        assert.strictEqual(env.toasts.length, 0);
+        assert.strictEqual(env.btn.disabled, false);
+    }
+
+    // 2. Erro atrasado após troca de vídeo é descartado sem alterar status nem disparar toast
+    {
+        const reqA = deferred();
+        const env = buildContext(() => reqA.promise);
+        const pA = env.context.suggestThumbnails();
+
+        env.context.activeVideoId = 202;
+        env.context.resetThumbnailState();
+
+        reqA.reject(new Error("Falha antiga do vídeo 101"));
+        await pA;
+
+        assert.strictEqual(env.status.textContent, "");
+        assert.strictEqual(env.toasts.length, 0);
+        assert.strictEqual(env.btn.disabled, false);
+    }
+
+    // 3. resetThumbnailState() limpa tudo e reabilita botão; renderThumbnails() limpa status anterior
+    {
+        const env = buildContext(() => Promise.resolve({ frames: [], texts: [] }));
+        env.context.renderThumbnails({
+            frames: [{ name: "101_thumb_1.jpg", url: "/mosaics/101_thumb_1.jpg", time_label: "00:00:30" }],
+            texts: ["CHAMADA ANTIGA"],
+        });
+        env.status.textContent = "Pronto.";
+        env.btn.disabled = true;
+
+        env.context.resetThumbnailState();
+        assert.strictEqual(env.grid.children.length, 0);
+        assert.strictEqual(env.texts.children.length, 0);
+        assert.strictEqual(env.status.textContent, "");
+        assert.strictEqual(env.btn.disabled, false);
+
+        env.status.textContent = "Mensagem residual";
+        env.context.renderThumbnails({ frames: [], texts: [] });
+        assert.strictEqual(env.status.textContent, "");
+    }
+
+    // 4. Sem destravamento prematuro do botão quando uma segunda requisição está ativa em outro vídeo
+    {
+        const reqA = deferred();
+        const reqB = deferred();
+        const queue = [reqA, reqB];
+        const env = buildContext(() => queue.shift().promise);
+
+        const pA = env.context.suggestThumbnails();
+        assert.strictEqual(env.calls[0].url, "/api/thumbnails/101");
+        assert.strictEqual(env.btn.disabled, true);
+
+        env.context.activeVideoId = 202;
+        env.context.resetThumbnailState();
+        assert.strictEqual(env.btn.disabled, false);
+
+        const pB = env.context.suggestThumbnails();
+        assert.strictEqual(env.calls[1].url, "/api/thumbnails/202");
+        assert.strictEqual(env.btn.disabled, true);
+
+        // Requisição antiga (101) termina primeiro: botão deve continuar travado para 202
+        reqA.resolve({
+            frames: [{ name: "101_thumb_1.jpg", url: "/mosaics/101_thumb_1.jpg", time_label: "00:00:05" }],
+            texts: ["TEXTO A"],
+        });
+        await pA;
+        assert.strictEqual(env.btn.disabled, true);
+        assert.strictEqual(env.grid.children.length, 0);
+        assert.ok(env.status.textContent.includes("Escolhendo quadros"));
+
+        // Requisição atual (202) termina: renderiza 202 e libera botão
+        reqB.resolve({
+            frames: [{ name: "202_thumb_2.jpg", url: "/mosaics/202_thumb_2.jpg", time_label: "00:02:00" }],
+            texts: ["TEXTO B"],
+        });
+        await pB;
+        assert.strictEqual(env.btn.disabled, false);
+        assert.strictEqual(env.grid.children.length, 1);
+        assert.ok(env.grid.children[0].children[0].src.startsWith("/mosaics/202_thumb_2.jpg?t="));
+        assert.strictEqual(env.status.textContent, "Pronto.");
+    }
+
+    // 5. DOM parcial sem #thumbnail-status ou #btn-suggest-thumbnails não lança exceção
+    {
+        const context = {
+            Date,
+            Array,
+            String,
+            Object,
+            Promise,
+            activeVideoId: 303,
+            setTimeout() {},
+            apiJson: () => Promise.resolve({ frames: [], texts: [] }),
+            formatApiError: (_e, fb) => fb,
+            showToast() {},
+            document: {
+                getElementById() { return null; },
+                createElement(tag) { return makeEl(tag); },
+                addEventListener() {},
+            },
+        };
+        const code = fs.readFileSync(process.argv[1], "utf8");
+        vm.runInNewContext(code, context);
+        context.resetThumbnailState();
+        context.renderThumbnails({ frames: [], texts: [] });
+        await context.suggestThumbnails();
+    }
+})().catch((err) => {
+    console.error(err);
+    process.exit(1);
+});
+"""
+    res = subprocess.run(
+        ["node", "-e", script, str(THUMBNAILS_JS)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert res.returncode == 0, f"Falha no teste JS:\nstdout: {res.stdout}\nstderr: {res.stderr}"

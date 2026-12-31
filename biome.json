@@ -206,6 +206,7 @@
       "resetBatchCards",
       "resetBatchCutState",
       "resetProcessing",
+      "resetThumbnailState",
       "resetTranscriptReplaceState",
       "resumePausedProcessing",
       "revokeAllPreviewUrls",

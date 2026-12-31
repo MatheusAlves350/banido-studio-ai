@@ -1005,6 +1005,7 @@ async function selectVideo(videoId) {
 
     stopVideoPolling();
     if (typeof resetBatchCutState === "function") resetBatchCutState();
+    if (typeof resetThumbnailState === "function") resetThumbnailState();
 
     lastRawLogText = "";
     await fetchVideoDetails(videoId, true);
