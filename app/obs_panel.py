@@ -27,6 +27,15 @@ from pathlib import Path
 from typing import Any
 
 from app import obs_fixer
+from app.windows_probe import is_any_process_running
+
+_OBS_PROCESS_NAMES = ("obs64.exe", "obs32.exe")
+
+
+def _is_obs_running() -> bool:
+    """Verifica via API Win32 Toolhelp32 se o OBS Studio está aberto."""
+    return is_any_process_running(_OBS_PROCESS_NAMES)
+
 
 # Funções que cada fonte de áudio pode ter.
 ROLE_MIC, ROLE_DISCORD, ROLE_GAME, ROLE_DESKTOP, ROLE_SOUNDPAD, ROLE_KEEP = (
@@ -455,12 +464,27 @@ def _profile_payload(profile_state: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
+def infer_current_layout(data: dict[str, Any], profile_ini: Path | None = None) -> str:
+    """Identifica se a cena e o perfil ativos já seguem o layout '1', '2' ou '6'. Padrão '6' se misto ou cru."""
+    managed = [s for s in list_audio_sources(data) if s["role"] != ROLE_KEEP]
+    if not managed:
+        return "6"
+    profile_state = _read_profile_state(profile_ini, None, "6")
+    rec_tracks_now = profile_state["rec_tracks_now"] if profile_state else None
+    for layout in ("6", "2", "1"):
+        if rec_tracks_now is not None and rec_tracks_now != layout_rec_tracks_mask(layout):
+            continue
+        if all(s["tracks_now"] == _TRACKS[layout][s["role"]] for s in managed):
+            return layout
+    return "6"
+
+
 def read_state() -> dict[str, Any]:
     scene = _scene_file()
     base = {
         "layouts": LAYOUTS,
         "roles": ROLES,
-        "obs_running": obs_fixer._is_obs_running(),
+        "obs_running": _is_obs_running(),
         "can_undo": bool(_last_backup(scene)) if scene else False,
     }
     if not scene:
@@ -470,9 +494,10 @@ def read_state() -> dict[str, Any]:
             "message": "Não achei nenhuma configuração do OBS neste computador. Abra o OBS uma vez, feche e tente de novo.",
         }
     data = json.loads(scene.read_text(encoding="utf-8-sig"))
-    plan = build_plan(data, "6", None, True)
     profile_name, profile_ini = _profile_file()
-    profile_state = _read_profile_state(profile_ini, profile_name, "6")
+    default_layout = infer_current_layout(data, profile_ini)
+    plan = build_plan(data, default_layout, None, True)
+    profile_state = _read_profile_state(profile_ini, profile_name, default_layout)
     diff = diff_lines(plan) + _profile_diff_lines(profile_state)
     return {
         **base,
@@ -480,7 +505,7 @@ def read_state() -> dict[str, Any]:
         "scene_name": scene.name,
         "base_hash": combined_hash(scene, profile_ini),
         "sources": list_audio_sources(data),
-        "default_layout": "6",
+        "default_layout": default_layout,
         "diff": diff,
         **_profile_payload(profile_state),
     }
@@ -500,6 +525,7 @@ def preview(layout: Any, roles: dict[str, str] | None, add_filters: bool) -> dic
         "plan": plan,
         "diff": diff,
         "base_hash": combined_hash(scene, profile_ini),
+        "obs_running": obs_fixer._is_obs_running(),
         **_profile_payload(profile_state),
     }
 
@@ -551,7 +577,7 @@ def apply(
     """Grava o plano no arquivo de cenas e no basic.ini do perfil ativo. Nada é gravado sem confirm=True."""
     if not confirm:
         raise ObsPanelError("Confirme para aplicar. Nada foi alterado.")
-    if obs_fixer._is_obs_running():
+    if _is_obs_running():
         raise ObsPanelError(
             "O OBS está aberto. Feche o OBS e tente de novo: se ele estiver aberto, "
             "as suas alterações são desfeitas quando ele fecha.",
@@ -657,7 +683,7 @@ def undo(confirm: bool) -> dict[str, Any]:
     """Restaura a última cópia de segurança (cena e basic.ini conjunto, se existir)."""
     if not confirm:
         raise ObsPanelError("Confirme para desfazer. Nada foi alterado.")
-    if obs_fixer._is_obs_running():
+    if _is_obs_running():
         raise ObsPanelError("O OBS está aberto. Feche o OBS e tente de novo.", 409)
     scene = _scene_file()
     if not scene:

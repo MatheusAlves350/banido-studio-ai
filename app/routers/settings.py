@@ -5,7 +5,7 @@ from typing import Any
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-from app import config
+from app import config, friendly_errors
 from app.database import save_setting, get_setting
 from app.model_catalog import DEFAULT_GOOGLE_MODEL, DEFAULT_NVIDIA_MODEL
 from app.worker_control import (
@@ -91,7 +91,7 @@ def test_google_key(req: TestKeyModel):
     key = req.key.strip() if req.key else get_setting("google_api_key", "")
     model = req.model.strip() if req.model else get_setting("google_model", DEFAULT_GOOGLE_MODEL)
     if not key:
-        return {"success": False, "error": "Nenhuma chave informada ou salva."}
+        return {"success": False, "error": "Nenhuma chave informada ou salva.", "model": model}
     try:
         from app.ai.gemini import make_gemini_client
 
@@ -99,7 +99,13 @@ def test_google_key(req: TestKeyModel):
         resp = client.models.generate_content(model=model, contents="Responda apenas: OK")
         return {"success": True, "reply": (resp.text or "").strip(), "model": model}
     except Exception as e:
-        return {"success": False, "error": str(e), "model": model}
+        info = friendly_errors.explain(str(e))
+        return {
+            "success": False,
+            "error": f"{info['what']} {info['todo']}".strip(),
+            "error_info": info,
+            "model": model,
+        }
 
 
 @router.post("/api/test-nvidia-key")
@@ -107,7 +113,7 @@ def test_nvidia_key(req: TestKeyModel):
     key = req.key.strip() if req.key else get_setting("nvidia_api_key", "")
     model = req.model.strip() if req.model else get_setting("nvidia_model", DEFAULT_NVIDIA_MODEL)
     if not key:
-        return {"success": False, "error": "Nenhuma chave NVIDIA informada ou salva."}
+        return {"success": False, "error": "Nenhuma chave NVIDIA informada ou salva.", "model": model}
     try:
         from openai import OpenAI
 
@@ -118,4 +124,10 @@ def test_nvidia_key(req: TestKeyModel):
         reply_txt = (resp.choices[0].message.content or "").strip() if resp.choices else ""
         return {"success": True, "reply": reply_txt or "OK", "model": model}
     except Exception as e:
-        return {"success": False, "error": str(e), "model": model}
+        info = friendly_errors.explain(str(e))
+        return {
+            "success": False,
+            "error": f"{info['what']} {info['todo']}".strip(),
+            "error_info": info,
+            "model": model,
+        }

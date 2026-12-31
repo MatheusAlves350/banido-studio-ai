@@ -1,5 +1,10 @@
-// Validador de metadados do YouTube (B4): mostra avisos sobre título, descrição, tags e capítulos.
+// Validador de metadados do YouTube (B4): mostra avisos sobre título, descrição, tags e capítulos ao vivo.
 let validationTimer = null;
+
+function scheduleMetadataValidation(videoId) {
+    clearTimeout(validationTimer);
+    validationTimer = setTimeout(() => refreshMetadataValidation(videoId), 400);
+}
 
 async function refreshMetadataValidation(videoId) {
     const box = document.getElementById("yt-validation");
@@ -10,9 +15,22 @@ async function refreshMetadataValidation(videoId) {
         return;
     }
     const titleInput = document.getElementById("custom-title-input");
-    const title = titleInput ? titleInput.value.trim() : "";
+    const descInput = document.getElementById("pack-desc");
+    const tagsInput = document.getElementById("pack-tags");
+    const chaptersInput = document.getElementById("pack-chapters");
+
+    const payload = {
+        title: titleInput ? titleInput.value.trim() : "",
+    };
+    if (descInput) payload.description = descInput.value;
+    if (tagsInput) payload.tags_csv = tagsInput.value;
+    if (chaptersInput) payload.chapters_text = chaptersInput.value;
+
     try {
-        const d = await apiJson(`/api/validate-metadata/${id}?title=${encodeURIComponent(title)}`);
+        const d = await apiJson(`/api/validate-metadata/${id}`, {
+            method: "POST",
+            body: payload,
+        });
         if (id !== activeVideoId) return;
         box.replaceChildren();
         if (!d.issues.length) {
@@ -39,9 +57,6 @@ async function refreshMetadataValidation(videoId) {
 document.addEventListener("DOMContentLoaded", () => {
     const titleInput = document.getElementById("custom-title-input");
     if (titleInput) {
-        titleInput.addEventListener("input", () => {
-            clearTimeout(validationTimer);
-            validationTimer = setTimeout(() => refreshMetadataValidation(), 400);
-        });
+        titleInput.addEventListener("input", () => scheduleMetadataValidation());
     }
 });

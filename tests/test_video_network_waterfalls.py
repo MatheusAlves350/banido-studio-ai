@@ -99,6 +99,7 @@ function createWaterfallEnv() {
             checked: false,
             disabled: false,
             hidden: false,
+            isConnected: true,
             scrollTop: 0,
             scrollHeight: 0,
             className: "",
@@ -129,6 +130,15 @@ function createWaterfallEnv() {
                 el.children.push(child);
                 return child;
             },
+            append(...nodes) {
+                nodes.forEach(n => {
+                    if (n && n.isFragment) {
+                        el.children.push(...n.children);
+                    } else if (n !== undefined && n !== null) {
+                        el.children.push(n);
+                    }
+                });
+            },
             replaceChildren(...nodes) {
                 el.children = [];
                 nodes.forEach(n => {
@@ -152,11 +162,17 @@ function createWaterfallEnv() {
         hidden: false,
         body: makeEl("body", "body"),
         getElementById(id) {
+            if (/^(?:title-option|radio-option)-\d+$/.test(String(id || ""))) {
+                return elements.get(id) || null;
+            }
             if (!elements.has(id)) makeEl(id);
             return elements.get(id);
         },
         createElement(tag) {
             return makeEl("", tag);
+        },
+        createTextNode(text) {
+            return { nodeType: 3, textContent: String(text) };
         },
         createDocumentFragment() {
             return {
@@ -218,7 +234,8 @@ function createWaterfallEnv() {
 
     global.apiJson = (url, opts = {}) => {
         const method = (opts && opts.method) || "GET";
-        const entry = { url, method, startAt: now, endAt: null };
+        const body = opts && opts.body ? opts.body : null;
+        const entry = { url, method, body, startAt: now, endAt: null };
         requests.push(entry);
         return new Promise((resolve, reject) => {
             Promise.resolve()
@@ -451,6 +468,7 @@ def test_completed_video_avoids_logs_and_duplicate_mosaics_and_stale_status_reco
         completedLogCalls: completedReqs.filter(r => r.url.startsWith("/api/logs/video/")).length,
         completedMosaicCalls: completedReqs.filter(r => r.url === "/api/mosaics/2").length,
         completedValidationUrl: (completedReqs.find(r => r.url.startsWith("/api/validate-metadata/2")) || {}).url || "",
+        completedValidationTitle: ((completedReqs.find(r => r.url.startsWith("/api/validate-metadata/2")) || {}).body || {}).title || "",
         staleUrls: staleReqs.map(r => r.url),
         staleConsoleHtml,
     }));
@@ -462,7 +480,8 @@ def test_completed_video_avoids_logs_and_duplicate_mosaics_and_stale_status_reco
     assert out["completedWaves"] == 2
     assert out["completedLogCalls"] == 0
     assert out["completedMosaicCalls"] == 1
-    assert "title=Partida%20Epica" in out["completedValidationUrl"]
+    assert out["completedValidationUrl"] == "/api/validate-metadata/2"
+    assert out["completedValidationTitle"] == "Partida Epica"
     assert any(u.startswith("/api/logs/video/3?tail=250") for u in out["staleUrls"])
     assert "LOG_STALE_RECOVERED" in out["staleConsoleHtml"]
 

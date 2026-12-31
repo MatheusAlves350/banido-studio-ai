@@ -16,6 +16,7 @@ from app.audio_pipeline import (
     YOUTUBE_AUDIO_NORM_TAG,
     YOUTUBE_GOLD_FILTER_MULTI,
     YOUTUBE_GOLD_FILTER_SINGLE,
+    build_youtube_gold_mkv_output_args,
     get_audio_stream_count_and_duration,
     read_stderr_tail,
     run_ffmpeg_with_progress,
@@ -216,8 +217,88 @@ VALID_ORIENTATIONS = ("16_9", "9_16")
 VALID_CONTAINERS = ("mkv", "mp4")
 VALID_VERTICAL_LAYOUTS = ("center_crop", "blur_pad", "split_screen")
 VALID_CAM_CORNERS = ("top_left", "top_right", "bottom_left", "bottom_right")
+VALID_NAME_PATTERNS = ("padrao", "titulo_primeiro", "titulo_tempo")
 
 _VERTICAL_TARGET_SIZE = (1080, 1920)
+_CLIP_COLLISION_RESERVE = len(" (99)")
+
+
+def _has_usable_filename_chars(raw: str) -> bool:
+    return bool(re.sub(r'[\x00-\x1f\\/*?:"<>|.\-\s]+', "", raw))
+
+
+def build_clip_output_path(
+    mkv_path: Path,
+    clip_title: str,
+    *,
+    start_sec: float = 0.0,
+    container: str = "mkv",
+    name_pattern: str = "padrao",
+    group_by_source: bool = False,
+    clips_dir: Path | None = None,
+) -> Path:
+    """Monta o caminho de saída seguro de um corte dentro de CLIPS_DIR."""
+    base_dir = clips_dir if clips_dir is not None else CLIPS_DIR
+    base_dir.mkdir(parents=True, exist_ok=True)
+    base_root = base_dir.resolve()
+
+    safe_container = container if container in VALID_CONTAINERS else "mkv"
+    ext = ".mp4" if safe_container == "mp4" else ".mkv"
+    pattern = name_pattern if name_pattern in VALID_NAME_PATTERNS else "padrao"
+
+    target_dir = base_dir
+    if group_by_source:
+        base_len = len(str(base_dir).rstrip("\\/"))
+        max_folder_len = min(
+            60,
+            max(8, WINDOWS_MAX_PATH_LEN - base_len - 1 - 1 - len(ext) - _CLIP_COLLISION_RESERVE - 24),
+        )
+        raw_stem = str(mkv_path.stem or "")
+        if _has_usable_filename_chars(raw_stem):
+            folder_name = sanitize_filename(raw_stem, max_len=max_folder_len) or "Gravacao"
+        else:
+            folder_name = "Gravacao"
+        candidate_dir = base_dir / folder_name
+        resolved_dir = candidate_dir.resolve()
+        if resolved_dir == base_root or not resolved_dir.is_relative_to(base_root):
+            raise ValueError("Subpasta de saída fora da pasta de cortes permitida.")
+        candidate_dir.mkdir(parents=True, exist_ok=True)
+        target_dir = candidate_dir
+
+    raw_title = str(clip_title or "").strip()
+    if raw_title and _has_usable_filename_chars(raw_title):
+        clean_clip_name = sanitize_filename(raw_title, max_len=80) or "Corte"
+    else:
+        clean_clip_name = "Corte"
+
+    # Evitar estouro do limite MAX_PATH (260 chars) no Windows usando prefixo compacto do vídeo
+    match_date = re.match(r"^(\d{4}-\d{2}-\d{2}\s+\d{2}-\d{2}-\d{2})", mkv_path.stem)
+    source_prefix = match_date.group(1) if match_date else sanitize_filename(mkv_path.stem, max_len=45)
+
+    if pattern == "titulo_primeiro":
+        raw_file_stem = f"{clean_clip_name} - {source_prefix}"
+    elif pattern == "titulo_tempo":
+        start_tag = format_seconds_to_hhmmss(max(0.0, float(start_sec))).replace(":", "-")
+        raw_file_stem = f"{clean_clip_name} ({start_tag})"
+    else:
+        raw_file_stem = f"{source_prefix} - Corte - {clean_clip_name}"
+
+    target_dir_len = len(str(target_dir).rstrip("\\/"))
+    max_stem_len = max(1, WINDOWS_MAX_PATH_LEN - target_dir_len - 1 - len(ext) - _CLIP_COLLISION_RESERVE)
+    stem = raw_file_stem[:max_stem_len].rstrip(" .-")
+    if not stem:
+        stem = "Corte"[:max_stem_len]
+
+    head = stem.split(".", 1)[0].rstrip(" ").upper()
+    if head in _WINDOWS_RESERVED_NAMES:
+        stem = f"_{stem}"[:max_stem_len].rstrip(" .-") or ("_" if max_stem_len == 1 else "_c"[:max_stem_len])
+
+    candidate = target_dir / f"{stem}{ext}"
+    resolved_candidate = candidate.resolve()
+    if resolved_candidate == base_root or not resolved_candidate.is_relative_to(base_root):
+        raise ValueError("Caminho de saída do corte fora da pasta de cortes permitida.")
+
+    return _unique_path(candidate)
 
 
 def build_vertical_video_filter(
@@ -279,30 +360,34 @@ def export_lossless_highlight(
     container: str = "mkv",
     vertical_layout: str = "center_crop",
     cam_corner: str = "top_left",
+    name_pattern: str = "padrao",
+    group_by_source: bool = False,
+    source_info: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     orientation = orientation if orientation in VALID_ORIENTATIONS else "16_9"
     container = container if container in VALID_CONTAINERS else "mkv"
     vertical_layout = vertical_layout if vertical_layout in VALID_VERTICAL_LAYOUTS else "center_crop"
     cam_corner = cam_corner if cam_corner in VALID_CAM_CORNERS else "top_left"
-
-    CLIPS_DIR.mkdir(parents=True, exist_ok=True)
-    clean_clip_name = sanitize_filename(clip_title, max_len=80) or "Highlight"
-
-    # Evitar estouro do limite MAX_PATH (260 chars) no Windows usando prefixo compacto do vídeo
-    match_date = re.match(r"^(\d{4}-\d{2}-\d{2}\s+\d{2}-\d{2}-\d{2})", mkv_path.stem)
-    source_prefix = match_date.group(1) if match_date else sanitize_filename(mkv_path.stem, max_len=45)
-    ext = ".mp4" if container == "mp4" else ".mkv"
-    output_clip_path = _unique_path(CLIPS_DIR / f"{source_prefix} - Corte - {clean_clip_name}{ext}")
+    name_pattern = name_pattern if name_pattern in VALID_NAME_PATTERNS else "padrao"
 
     dur = max(1.0, float(end_sec) - float(start_sec))
     start_sec = max(0.0, float(start_sec))
+
+    output_clip_path = build_clip_output_path(
+        mkv_path,
+        clip_title,
+        start_sec=start_sec,
+        container=container,
+        name_pattern=name_pattern,
+        group_by_source=bool(group_by_source),
+    )
 
     already_normalized = False
     source_duration = 0.0
     primary_audio_codec = ""
     primary_audio_channels = 0
     try:
-        info = inspect_mkv_audio_norm(mkv_path)
+        info = source_info if source_info is not None else inspect_mkv_audio_norm(mkv_path)
         stream_count = info["audio_streams"]
         already_normalized = info["is_normalized"]
         source_duration = float(info.get("duration") or 0.0)
@@ -789,6 +874,86 @@ def prepare_single_pass_norm(mkv_path: Path) -> dict[str, Any]:
     }
 
 
+def _validate_and_replace_mkv(
+    mkv_path: Path,
+    temp_mkv: Path,
+    orig_size: int,
+    orig_duration: float,
+    orig_atime: float,
+    orig_mtime: float,
+    *,
+    min_size_ratio: float,
+    valid_audio_counts: tuple[int, ...],
+    missing_error: str,
+    size_error: Callable[[int, int], str],
+    streams_error: Callable[[dict[str, Any]], str],
+    duration_error: Callable[[float, float], str],
+    locked_error: Callable[[OSError], str],
+    generic_error_prefix: str,
+    progress_callback: Callable[[str, float], None] | None = None,
+) -> dict[str, Any]:
+    """
+    Valida existência, tamanho mínimo, streams e duração de temp_mkv, executa a troca
+    segura via safe_replace_windows preservando temp_mkv em bloqueio do Windows,
+    restaura timestamps via os.utime e limpa temp_mkv no finally em caso de falha.
+    """
+    replaced = False
+    preserve_temp = False
+    try:
+        if not temp_mkv.exists():
+            return {"success": False, "error": missing_error}
+
+        if progress_callback:
+            progress_callback("Validando integridade do MKV normalizado com ffprobe...", 0.94)
+
+        new_size = temp_mkv.stat().st_size
+        if new_size <= 0 or (orig_size > 0 and new_size < orig_size * min_size_ratio):
+            return {"success": False, "error": size_error(new_size, orig_size)}
+
+        new_info = inspect_mkv_audio_norm(temp_mkv)
+        if new_info["video_streams"] < 1 or new_info["audio_streams"] not in valid_audio_counts:
+            return {"success": False, "error": streams_error(new_info)}
+
+        new_duration = float(new_info.get("duration") or 0.0)
+        if orig_duration > 0:
+            dur_tol = min(max(3.0, orig_duration * 0.01), max(0.5, orig_duration * 0.25))
+            if new_duration <= 0 or abs(new_duration - orig_duration) > dur_tol:
+                return {"success": False, "error": duration_error(new_duration, orig_duration)}
+
+        if progress_callback:
+            progress_callback("Substituindo arquivo original com segurança...", 0.98)
+
+        try:
+            safe_replace_windows(temp_mkv, mkv_path)
+            replaced = True
+        except OSError as replace_err:
+            if is_windows_lock_error(replace_err) or isinstance(replace_err, PermissionError):
+                preserve_temp = True
+                return {
+                    "success": False,
+                    "resumable": True,
+                    "locked": True,
+                    "temp_mkv": str(temp_mkv),
+                    "error": locked_error(replace_err),
+                }
+            raise
+
+        try:
+            os.utime(str(mkv_path), (orig_atime, orig_mtime))
+        except Exception:
+            pass
+
+        return {"success": True, "new_size": new_size, "new_info": new_info}
+    except Exception as e:
+        return {"success": False, "error": f"{generic_error_prefix}: {e}"}
+    finally:
+        if not replaced and not preserve_temp and temp_mkv.exists():
+            try:
+                safe_unlink_windows(temp_mkv, missing_ok=True)
+            except Exception:
+                pass
+
+
 def finalize_normalized_mkv(
     mkv_path: Path,
     temp_mkv: Path,
@@ -805,12 +970,11 @@ def finalize_normalized_mkv(
     preservando o mtime original. Remove temp_mkv em caso de falha.
     """
     t0 = t_start if t_start is not None else time.time()
-    replaced = False
-    preserve_temp = False
-    try:
-        if not temp_mkv.exists():
-            return {"success": False, "error": f"Arquivo temporário normalizado não encontrado: {temp_mkv.name}"}
+    missing_error = f"Arquivo temporário normalizado não encontrado: {temp_mkv.name}"
+    if not temp_mkv.exists():
+        return {"success": False, "error": missing_error}
 
+    try:
         if orig_size is None or orig_atime is None or orig_mtime is None:
             st = mkv_path.stat()
             orig_size = st.st_size
@@ -819,105 +983,80 @@ def finalize_normalized_mkv(
 
         if orig_info is None:
             orig_info = inspect_mkv_audio_norm(mkv_path)
-
-        orig_audio = orig_info["audio_streams"]
-        total_dur = orig_info["duration"]
-
-        if progress_callback:
-            progress_callback("Validando integridade do MKV normalizado com ffprobe...", 0.94)
-
-        new_size = temp_mkv.stat().st_size
-        if new_size < orig_size * 0.90:
-            return {
-                "success": False,
-                "error": (
-                    f"Verificação de integridade falhou (arquivo resultante {new_size / (1024**3):.2f} GB "
-                    f"menor que 90% do original {orig_size / (1024**3):.2f} GB). Original preservado!"
-                ),
-            }
-
-        new_info = inspect_mkv_audio_norm(temp_mkv)
-        expected_audio = orig_audio + (0 if orig_info.get("has_original_backup") else 1)
-        if new_info["video_streams"] < 1 or new_info["audio_streams"] not in (orig_audio, expected_audio):
-            return {
-                "success": False,
-                "error": (
-                    f"Contagem de streams divergiu após remux (vídeo={new_info['video_streams']}, "
-                    f"áudio={new_info['audio_streams']} vs esperado {expected_audio}). Original preservado!"
-                ),
-            }
-
-        dur_tol = min(max(3.0, total_dur * 0.01), max(0.5, total_dur * 0.25))
-        new_dur = float(new_info.get("duration") or 0.0)
-        if total_dur > 0 and (new_dur <= 0 or abs(new_dur - total_dur) > dur_tol):
-            return {
-                "success": False,
-                "error": (f"Duração divergiu após remux ({new_dur:.1f}s vs {total_dur:.1f}s). Original preservado!"),
-            }
-
-        if progress_callback:
-            progress_callback("Substituindo arquivo original com segurança...", 0.98)
-
-        try:
-            safe_replace_windows(temp_mkv, mkv_path)
-            replaced = True
-        except OSError as replace_err:
-            if is_windows_lock_error(replace_err) or isinstance(replace_err, PermissionError):
-                preserve_temp = True
-                return {
-                    "success": False,
-                    "resumable": True,
-                    "locked": True,
-                    "temp_mkv": str(temp_mkv),
-                    "error": (
-                        f"Arquivo original está bloqueado ou em uso ({replace_err}). "
-                        f"A normalização validada foi preservada em {temp_mkv.name}. "
-                        "Feche players ou programas que estejam usando o vídeo e tente novamente "
-                        "para concluir a substituição sem reprocessar o áudio."
-                    ),
-                }
-            raise
-
-        try:
-            os.utime(str(mkv_path), (orig_atime, orig_mtime))
-        except Exception:
-            pass
-
-        elapsed = round(time.time() - t0, 1)
-        final_size_gb = round(mkv_path.stat().st_size / (1024**3), 2)
-        final_audio = new_info["audio_streams"]
-        backup_note = (
-            " | Mix original preservado como faixa extra (backup)" if new_info.get("has_original_backup") else ""
-        )
-        print(
-            f"[AUDIO NORM] ✅ Concluído em {elapsed}s! {mkv_path.name} ({final_size_gb} GB) "
-            f"| Vídeo 4K AV1 100% lossless | Faixa 1 YouTube Gold | Faixas 2-{orig_audio} preservadas{backup_note}.",
-            flush=True,
-        )
-        return {
-            "success": True,
-            "skipped": False,
-            "filename": mkv_path.name,
-            "size_gb": final_size_gb,
-            "mtime": orig_mtime,
-            "duration": new_info["duration"],
-            "audio_streams": final_audio,
-            "has_original_backup": bool(new_info.get("has_original_backup")),
-            "elapsed_sec": elapsed,
-            "norm_tag": YOUTUBE_AUDIO_NORM_TAG,
-        }
     except Exception as e:
-        return {"success": False, "error": f"Erro ao validar/substituir MKV normalizado: {e}"}
-    finally:
-        if not replaced and not preserve_temp and temp_mkv.exists():
+        if temp_mkv.exists():
             try:
                 safe_unlink_windows(temp_mkv, missing_ok=True)
             except Exception:
                 pass
+        return {"success": False, "error": f"Erro ao validar/substituir MKV normalizado: {e}"}
+
+    orig_audio = orig_info["audio_streams"]
+    total_dur = float(orig_info["duration"])
+    expected_audio = orig_audio + (0 if orig_info.get("has_original_backup") else 1)
+
+    res = _validate_and_replace_mkv(
+        mkv_path=mkv_path,
+        temp_mkv=temp_mkv,
+        orig_size=orig_size,
+        orig_duration=total_dur,
+        orig_atime=orig_atime,
+        orig_mtime=orig_mtime,
+        min_size_ratio=0.90,
+        valid_audio_counts=(orig_audio, expected_audio),
+        missing_error=missing_error,
+        size_error=lambda new_size, orig_sz: (
+            f"Verificação de integridade falhou (arquivo resultante {new_size / (1024**3):.2f} GB "
+            f"menor que 90% do original {orig_sz / (1024**3):.2f} GB). Original preservado!"
+        ),
+        streams_error=lambda new_info: (
+            f"Contagem de streams divergiu após remux (vídeo={new_info['video_streams']}, "
+            f"áudio={new_info['audio_streams']} vs esperado {expected_audio}). Original preservado!"
+        ),
+        duration_error=lambda new_dur, orig_dur: (
+            f"Duração divergiu após remux ({new_dur:.1f}s vs {orig_dur:.1f}s). Original preservado!"
+        ),
+        locked_error=lambda replace_err: (
+            f"Arquivo original está bloqueado ou em uso ({replace_err}). "
+            f"A normalização validada foi preservada em {temp_mkv.name}. "
+            "Feche players ou programas que estejam usando o vídeo e tente novamente "
+            "para concluir a substituição sem reprocessar o áudio."
+        ),
+        generic_error_prefix="Erro ao validar/substituir MKV normalizado",
+        progress_callback=progress_callback,
+    )
+    if not res["success"]:
+        return res
+
+    new_info = res["new_info"]
+    elapsed = round(time.time() - t0, 1)
+    final_size_gb = round(mkv_path.stat().st_size / (1024**3), 2)
+    final_audio = new_info["audio_streams"]
+    backup_note = " | Mix original preservado como faixa extra (backup)" if new_info.get("has_original_backup") else ""
+    print(
+        f"[AUDIO NORM] ✅ Concluído em {elapsed}s! {mkv_path.name} ({final_size_gb} GB) "
+        f"| Vídeo 4K AV1 100% lossless | Faixa 1 YouTube Gold | Faixas 2-{orig_audio} preservadas{backup_note}.",
+        flush=True,
+    )
+    return {
+        "success": True,
+        "skipped": False,
+        "filename": mkv_path.name,
+        "size_gb": final_size_gb,
+        "mtime": orig_mtime,
+        "duration": new_info["duration"],
+        "audio_streams": final_audio,
+        "has_original_backup": bool(new_info.get("has_original_backup")),
+        "elapsed_sec": elapsed,
+        "norm_tag": YOUTUBE_AUDIO_NORM_TAG,
+    }
 
 
 def normalize_mkv_audio_lossless(
-    mkv_path: Path, progress_callback: Callable[[str, float], None] | None = None, force: bool = False
+    mkv_path: Path,
+    progress_callback: Callable[[str, float], None] | None = None,
+    force: bool = False,
+    orig_info: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Normaliza a Faixa 1 (Mix Geral — utilizada pelo YouTube e players) no padrão
@@ -943,7 +1082,7 @@ def normalize_mkv_audio_lossless(
         orig_size = orig_stat.st_size
         orig_atime = orig_stat.st_atime
         orig_mtime = orig_stat.st_mtime
-        info = inspect_mkv_audio_norm(mkv_path)
+        info = orig_info if orig_info is not None else inspect_mkv_audio_norm(mkv_path)
     except Exception as e:
         return {"success": False, "error": f"Falha ao inspecionar MKV com ffprobe: {e}"}
 
@@ -1016,67 +1155,15 @@ def normalize_mkv_audio_lossless(
         str(mkv_path),
         "-filter_complex",
         filter_complex,
-        "-map",
-        "0:v:0",
-        "-map",
-        "[aout]",
+        *build_youtube_gold_mkv_output_args(
+            orig_audio,
+            has_original_backup=bool(info.get("has_original_backup")),
+        ),
+        "-progress",
+        "pipe:1",
+        "-nostats",
+        str(temp_mkv),
     ]
-    # Preservar intactas todas as faixas auxiliares (2..N: Mic, Discord cru, Jogo, Desktop, Soundpad)
-    for a_idx in range(1, orig_audio):
-        cmd.extend(["-map", f"0:a:{a_idx}"])
-    # Preservar o mix original (0:a:0) como faixa extra de backup lossless (sem alterar índices 2..N)
-    from app.config import KEEP_ORIG_AUDIO_BACKUP
-
-    append_backup = KEEP_ORIG_AUDIO_BACKUP and not bool(info.get("has_original_backup"))
-    if append_backup:
-        cmd.extend(["-map", "0:a:0"])
-
-    cmd.extend(
-        [
-            "-map_metadata",
-            "0",
-            "-map_chapters",
-            "0",
-            "-c:v",
-            "copy",
-            "-c:a:0",
-            "aac",
-            "-b:a:0",
-            "320k",
-        ]
-    )
-    for a_idx in range(1, orig_audio):
-        cmd.extend([f"-c:a:{a_idx}", "copy"])
-    if append_backup:
-        cmd.extend(
-            [
-                f"-c:a:{orig_audio}",
-                "copy",
-                f"-disposition:a:{orig_audio}",
-                "0",
-                f"-metadata:s:a:{orig_audio}",
-                "title=Track1 (Original Mix Backup)",
-                f"-metadata:s:a:{orig_audio}",
-                "BANIDO_ORIGINAL_MIX=1",
-            ]
-        )
-
-    cmd.extend(
-        [
-            "-disposition:a:0",
-            "default",
-            "-metadata",
-            f"BANIDO_AUDIO_NORM={YOUTUBE_AUDIO_NORM_TAG}",
-            "-metadata:s:a:0",
-            "title=Track1 (YouTube Gold)",
-            "-metadata:s:a:0",
-            f"BANIDO_AUDIO_NORM={YOUTUBE_AUDIO_NORM_TAG}",
-            "-progress",
-            "pipe:1",
-            "-nostats",
-            str(temp_mkv),
-        ]
-    )
 
     print(
         f"[AUDIO NORM] Iniciando normalização YouTube Gold | {mkv_path.name} "
@@ -1160,88 +1247,53 @@ def _finalize_stripped_backup_mkv(
     resumed: bool = False,
 ) -> dict[str, Any]:
     """Valida temp_mkv sem faixa de backup (tamanho, streams e duração) e substitui o original, preservando temp_mkv se bloqueado."""
-    replaced = False
-    preserve_temp = False
-    try:
-        if not temp_mkv.exists():
-            return {"success": False, "error": f"Arquivo temporário sem backup não encontrado: {temp_mkv.name}"}
+    expected_audio = orig_audio - 1
+    res = _validate_and_replace_mkv(
+        mkv_path=mkv_path,
+        temp_mkv=temp_mkv,
+        orig_size=orig_size,
+        orig_duration=orig_duration,
+        orig_atime=orig_atime,
+        orig_mtime=orig_mtime,
+        min_size_ratio=0.70,
+        valid_audio_counts=(expected_audio,),
+        missing_error=f"Arquivo temporário sem backup não encontrado: {temp_mkv.name}",
+        size_error=lambda new_size, orig_sz: (
+            f"Verificação de integridade falhou ao remover backup (arquivo resultante "
+            f"{new_size / (1024**2):.1f} MB menor que 70% do original {orig_sz / (1024**2):.1f} MB). "
+            "Original preservado!"
+        ),
+        streams_error=lambda new_info: (
+            f"Contagem de streams divergiu ao remover backup "
+            f"(áudio={new_info['audio_streams']} vs esperado {expected_audio}). Original preservado!"
+        ),
+        duration_error=lambda new_dur, orig_dur: (
+            f"Duração divergiu ao remover backup ({new_dur:.1f}s vs {orig_dur:.1f}s). Original preservado!"
+        ),
+        locked_error=lambda replace_err: (
+            f"Arquivo original está bloqueado ou em uso ({replace_err}). "
+            f"O arquivo validado sem faixa de backup foi preservado em {temp_mkv.name}. "
+            "Feche players ou programas usando o vídeo e tente novamente para concluir a substituição."
+        ),
+        generic_error_prefix="Erro ao remover faixa de backup",
+    )
+    if not res["success"]:
+        return res
 
-        new_size = temp_mkv.stat().st_size
-        if new_size <= 0 or (orig_size > 0 and new_size < orig_size * 0.70):
-            return {
-                "success": False,
-                "error": (
-                    f"Verificação de integridade falhou ao remover backup (arquivo resultante "
-                    f"{new_size / (1024**2):.1f} MB menor que 70% do original {orig_size / (1024**2):.1f} MB). "
-                    "Original preservado!"
-                ),
-            }
-
-        new_info = inspect_mkv_audio_norm(temp_mkv)
-        if new_info["video_streams"] < 1 or new_info["audio_streams"] != orig_audio - 1:
-            return {
-                "success": False,
-                "error": (
-                    f"Contagem de streams divergiu ao remover backup "
-                    f"(áudio={new_info['audio_streams']} vs esperado {orig_audio - 1}). Original preservado!"
-                ),
-            }
-
-        new_duration = float(new_info.get("duration") or 0.0)
-        if orig_duration > 0:
-            dur_tol = min(max(3.0, orig_duration * 0.01), max(0.5, orig_duration * 0.25))
-            if new_duration <= 0 or abs(new_duration - orig_duration) > dur_tol:
-                return {
-                    "success": False,
-                    "error": (
-                        f"Duração divergiu ao remover backup ({new_duration:.1f}s vs {orig_duration:.1f}s). "
-                        "Original preservado!"
-                    ),
-                }
-
-        freed_mb = round(max(0, orig_size - new_size) / (1024**2), 1)
-        try:
-            safe_replace_windows(temp_mkv, mkv_path)
-            replaced = True
-        except OSError as replace_err:
-            if is_windows_lock_error(replace_err) or isinstance(replace_err, PermissionError):
-                preserve_temp = True
-                return {
-                    "success": False,
-                    "resumable": True,
-                    "locked": True,
-                    "temp_mkv": str(temp_mkv),
-                    "error": (
-                        f"Arquivo original está bloqueado ou em uso ({replace_err}). "
-                        f"O arquivo validado sem faixa de backup foi preservado em {temp_mkv.name}. "
-                        "Feche players ou programas usando o vídeo e tente novamente para concluir a substituição."
-                    ),
-                }
-            raise
-
-        try:
-            os.utime(str(mkv_path), (orig_atime, orig_mtime))
-        except Exception:
-            pass
-        result: dict[str, Any] = {
-            "success": True,
-            "skipped": False,
-            "freed_mb": freed_mb,
-            "audio_streams": new_info["audio_streams"],
-            "filename": mkv_path.name,
-            "message": f"Faixa de backup removida com sucesso (~{freed_mb:.1f} MB liberados).",
-        }
-        if resumed:
-            result["resumed"] = True
-        return result
-    except Exception as e:
-        return {"success": False, "error": f"Erro ao remover faixa de backup: {e}"}
-    finally:
-        if not replaced and not preserve_temp and temp_mkv.exists():
-            try:
-                safe_unlink_windows(temp_mkv, missing_ok=True)
-            except Exception:
-                pass
+    new_size = res["new_size"]
+    new_info = res["new_info"]
+    freed_mb = round(max(0, orig_size - new_size) / (1024**2), 1)
+    result: dict[str, Any] = {
+        "success": True,
+        "skipped": False,
+        "freed_mb": freed_mb,
+        "audio_streams": new_info["audio_streams"],
+        "filename": mkv_path.name,
+        "message": f"Faixa de backup removida com sucesso (~{freed_mb:.1f} MB liberados).",
+    }
+    if resumed:
+        result["resumed"] = True
+    return result
 
 
 def remove_original_mix_backup(mkv_path: Path) -> dict[str, Any]:

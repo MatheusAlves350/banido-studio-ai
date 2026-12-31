@@ -4,6 +4,7 @@ let isSetupExpandedForCompleted = false;
 let isConsoleExpanded = false;
 let logsLoadedForVideoId = null;
 let _mosaicsPrefetchedForVideoId = null;
+let shouldAutoSelectResultTab = false;
 
 const SIDEBAR_STORAGE_KEYS = {
     status: "banido_sidebar_status_filter",
@@ -984,12 +985,16 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
 
 async function selectVideo(videoId) {
     const prevVideoId = activeVideoId;
+    const isVideoChange = String(prevVideoId ?? "") !== String(videoId ?? "");
     activeVideoId = videoId;
     activeVideoStatus = null;
     activeVideoLatestJob = undefined;
     isSetupExpandedForCompleted = false;
     isConsoleExpanded = false;
     logsLoadedForVideoId = null;
+    if (isVideoChange) {
+        shouldAutoSelectResultTab = true;
+    }
     revokeAllPreviewUrls();
     syncActiveVideoListSelection(prevVideoId, videoId);
 
@@ -1026,6 +1031,8 @@ async function selectVideo(videoId) {
     if (!shouldPrefetchLogs) {
         await fetchVideoLogs(videoId);
     }
+    if (videoId !== activeVideoId) return;
+    if (typeof syncActiveBatchCut === "function") syncActiveBatchCut();
 }
 
 async function fetchVideoLogs(videoId, options = {}) {
@@ -1120,6 +1127,7 @@ function _syncFetchedVideo(v, includeData) {
     if (prevStatus === "processing" && v.status === "completed") {
         isSetupExpandedForCompleted = false;
         isConsoleExpanded = false;
+        shouldAutoSelectResultTab = true;
     }
 
     // Sincronizar item na barra lateral sem recarregar tudo
@@ -1180,9 +1188,14 @@ function _renderProgressDetails(v) {
 
     const progressMeta = document.getElementById("progress-meta");
     if (progressMeta) {
-        progressMeta.innerText = v.latest_job
-            ? `(Execução #${v.latest_job.id} • Tempo: ${formatDuration(v.latest_job.elapsed_sec)})`
-            : "";
+        if (v.latest_job) {
+            const isPaused = pMsg.startsWith("⏸️ Pausado");
+            const etaText = !isPaused && typeof formatEta === "function" ? formatEta(v.latest_job.eta_sec) : "";
+            const etaSuffix = etaText ? ` • Restam ${etaText}` : "";
+            progressMeta.innerText = `(Execução #${v.latest_job.id} • Tempo: ${formatDuration(v.latest_job.elapsed_sec)}${etaSuffix})`;
+        } else {
+            progressMeta.innerText = "";
+        }
     }
 }
 
@@ -1212,6 +1225,7 @@ function _renderProcessingState(v) {
     _renderProgressDetails(v);
 
     // Expandir console automaticamente durante execução
+    shouldAutoSelectResultTab = false;
     setConsoleExpanded(true);
 }
 
@@ -1254,6 +1268,7 @@ function _renderIdleState(v) {
         applyWorkspaceLayoutForStatus(v);
         renderCompletedVideo(v);
     } else if (v.status === "error") {
+        shouldAutoSelectResultTab = false;
         progressContainer.style.display = "none";
         resultsContainer.style.display = "none";
         errorContainer.style.display = "block";
@@ -1264,6 +1279,7 @@ function _renderIdleState(v) {
         applyWorkspaceLayoutForStatus(v);
     } else {
         // unprocessed
+        shouldAutoSelectResultTab = false;
         progressContainer.style.display = "none";
         resultsContainer.style.display = "none";
         btnReanalyze.style.display = "none";
@@ -1382,25 +1398,46 @@ function renderCompletedVideo(v) {
     const titlesList = document.getElementById("title-options-list");
     titlesList.replaceChildren();
     (data.title_options || []).forEach((t, i) => {
-        const opt = document.createElement("label");
-        opt.className = "title-option-item";
         const styleLabel = (typeof TITLE_STYLE_LABELS !== "undefined" && TITLE_STYLE_LABELS[i]) || "";
-        opt.innerHTML = `
-            <input type="radio" name="title-option" value="${escapeHtml(t)}" ${i === 0 ? "checked" : ""}>
-            <span class="title-option-text">${styleLabel ? `<span class="title-style-tag">${escapeHtml(styleLabel)}</span> ` : ""}${escapeHtml(t)}</span>
-            <span class="title-option-actions">
-                <button type="button" class="btn-secondary btn-sm" data-title-action="shorter" data-title-index="${i}" title="Pede à IA uma versão mais curta deste título">Mais curto</button>
-                <button type="button" class="btn-secondary btn-sm" data-title-action="other_tone" data-title-index="${i}" title="Pede à IA um título novo, com outro tom">Outro tom</button>
-            </span>
-        `;
-        opt.querySelector("input").addEventListener("change", () => {
-            const input = document.getElementById("custom-title-input");
-            if (input) {
-                input.value = t;
-                input.dispatchEvent(new Event("input", { bubbles: true }));
-            }
+        const titleText = t == null ? "" : String(t);
+        const item = createRadioActionRow({
+            idPrefix: "title-option",
+            name: "title-option",
+            value: titleText,
+            checked: i === 0,
+            labelText: titleText,
+            badgeText: styleLabel,
+            badgeClass: "title-style-tag",
+            rowClass: "title-option-item",
+            textClass: "title-option-text",
+            actionsClass: "title-option-actions",
+            actions: [
+                {
+                    label: "Mais curto",
+                    className: "btn-secondary btn-sm",
+                    title: "Pede à IA uma versão mais curta deste título",
+                    ariaLabel: `Mais curto: ${titleText}`,
+                    dataset: { titleAction: "shorter", titleIndex: i },
+                },
+                {
+                    label: "Outro tom",
+                    className: "btn-secondary btn-sm",
+                    title: "Pede à IA um título novo, com outro tom",
+                    ariaLabel: `Outro tom: ${titleText}`,
+                    dataset: { titleAction: "other_tone", titleIndex: i },
+                },
+            ],
+            onChange: () => {
+                const input = document.getElementById("custom-title-input");
+                if (input) {
+                    input.value = titleText;
+                    input.dispatchEvent(new Event("input", { bubbles: true }));
+                }
+            },
         });
-        titlesList.appendChild(opt);
+        if (item) {
+            titlesList.appendChild(item.row);
+        }
     });
     const titleInput = document.getElementById("custom-title-input");
     if (titleInput) {
@@ -1421,6 +1458,7 @@ function renderCompletedVideo(v) {
     showGlossarySuggestions([]);
     setupTranscriptExplorer(data.segments || []);
 
+    if (typeof renderPublishPack === "function") renderPublishPack(data);
     if (typeof refreshMetadataValidation === "function") refreshMetadataValidation(v.id);
     if (typeof refreshMosaicFiles === "function") {
         if (String(_mosaicsPrefetchedForVideoId) === String(v.id)) {
@@ -1430,7 +1468,12 @@ function renderCompletedVideo(v) {
         }
     }
     if (typeof renderThumbnails === "function") renderThumbnails(data.thumbnails || { frames: [], texts: [] });
-    if (typeof renderPublishPack === "function") renderPublishPack(data);
+    if (shouldAutoSelectResultTab) {
+        shouldAutoSelectResultTab = false;
+        if (typeof window !== "undefined" && typeof window.BanidoGuide?.selectNextActionableTab === "function") {
+            window.BanidoGuide.selectNextActionableTab();
+        }
+    }
 }
 
 // Mostra o erro em linguagem simples (o que houve + o que fazer) e guarda o texto original em "Detalhes técnicos".
@@ -1479,10 +1522,10 @@ function showFriendlyError(title, v) {
         btnSettings.className = "btn-secondary";
         btnSettings.textContent = "Abrir configurações";
         btnSettings.addEventListener("click", () => {
-            if (typeof loadSettings === "function") loadSettings(false);
-            const settingsModal = document.getElementById("settings-modal");
-            if (settingsModal && typeof openDialogModal === "function") {
-                openDialogModal(settingsModal);
+            if (typeof window.BanidoSettings?.open === "function") {
+                window.BanidoSettings.open("general");
+            } else if (typeof openSettingsModal === "function") {
+                openSettingsModal("general");
             }
         });
         ctxWrap.appendChild(btnSettings);

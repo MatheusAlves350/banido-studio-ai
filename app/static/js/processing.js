@@ -1,4 +1,20 @@
-async function startProcessing() {
+const _PROCESSING_GROUP_BUTTONS = [
+    "#btn-start-process",
+    "#btn-retry-now",
+    "#btn-normalize-audio",
+    "#btn-reanalyze-ai",
+    "#btn-summary-reanalyze-ai",
+    "#btn-retry-ai-only",
+];
+
+const _PROCESSING_MANAGED_IDS = new Set([
+    "btn-start-process",
+    "btn-normalize-audio",
+    "btn-reanalyze-ai",
+    "btn-reset-process",
+]);
+
+async function startProcessing(ev) {
     if (!activeVideoId) return;
     const videoId = activeVideoId;
 
@@ -13,34 +29,46 @@ async function startProcessing() {
 
     if (!(await confirmTokenLimitIfNeeded(videoId, engine, activeModel))) return;
 
-    try {
-        lastRawLogText = "";
-        if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
-        const data = await apiJson(`/api/process/${videoId}`, {
-            method: "POST",
-            body: {
-                manual_game: manualGame,
-                extra_context: extraContext,
-                engine: engine,
-                custom_model: activeModel,
-                normalize_audio: normalizeAudio,
-                separate_tracks: separateTracks
+    const triggerBtn = (ev && ev.currentTarget) || "#btn-start-process";
+    let didRefreshDetails = false;
+    await withButtonBusy(triggerBtn, async () => {
+        try {
+            lastRawLogText = "";
+            if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
+            const data = await apiJson(`/api/process/${videoId}`, {
+                method: "POST",
+                body: {
+                    manual_game: manualGame,
+                    extra_context: extraContext,
+                    engine: engine,
+                    custom_model: activeModel,
+                    normalize_audio: normalizeAudio,
+                    separate_tracks: separateTracks
+                }
+            });
+            if (data.already_running) {
+                showToast(data.message, { kind: "info" });
+            } else if (data.space_warning) {
+                showToast(data.space_warning, { kind: "warn", persistent: true });
             }
-        });
-        if (data.already_running) {
-            showToast(data.message, { kind: "info" });
-        } else if (data.space_warning) {
-            showToast(data.space_warning, { kind: "warn", persistent: true });
+            const [detailsRes] = await Promise.allSettled([
+                fetchVideoDetails(videoId, false),
+                loadGameHistory(),
+                fetchVideoLogs(videoId, { forceLoad: true }),
+                pollServerStatus(),
+            ]);
+            if (detailsRes.status === "fulfilled") {
+                didRefreshDetails = true;
+            }
+        } catch (e) {
+            showToast("Não foi possível iniciar o processamento: " + formatApiError(e), { kind: "error" });
         }
-        await Promise.allSettled([
-            loadGameHistory(),
-            fetchVideoDetails(videoId, false),
-            fetchVideoLogs(videoId, { forceLoad: true }),
-            pollServerStatus(),
-        ]);
-    } catch (e) {
-        showToast("Não foi possível iniciar o processamento: " + formatApiError(e), { kind: "error" });
-    }
+    }, {
+        label: "Iniciando...",
+        relatedButtons: _PROCESSING_GROUP_BUTTONS,
+        shouldRestoreDisabled: (btn) => !didRefreshDetails || !_PROCESSING_MANAGED_IDS.has(btn.id),
+        shouldRestoreLabel: (btn) => !didRefreshDetails || !_PROCESSING_MANAGED_IDS.has(btn.id),
+    });
 }
 
 async function normalizeVideoAudio() {
@@ -67,21 +95,32 @@ async function normalizeVideoAudio() {
         return;
     }
 
-    try {
-        lastRawLogText = "";
-        if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
-        const data = await apiJson(`/api/normalize-audio/${videoId}`, { method: "POST" });
-        if (data.already_running) {
-            showToast(data.message, { kind: "info" });
+    let didRefreshDetails = false;
+    await withButtonBusy("#btn-normalize-audio", async () => {
+        try {
+            lastRawLogText = "";
+            if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
+            const data = await apiJson(`/api/normalize-audio/${videoId}`, { method: "POST" });
+            if (data.already_running) {
+                showToast(data.message, { kind: "info" });
+            }
+            const [detailsRes] = await Promise.allSettled([
+                fetchVideoDetails(videoId),
+                fetchVideoLogs(videoId, { forceLoad: true }),
+                pollServerStatus(),
+            ]);
+            if (detailsRes.status === "fulfilled") {
+                didRefreshDetails = true;
+            }
+        } catch (e) {
+            showToast("Não foi possível iniciar a normalização de áudio: " + formatApiError(e), { kind: "error" });
         }
-        await Promise.allSettled([
-            fetchVideoDetails(videoId),
-            fetchVideoLogs(videoId, { forceLoad: true }),
-            pollServerStatus(),
-        ]);
-    } catch (e) {
-        showToast("Não foi possível iniciar a normalização de áudio: " + formatApiError(e), { kind: "error" });
-    }
+    }, {
+        label: "Iniciando ajuste...",
+        relatedButtons: _PROCESSING_GROUP_BUTTONS,
+        shouldRestoreDisabled: (btn) => !didRefreshDetails || !_PROCESSING_MANAGED_IDS.has(btn.id),
+        shouldRestoreLabel: (btn) => !didRefreshDetails || !_PROCESSING_MANAGED_IDS.has(btn.id),
+    });
 }
 
 async function toggleBatchAudioNormalize() {
@@ -95,14 +134,16 @@ async function toggleBatchAudioNormalize() {
         if (!ok) {
             return;
         }
-        try {
-            const d = await apiJson("/api/normalize-audio-batch/cancel", { method: "POST" });
-            showToast(d.message || "Lote cancelado.", { kind: "info" });
-            pollServerStatus();
-            loadVideos();
-        } catch (e) {
-            showToast("Erro ao cancelar lote: " + formatApiError(e), { kind: "error" });
-        }
+        await withButtonBusy("#btn-normalize-batch", async () => {
+            try {
+                const d = await apiJson("/api/normalize-audio-batch/cancel", { method: "POST" });
+                showToast(d.message || "Lote cancelado.", { kind: "info" });
+                pollServerStatus();
+                loadVideos();
+            } catch (e) {
+                showToast("Erro ao cancelar lote: " + formatApiError(e), { kind: "error" });
+            }
+        }, { label: "Cancelando lote..." });
         return;
     }
 
@@ -122,18 +163,20 @@ async function toggleBatchAudioNormalize() {
         return;
     }
 
-    try {
-        const data = await apiJson("/api/normalize-audio-batch", { method: "POST" });
-        pollServerStatus();
-        if (data.job_id) {
-            openHistoryModal();
+    await withButtonBusy("#btn-normalize-batch", async () => {
+        try {
+            const data = await apiJson("/api/normalize-audio-batch", { method: "POST" });
+            pollServerStatus();
+            if (data.job_id) {
+                openHistoryModal();
+            }
+        } catch (e) {
+            showToast("Não foi possível iniciar a normalização em lote: " + formatApiError(e), { kind: "error" });
         }
-    } catch (e) {
-        showToast("Não foi possível iniciar a normalização em lote: " + formatApiError(e), { kind: "error" });
-    }
+    }, { label: "Iniciando lote..." });
 }
 
-async function reanalyzeAiOnly() {
+async function reanalyzeAiOnly(ev) {
     if (!activeVideoId) return;
     const videoId = activeVideoId;
 
@@ -144,37 +187,52 @@ async function reanalyzeAiOnly() {
 
     if (!(await confirmTokenLimitIfNeeded(videoId, engine, activeModel))) return;
 
-    try {
-        lastRawLogText = "";
-        if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
-        const data = await apiJson(`/api/reanalyze-ai/${videoId}`, {
-            method: "POST",
-            body: {
-                manual_game: manualGame,
-                extra_context: extraContext,
-                engine: engine,
-                custom_model: activeModel
+    const triggerBtn = (ev && ev.currentTarget) || "#btn-reanalyze-ai";
+    let didRefreshDetails = false;
+    await withButtonBusy(triggerBtn, async () => {
+        try {
+            lastRawLogText = "";
+            if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
+            const data = await apiJson(`/api/reanalyze-ai/${videoId}`, {
+                method: "POST",
+                body: {
+                    manual_game: manualGame,
+                    extra_context: extraContext,
+                    engine: engine,
+                    custom_model: activeModel
+                }
+            });
+            if (data.already_running) {
+                showToast(data.message, { kind: "info" });
             }
-        });
-        if (data.already_running) {
-            showToast(data.message, { kind: "info" });
+            const [detailsRes] = await Promise.allSettled([
+                fetchVideoDetails(videoId, false),
+                loadGameHistory(),
+                fetchVideoLogs(videoId, { forceLoad: true }),
+                pollServerStatus(),
+            ]);
+            if (detailsRes.status === "fulfilled") {
+                didRefreshDetails = true;
+            }
+        } catch (e) {
+            showToast("Não foi possível iniciar a reanálise de IA: " + formatApiError(e), { kind: "error" });
         }
-        await Promise.allSettled([
-            loadGameHistory(),
-            fetchVideoDetails(videoId, false),
-            fetchVideoLogs(videoId, { forceLoad: true }),
-            pollServerStatus(),
-        ]);
-    } catch (e) {
-        showToast("Não foi possível iniciar a reanálise de IA: " + formatApiError(e), { kind: "error" });
-    }
+    }, {
+        label: "Reanalisando...",
+        relatedButtons: _PROCESSING_GROUP_BUTTONS,
+        shouldRestoreDisabled: (btn) => !didRefreshDetails || !_PROCESSING_MANAGED_IDS.has(btn.id),
+        shouldRestoreLabel: (btn) => !didRefreshDetails || !_PROCESSING_MANAGED_IDS.has(btn.id),
+    });
 }
 
 async function resetProcessing(skipConfirm = false) {
     if (!activeVideoId) return;
     const videoId = activeVideoId;
+    const isEvent = Boolean(skipConfirm && typeof skipConfirm === "object" && "currentTarget" in skipConfirm);
+    const shouldSkipConfirm = !isEvent && Boolean(skipConfirm);
     const current = allVideos.find(v => v.id === videoId);
-    if (!skipConfirm && current && current.status === "processing") {
+    const isCancelling = Boolean(current && current.status === "processing");
+    if (!shouldSkipConfirm && isCancelling) {
         const ok = await confirmDialog({
             title: "Cancelar processamento",
             message: "Deseja cancelar imediatamente o processamento em andamento e liberar a placa de vídeo?",
@@ -186,19 +244,31 @@ async function resetProcessing(skipConfirm = false) {
         }
     }
 
-    try {
-        if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
-        await apiJson(`/api/reset/${videoId}`, { method: "POST" });
-        stopVideoPolling();
-        await Promise.allSettled([
-            fetchVideoDetails(videoId, true),
-            fetchVideoLogs(videoId),
-            loadVideos(true),
-            pollServerStatus(),
-        ]);
-    } catch (e) {
-        showToast("Erro ao resetar/cancelar: " + formatApiError(e), { kind: "error" });
-    }
+    const triggerBtn = (isEvent && skipConfirm.currentTarget) || (shouldSkipConfirm ? "#btn-retry-process" : "#btn-reset-process");
+    let didRefreshDetails = false;
+    await withButtonBusy(triggerBtn, async () => {
+        try {
+            if (typeof logsLoadedForVideoId !== "undefined") logsLoadedForVideoId = null;
+            await apiJson(`/api/reset/${videoId}`, { method: "POST" });
+            stopVideoPolling();
+            const [detailsRes] = await Promise.allSettled([
+                fetchVideoDetails(videoId, true),
+                fetchVideoLogs(videoId),
+                loadVideos(true),
+                pollServerStatus(),
+            ]);
+            if (detailsRes.status === "fulfilled") {
+                didRefreshDetails = true;
+            }
+        } catch (e) {
+            showToast("Erro ao resetar/cancelar: " + formatApiError(e), { kind: "error" });
+        }
+    }, {
+        label: isCancelling ? "Cancelando..." : "Reiniciando...",
+        relatedButtons: ["#btn-reset-process", "#btn-retry-process"],
+        shouldRestoreDisabled: (btn) => !didRefreshDetails || !_PROCESSING_MANAGED_IDS.has(btn.id),
+        shouldRestoreLabel: (btn) => !didRefreshDetails || !_PROCESSING_MANAGED_IDS.has(btn.id),
+    });
 }
 
 async function applyRename() {
@@ -216,25 +286,27 @@ async function applyRename() {
     const currentVideo = allVideos.find(v => v.id === videoId);
     const gameName = document.getElementById("custom-game-input").value.trim() || (currentVideo ? currentVideo.game_name : "") || "";
 
-    try {
-        const d = await apiJson(`/api/rename/${videoId}`, {
-            method: "POST",
-            body: { title: title, game_name: gameName }
-        });
-        const obsDir = studioConfig.obs_dir || "pasta OBS configurada";
-        const msg = `Arquivo renomeado em ${obsDir} para: ${d.new_name}`;
-        showInlineFeedback("rename-feedback", msg, "ok");
-        showToast(msg, { kind: "ok", persistent: true });
-        const refreshTasks = [loadGameHistory(), loadVideos(true)];
-        if (videoId === activeVideoId) {
-            refreshTasks.push(selectVideo(videoId));
+    await withButtonBusy("#btn-apply-rename", async () => {
+        try {
+            const d = await apiJson(`/api/rename/${videoId}`, {
+                method: "POST",
+                body: { title: title, game_name: gameName }
+            });
+            const obsDir = studioConfig.obs_dir || "pasta OBS configurada";
+            const msg = `Arquivo renomeado em ${obsDir} para: ${d.new_name}`;
+            showInlineFeedback("rename-feedback", msg, "ok");
+            showToast(msg, { kind: "ok", persistent: true });
+            const refreshTasks = [loadGameHistory(), loadVideos(true)];
+            if (videoId === activeVideoId) {
+                refreshTasks.push(selectVideo(videoId));
+            }
+            await Promise.allSettled(refreshTasks);
+        } catch (e) {
+            const err = "Erro ao renomear: " + formatApiError(e);
+            showInlineFeedback("rename-feedback", err, "error");
+            showToast(err, { kind: "error" });
         }
-        await Promise.allSettled(refreshTasks);
-    } catch (e) {
-        const err = "Erro ao renomear: " + formatApiError(e);
-        showInlineFeedback("rename-feedback", err, "error");
-        showToast(err, { kind: "error" });
-    }
+    }, { label: "Renomeando..." });
 }
 
 async function copyClaudePrompt() {
@@ -259,16 +331,18 @@ async function importClaudeResponse() {
         return;
     }
 
-    try {
-        await apiJson(`/api/claude-import/${activeVideoId}`, {
-            method: "POST",
-            body: { claude_response: respText }
-        });
-        showInlineFeedback("claude-import-feedback", "Resposta do Claude aplicada com sucesso!", "ok");
-        showToast("Resposta do Claude aplicada com sucesso no vídeo!", { kind: "ok" });
-        fetchVideoDetails(activeVideoId);
-    } catch (e) {
-        showInlineFeedback("claude-import-feedback", "Erro ao aplicar resposta do Claude: " + formatApiError(e), "error");
-    }
+    await withButtonBusy("#btn-import-claude-response", async () => {
+        try {
+            await apiJson(`/api/claude-import/${activeVideoId}`, {
+                method: "POST",
+                body: { claude_response: respText }
+            });
+            showInlineFeedback("claude-import-feedback", "Resposta do Claude aplicada com sucesso!", "ok");
+            showToast("Resposta do Claude aplicada com sucesso no vídeo!", { kind: "ok" });
+            fetchVideoDetails(activeVideoId);
+        } catch (e) {
+            showInlineFeedback("claude-import-feedback", "Erro ao aplicar resposta do Claude: " + formatApiError(e), "error");
+        }
+    }, { label: "Aplicando..." });
 }
 

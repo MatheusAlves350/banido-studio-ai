@@ -198,3 +198,306 @@ def test_cluster_4000_segmentos_detecta_locutor_tardio_classifica_todos_e_limita
     peak_500_mib = peak_500 / (1024 * 1024)
     assert peak_4k_mib < 15.0, f"pico tracemalloc alto demais: {peak_4k_mib:.2f} MiB (500={peak_500_mib:.2f} MiB)"
     assert dt_4k < max(1.0, dt_500 * 15.0), f"tempo 4k alto demais: {dt_4k:.3f}s (500={dt_500:.3f}s)"
+
+
+# ------------------------------------------------------------------ Retry Windows, rollback e HTTP 409
+
+
+def _make_win_lock_error(winerror: int, msg: str = "arquivo em uso") -> PermissionError:
+    import errno
+
+    err = PermissionError(errno.EACCES, msg)
+    err.winerror = winerror  # type: ignore[attr-defined]
+    return err
+
+
+@pytest.mark.parametrize("winerror", [5, 32])
+def test_merge_voice_profiles_retenta_em_bloqueio_transitorio(tmp_path, monkeypatch, winerror):
+    import os
+    import shutil
+
+    from app import voice_bank as vb
+    from app import win_fs
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path)
+    monkeypatch.setattr(win_fs.time, "sleep", lambda _s: None)
+
+    src_dir = tmp_path / "Joao"
+    dst_dir = tmp_path / "Pedro"
+    src_dir.mkdir()
+    dst_dir.mkdir()
+    (src_dir / "a.wav").write_bytes(b"wav_a")
+    (src_dir / "b.wav").write_bytes(b"wav_b")
+    (dst_dir / "a.wav").write_bytes(b"wav_dst")
+
+    real_rename = os.rename
+    real_rmtree = shutil.rmtree
+    rename_calls = {"n": 0}
+    rmtree_calls = {"n": 0}
+
+    def flaky_rename(a, b):
+        rename_calls["n"] += 1
+        if rename_calls["n"] == 1:
+            raise _make_win_lock_error(winerror)
+        return real_rename(a, b)
+
+    def flaky_rmtree(p):
+        rmtree_calls["n"] += 1
+        if rmtree_calls["n"] == 1:
+            raise _make_win_lock_error(winerror)
+        return real_rmtree(p)
+
+    monkeypatch.setattr(win_fs.os, "rename", flaky_rename)
+    monkeypatch.setattr(win_fs.shutil, "rmtree", flaky_rmtree)
+
+    res = vb.merge_voice_profiles("Joao", "Pedro")
+    assert res["source_name"] == "Joao"
+    assert res["target_name"] == "Pedro"
+    assert res["moved_count"] == 2
+    assert not src_dir.exists()
+    assert sorted(p.name for p in dst_dir.glob("*.wav")) == ["a.wav", "a_merged_1.wav", "b.wav"]
+    assert rename_calls["n"] >= 4  # 1 falha + 1 staging + 2 wavs
+    assert rmtree_calls["n"] == 2
+
+
+@pytest.mark.parametrize("winerror", [5, 32])
+def test_merge_voice_profiles_faz_rollback_quando_falha_no_meio_do_loop(tmp_path, monkeypatch, winerror):
+    from pathlib import Path
+
+    from app import voice_bank as vb
+    from app import win_fs
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path)
+    monkeypatch.setattr(win_fs.time, "sleep", lambda _s: None)
+
+    src_dir = tmp_path / "Origem"
+    dst_dir = tmp_path / "Destino"
+    src_dir.mkdir()
+    dst_dir.mkdir()
+    (src_dir / "01.wav").write_bytes(b"wav1")
+    (src_dir / "02.wav").write_bytes(b"wav2")
+    (dst_dir / "existente.wav").write_bytes(b"dst0")
+
+    real_safe_rename = win_fs.safe_rename_windows
+
+    def fail_on_second_wav(src, dst, **kwargs):
+        if Path(src).name == "02.wav":
+            raise _make_win_lock_error(winerror, "02.wav em uso")
+        return real_safe_rename(src, dst, **kwargs)
+
+    monkeypatch.setattr(vb, "safe_rename_windows", fail_on_second_wav)
+
+    with pytest.raises(PermissionError):
+        vb.merge_voice_profiles("Origem", "Destino")
+
+    assert src_dir.is_dir()
+    assert sorted(p.name for p in src_dir.glob("*.wav")) == ["01.wav", "02.wav"]
+    assert sorted(p.name for p in dst_dir.glob("*.wav")) == ["existente.wav"]
+    assert not list(tmp_path.glob(".merge_tmp_*"))
+
+
+def test_merge_voice_profiles_faz_rollback_quando_rmtree_final_bloqueia(tmp_path, monkeypatch):
+    from app import voice_bank as vb
+    from app import win_fs
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path)
+    monkeypatch.setattr(win_fs.time, "sleep", lambda _s: None)
+
+    src_dir = tmp_path / "Origem"
+    dst_dir = tmp_path / "Destino"
+    src_dir.mkdir()
+    dst_dir.mkdir()
+    (src_dir / "01.wav").write_bytes(b"wav1")
+    (src_dir / "profile_meta.json").write_text("{}", encoding="utf-8")
+
+    def always_locked_rmtree(path, **kwargs):
+        raise _make_win_lock_error(32, "pasta bloqueada no rmtree")
+
+    monkeypatch.setattr(vb, "safe_rmtree_windows", always_locked_rmtree)
+
+    with pytest.raises(PermissionError):
+        vb.merge_voice_profiles("Origem", "Destino")
+
+    assert src_dir.is_dir()
+    assert sorted(p.name for p in src_dir.glob("*.wav")) == ["01.wav"]
+    assert (src_dir / "profile_meta.json").is_file()
+    assert list(dst_dir.glob("*.wav")) == []
+
+
+def test_merge_voice_profiles_propaga_erro_original_mesmo_se_rollback_falhar(tmp_path, monkeypatch, capsys):
+    from pathlib import Path
+
+    from app import voice_bank as vb
+    from app import win_fs
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path)
+    monkeypatch.setattr(win_fs.time, "sleep", lambda _s: None)
+
+    src_dir = tmp_path / "Origem"
+    dst_dir = tmp_path / "Destino"
+    src_dir.mkdir()
+    dst_dir.mkdir()
+    (src_dir / "01.wav").write_bytes(b"wav1")
+    (src_dir / "02.wav").write_bytes(b"wav2")
+
+    real_safe_rename = win_fs.safe_rename_windows
+
+    def flaky_rename_and_rollback(src, dst, **kwargs):
+        src_p = Path(src)
+        if src_p.name == "02.wav":
+            raise _make_win_lock_error(32, "erro original 02.wav")
+        if src_p.parent == dst_dir and src_p.name == "01.wav":
+            raise _make_win_lock_error(5, "erro no rollback 01.wav")
+        return real_safe_rename(src, dst, **kwargs)
+
+    monkeypatch.setattr(vb, "safe_rename_windows", flaky_rename_and_rollback)
+
+    with pytest.raises(PermissionError, match="erro original 02.wav"):
+        vb.merge_voice_profiles("Origem", "Destino")
+
+    out = capsys.readouterr().out
+    assert "Aviso no rollback da mesclagem" in out
+
+
+@pytest.mark.parametrize("winerror", [5, 32])
+def test_delete_voice_profile_retenta_e_propaga_em_bloqueio(tmp_path, monkeypatch, winerror):
+    import shutil
+
+    from app import voice_bank as vb
+    from app import win_fs
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path)
+    monkeypatch.setattr(win_fs.time, "sleep", lambda _s: None)
+
+    # Caso 1: bloqueio transitório -> retenta e conclui
+    target_ok = tmp_path / "AmigoOk"
+    target_ok.mkdir()
+    (target_ok / "a.wav").write_bytes(b"wav")
+
+    real_rmtree = shutil.rmtree
+    calls = {"n": 0}
+
+    def flaky_rmtree(p):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise _make_win_lock_error(winerror)
+        return real_rmtree(p)
+
+    monkeypatch.setattr(win_fs.shutil, "rmtree", flaky_rmtree)
+
+    res = vb.delete_voice_profile("AmigoOk")
+    assert res == {"friend": "AmigoOk", "deleted_wavs": 1}
+    assert not target_ok.exists()
+    assert calls["n"] == 3
+
+    # Caso 2: bloqueio persistente -> propaga PermissionError
+    target_locked = tmp_path / "AmigoPreso"
+    target_locked.mkdir()
+    (target_locked / "a.wav").write_bytes(b"wav")
+    monkeypatch.setattr(
+        win_fs.shutil,
+        "rmtree",
+        lambda _p: (_ for _ in ()).throw(_make_win_lock_error(winerror)),
+    )
+    with pytest.raises(PermissionError):
+        vb.delete_voice_profile("AmigoPreso")
+    assert target_locked.exists()
+
+
+def test_voice_bank_cleanup_usa_safe_unlink_windows(tmp_path, monkeypatch):
+    import os
+
+    from app import voice_bank as vb
+    from app import voice_bank_cleanup as vbc
+    from app import win_fs
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path)
+    monkeypatch.setattr(win_fs.time, "sleep", lambda _s: None)
+
+    friend_dir = tmp_path / "Lucas"
+    friend_dir.mkdir()
+    bad_wav = friend_dir / "corrompido.wav"
+    bad_wav.write_bytes(b"nao-e-wav")
+    other_wav = friend_dir / "outra.wav"
+    other_wav.write_bytes(b"nao-e-wav-2")
+
+    real_unlink = os.unlink
+    calls = {"n": 0}
+
+    def flaky_unlink(p):
+        calls["n"] += 1
+        if calls["n"] in (1, 3):
+            raise _make_win_lock_error(32)
+        return real_unlink(p)
+
+    monkeypatch.setattr(win_fs.os, "unlink", flaky_unlink)
+
+    res_cleanup = vbc.execute_voice_bank_cleanup("Lucas", filenames=["corrompido.wav"])
+    assert res_cleanup["deleted_files"] == ["corrompido.wav"]
+    assert not bad_wav.exists()
+
+    res_del = vbc.delete_voice_bank_samples("Lucas", filenames=["outra.wav"])
+    assert res_del["deleted_files"] == ["outra.wav"]
+    assert not other_wav.exists()
+    assert calls["n"] == 4
+
+
+@pytest.mark.parametrize("winerror", [5, 32])
+def test_rotas_banco_de_vozes_retornam_409_em_bloqueio_windows(tmp_path, monkeypatch, winerror):
+    from fastapi.testclient import TestClient
+
+    from app import main as m
+    from app import voice_bank as vb
+    from app.routers import voices as voices_router
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path)
+    (tmp_path / "Joao").mkdir()
+    (tmp_path / "Pedro").mkdir()
+
+    def _raise_lock(*_args, **_kwargs):
+        raise _make_win_lock_error(winerror, f"WinError {winerror}")
+
+    monkeypatch.setattr(voices_router, "execute_voice_bank_cleanup", _raise_lock)
+    monkeypatch.setattr(voices_router, "delete_voice_bank_samples", _raise_lock)
+    monkeypatch.setattr(voices_router, "rename_voice_profile", _raise_lock)
+    monkeypatch.setattr(voices_router, "merge_voice_profiles", _raise_lock)
+    monkeypatch.setattr(voices_router, "delete_voice_profile", _raise_lock)
+
+    client = TestClient(m.app, headers={"X-Banido-Token": m.API_AUTH_TOKEN})
+
+    responses = [
+        client.post("/api/speakers/cleanup", json={"friend_name": "Joao", "filenames": ["a.wav"]}),
+        client.post("/api/speakers/bank/delete-samples", json={"friend_name": "Joao", "filenames": ["a.wav"]}),
+        client.post("/api/speakers/profiles/rename", json={"old_name": "Joao", "new_name": "Joao2"}),
+        client.post("/api/speakers/profiles/merge", json={"source_name": "Joao", "target_name": "Pedro"}),
+        client.delete("/api/speakers/profiles/Joao"),
+    ]
+
+    for resp in responses:
+        assert resp.status_code == 409, f"Esperado 409, veio {resp.status_code}: {resp.text}"
+        detail = resp.json()["detail"].lower()
+        assert "windows" in detail
+        assert "em uso" in detail
+        assert "tente novamente" in detail
+
+
+def test_rota_banco_de_vozes_nao_converte_enospc_em_409(tmp_path, monkeypatch):
+    import errno
+
+    from fastapi.testclient import TestClient
+
+    from app import main as m
+    from app import voice_bank as vb
+    from app.routers import voices as voices_router
+
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path)
+    (tmp_path / "Joao").mkdir()
+
+    def _raise_enospc(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(voices_router, "delete_voice_profile", _raise_enospc)
+
+    client = TestClient(m.app, headers={"X-Banido-Token": m.API_AUTH_TOKEN}, raise_server_exceptions=False)
+    resp = client.delete("/api/speakers/profiles/Joao")
+    assert resp.status_code == 500
