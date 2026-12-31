@@ -12,6 +12,9 @@ import os
 import platform
 import re
 import shutil
+import subprocess
+import threading
+import time
 from collections.abc import Iterable
 from importlib import metadata
 from typing import Any
@@ -20,6 +23,13 @@ from app.win_subproc import run_silent
 
 # Bibliotecas que carregam CUDA/cuDNN no processo de transcrição (issue #127).
 GPU_PACKAGES = ("ctranslate2", "faster-whisper", "torch", "torchaudio", "speechbrain")
+
+NVIDIA_SMI_TIMEOUT_SEC = 6
+_GPU_PROBE_CACHE_OK_TTL_SEC = 30.0
+_GPU_PROBE_CACHE_TIMEOUT_TTL_SEC = 5.0
+
+_gpu_probe_cache_lock = threading.Lock()
+_gpu_probe_cache: dict[str, tuple[float, str | None, str]] = {}
 
 TH32CS_SNAPPROCESS = 0x00000002
 MAX_PATH = 260
@@ -95,11 +105,48 @@ def find_nvidia_smi() -> str | None:
     return None
 
 
-def detect_gpu_label(nvidia_smi_path: str | None = None) -> str | None:
-    """Consulta o nome e memória total da GPU NVIDIA via nvidia-smi com timeout curto."""
-    smi = nvidia_smi_path or find_nvidia_smi()
-    if not smi:
+def clear_gpu_probe_cache() -> None:
+    """Limpa o cache em memória da sondagem de GPU via nvidia-smi (útil em testes)."""
+    with _gpu_probe_cache_lock:
+        _gpu_probe_cache.clear()
+
+
+def _get_cached_gpu_probe(smi: str) -> tuple[str | None, str] | None:
+    now = time.monotonic()
+    with _gpu_probe_cache_lock:
+        entry = _gpu_probe_cache.get(smi)
+        if entry is None:
+            return None
+        expires_at, label, status = entry
+        if now < expires_at:
+            return label, status
+        _gpu_probe_cache.pop(smi, None)
         return None
+
+
+def _store_cached_gpu_probe(smi: str, label: str | None, status: str) -> None:
+    if status == "ok":
+        ttl = _GPU_PROBE_CACHE_OK_TTL_SEC
+    elif status == "timeout":
+        ttl = _GPU_PROBE_CACHE_TIMEOUT_TTL_SEC
+    else:
+        return
+    expires_at = time.monotonic() + ttl
+    with _gpu_probe_cache_lock:
+        _gpu_probe_cache[smi] = (expires_at, label, status)
+
+
+def _probe_nvidia_smi(smi: str | None, *, allow_fallback: bool) -> tuple[str | None, str]:
+    """Consulta nvidia-smi diferenciando ok, timeout, not_found e error, com cache curto."""
+    if not smi:
+        return None, "not_found"
+
+    cached = _get_cached_gpu_probe(smi)
+    if cached is not None:
+        return cached
+
+    label: str | None = None
+    status = "error"
     try:
         res = run_silent(
             [smi, "--query-gpu=name,memory.total", "--format=csv,noheader"],
@@ -107,15 +154,51 @@ def detect_gpu_label(nvidia_smi_path: str | None = None) -> str | None:
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=2,
+            timeout=NVIDIA_SMI_TIMEOUT_SEC,
         )
         if res.returncode == 0:
             lines = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
             if lines:
-                return lines[0]
+                label = lines[0]
+                status = "ok"
+    except subprocess.TimeoutExpired:
+        status = "timeout"
+    except FileNotFoundError:
+        status = "not_found"
     except Exception:
-        pass
-    return None
+        status = "error"
+
+    if status == "error" and allow_fallback:
+        try:
+            res = run_silent(
+                [smi, "-L"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=NVIDIA_SMI_TIMEOUT_SEC,
+            )
+            if res.returncode == 0 and "GPU" in (res.stdout or ""):
+                lines = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
+                if lines:
+                    label = lines[0]
+                    status = "ok"
+        except subprocess.TimeoutExpired:
+            status = "timeout"
+        except FileNotFoundError:
+            status = "not_found"
+        except Exception:
+            status = "error"
+
+    _store_cached_gpu_probe(smi, label, status)
+    return label, status
+
+
+def detect_gpu_label(nvidia_smi_path: str | None = None) -> str | None:
+    """Consulta o nome e memória total da GPU NVIDIA via nvidia-smi com timeout e cache curto."""
+    smi = nvidia_smi_path or find_nvidia_smi()
+    label, _status = _probe_nvidia_smi(smi, allow_fallback=False)
+    return label
 
 
 def detect_cpu_name() -> str:
@@ -205,36 +288,20 @@ def probe_gpu_readiness() -> dict[str, Any]:
     sem importar torch ou ctranslate2 no processo do painel web.
     """
     smi = find_nvidia_smi()
-    gpu_label = detect_gpu_label(smi) if smi else None
-    has_nvidia = bool(gpu_label)
-
-    if smi and not has_nvidia:
-        try:
-            res = run_silent(
-                [smi, "-L"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=2,
-            )
-            if res.returncode == 0 and "GPU" in (res.stdout or ""):
-                has_nvidia = True
-                first = (res.stdout or "").strip().splitlines()[0]
-                gpu_label = first
-        except Exception:
-            has_nvidia = False
+    gpu_label, probe_status = _probe_nvidia_smi(smi, allow_fallback=True)
+    has_nvidia = probe_status == "ok" and bool(gpu_label)
 
     versions = gpu_library_versions()
     vmap = dict(versions)
     mismatch = cudnn_mismatch_hint(versions)
 
-    if not has_nvidia:
+    if not has_nvidia and probe_status != "timeout":
         return {
             "has_nvidia": False,
             "cuda_ready": False,
             "gpu_label": "",
             "nvidia_smi_path": smi,
+            "probe_status": probe_status,
             "cudnn_mismatch": mismatch,
             "missing_packages": [],
             "issue": "",
@@ -254,10 +321,11 @@ def probe_gpu_readiness() -> dict[str, Any]:
 
     if mismatch:
         return {
-            "has_nvidia": True,
+            "has_nvidia": has_nvidia,
             "cuda_ready": False,
             "gpu_label": gpu_label or "",
             "nvidia_smi_path": smi,
+            "probe_status": probe_status,
             "cudnn_mismatch": mismatch,
             "missing_packages": missing,
             "issue": mismatch,
@@ -266,10 +334,11 @@ def probe_gpu_readiness() -> dict[str, Any]:
 
     if missing:
         return {
-            "has_nvidia": True,
+            "has_nvidia": has_nvidia,
             "cuda_ready": False,
             "gpu_label": gpu_label or "",
             "nvidia_smi_path": smi,
+            "probe_status": probe_status,
             "cudnn_mismatch": "",
             "missing_packages": missing,
             "issue": f"Faltam bibliotecas de transcrição no ambiente Python: {', '.join(missing)}.",
@@ -297,10 +366,11 @@ def probe_gpu_readiness() -> dict[str, Any]:
             motivo = "Bibliotecas CUDA/cuDNN (nvidia-cudnn e nvidia-cublas, ou PyTorch com CUDA) não foram detectadas no ambiente Python."
             fix = "Instale a versão com suporte a CUDA do PyTorch e das bibliotecas cuDNN/cuBLAS, ou use o instalador oficial para ativar a transcrição na GPU."
         return {
-            "has_nvidia": True,
+            "has_nvidia": has_nvidia,
             "cuda_ready": False,
             "gpu_label": gpu_label or "",
             "nvidia_smi_path": smi,
+            "probe_status": probe_status,
             "cudnn_mismatch": "",
             "missing_packages": [],
             "issue": motivo,
@@ -308,10 +378,11 @@ def probe_gpu_readiness() -> dict[str, Any]:
         }
 
     return {
-        "has_nvidia": True,
-        "cuda_ready": True,
+        "has_nvidia": has_nvidia,
+        "cuda_ready": has_nvidia,
         "gpu_label": gpu_label or "",
         "nvidia_smi_path": smi,
+        "probe_status": probe_status,
         "cudnn_mismatch": "",
         "missing_packages": [],
         "issue": "",
