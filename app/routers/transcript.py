@@ -19,7 +19,7 @@ from app.database import (
     update_transcript_segment,
     update_transcript_segments,
 )
-from app.transcription.srt import export_srt_file, format_srt_content, format_txt_content
+from app.transcription.srt import export_srt_file, format_srt_content, format_txt_content, format_vtt_content
 from app.transcription.edits import (
     MAX_TEXT_LEN,
     clean_speaker,
@@ -191,12 +191,17 @@ def _resolve_existing_srt_path(video: dict[str, Any]) -> Path | None:
 
 
 @router.get("/api/video/{video_id}/transcript/download")
-def download_transcript(video_id: int, format: str = "srt"):
+def download_transcript(
+    video_id: int,
+    format: str = "srt",
+    include_speakers: bool = True,
+    include_timestamps: bool = True,
+):
     fmt = (format or "srt").strip().lower()
-    if fmt not in ("srt", "txt"):
-        raise HTTPException(status_code=400, detail="Formato inválido. Use 'srt' ou 'txt'.")
+    if fmt not in ("srt", "vtt", "txt"):
+        raise HTTPException(status_code=400, detail="Formato inválido. Use 'srt', 'vtt' ou 'txt'.")
 
-    if fmt == "srt":
+    if fmt == "srt" and include_speakers:
         video = get_video_data_fields(video_id, ())
         if not video or not video.get("has_data"):
             raise HTTPException(status_code=404, detail="Vídeo ou transcrição não encontrados.")
@@ -222,10 +227,19 @@ def download_transcript(video_id: int, format: str = "srt"):
         raise HTTPException(status_code=404, detail="Este vídeo ainda não tem falas transcritas.")
 
     if fmt == "srt":
-        content = format_srt_content(segments)
+        content = (
+            format_srt_content(segments) if include_speakers else format_srt_content(segments, include_speakers=False)
+        )
         media_type = "application/x-subrip; charset=utf-8"
+    elif fmt == "vtt":
+        content = format_vtt_content(segments, include_speakers=include_speakers)
+        media_type = "text/vtt; charset=utf-8"
     else:
-        content = format_txt_content(segments)
+        content = format_txt_content(
+            segments,
+            include_speakers=include_speakers,
+            include_timestamps=include_timestamps,
+        )
         media_type = "text/plain; charset=utf-8"
 
     headers = _build_download_headers(video, video_id, fmt)

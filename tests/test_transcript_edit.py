@@ -697,3 +697,121 @@ def test_update_transcript_segment_e_prompt_fallback_operational_error(tmp_path,
     assert full["data"]["segments"][1]["speaker"] == "Lucas"
     assert full["data"]["youtube_description"] == "DESC_FALLBACK"
     assert full["data"]["raw_transcript_prompt"] == "PROMPT_RECONSTRUIDO_FALLBACK"
+
+
+def test_format_vtt_e_filtros_de_locutor_e_horario_unitarios():
+    from app.transcription.srt import (
+        format_srt_content,
+        format_txt_content,
+        format_vtt_content,
+        seconds_to_srt_time,
+        seconds_to_vtt_time,
+    )
+
+    assert seconds_to_vtt_time(0.0) == "00:00:00.000"
+    assert seconds_to_vtt_time(-1.5) == "00:00:00.000"
+    assert seconds_to_srt_time(-1.5) == "00:00:00,000"
+    assert seconds_to_vtt_time(3661.9999) == "01:01:01.999"
+    assert seconds_to_srt_time(3661.9999) == "01:01:01,999"
+
+    segs = [
+        {"start": 0.0, "end": 2.5, "speaker": "Ana", "text": "oi gente"},
+        {"start": 2.5, "end": 5.0, "speaker": "Vários", "text": "socorro", "multi_speaker": True},
+        {"start": 5.0, "end": 7.0, "speaker": "Beto", "text": "corre", "overlap": True},
+    ]
+
+    vtt = format_vtt_content(segs)
+    assert vtt.startswith("WEBVTT\n\n")
+    assert "00:00:00.000 --> 00:00:02.500\n[Ana]: oi gente\n\n" in vtt
+    assert "00:00:02.500 --> 00:00:05.000\n[Vários]: socorro\n\n" in vtt
+    assert "00:00:05.000 --> 00:00:07.000\n[Beto | sobreposta]: corre\n\n" in vtt
+
+    vtt_clean = format_vtt_content(segs, include_speakers=False)
+    assert vtt_clean.startswith("WEBVTT\n\n")
+    assert "00:00:00.000 --> 00:00:02.500\noi gente\n\n" in vtt_clean
+    assert "[Ana]:" not in vtt_clean
+    assert "[Vários]:" not in vtt_clean
+    assert "[Beto | sobreposta]:" not in vtt_clean
+
+    srt_clean = format_srt_content(segs, include_speakers=False)
+    assert "1\n00:00:00,000 --> 00:00:02,500\noi gente\n\n" in srt_clean
+    assert "[Ana]:" not in srt_clean
+
+    assert format_txt_content(segs, include_speakers=True, include_timestamps=True).splitlines() == [
+        "[00:00:00] [Ana]: oi gente",
+        "[00:00:02] [Vários]: socorro",
+        "[00:00:05] [Beto | sobreposta]: corre",
+    ]
+    assert format_txt_content(segs, include_speakers=False, include_timestamps=True).splitlines() == [
+        "[00:00:00] oi gente",
+        "[00:00:02] socorro",
+        "[00:00:05] corre",
+    ]
+    assert format_txt_content(segs, include_speakers=True, include_timestamps=False).splitlines() == [
+        "[Ana]: oi gente",
+        "[Vários]: socorro",
+        "[Beto | sobreposta]: corre",
+    ]
+    assert format_txt_content(segs, include_speakers=False, include_timestamps=False).splitlines() == [
+        "oi gente",
+        "socorro",
+        "corre",
+    ]
+
+
+def test_download_webvtt_e_filtros_preservam_srt_em_disco(tmp_path, monkeypatch):
+    _db, client, h, vid, srt_path = _setup_optimized_video(tmp_path, monkeypatch, write_srt=True)
+    url = f"/api/video/{vid}/transcript"
+
+    disk_bytes = "1\n00:00:00,000 --> 00:00:02,000\n[Ana]: SENTINELA_DO_DISCO\n\n".encode("utf-8")
+    srt_path.write_bytes(disk_bytes)
+
+    r_vtt = client.get(f"{url}/download?format=vtt", headers=h)
+    assert r_vtt.status_code == 200, r_vtt.text
+    assert r_vtt.headers["content-type"].startswith("text/vtt")
+    assert "sessao_longa.vtt" in r_vtt.headers["content-disposition"]
+    vtt_text = r_vtt.content.decode("utf-8")
+    assert vtt_text.startswith("WEBVTT\n\n")
+    assert "00:00:00.000 --> 00:00:02.000\n[Ana]: oi gente\n\n" in vtt_text
+    assert "00:00:02.000 --> 00:00:04.500\n[Beto]: o jet chegou\n\n" in vtt_text
+
+    r_vtt_clean = client.get(f"{url}/download?format=vtt&include_speakers=false", headers=h)
+    assert r_vtt_clean.status_code == 200, r_vtt_clean.text
+    vtt_clean_text = r_vtt_clean.content.decode("utf-8")
+    assert vtt_clean_text.startswith("WEBVTT\n\n")
+    assert "00:00:00.000 --> 00:00:02.000\noi gente\n\n" in vtt_clean_text
+    assert "[Ana]:" not in vtt_clean_text
+    assert "[Beto]:" not in vtt_clean_text
+
+    # include_speakers=false em SRT ignora o cache em disco e não altera o .srt original
+    r_srt_clean = client.get(f"{url}/download?format=srt&include_speakers=false", headers=h)
+    assert r_srt_clean.status_code == 200, r_srt_clean.text
+    srt_clean_text = r_srt_clean.content.decode("utf-8")
+    assert "1\n00:00:00,000 --> 00:00:02,000\noi gente\n\n" in srt_clean_text
+    assert "SENTINELA_DO_DISCO" not in srt_clean_text
+    assert "[Ana]:" not in srt_clean_text
+    assert srt_path.read_bytes() == disk_bytes
+
+    r_txt_no_speakers = client.get(f"{url}/download?format=txt&include_speakers=false", headers=h)
+    assert r_txt_no_speakers.status_code == 200, r_txt_no_speakers.text
+    assert r_txt_no_speakers.content.decode("utf-8").splitlines() == [
+        "[00:00:00] oi gente",
+        "[00:00:02] o jet chegou",
+    ]
+
+    r_txt_no_ts = client.get(f"{url}/download?format=txt&include_timestamps=false", headers=h)
+    assert r_txt_no_ts.status_code == 200, r_txt_no_ts.text
+    assert r_txt_no_ts.content.decode("utf-8").splitlines() == [
+        "[Ana]: oi gente",
+        "[Beto]: o jet chegou",
+    ]
+
+    r_txt_plain = client.get(
+        f"{url}/download?format=txt&include_speakers=false&include_timestamps=false",
+        headers=h,
+    )
+    assert r_txt_plain.status_code == 200, r_txt_plain.text
+    assert r_txt_plain.content.decode("utf-8").splitlines() == [
+        "oi gente",
+        "o jet chegou",
+    ]
