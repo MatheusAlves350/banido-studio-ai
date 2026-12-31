@@ -350,6 +350,203 @@ def test_replace_all_e_undo_batch_com_filtros_e_export_unico(tmp_path, monkeypat
     assert client.post(f"{url}/undo-batch", json={"batch_id": body["batch_id"]}, headers=headers).status_code == 404
 
 
+def test_undo_batch_preserva_metadados_de_locutor_editado_apos_lote(tmp_path, monkeypatch):
+    segs = [
+        {"start": 0.0, "end": 2.0, "speaker": "Beto", "text": "o jet chegou aqui"},
+        {"start": 2.0, "end": 4.0, "speaker": "Vários", "text": "cuidado com o jet", "multi_speaker": True},
+        {"start": 4.0, "end": 6.0, "speaker": "Ana", "text": "o jet subiu"},
+    ]
+    client, headers, vid, srt_path, db = _setup_batch_test_env(tmp_path, monkeypatch, segs)
+    url = f"/api/video/{vid}/transcript"
+
+    # 1. Substituição em lote nas três falas
+    r_batch = client.post(
+        f"{url}/replace-all",
+        json={"find": "jet", "replace": "Jett", "whole_word": True, "case_sensitive": False},
+        headers=headers,
+    )
+    assert r_batch.status_code == 200, r_batch.text
+    batch_id = r_batch.json()["batch_id"]
+    assert batch_id
+
+    # 2. Editar locutor da fala 0 e da fala 1 (multi_speaker=True -> locutor único) depois do lote
+    r_spk0 = client.post(
+        f"{url}/edit",
+        json={"index": 0, "start": 0.0, "text": "o Jett chegou aqui", "speaker": "Lucas"},
+        headers=headers,
+    )
+    assert r_spk0.status_code == 200, r_spk0.text
+
+    r_spk1 = client.post(
+        f"{url}/edit",
+        json={"index": 1, "start": 2.0, "text": "cuidado com o Jett", "speaker": "Rafael"},
+        headers=headers,
+    )
+    assert r_spk1.status_code == 200, r_spk1.text
+
+    # 3. Desfazer o lote: texto volta ao anterior, mas locutores e metadados em edits são preservados
+    r_undo_batch = client.post(f"{url}/undo-batch", json={"batch_id": batch_id}, headers=headers)
+    assert r_undo_batch.status_code == 200, r_undo_batch.text
+    undo_body = r_undo_batch.json()
+    assert undo_body["restored_segments"] == 3
+    assert undo_body["glossary_suggestions"] == []
+
+    saved_segs = db.get_video_by_id(vid)["data"]["segments"]
+    assert saved_segs[0]["text"] == "o jet chegou aqui"
+    assert saved_segs[0]["speaker"] == "Lucas"
+    assert saved_segs[1]["text"] == "cuidado com o jet"
+    assert saved_segs[1]["speaker"] == "Rafael"
+    assert saved_segs[1]["multi_speaker"] is False
+    assert saved_segs[2]["text"] == "o jet subiu"
+    assert saved_segs[2]["speaker"] == "Ana"
+
+    srt_content = srt_path.read_text(encoding="utf-8")
+    assert "[Lucas]: o jet chegou aqui" in srt_content
+    assert "[Rafael]: cuidado com o jet" in srt_content
+    assert "[Ana]: o jet subiu" in srt_content
+
+    # Fala 2 não teve edição de locutor, então sai de edits; falas 0 e 1 preservam metadados de locutor
+    assert "2" not in undo_body["edits"]
+    assert undo_body["edits"]["0"]["original"] == "o jet chegou aqui"
+    assert undo_body["edits"]["0"]["text"] == "o jet chegou aqui"
+    assert undo_body["edits"]["0"]["original_speaker"] == "Beto"
+    assert undo_body["edits"]["0"]["speaker"] == "Lucas"
+    assert undo_body["edits"]["1"]["original"] == "cuidado com o jet"
+    assert undo_body["edits"]["1"]["text"] == "cuidado com o jet"
+    assert undo_body["edits"]["1"]["original_speaker"] == "Vários"
+    assert undo_body["edits"]["1"]["speaker"] == "Rafael"
+    assert undo_body["edits"]["1"]["original_multi_speaker"] is True
+    assert undo_body["edits"]["1"]["multi_speaker"] is False
+
+    # Reaplicação após reprocessamento reaplica o locutor salvo sem reaplicar o texto desfeito do lote
+    reprocessed = [
+        {"start": 0.0, "end": 2.0, "speaker": "Beto", "text": "o jet chegou aqui"},
+        {"start": 2.0, "end": 4.0, "speaker": "Vários", "text": "cuidado com o jet", "multi_speaker": True},
+        {"start": 4.0, "end": 6.0, "speaker": "Ana", "text": "o jet subiu"},
+    ]
+    applied, _ = ed.reapply_edits(reprocessed, ed.load_edits(vid))
+    assert applied == 2
+    assert reprocessed[0]["text"] == "o jet chegou aqui"
+    assert reprocessed[0]["speaker"] == "Lucas"
+    assert reprocessed[1]["text"] == "cuidado com o jet"
+    assert reprocessed[1]["speaker"] == "Rafael"
+    assert reprocessed[1]["multi_speaker"] is False
+
+    # 4. Desfazer individualmente retorna 200 e restaura locutor e multi_speaker originais
+    r_undo0 = client.post(f"{url}/undo", json={"index": 0, "start": 0.0}, headers=headers)
+    assert r_undo0.status_code == 200, r_undo0.text
+    assert r_undo0.json()["text"] == "o jet chegou aqui"
+    assert r_undo0.json()["speaker"] == "Beto"
+
+    r_undo1 = client.post(f"{url}/undo", json={"index": 1, "start": 2.0}, headers=headers)
+    assert r_undo1.status_code == 200, r_undo1.text
+    assert r_undo1.json()["text"] == "cuidado com o jet"
+    assert r_undo1.json()["speaker"] == "Vários"
+    assert r_undo1.json()["edits"] == {}
+
+    final_segs = db.get_video_by_id(vid)["data"]["segments"]
+    assert final_segs[0]["speaker"] == "Beto"
+    assert final_segs[1]["speaker"] == "Vários"
+    assert final_segs[1]["multi_speaker"] is True
+
+
+def test_undo_batch_com_edicao_previa_de_texto_e_trocas_de_locutor_antes_e_depois(tmp_path, monkeypatch):
+    segs = [
+        {"start": 0.0, "end": 2.0, "speaker": "Beto", "text": "o jet chegou"},
+        {"start": 2.0, "end": 4.0, "speaker": "Ana", "text": "manda o jet"},
+        {"start": 4.0, "end": 6.0, "speaker": "Vários", "text": "olha o jet", "multi_speaker": True},
+    ]
+    client, headers, vid, _srt_path, db = _setup_batch_test_env(tmp_path, monkeypatch, segs)
+    url = f"/api/video/{vid}/transcript"
+
+    # Antes do lote:
+    # - fala 0: edita texto e locutor (Beto -> Lucas)
+    # - fala 1: edita texto e locutor (Ana -> Carla), mas o usuário vai desfazer antes do undo-batch
+    # - fala 2: edita apenas locutor (Vários -> Rafael), mas o usuário vai desfazer antes do undo-batch
+    assert (
+        client.post(
+            f"{url}/edit",
+            json={"index": 0, "start": 0.0, "text": "o jet chegou rápido", "speaker": "Lucas"},
+            headers=headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"{url}/edit",
+            json={"index": 1, "start": 2.0, "text": "manda o jet agora", "speaker": "Carla"},
+            headers=headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"{url}/edit",
+            json={"index": 2, "start": 4.0, "text": "olha o jet", "speaker": "Rafael"},
+            headers=headers,
+        ).status_code
+        == 200
+    )
+
+    # Aplica replace-all nas três falas
+    r_batch = client.post(
+        f"{url}/replace-all",
+        json={"find": "jet", "replace": "Jett", "whole_word": True, "case_sensitive": False},
+        headers=headers,
+    )
+    assert r_batch.status_code == 200, r_batch.text
+    batch_id = r_batch.json()["batch_id"]
+
+    # Depois do lote:
+    # - fala 0: troca o locutor novamente (Lucas -> Rafael)
+    # - fala 1 e fala 2: usuário desfaz individualmente antes de chamar undo-batch
+    assert (
+        client.post(
+            f"{url}/edit",
+            json={"index": 0, "start": 0.0, "text": "o Jett chegou rápido", "speaker": "Rafael"},
+            headers=headers,
+        ).status_code
+        == 200
+    )
+    assert client.post(f"{url}/undo", json={"index": 1, "start": 2.0}, headers=headers).status_code == 200
+    assert client.post(f"{url}/undo", json={"index": 2, "start": 4.0}, headers=headers).status_code == 200
+
+    # Desfazer o lote
+    r_undo_batch = client.post(f"{url}/undo-batch", json={"batch_id": batch_id}, headers=headers)
+    assert r_undo_batch.status_code == 200, r_undo_batch.text
+    edits_after = r_undo_batch.json()["edits"]
+
+    # Fala 0: volta ao texto editado antes do lote, preserva original do texto e locutor mais recente (Rafael, original Beto)
+    assert edits_after["0"]["original"] == "o jet chegou"
+    assert edits_after["0"]["text"] == "o jet chegou rápido"
+    assert edits_after["0"]["original_speaker"] == "Beto"
+    assert edits_after["0"]["speaker"] == "Rafael"
+
+    # Fala 1: tinha edição prévia de texto, mas locutor já foi desfeito -> não reintroduz campos obsoletos de locutor
+    assert edits_after["1"]["original"] == "manda o jet"
+    assert edits_after["1"]["text"] == "manda o jet agora"
+    assert "original_speaker" not in edits_after["1"]
+    assert "speaker" not in edits_after["1"]
+
+    # Fala 2: tinha só edição prévia de locutor e já foi desfeita -> não reintroduz entrada fantasma nem locutor obsoleto
+    assert "2" not in edits_after
+    saved_after = db.get_video_by_id(vid)["data"]["segments"]
+    assert saved_after[2]["speaker"] == "Vários"
+    assert saved_after[2]["multi_speaker"] is True
+
+    # Desfazer individualmente a fala 0 restaura texto original e locutor inicial (Beto)
+    r_undo0 = client.post(f"{url}/undo", json={"index": 0, "start": 0.0}, headers=headers)
+    assert r_undo0.status_code == 200, r_undo0.text
+    assert r_undo0.json()["text"] == "o jet chegou"
+    assert r_undo0.json()["speaker"] == "Beto"
+
+    # Desfazer individualmente a fala 1 restaura o texto original mantendo o locutor já restaurado (Ana)
+    r_undo1 = client.post(f"{url}/undo", json={"index": 1, "start": 2.0}, headers=headers)
+    assert r_undo1.status_code == 200, r_undo1.text
+    assert r_undo1.json()["text"] == "manda o jet"
+    assert r_undo1.json()["speaker"] == "Ana"
+
+
 def test_replace_all_case_sensitive_sem_whole_word_e_filtros(tmp_path, monkeypatch):
     segs = [
         {"start": 0.0, "end": 2.0, "speaker": "Matheus", "text": "objeto com jet e JET"},
