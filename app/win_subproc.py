@@ -10,6 +10,7 @@ preservando stdout/stderr, códigos de retorno, timeouts e compatibilidade com
 """
 
 import ctypes
+import ntpath
 import os
 import signal
 import subprocess
@@ -260,6 +261,14 @@ def _merge_silent_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
     extra_flags = merged.pop("creationflags", 0)
     merged.update(windows_no_window_kwargs(extra_flags))
     return merged
+
+
+def resolve_powershell_exe() -> str:
+    """Retorna o caminho absoluto do Windows PowerShell 5.1 usando SystemRoot."""
+    system_root = (
+        os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT") or r"C:\Windows"
+    ).strip() or r"C:\Windows"
+    return ntpath.join(system_root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 
 
 def run_silent(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[Any]:

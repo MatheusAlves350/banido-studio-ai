@@ -22,7 +22,8 @@ param(
     [switch]$ForcarCpu,
     [switch]$Atualizacao,
     [switch]$IgnorarEspacoPrograma,
-    [switch]$IgnorarEspacoDados
+    [switch]$IgnorarEspacoDados,
+    [int]$ServidorPid = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -54,13 +55,15 @@ $InstalacaoPadrao    = Join-Path $env:LOCALAPPDATA 'BanidoStudio'
 $InstallDirExplicito = $PSBoundParameters.ContainsKey('InstallDir')
 
 function DefinirCaminhos([string]$dir) {
-    $script:InstallDir = $dir
-    $script:CodigoDir  = Join-Path $dir 'codigo'
-    $script:RuntimeDir = Join-Path $dir 'runtime'
-    $script:ToolsDir   = Join-Path $dir 'tools'
-    $script:CacheDir   = Join-Path $dir 'cache'
-    $script:PythonExe  = Join-Path $script:RuntimeDir 'python.exe'
+    $script:InstallDir      = $dir
+    $script:CodigoDir       = Join-Path $dir 'codigo'
+    $script:BackupCodigoDir = Join-Path $dir 'codigo.bak'
+    $script:RuntimeDir      = Join-Path $dir 'runtime'
+    $script:ToolsDir        = Join-Path $dir 'tools'
+    $script:CacheDir        = Join-Path $dir 'cache'
+    $script:PythonExe       = Join-Path $script:RuntimeDir 'python.exe'
 }
+$script:BackupCodigoCriado = $false
 DefinirCaminhos $InstallDir
 
 function Etapa([string]$n, [string]$texto) { Write-Host ""; Write-Host "[$n] $texto" -ForegroundColor Cyan }
@@ -345,10 +348,22 @@ function EscolherPastaPrograma($discos) {
 # A pasta do programa nao pode ser a pasta do ZIP (fonte) nem ficar dentro dela: a copia seria pulada e nada seria instalado.
 # Pasta PAI da fonte e permitida (e o caso do instalador .exe, que descompacta em {app}\fonte).
 function ProblemaPastaPrograma([string]$dir) {
+    if ([string]::IsNullOrWhiteSpace($dir)) {
+        return 'Pasta do programa vazia. Escolha uma subpasta como E:\BanidoStudio.'
+    }
+    $limpo = $dir.Trim().Replace('/', '\')
+    if ($limpo.TrimEnd('\') -match '^[A-Za-z]:$') {
+        return "Nao e permitido instalar o programa na raiz do disco ($limpo). Escolha uma subpasta como $($limpo.TrimEnd('\'))\BanidoStudio."
+    }
     try {
-        $a = [IO.Path]::GetFullPath($dir).TrimEnd('\')
+        $full = [IO.Path]::GetFullPath($limpo)
+        $a = $full.TrimEnd('\')
+        $raiz = ([IO.Path]::GetPathRoot($full)).TrimEnd('\')
         $f = [IO.Path]::GetFullPath($FonteDir).TrimEnd('\')
     } catch { return "Caminho invalido: $dir" }
+    if ([string]::IsNullOrWhiteSpace($a) -or ($a -ieq $raiz) -or ($a -match '^[A-Za-z]:$')) {
+        return "Nao e permitido instalar o programa na raiz do disco ($dir). Escolha uma subpasta como E:\BanidoStudio."
+    }
     if (($a -ieq $f) -or ($a.StartsWith($f + '\', [StringComparison]::OrdinalIgnoreCase))) {
         return "Esta pasta ($a) e a pasta do ZIP baixado. Escolha outro disco ou pasta para instalar o programa."
     }
@@ -356,6 +371,20 @@ function ProblemaPastaPrograma([string]$dir) {
 }
 
 function EncerrarPythonDaInstalacao {
+    if ($ServidorPid -gt 0) {
+        $srv = Get-Process -Id $ServidorPid -ErrorAction SilentlyContinue
+        if ($null -ne $srv) {
+            Write-Host "    aguardando o servidor anterior (PID $ServidorPid) encerrar sozinho (ate 15s)..."
+            $crono = [Diagnostics.Stopwatch]::StartNew()
+            while ($crono.Elapsed.TotalSeconds -lt 15) {
+                $srv = Get-Process -Id $ServidorPid -ErrorAction SilentlyContinue
+                if ($null -eq $srv) { break }
+                Start-Sleep -Milliseconds 300
+            }
+            $crono.Stop()
+        }
+    }
+
     if (-not (Test-Path $RuntimeDir)) { return }
     try {
         $runtimeNorm = [IO.Path]::GetFullPath($RuntimeDir).TrimEnd('\') + '\'
@@ -369,9 +398,12 @@ function EncerrarPythonDaInstalacao {
             $exePath = [IO.Path]::GetFullPath($p.ExecutablePath)
         } catch { continue }
         if ($exePath.StartsWith($runtimeNorm, [StringComparison]::OrdinalIgnoreCase)) {
-            Write-Host "    encerrando processo python.exe ativo em $exePath (PID $($p.ProcessId))..."
+            Write-Host "    encerrando arvore de processos python.exe ativo em $exePath (PID $($p.ProcessId))..."
             try {
-                Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+                $null = ExecutarQuieto 'taskkill' @('/F', '/T', '/PID', [string]$p.ProcessId)
+                if ($null -ne (Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue)) {
+                    Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+                }
                 $pidsEncerrados.Add([int]$p.ProcessId)
             } catch {
                 Write-Verbose "Nao foi possivel encerrar PID $($p.ProcessId): $($_.Exception.Message)"
@@ -388,35 +420,72 @@ function EncerrarPythonDaInstalacao {
     }
 }
 
+function NormalizarCaminho([string]$caminho) {
+    if ([string]::IsNullOrWhiteSpace($caminho)) { return '' }
+    $c = $caminho.Trim().Replace('/', '\')
+    if ($c -match '^[A-Za-z]:$') { $c += '\' }
+    $full = [IO.Path]::GetFullPath($c)
+    $raiz = [IO.Path]::GetPathRoot($full)
+    if ($raiz -and $full.Equals($raiz, [StringComparison]::OrdinalIgnoreCase)) {
+        if ($full -match '^[A-Za-z]:$') { return $full + '\' }
+        return $full
+    }
+    return $full.TrimEnd('\')
+}
+
+function ResolverCaminhoEnv([string]$valorEnv, [string]$dirBase) {
+    if ([string]::IsNullOrWhiteSpace($valorEnv)) { return $null }
+    $bruto = $valorEnv.Trim().Replace('/', '\')
+    if ($bruto -match '^~($|\\)') {
+        $homeDir = [Environment]::GetFolderPath('UserProfile')
+        if ($bruto.Length -eq 1) { $bruto = $homeDir }
+        else { $bruto = Join-Path $homeDir $bruto.Substring(2) }
+    }
+    if ($bruto -match '^[A-Za-z]:$') { $bruto += '\' }
+    if ([IO.Path]::IsPathRooted($bruto) -and ($bruto -match '^[A-Za-z]:\\' -or $bruto.StartsWith('\\'))) {
+        return NormalizarCaminho $bruto
+    }
+    return NormalizarCaminho (Join-Path $dirBase $bruto)
+}
+
 # Guarda obrigatoria antes de robocopy /MIR: impede apagar raiz de disco, $InstallDir ou pasta de dados do usuario.
 function ValidarDestinoEspelho([string]$destino) {
     if ([string]::IsNullOrWhiteSpace($destino)) {
         throw 'Destino do espelho vazio. Operacao robocopy /MIR cancelada por seguranca.'
     }
-    $destNorm = [IO.Path]::GetFullPath($destino).TrimEnd('\')
-    $rootNorm = [IO.Path]::GetPathRoot($destNorm).TrimEnd('\')
-    $installNorm = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
-    if ([string]::IsNullOrWhiteSpace($destNorm) -or ($destNorm -ieq $rootNorm) -or ($destNorm -match '^[A-Za-z]:$')) {
+    $destNorm = NormalizarCaminho $destino
+    $rootNorm = [IO.Path]::GetPathRoot($destNorm)
+    $installNorm = NormalizarCaminho $InstallDir
+    if ([string]::IsNullOrWhiteSpace($destNorm) -or ($rootNorm -and $destNorm.Equals($rootNorm, [StringComparison]::OrdinalIgnoreCase)) -or ($destNorm -match '^[A-Za-z]:\\?$')) {
         throw "Destino do espelho ($destNorm) aponta para raiz de disco. Operacao robocopy /MIR cancelada por seguranca."
     }
-    if ($destNorm -ieq $installNorm) {
+    if ($destNorm.Equals($installNorm, [StringComparison]::OrdinalIgnoreCase)) {
         throw "Destino do espelho ($destNorm) coincide com a pasta de instalacao. Operacao robocopy /MIR cancelada por seguranca."
     }
     $candidatosDados = @()
-    if ($DadosDir) { $candidatosDados += $DadosDir }
-    $envExistente = LerEnv (Join-Path $destino '.env') 'BANIDO_BASE_DIR'
-    if ($envExistente) { $candidatosDados += $envExistente }
+    if (-not [string]::IsNullOrWhiteSpace($DadosDir)) { $candidatosDados += $DadosDir }
+    $envDestino = Join-Path $destino '.env'
+    foreach ($chaveDados in @('BANIDO_BASE_DIR', 'BANIDO_OBS_DIR', 'BANIDO_CLIPS_DIR', 'BANIDO_VOICE_BANK_DIR', 'BANIDO_MODELS_DIR')) {
+        $valorEnv = LerEnv $envDestino $chaveDados
+        if (-not [string]::IsNullOrWhiteSpace($valorEnv)) { $candidatosDados += $valorEnv }
+    }
+    $dataPadrao = NormalizarCaminho (Join-Path $destNorm 'data')
+    $prefixoDest = if ($destNorm.EndsWith('\')) { $destNorm } else { $destNorm + '\' }
+    $prefixoDataPadrao = $dataPadrao + '\'
     $extrasXd = @()
     foreach ($cand in $candidatosDados) {
-        if ([string]::IsNullOrWhiteSpace($cand) -or -not [IO.Path]::IsPathRooted($cand)) { continue }
+        if ([string]::IsNullOrWhiteSpace($cand)) { continue }
         try {
-            $dadosNorm = [IO.Path]::GetFullPath($cand).TrimEnd('\')
+            $dadosNorm = ResolverCaminhoEnv $cand $destNorm
         } catch { continue }
-        if ($destNorm -ieq $dadosNorm) {
+        if ([string]::IsNullOrWhiteSpace($dadosNorm)) { continue }
+        if ($destNorm.Equals($dadosNorm, [StringComparison]::OrdinalIgnoreCase)) {
             throw "Destino do espelho ($destNorm) coincide com a pasta de dados do usuario ($dadosNorm). Operacao robocopy /MIR cancelada por seguranca."
         }
-        if ($dadosNorm.StartsWith($destNorm + '\', [StringComparison]::OrdinalIgnoreCase) -and
-            ($dadosNorm -ine (Join-Path $destNorm 'data'))) {
+        if ($dadosNorm.StartsWith($prefixoDest, [StringComparison]::OrdinalIgnoreCase) -and
+            (-not $dadosNorm.Equals($dataPadrao, [StringComparison]::OrdinalIgnoreCase)) -and
+            (-not $dadosNorm.StartsWith($prefixoDataPadrao, [StringComparison]::OrdinalIgnoreCase)) -and
+            ($extrasXd -notcontains $dadosNorm)) {
             $extrasXd += $dadosNorm
         }
     }
@@ -424,9 +493,10 @@ function ValidarDestinoEspelho([string]$destino) {
 }
 
 function LerEnv([string]$arq, [string]$chave) {
-    if (-not (Test-Path $arq)) { return $null }
-    foreach ($l in (Get-Content $arq -Encoding UTF8)) {
-        if ($l -match "^\s*$chave\s*=\s*(.*)$") { return $Matches[1].Trim().Trim('"').Trim("'") }
+    if (-not (Test-Path -LiteralPath $arq)) { return $null }
+    $chaveEsc = [regex]::Escape($chave)
+    foreach ($l in (Get-Content -LiteralPath $arq -Encoding UTF8)) {
+        if ($l -match "^\s*(?:export\s+)?$chaveEsc\s*=\s*(.*)$") { return $Matches[1].Trim().Trim('"').Trim("'") }
     }
     return $null
 }
@@ -434,17 +504,39 @@ function LerEnv([string]$arq, [string]$chave) {
 # valor $null = comenta a linha (a pasta passa a ser derivada de BANIDO_BASE_DIR).
 function GravarEnv([string]$arq, [string]$chave, [string]$valor) {
     $linhas = @()
-    if (Test-Path $arq) { $linhas = @(Get-Content $arq -Encoding UTF8) }
+    if (Test-Path -LiteralPath $arq) { $linhas = @(Get-Content -LiteralPath $arq -Encoding UTF8) }
     $achou = $false
+    $chaveEsc = [regex]::Escape($chave)
     $novas = New-Object System.Collections.Generic.List[string]
     foreach ($l in $linhas) {
-        if ($l -match "^\s*$chave\s*=") {
+        if ($l -match "^\s*(?:export\s+)?$chaveEsc\s*=") {
             $achou = $true
             if ($null -ne $valor) { $novas.Add("$chave=`"$valor`"") } else { $novas.Add("# $l") }
         } else { $novas.Add($l) }
     }
     if (-not $achou -and $null -ne $valor) { $novas.Add("$chave=`"$valor`"") }
     [System.IO.File]::WriteAllLines($arq, $novas, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function RestaurarBackupCodigo {
+    if (-not $script:BackupCodigoCriado) { return }
+    if (-not (Test-Path -LiteralPath $script:BackupCodigoDir)) { return }
+    Write-Host "    restaurando versao anterior do codigo a partir de $($script:BackupCodigoDir)..." -ForegroundColor Yellow
+    try {
+        EncerrarPythonDaInstalacao
+        $xdExtrasDados = @(ValidarDestinoEspelho $CodigoDir)
+        & robocopy $script:BackupCodigoDir $CodigoDir /MIR /R:3 /W:2 /NFL /NDL /NJH /NJS /NP /XD .git .github .venv venv data __pycache__ .pytest_cache .mypy_cache .ruff_cache .hypothesis $xdExtrasDados /XF .env | Out-Null
+        if ($LASTEXITCODE -ge 8) {
+            Write-Host "    aviso: falha ao restaurar backup de codigo (robocopy codigo $LASTEXITCODE)." -ForegroundColor Yellow
+        } else {
+            $global:LASTEXITCODE = 0
+            Remove-Item -LiteralPath $script:BackupCodigoDir -Recurse -Force -ErrorAction SilentlyContinue
+            $script:BackupCodigoCriado = $false
+            Write-Host '    versao anterior do codigo restaurada com sucesso.' -ForegroundColor Green
+        }
+    } catch {
+        Write-Host "    aviso: erro ao restaurar backup de codigo: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
 }
 
 try {
@@ -494,9 +586,19 @@ try {
         (Resolve-Path $FonteDir).Path -ne $CodigoDir) {
         EncerrarPythonDaInstalacao
         $xdExtrasDados = @(ValidarDestinoEspelho $CodigoDir)
-        # /MIR sincroniza removendo arquivos obsoletos no destino, preservando dados, .env, .venv e caches via /XD e /XF.
+        if (Test-Path -LiteralPath (Join-Path $CodigoDir 'app\main.py')) {
+            Write-Host "    criando backup temporario da versao anterior em $($script:BackupCodigoDir)..."
+            if (Test-Path -LiteralPath $script:BackupCodigoDir) {
+                Remove-Item -LiteralPath $script:BackupCodigoDir -Recurse -Force
+            }
+            & robocopy $CodigoDir $script:BackupCodigoDir /MIR /R:3 /W:2 /NFL /NDL /NJH /NJS /NP /XD .git .github .venv venv data __pycache__ .pytest_cache .mypy_cache .ruff_cache .hypothesis $xdExtrasDados /XF .env | Out-Null
+            if ($LASTEXITCODE -ge 8) { throw "Falha ao criar backup de codigo em $($script:BackupCodigoDir) (robocopy codigo $LASTEXITCODE)" }
+            $global:LASTEXITCODE = 0
+            $script:BackupCodigoCriado = $true
+        }
+        # /MIR sincroniza removendo arquivos obsoletos no destino, preservando dados, .env, VERSION, .venv e caches via /XD e /XF.
         $buildExcluir = Join-Path $FonteDir 'installer\build'
-        & robocopy $FonteDir $CodigoDir /MIR /R:3 /W:2 /NFL /NDL /NJH /NJS /NP /XD .git .github .venv venv data __pycache__ .pytest_cache .mypy_cache .ruff_cache .hypothesis $buildExcluir $xdExtrasDados /XF .env | Out-Null
+        & robocopy $FonteDir $CodigoDir /MIR /R:3 /W:2 /NFL /NDL /NJH /NJS /NP /XD .git .github .venv venv data __pycache__ .pytest_cache .mypy_cache .ruff_cache .hypothesis $buildExcluir $xdExtrasDados /XF .env VERSION | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "robocopy falhou (codigo $LASTEXITCODE)" }
         $global:LASTEXITCODE = 0
     }
@@ -504,16 +606,18 @@ try {
     # ------------------------------------------------------------------ 1b. pasta de dados (antes dos downloads grandes)
     if (-not (Test-Path (Join-Path $CodigoDir 'app\main.py'))) { throw "O programa nao foi copiado para $CodigoDir. Rode de novo e escolha uma pasta diferente da pasta do ZIP." }
     $envFile = Join-Path $CodigoDir '.env'
-    if (-not (Test-Path $envFile) -and (Test-Path (Join-Path $CodigoDir '.env.example'))) {
-        Copy-Item (Join-Path $CodigoDir '.env.example') $envFile
+    $envJaExistia = Test-Path -LiteralPath $envFile
+    if (-not $envJaExistia -and (Test-Path -LiteralPath (Join-Path $CodigoDir '.env.example'))) {
+        Copy-Item -LiteralPath (Join-Path $CodigoDir '.env.example') -Destination $envFile
     }
     $baseAtual = LerEnv $envFile 'BANIDO_BASE_DIR'
     $modelosAtual = LerEnv $envFile 'BANIDO_MODELS_DIR'
-    $jaEscolhida = ($baseAtual -and [IO.Path]::IsPathRooted($baseAtual))
+    $jaEscolhida = ($envJaExistia -and -not [string]::IsNullOrWhiteSpace($baseAtual))
 
     if ($jaEscolhida) {
+        $baseResolvida = ResolverCaminhoEnv $baseAtual $CodigoDir
         Write-Host ""
-        Write-Host "Pasta de dados ja configurada: $baseAtual"
+        Write-Host "Pasta de dados ja configurada: $baseResolvida"
     } else {
         Write-Host ""
         Write-Host 'Onde guardar os DADOS (gravacoes, cortes, modelos de IA, banco de dados)?' -ForegroundColor Cyan
@@ -546,11 +650,13 @@ try {
         }
         Write-Host "    dados em: $escolha" -ForegroundColor Green
         $baseAtual = $escolha
+        $baseResolvida = ResolverCaminhoEnv $baseAtual $CodigoDir
         $modelosAtual = LerEnv $envFile 'BANIDO_MODELS_DIR'
     }
 
     # Reaproveitar modelos ja baixados por uma instalacao antiga (evita baixar ~3 GB de novo).
-    if (-not ($modelosAtual -and [IO.Path]::IsPathRooted($modelosAtual))) {
+    $modelosResolvido = ResolverCaminhoEnv $modelosAtual $CodigoDir
+    if ([string]::IsNullOrWhiteSpace($modelosResolvido)) {
         $candidatos = @()
         foreach ($d in (DiscosFixos)) {
             foreach ($sub in 'Videos\BanidoStudio\models', 'BanidoStudio\models', 'BanidoStudio\data\models', 'data\models') {
@@ -558,8 +664,8 @@ try {
                 if ((Test-Path (Join-Path $p 'whisper')) -and ($candidatos -notcontains $p)) { $candidatos += $p }
             }
         }
-        $destinoModelos = Join-Path $baseAtual 'models'
-        $candidatos = @($candidatos | Where-Object { $_ -ne $destinoModelos })
+        $destinoModelos = NormalizarCaminho (Join-Path $baseResolvida 'models')
+        $candidatos = @($candidatos | Where-Object { (NormalizarCaminho $_) -ine $destinoModelos })
         if ($candidatos.Count -gt 0) {
             Write-Host ""
             Write-Host "Encontrei modelos de IA ja baixados em: $($candidatos[0])" -ForegroundColor Cyan
@@ -727,6 +833,24 @@ try {
     Write-Host "PyTorch / CUDA disponivel: $info"
     if ($temNvidia -and $info -notmatch 'sim$') { Write-Host 'Aviso: placa NVIDIA encontrada, mas o PyTorch nao a enxerga. Atualize o driver da NVIDIA.' -ForegroundColor Yellow }
 
+    # Grava VERSION somente apos Banido_Studio.bat e verificacao de import torch passarem.
+    $versionFonte = Join-Path $FonteDir 'VERSION'
+    $versionDestino = Join-Path $CodigoDir 'VERSION'
+    if ((Test-Path -LiteralPath $versionFonte) -and
+        ([IO.Path]::GetFullPath($versionFonte) -ine [IO.Path]::GetFullPath($versionDestino))) {
+        Copy-Item -LiteralPath $versionFonte -Destination $versionDestino -Force
+    }
+
+    # Remove o backup temporario de codigo somente apos confirmacao completa da instalacao/atualizacao.
+    if ($script:BackupCodigoCriado -and (Test-Path -LiteralPath $script:BackupCodigoDir)) {
+        try {
+            Remove-Item -LiteralPath $script:BackupCodigoDir -Recurse -Force -ErrorAction SilentlyContinue
+        } catch {
+            Write-Verbose "Nao foi possivel remover backup temporario $($script:BackupCodigoDir): $($_.Exception.Message)"
+        }
+        $script:BackupCodigoCriado = $false
+    }
+
     # Libera o espaco dos downloads temporarios (zips). Uma nova execucao baixa de novo o que precisar.
     try { Get-ChildItem -Path $CacheDir -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue } catch { Write-Verbose "Nao foi possivel limpar o cache temporario: $($_.Exception.Message)" }
 
@@ -742,6 +866,7 @@ try {
 catch {
     Write-Host ""
     Write-Host "ERRO: $($_.Exception.Message)" -ForegroundColor Red
+    RestaurarBackupCodigo
     Write-Host 'Rode o instalador novamente: ele continua de onde parou.'
     try { Stop-Transcript | Out-Null } catch { Write-Verbose "Nao foi possivel encerrar o transcript: $($_.Exception.Message)" }
     exit 1

@@ -18,16 +18,14 @@ from pathlib import Path
 from typing import Any
 from collections.abc import Callable, Iterable
 
+from app.windows_probe import INVALID_HANDLE_VALUE, enumerate_windows_processes
 
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 OBS_RECORDING_EXTENSIONS = frozenset({".mkv", ".mp4", ".ts", ".mov", ".flv"})
 OBS_SCAN_MAX_DEPTH = 3
 
-TH32CS_SNAPPROCESS = 0x00000002
-MAX_PATH = 260
 MONITOR_DEFAULTTONEAREST = 2
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 QUNS_RUNNING_D3D_FULL_SCREEN = 3
 
 FILE_READ_ATTRIBUTES = 0x00000080
@@ -97,21 +95,6 @@ _FULLSCREEN_IGNORED_PROCESSES = frozenset(
         "windowsterminal.exe",
     }
 )
-
-
-class _PROCESSENTRY32W(ctypes.Structure):
-    _fields_ = [
-        ("dwSize", ctypes.c_uint32),
-        ("cntUsage", ctypes.c_uint32),
-        ("th32ProcessID", ctypes.c_uint32),
-        ("th32DefaultHeapID", ctypes.c_size_t),
-        ("th32ModuleID", ctypes.c_uint32),
-        ("cntThreads", ctypes.c_uint32),
-        ("th32ParentProcessID", ctypes.c_uint32),
-        ("pcPriClassBase", ctypes.c_int32),
-        ("dwFlags", ctypes.c_uint32),
-        ("szExeFile", ctypes.c_wchar * MAX_PATH),
-    ]
 
 
 class _RECT(ctypes.Structure):
@@ -200,6 +183,20 @@ def _filetime_to_unix_timestamp(ft: _FILETIME) -> float | None:
     return (ticks / _WINDOWS_TICK) - _SEC_TO_UNIX_EPOCH
 
 
+def _load_kernel32_with_last_error() -> Any | None:
+    """Carrega ``kernel32`` via ``ctypes.WinDLL(..., use_last_error=True)`` com fallback para ``ctypes.windll``."""
+    win_dll = getattr(ctypes, "WinDLL", None)
+    if win_dll is not None:
+        try:
+            return win_dll("kernel32", use_last_error=True)
+        except Exception:
+            return None
+    windll = getattr(ctypes, "windll", None)
+    if windll is None:
+        return None
+    return getattr(windll, "kernel32", None)
+
+
 def _probe_windows_active_obs_file(file_path: Path, *, now: float, recent_sec: float) -> bool:
     """
     Sonda um arquivo candidato de vídeo no Windows via CreateFileW sem leitura de conteúdo
@@ -209,7 +206,9 @@ def _probe_windows_active_obs_file(file_path: Path, *, now: float, recent_sec: f
       (ignorando o cache de diretório do NTFS) e fecha o handle em `finally`.
     """
     try:
-        kernel32 = ctypes.windll.kernel32
+        kernel32 = _load_kernel32_with_last_error()
+        if kernel32 is None:
+            return False
         create_file = _configure_win32_fn(
             kernel32.CreateFileW,
             argtypes=[
@@ -223,11 +222,6 @@ def _probe_windows_active_obs_file(file_path: Path, *, now: float, recent_sec: f
             ],
             restype=ctypes.c_void_p,
         )
-        get_last_error = _configure_win32_fn(
-            kernel32.GetLastError,
-            argtypes=[],
-            restype=ctypes.c_uint32,
-        )
         get_file_info = _configure_win32_fn(
             kernel32.GetFileInformationByHandle,
             argtypes=[ctypes.c_void_p, ctypes.c_void_p],
@@ -239,6 +233,13 @@ def _probe_windows_active_obs_file(file_path: Path, *, now: float, recent_sec: f
             restype=ctypes.c_int,
         )
 
+        set_last_error = getattr(ctypes, "set_last_error", None)
+        if set_last_error is not None:
+            try:
+                set_last_error(0)
+            except Exception:
+                pass
+
         handle = create_file(
             str(file_path),
             FILE_READ_ATTRIBUTES,
@@ -249,7 +250,17 @@ def _probe_windows_active_obs_file(file_path: Path, *, now: float, recent_sec: f
             None,
         )
         if not handle or handle in (-1, INVALID_HANDLE_VALUE):
-            return int(get_last_error()) == ERROR_SHARING_VIOLATION
+            get_last_error_fn = getattr(ctypes, "get_last_error", None)
+            if get_last_error_fn is not None:
+                err_code = int(get_last_error_fn())
+            else:
+                k32_get_last_error = _configure_win32_fn(
+                    kernel32.GetLastError,
+                    argtypes=[],
+                    restype=ctypes.c_uint32,
+                )
+                err_code = int(k32_get_last_error())
+            return err_code == ERROR_SHARING_VIOLATION
 
         try:
             file_info = _BY_HANDLE_FILE_INFORMATION()
@@ -339,52 +350,7 @@ def detect_active_obs_recording(
 
 def _enumerate_windows_processes() -> dict[int, str]:
     """Enumera processos ativos no Windows (pid -> nome em minúsculas) via Toolhelp32."""
-    try:
-        kernel32 = ctypes.windll.kernel32
-        create_snapshot = _configure_win32_fn(
-            kernel32.CreateToolhelp32Snapshot,
-            argtypes=[ctypes.c_uint32, ctypes.c_uint32],
-            restype=ctypes.c_void_p,
-        )
-        process_first = _configure_win32_fn(
-            kernel32.Process32FirstW,
-            argtypes=[ctypes.c_void_p, ctypes.c_void_p],
-            restype=ctypes.c_int,
-        )
-        process_next = _configure_win32_fn(
-            kernel32.Process32NextW,
-            argtypes=[ctypes.c_void_p, ctypes.c_void_p],
-            restype=ctypes.c_int,
-        )
-        close_handle = _configure_win32_fn(
-            kernel32.CloseHandle,
-            argtypes=[ctypes.c_void_p],
-            restype=ctypes.c_int,
-        )
-
-        snapshot = create_snapshot(TH32CS_SNAPPROCESS, 0)
-        if not snapshot or snapshot in (-1, INVALID_HANDLE_VALUE):
-            return {}
-
-        processes: dict[int, str] = {}
-        try:
-            entry = _PROCESSENTRY32W()
-            entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
-            if process_first(snapshot, ctypes.byref(entry)):
-                while True:
-                    exe = (entry.szExeFile or "").strip().lower()
-                    if exe:
-                        processes[int(entry.th32ProcessID)] = exe
-                    if not process_next(snapshot, ctypes.byref(entry)):
-                        break
-        finally:
-            try:
-                close_handle(snapshot)
-            except Exception:
-                pass
-        return processes
-    except Exception:
-        return {}
+    return enumerate_windows_processes()
 
 
 def _list_running_process_names() -> set[str]:

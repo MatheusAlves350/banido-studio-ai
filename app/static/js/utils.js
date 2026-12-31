@@ -8,6 +8,16 @@ function formatDuration(sec) {
     return `${rem}s`;
 }
 
+function formatEta(sec) {
+    if (typeof sec !== "number" || !Number.isFinite(sec) || sec <= 0) return "";
+    if (sec < 60) return "menos de 1 min";
+    const totalMins = Math.round(sec / 60);
+    if (totalMins < 60) return `~${totalMins}m`;
+    const hrs = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
+    return `~${hrs}h ${mins}m`;
+}
+
 function parseTimestampToSeconds(val) {
     if (typeof val === "number" && !Number.isNaN(val)) return val;
     if (typeof val !== "string") return NaN;
@@ -20,6 +30,20 @@ function parseTimestampToSeconds(val) {
     if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
     if (parts.length === 2) return parts[0] * 60 + parts[1];
     return NaN;
+}
+
+function formatSecondsPrecise(sec) {
+    const num = Number(sec);
+    const safe = Math.max(0, Number.isFinite(num) ? num : 0);
+    const totalHundredths = Math.round(safe * 100);
+    const hundredths = totalHundredths % 100;
+    const totalSec = Math.floor(totalHundredths / 100);
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const base = [hrs, mins, secs].map(v => String(v).padStart(2, "0")).join(":");
+    if (hundredths === 0) return base;
+    return `${base}.${String(hundredths).padStart(2, "0")}`;
 }
 
 function escapeHtml(str) {
@@ -188,6 +212,121 @@ function openDialogModal(dialog) {
     if (!dialog.open) dialog.showModal();
 }
 
+function _openManagedDialog({
+    id,
+    className,
+    labelledBy,
+    buildContent,
+    populate,
+    onResolve,
+    afterOpen,
+}) {
+    return new Promise((resolve) => {
+        let dialog = document.getElementById(id);
+        if (!dialog) {
+            dialog = document.createElement("dialog");
+            dialog.id = id;
+            dialog.className = className;
+            dialog.setAttribute("closedby", "any");
+            dialog.setAttribute("aria-labelledby", labelledBy);
+            buildContent(dialog);
+            document.body.appendChild(dialog);
+        }
+
+        populate(dialog);
+
+        const onClose = () => {
+            dialog.removeEventListener("close", onClose);
+            resolve(onResolve ? onResolve(dialog) : undefined);
+        };
+        dialog.addEventListener("close", onClose);
+        openDialogModal(dialog);
+        if (afterOpen) afterOpen(dialog);
+    });
+}
+
+function _openFormDialog({
+    prefix,
+    title,
+    message,
+    hideEmptyMessage = false,
+    confirmLabel,
+    cancelLabel,
+    danger = false,
+    autofocusCancel = false,
+    buildBody,
+    populate,
+    readValue,
+    afterOpen,
+}) {
+    return _openManagedDialog({
+        id: `${prefix}-dialog`,
+        className: "app-dialog modal-card confirm-dialog",
+        labelledBy: `${prefix}-title`,
+        buildContent: (dialog) => {
+            const form = document.createElement("form");
+            form.setAttribute("method", "dialog");
+
+            const header = document.createElement("div");
+            header.className = "modal-header";
+            const heading = document.createElement("h3");
+            heading.id = `${prefix}-title`;
+            header.appendChild(heading);
+
+            const body = document.createElement("div");
+            body.className = "modal-body";
+            const msgEl = document.createElement("p");
+            msgEl.id = `${prefix}-msg`;
+            msgEl.className = "confirm-dialog-msg";
+            body.appendChild(msgEl);
+            if (buildBody) buildBody(body);
+
+            const footer = document.createElement("div");
+            footer.className = "modal-footer confirm-dialog-footer";
+
+            const cancelBtn = document.createElement("button");
+            cancelBtn.type = "submit";
+            cancelBtn.value = "cancel";
+            cancelBtn.id = `${prefix}-cancel`;
+            cancelBtn.className = "btn-secondary";
+            if (autofocusCancel) cancelBtn.setAttribute("autofocus", "");
+
+            const okBtn = document.createElement("button");
+            okBtn.type = "submit";
+            okBtn.value = "confirm";
+            okBtn.id = `${prefix}-ok`;
+            okBtn.className = "btn-primary";
+
+            footer.appendChild(cancelBtn);
+            footer.appendChild(okBtn);
+            form.appendChild(header);
+            form.appendChild(body);
+            form.appendChild(footer);
+            dialog.appendChild(form);
+        },
+        populate: (dialog) => {
+            const titleEl = document.getElementById(`${prefix}-title`);
+            const msgEl = document.getElementById(`${prefix}-msg`);
+            const cancelBtn = document.getElementById(`${prefix}-cancel`);
+            const okBtn = document.getElementById(`${prefix}-ok`);
+
+            titleEl.textContent = title;
+            msgEl.textContent = message;
+            if (hideEmptyMessage) msgEl.hidden = !message;
+            cancelBtn.textContent = cancelLabel;
+            okBtn.textContent = confirmLabel;
+            okBtn.className = danger ? "btn-danger" : "btn-primary";
+            if (populate) populate(dialog);
+        },
+        onResolve: (dialog) => {
+            const confirmed = dialog.returnValue === "confirm";
+            dialog.returnValue = "";
+            return readValue(confirmed, dialog);
+        },
+        afterOpen,
+    });
+}
+
 function confirmDialog({
     title = "Confirmar ação",
     message = "",
@@ -195,51 +334,15 @@ function confirmDialog({
     cancelLabel = "Cancelar",
     danger = false,
 } = {}) {
-    return new Promise((resolve) => {
-        let dialog = document.getElementById("app-confirm-dialog");
-        if (!dialog) {
-            dialog = document.createElement("dialog");
-            dialog.id = "app-confirm-dialog";
-            dialog.className = "app-dialog modal-card confirm-dialog";
-            dialog.setAttribute("closedby", "any");
-            dialog.setAttribute("aria-labelledby", "app-confirm-title");
-            dialog.innerHTML = `
-                <form method="dialog">
-                    <div class="modal-header">
-                        <h3 id="app-confirm-title"></h3>
-                    </div>
-                    <div class="modal-body">
-                        <p id="app-confirm-msg" class="confirm-dialog-msg"></p>
-                    </div>
-                    <div class="modal-footer confirm-dialog-footer">
-                        <button type="submit" value="cancel" id="app-confirm-cancel" class="btn-secondary" autofocus></button>
-                        <button type="submit" value="confirm" id="app-confirm-ok" class="btn-primary"></button>
-                    </div>
-                </form>
-            `;
-            document.body.appendChild(dialog);
-            setupDialogLightDismiss(dialog);
-        }
-
-        const titleEl = document.getElementById("app-confirm-title");
-        const msgEl = document.getElementById("app-confirm-msg");
-        const cancelBtn = document.getElementById("app-confirm-cancel");
-        const okBtn = document.getElementById("app-confirm-ok");
-
-        titleEl.textContent = title;
-        msgEl.textContent = message;
-        cancelBtn.textContent = cancelLabel;
-        okBtn.textContent = confirmLabel;
-        okBtn.className = danger ? "btn-danger" : "btn-primary";
-
-        const onClose = () => {
-            dialog.removeEventListener("close", onClose);
-            const confirmed = dialog.returnValue === "confirm";
-            dialog.returnValue = "";
-            resolve(confirmed);
-        };
-        dialog.addEventListener("close", onClose);
-        openDialogModal(dialog);
+    return _openFormDialog({
+        prefix: "app-confirm",
+        title,
+        message,
+        confirmLabel,
+        cancelLabel,
+        danger,
+        autofocusCancel: true,
+        readValue: (confirmed) => confirmed,
     });
 }
 
@@ -252,63 +355,45 @@ function promptDialog({
     confirmLabel = "Salvar",
     cancelLabel = "Cancelar",
 } = {}) {
-    return new Promise((resolve) => {
-        let dialog = document.getElementById("app-prompt-dialog");
-        if (!dialog) {
-            dialog = document.createElement("dialog");
-            dialog.id = "app-prompt-dialog";
-            dialog.className = "app-dialog modal-card confirm-dialog";
-            dialog.setAttribute("closedby", "any");
-            dialog.setAttribute("aria-labelledby", "app-prompt-title");
-            dialog.innerHTML = `
-                <form method="dialog">
-                    <div class="modal-header">
-                        <h3 id="app-prompt-title"></h3>
-                    </div>
-                    <div class="modal-body">
-                        <p id="app-prompt-msg" class="confirm-dialog-msg"></p>
-                        <div class="field">
-                            <label id="app-prompt-label" class="field-label" for="app-prompt-input"></label>
-                            <input type="text" id="app-prompt-input" class="prompt-dialog-input" autocomplete="off">
-                        </div>
-                    </div>
-                    <div class="modal-footer confirm-dialog-footer">
-                        <button type="submit" value="cancel" id="app-prompt-cancel" class="btn-secondary"></button>
-                        <button type="submit" value="confirm" id="app-prompt-ok" class="btn-primary"></button>
-                    </div>
-                </form>
-            `;
-            document.body.appendChild(dialog);
-            setupDialogLightDismiss(dialog);
-        }
-
-        const titleEl = document.getElementById("app-prompt-title");
-        const msgEl = document.getElementById("app-prompt-msg");
-        const labelEl = document.getElementById("app-prompt-label");
-        const inputEl = document.getElementById("app-prompt-input");
-        const cancelBtn = document.getElementById("app-prompt-cancel");
-        const okBtn = document.getElementById("app-prompt-ok");
-
-        titleEl.textContent = title;
-        msgEl.textContent = message;
-        msgEl.hidden = !message;
-        labelEl.textContent = label;
-        inputEl.value = defaultValue;
-        inputEl.placeholder = placeholder;
-        cancelBtn.textContent = cancelLabel;
-        okBtn.textContent = confirmLabel;
-
-        const onClose = () => {
-            dialog.removeEventListener("close", onClose);
-            const confirmed = dialog.returnValue === "confirm";
-            const value = inputEl.value.trim();
-            dialog.returnValue = "";
-            resolve(confirmed ? value : null);
-        };
-        dialog.addEventListener("close", onClose);
-        openDialogModal(dialog);
-        inputEl.focus();
-        inputEl.select();
+    return _openFormDialog({
+        prefix: "app-prompt",
+        title,
+        message,
+        hideEmptyMessage: true,
+        confirmLabel,
+        cancelLabel,
+        buildBody: (body) => {
+            const field = document.createElement("div");
+            field.className = "field";
+            const labelEl = document.createElement("label");
+            labelEl.id = "app-prompt-label";
+            labelEl.className = "field-label";
+            labelEl.setAttribute("for", "app-prompt-input");
+            const inputEl = document.createElement("input");
+            inputEl.type = "text";
+            inputEl.id = "app-prompt-input";
+            inputEl.className = "prompt-dialog-input";
+            inputEl.setAttribute("autocomplete", "off");
+            field.appendChild(labelEl);
+            field.appendChild(inputEl);
+            body.appendChild(field);
+        },
+        populate: () => {
+            const labelEl = document.getElementById("app-prompt-label");
+            const inputEl = document.getElementById("app-prompt-input");
+            labelEl.textContent = label;
+            inputEl.value = defaultValue;
+            inputEl.placeholder = placeholder;
+        },
+        readValue: (confirmed) => {
+            const value = document.getElementById("app-prompt-input").value.trim();
+            return confirmed ? value : null;
+        },
+        afterOpen: () => {
+            const inputEl = document.getElementById("app-prompt-input");
+            inputEl.focus();
+            inputEl.select();
+        },
     });
 }
 
@@ -320,72 +405,51 @@ function selectDialog({
     confirmLabel = "Continuar",
     cancelLabel = "Cancelar",
 } = {}) {
-    return new Promise((resolve) => {
-        let dialog = document.getElementById("app-select-dialog");
-        if (!dialog) {
-            dialog = document.createElement("dialog");
-            dialog.id = "app-select-dialog";
-            dialog.className = "app-dialog modal-card confirm-dialog";
-            dialog.setAttribute("closedby", "any");
-            dialog.setAttribute("aria-labelledby", "app-select-title");
-            dialog.innerHTML = `
-                <form method="dialog">
-                    <div class="modal-header">
-                        <h3 id="app-select-title"></h3>
-                    </div>
-                    <div class="modal-body">
-                        <p id="app-select-msg" class="confirm-dialog-msg"></p>
-                        <div class="field">
-                            <label id="app-select-label" class="field-label" for="app-select-control"></label>
-                            <select id="app-select-control" class="prompt-dialog-select"></select>
-                        </div>
-                    </div>
-                    <div class="modal-footer confirm-dialog-footer">
-                        <button type="submit" value="cancel" id="app-select-cancel" class="btn-secondary"></button>
-                        <button type="submit" value="confirm" id="app-select-ok" class="btn-primary"></button>
-                    </div>
-                </form>
-            `;
-            document.body.appendChild(dialog);
-            setupDialogLightDismiss(dialog);
-        }
-
-        const titleEl = document.getElementById("app-select-title");
-        const msgEl = document.getElementById("app-select-msg");
-        const labelEl = document.getElementById("app-select-label");
-        const selectEl = document.getElementById("app-select-control");
-        const cancelBtn = document.getElementById("app-select-cancel");
-        const okBtn = document.getElementById("app-select-ok");
-
-        titleEl.textContent = title;
-        msgEl.textContent = message;
-        msgEl.hidden = !message;
-        labelEl.textContent = label;
-        selectEl.replaceChildren();
-        (options || []).forEach(opt => {
-            const o = document.createElement("option");
-            if (typeof opt === "string") {
-                o.value = opt;
-                o.textContent = opt;
-            } else {
-                o.value = String(opt.value ?? "");
-                o.textContent = String(opt.label ?? opt.value ?? "");
-            }
-            selectEl.appendChild(o);
-        });
-        cancelBtn.textContent = cancelLabel;
-        okBtn.textContent = confirmLabel;
-
-        const onClose = () => {
-            dialog.removeEventListener("close", onClose);
-            const confirmed = dialog.returnValue === "confirm";
-            const value = selectEl.value;
-            dialog.returnValue = "";
-            resolve(confirmed ? value : null);
-        };
-        dialog.addEventListener("close", onClose);
-        openDialogModal(dialog);
-        selectEl.focus();
+    return _openFormDialog({
+        prefix: "app-select",
+        title,
+        message,
+        hideEmptyMessage: true,
+        confirmLabel,
+        cancelLabel,
+        buildBody: (body) => {
+            const field = document.createElement("div");
+            field.className = "field";
+            const labelEl = document.createElement("label");
+            labelEl.id = "app-select-label";
+            labelEl.className = "field-label";
+            labelEl.setAttribute("for", "app-select-control");
+            const selectEl = document.createElement("select");
+            selectEl.id = "app-select-control";
+            selectEl.className = "prompt-dialog-select";
+            field.appendChild(labelEl);
+            field.appendChild(selectEl);
+            body.appendChild(field);
+        },
+        populate: () => {
+            const labelEl = document.getElementById("app-select-label");
+            const selectEl = document.getElementById("app-select-control");
+            labelEl.textContent = label;
+            selectEl.replaceChildren();
+            (options || []).forEach((opt) => {
+                const o = document.createElement("option");
+                if (typeof opt === "string") {
+                    o.value = opt;
+                    o.textContent = opt;
+                } else {
+                    o.value = String(opt.value ?? "");
+                    o.textContent = String(opt.label ?? opt.value ?? "");
+                }
+                selectEl.appendChild(o);
+            });
+        },
+        readValue: (confirmed) => {
+            const value = document.getElementById("app-select-control").value;
+            return confirmed ? value : null;
+        },
+        afterOpen: () => {
+            document.getElementById("app-select-control").focus();
+        },
     });
 }
 
@@ -396,58 +460,74 @@ function showSummaryDialog({
     footerNote = "",
     closeLabel = "Fechar",
 } = {}) {
-    return new Promise((resolve) => {
-        let dialog = document.getElementById("app-summary-dialog");
-        if (!dialog) {
-            dialog = document.createElement("dialog");
-            dialog.id = "app-summary-dialog";
-            dialog.className = "app-dialog modal-card summary-dialog";
-            dialog.setAttribute("closedby", "any");
-            dialog.setAttribute("aria-labelledby", "app-summary-title");
-            dialog.innerHTML = `
-                <div class="modal-header">
-                    <h3 id="app-summary-title"></h3>
-                    <button type="button" id="app-summary-close-x" class="btn-close" aria-label="Fechar">Fechar</button>
-                </div>
-                <div class="modal-body">
-                    <p id="app-summary-lead" class="summary-dialog-lead"></p>
-                    <ul id="app-summary-list" class="summary-dialog-list"></ul>
-                    <p id="app-summary-note" class="summary-dialog-note" hidden></p>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" id="app-summary-ok" class="btn-primary" autofocus></button>
-                </div>
-            `;
-            document.body.appendChild(dialog);
-            setupDialogLightDismiss(dialog);
-            document.getElementById("app-summary-close-x").addEventListener("click", () => closeDialog(dialog));
-            document.getElementById("app-summary-ok").addEventListener("click", () => closeDialog(dialog));
-        }
+    return _openManagedDialog({
+        id: "app-summary-dialog",
+        className: "app-dialog modal-card summary-dialog",
+        labelledBy: "app-summary-title",
+        buildContent: (dialog) => {
+            const header = document.createElement("div");
+            header.className = "modal-header";
+            const heading = document.createElement("h3");
+            heading.id = "app-summary-title";
+            const closeX = document.createElement("button");
+            closeX.type = "button";
+            closeX.id = "app-summary-close-x";
+            closeX.className = "btn-close";
+            closeX.setAttribute("aria-label", "Fechar");
+            closeX.textContent = "Fechar";
+            closeX.addEventListener("click", () => closeDialog(dialog));
+            header.appendChild(heading);
+            header.appendChild(closeX);
 
-        document.getElementById("app-summary-title").textContent = title;
-        document.getElementById("app-summary-lead").textContent = summary;
+            const body = document.createElement("div");
+            body.className = "modal-body";
+            const lead = document.createElement("p");
+            lead.id = "app-summary-lead";
+            lead.className = "summary-dialog-lead";
+            const list = document.createElement("ul");
+            list.id = "app-summary-list";
+            list.className = "summary-dialog-list";
+            const note = document.createElement("p");
+            note.id = "app-summary-note";
+            note.className = "summary-dialog-note";
+            note.hidden = true;
+            body.appendChild(lead);
+            body.appendChild(list);
+            body.appendChild(note);
 
-        const listEl = document.getElementById("app-summary-list");
-        const cleanItems = Array.isArray(items) ? items : [];
-        listEl.hidden = cleanItems.length === 0;
-        listEl.replaceChildren(...cleanItems.map((line) => {
-            const li = document.createElement("li");
-            li.textContent = line;
-            return li;
-        }));
+            const footer = document.createElement("div");
+            footer.className = "modal-footer";
+            const okBtn = document.createElement("button");
+            okBtn.type = "button";
+            okBtn.id = "app-summary-ok";
+            okBtn.className = "btn-primary";
+            okBtn.setAttribute("autofocus", "");
+            okBtn.addEventListener("click", () => closeDialog(dialog));
+            footer.appendChild(okBtn);
 
-        const noteEl = document.getElementById("app-summary-note");
-        noteEl.hidden = !footerNote;
-        noteEl.textContent = footerNote || "";
+            dialog.appendChild(header);
+            dialog.appendChild(body);
+            dialog.appendChild(footer);
+        },
+        populate: () => {
+            document.getElementById("app-summary-title").textContent = title;
+            document.getElementById("app-summary-lead").textContent = summary;
 
-        document.getElementById("app-summary-ok").textContent = closeLabel;
+            const listEl = document.getElementById("app-summary-list");
+            const cleanItems = Array.isArray(items) ? items : [];
+            listEl.hidden = cleanItems.length === 0;
+            listEl.replaceChildren(...cleanItems.map((line) => {
+                const li = document.createElement("li");
+                li.textContent = line;
+                return li;
+            }));
 
-        const onClose = () => {
-            dialog.removeEventListener("close", onClose);
-            resolve();
-        };
-        dialog.addEventListener("close", onClose);
-        openDialogModal(dialog);
+            const noteEl = document.getElementById("app-summary-note");
+            noteEl.hidden = !footerNote;
+            noteEl.textContent = footerNote || "";
+
+            document.getElementById("app-summary-ok").textContent = closeLabel;
+        },
     });
 }
 
@@ -459,13 +539,59 @@ function scrollIntoViewRespectingMotion(el, options = {}) {
     el.scrollIntoView(opts);
 }
 
+const _LIVE_ROLES = new Set(["status", "alert", "log", "marquee", "timer"]);
+const _inlineFeedbackSeq = new WeakMap();
+
 function showInlineFeedback(target, message = "", kind = "info") {
     const el = typeof target === "string" ? document.getElementById(target) : target;
     if (!el) return;
-    el.hidden = !message;
-    el.textContent = message || "";
-    const base = el.classList.contains("setup-feedback") ? "setup-feedback" : "inline-feedback";
+    const existingRole = typeof el.getAttribute === "function"
+        ? String(el.getAttribute("role") || "").trim().toLowerCase()
+        : "";
+    const existingLive = typeof el.getAttribute === "function"
+        ? String(el.getAttribute("aria-live") || "").trim().toLowerCase()
+        : "";
+    const hasLiveSemantics = _LIVE_ROLES.has(existingRole) || (existingLive !== "" && existingLive !== "off");
+    if (!hasLiveSemantics && typeof el.setAttribute === "function") {
+        if (existingLive === "off" && typeof el.removeAttribute === "function") {
+            el.removeAttribute("aria-live");
+        }
+        el.setAttribute("role", "status");
+    }
+    if (typeof el.getAttribute === "function" && typeof el.setAttribute === "function" && !el.getAttribute("aria-atomic")) {
+        el.setAttribute("aria-atomic", "true");
+    }
+
+    const base = el.classList && typeof el.classList.contains === "function" && el.classList.contains("setup-feedback")
+        ? "setup-feedback"
+        : "inline-feedback";
     el.className = `${base}${kind ? " is-" + kind : ""}`;
+
+    const seq = (_inlineFeedbackSeq.get(el) || 0) + 1;
+    _inlineFeedbackSeq.set(el, seq);
+
+    const text = message || "";
+    if (!text) {
+        el.hidden = true;
+        el.textContent = "";
+        return;
+    }
+
+    const wasHidden = Boolean(el.hidden) || el.style?.display === "none";
+    el.hidden = false;
+    if (el.style?.display === "none") {
+        el.style.display = "";
+    }
+
+    if (wasHidden && typeof requestAnimationFrame === "function") {
+        el.textContent = "";
+        requestAnimationFrame(() => {
+            if (_inlineFeedbackSeq.get(el) !== seq || el.hidden) return;
+            el.textContent = text;
+        });
+    } else {
+        el.textContent = text;
+    }
 }
 
 function supportsPopover() {
@@ -1059,26 +1185,127 @@ async function copyWithFeedback(button, text, {
 
 function waitForServerAndReload(timeoutMs, onTimeout) {
     let wentDown = false;
+    let inFlight = false;
+    let stopped = false;
+    let timer = null;
     const started = Date.now();
-    const timer = setInterval(async () => {
+
+    function stop() {
+        stopped = true;
+        if (timer !== null) {
+            clearTimeout(timer);
+            timer = null;
+        }
+    }
+
+    function scheduleNext() {
+        if (stopped) return;
+        if (timer !== null) {
+            clearTimeout(timer);
+        }
+        timer = setTimeout(check, 1000);
+    }
+
+    async function check() {
+        timer = null;
+        if (stopped || inFlight) return;
+        inFlight = true;
         try {
             const r = await fetch("/api/status", { cache: "no-store" });
+            if (stopped) return;
             if ((r.ok || r.status === 401 || r.status === 403) && (wentDown || Date.now() - started > 6000)) {
-                clearInterval(timer);
+                stop();
                 location.reload();
                 return;
             }
         } catch (_) {
             wentDown = true;
+        } finally {
+            inFlight = false;
         }
+        if (stopped) return;
         if (Date.now() - started > timeoutMs) {
-            clearInterval(timer);
+            stop();
             if (typeof onTimeout === "function") onTimeout();
+            return;
         }
-    }, 1000);
-    return timer;
+        scheduleNext();
+    }
+
+    scheduleNext();
+    return stop;
 }
 
+
+function _normalizeAriaIdTokens(value) {
+    if (!value) return [];
+    const list = Array.isArray(value) ? value : String(value).split(/\s+/);
+    const tokens = [];
+    for (const item of list) {
+        const clean = String(item || "").trim();
+        if (clean && !tokens.includes(clean)) tokens.push(clean);
+    }
+    return tokens;
+}
+
+function addDescribedBy(el, ids) {
+    if (!el) return [];
+    const tokens = _normalizeAriaIdTokens(el.getAttribute("aria-describedby"));
+    for (const token of _normalizeAriaIdTokens(ids)) {
+        if (!tokens.includes(token)) tokens.push(token);
+    }
+    if (tokens.length > 0) {
+        el.setAttribute("aria-describedby", tokens.join(" "));
+    }
+    return tokens;
+}
+
+function removeDescribedBy(el, ids) {
+    if (!el) return [];
+    const toRemove = new Set(_normalizeAriaIdTokens(ids));
+    const current = _normalizeAriaIdTokens(el.getAttribute("aria-describedby"));
+    if (toRemove.size === 0) return current;
+    const remaining = current.filter(token => !toRemove.has(token));
+    if (remaining.length > 0) {
+        el.setAttribute("aria-describedby", remaining.join(" "));
+    } else {
+        el.removeAttribute("aria-describedby");
+    }
+    return remaining;
+}
+
+function clearFieldErrorState(control, errorEl) {
+    if (control) {
+        control.classList.remove("is-invalid");
+        control.removeAttribute("aria-invalid");
+        if (errorEl && errorEl.id) {
+            removeDescribedBy(control, errorEl.id);
+        }
+    }
+    if (errorEl) {
+        errorEl.textContent = "";
+        errorEl.hidden = true;
+    }
+}
+
+function setFieldError(control, errorEl, message) {
+    const text = message == null ? "" : String(message).trim();
+    if (!text) {
+        clearFieldErrorState(control, errorEl);
+        return;
+    }
+    if (control) {
+        control.classList.add("is-invalid");
+        control.setAttribute("aria-invalid", "true");
+        if (errorEl && errorEl.id) {
+            addDescribedBy(control, errorEl.id);
+        }
+    }
+    if (errorEl) {
+        errorEl.textContent = text;
+        errorEl.hidden = false;
+    }
+}
 
 let _fieldIdSeq = 0;
 
@@ -1116,17 +1343,7 @@ function createLabeledField({
     wrapper.appendChild(labelEl);
     wrapper.appendChild(control);
 
-    const describedIds = [];
-    const pushIds = (val) => {
-        if (!val) return;
-        const list = Array.isArray(val) ? val : String(val).split(/\s+/);
-        for (const item of list) {
-            const clean = String(item || "").trim();
-            if (clean && !describedIds.includes(clean)) describedIds.push(clean);
-        }
-    };
-    pushIds(control.getAttribute("aria-describedby"));
-    pushIds(describedBy);
+    addDescribedBy(control, describedBy);
 
     let hintEl = null;
     if (hint) {
@@ -1136,14 +1353,115 @@ function createLabeledField({
         hintEl.id = resolvedHintId;
         hintEl.textContent = hint;
         wrapper.appendChild(hintEl);
-        pushIds(resolvedHintId);
-    }
-
-    if (describedIds.length > 0) {
-        control.setAttribute("aria-describedby", describedIds.join(" "));
+        addDescribedBy(control, resolvedHintId);
     }
 
     return { wrapper, label: labelEl, control, hint: hintEl, id: controlId };
+}
+
+function createRadioActionRow({
+    id = "",
+    idPrefix = "radio-option",
+    name = "",
+    value = "",
+    checked = false,
+    labelText = "",
+    badgeText = "",
+    badgeClass = "",
+    rowClass = "",
+    labelClass = "",
+    textClass = "",
+    actionsClass = "",
+    actions = [],
+    onChange = null,
+} = {}) {
+    if (typeof document === "undefined") return null;
+
+    let radioId = id || "";
+    if (!radioId) {
+        const prefix = String(idPrefix || "radio-option").replace(/[^a-zA-Z0-9_-]+/g, "-") || "radio-option";
+        do {
+            radioId = `${prefix}-${++_fieldIdSeq}`;
+        } while (typeof document.getElementById === "function" && document.getElementById(radioId));
+    }
+
+    const row = document.createElement("div");
+    row.className = rowClass ? `radio-action-row ${rowClass}` : "radio-action-row";
+
+    const labelEl = document.createElement("label");
+    labelEl.className = labelClass ? `radio-action-label ${labelClass}` : "radio-action-label";
+    labelEl.htmlFor = radioId;
+
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.id = radioId;
+    radio.name = name;
+    radio.value = value == null ? "" : String(value);
+    radio.checked = Boolean(checked);
+    if (typeof onChange === "function") {
+        radio.addEventListener("change", onChange);
+    }
+
+    const textEl = document.createElement("span");
+    if (textClass) textEl.className = textClass;
+    const resolvedText = labelText == null ? "" : String(labelText);
+    if (badgeText) {
+        const badgeEl = document.createElement("span");
+        if (badgeClass) badgeEl.className = badgeClass;
+        badgeEl.textContent = String(badgeText);
+        textEl.appendChild(badgeEl);
+        if (typeof document.createTextNode === "function") {
+            textEl.appendChild(document.createTextNode(` ${resolvedText}`));
+        } else {
+            textEl.append(` ${resolvedText}`);
+        }
+    } else {
+        textEl.textContent = resolvedText;
+    }
+
+    labelEl.appendChild(radio);
+    labelEl.appendChild(textEl);
+    row.appendChild(labelEl);
+
+    const actionsWrap = document.createElement("div");
+    actionsWrap.className = actionsClass ? `radio-action-controls ${actionsClass}` : "radio-action-controls";
+
+    const buttons = [];
+    for (const action of Array.isArray(actions) ? actions : []) {
+        if (!action || typeof action !== "object") continue;
+        let btn = null;
+        if (action.tagName === "BUTTON") {
+            btn = action;
+        } else {
+            btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = action.className || "btn-secondary btn-sm";
+            btn.textContent = action.label == null ? "" : String(action.label);
+            if (action.title) btn.title = String(action.title);
+            if (action.ariaLabel && typeof btn.setAttribute === "function") {
+                btn.setAttribute("aria-label", String(action.ariaLabel));
+            }
+            if (action.dataset && typeof action.dataset === "object") {
+                if (!btn.dataset) btn.dataset = {};
+                for (const [dataKey, dataVal] of Object.entries(action.dataset)) {
+                    if (dataVal !== undefined && dataVal !== null) {
+                        btn.dataset[dataKey] = String(dataVal);
+                    }
+                }
+            }
+            if (typeof action.onClick === "function") {
+                btn.addEventListener("click", (ev) => action.onClick(ev, btn));
+            }
+        }
+        actionsWrap.appendChild(btn);
+        buttons.push(btn);
+    }
+
+    if (buttons.length > 0) {
+        row.appendChild(actionsWrap);
+    }
+
+    return { row, label: labelEl, radio, text: textEl, actionsWrap, buttons, id: radioId };
 }
 
 const STATUS_INDICATOR_LABELS = {
@@ -1354,5 +1672,178 @@ function triggerBlobDownload(blob, filename) {
     return url;
 }
 
+const _busyButtons = new WeakSet();
+
+function _resolveBusyButton(item) {
+    if (!item) return null;
+    if (typeof item === "string") {
+        if (typeof document === "undefined") return null;
+        if (item.startsWith("#") && !/[\s.[,:>~+]/.test(item.slice(1))) {
+            return document.getElementById(item.slice(1));
+        }
+        return document.getElementById(item) || (typeof document.querySelector === "function" ? document.querySelector(item) : null);
+    }
+    if (typeof item === "object") return item;
+    return null;
+}
+
+function _collectBusyButtons(source, out, seen) {
+    if (!source) return;
+    const isList = Array.isArray(source) || (typeof source !== "string" && typeof source[Symbol.iterator] === "function");
+    if (isList) {
+        for (const entry of source) {
+            _collectBusyButtons(entry, out, seen);
+        }
+        return;
+    }
+    const el = _resolveBusyButton(source);
+    if (el && !seen.has(el)) {
+        seen.add(el);
+        out.push(el);
+    }
+}
+
+async function withButtonBusy(target, fn, options = {}) {
+    if (typeof fn !== "function") return undefined;
+    const opts = options && typeof options === "object" ? options : {};
+    const buttons = [];
+    const seen = new Set();
+    _collectBusyButtons(target, buttons, seen);
+    const primary = buttons[0] || null;
+    if (opts.relatedButtons) {
+        _collectBusyButtons(opts.relatedButtons, buttons, seen);
+    }
+
+    if (buttons.length === 0) {
+        return await fn();
+    }
+
+    const isAlreadyBusy = buttons.some(
+        (btn) => _busyButtons.has(btn) || (typeof btn.getAttribute === "function" && btn.getAttribute("aria-busy") === "true")
+    );
+    if (isAlreadyBusy) {
+        return undefined;
+    }
+
+    const busyLabel = typeof opts.label === "string" && opts.label.length > 0 ? opts.label : null;
+    const states = buttons.map((btn) => {
+        _busyButtons.add(btn);
+        const state = {
+            el: btn,
+            isPrimary: btn === primary,
+            wasDisabled: Boolean(btn.disabled),
+            originalText: btn.textContent,
+            prevAriaBusy: typeof btn.getAttribute === "function" ? btn.getAttribute("aria-busy") : null,
+        };
+        btn.disabled = true;
+        if (typeof btn.setAttribute === "function") {
+            btn.setAttribute("aria-busy", "true");
+        }
+        if (state.isPrimary && busyLabel !== null) {
+            btn.textContent = busyLabel;
+        }
+        return state;
+    });
+
+    try {
+        return await fn();
+    } finally {
+        for (const state of states) {
+            const btn = state.el;
+            _busyButtons.delete(btn);
+            if (!btn || btn.isConnected === false) continue;
+
+            if (state.prevAriaBusy === null || state.prevAriaBusy === undefined) {
+                if (typeof btn.removeAttribute === "function") {
+                    btn.removeAttribute("aria-busy");
+                }
+            } else if (typeof btn.setAttribute === "function") {
+                btn.setAttribute("aria-busy", state.prevAriaBusy);
+            }
+
+            if (state.isPrimary && busyLabel !== null) {
+                const shouldRestoreLabel = typeof opts.shouldRestoreLabel === "function"
+                    ? Boolean(opts.shouldRestoreLabel(btn, state))
+                    : btn.textContent === busyLabel;
+                if (shouldRestoreLabel) {
+                    btn.textContent = state.originalText;
+                }
+            }
+
+            const shouldRestoreDisabled = typeof opts.shouldRestoreDisabled === "function"
+                ? Boolean(opts.shouldRestoreDisabled(btn, state))
+                : opts.restoreDisabled !== false;
+            if (shouldRestoreDisabled) {
+                btn.disabled = state.wasDisabled;
+            }
+        }
+    }
+}
+
+// Tokens HTML permitidos para o atributo autocomplete conforme WCAG 2.2 SC 1.3.5 / técnica H98.
+const ALLOWED_AUTOCOMPLETE_TOKENS = new Set([
+    "off",
+    "on",
+    "name",
+    "honorific-prefix",
+    "given-name",
+    "additional-name",
+    "family-name",
+    "honorific-suffix",
+    "nickname",
+    "organization-title",
+    "username",
+    "new-password",
+    "current-password",
+    "one-time-code",
+    "organization",
+    "street-address",
+    "address-line1",
+    "address-line2",
+    "address-line3",
+    "address-level4",
+    "address-level3",
+    "address-level2",
+    "address-level1",
+    "country",
+    "country-name",
+    "postal-code",
+    "cc-name",
+    "cc-given-name",
+    "cc-additional-name",
+    "cc-family-name",
+    "cc-number",
+    "cc-exp",
+    "cc-exp-month",
+    "cc-exp-year",
+    "cc-csc",
+    "cc-type",
+    "transaction-currency",
+    "transaction-amount",
+    "language",
+    "bday",
+    "bday-day",
+    "bday-month",
+    "bday-year",
+    "sex",
+    "url",
+    "photo",
+    "tel",
+    "tel-country-code",
+    "tel-national",
+    "tel-area-code",
+    "tel-local",
+    "tel-local-prefix",
+    "tel-local-suffix",
+    "tel-extension",
+    "email",
+    "impp",
+]);
+
+function resolveAutocompleteToken(value) {
+    if (typeof value !== "string") return "off";
+    const normalized = value.trim().toLowerCase();
+    return ALLOWED_AUTOCOMPLETE_TOKENS.has(normalized) ? normalized : "off";
+}
 
 

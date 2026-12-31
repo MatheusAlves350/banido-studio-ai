@@ -36,7 +36,7 @@
         if (item.status === "ok" || !item.action) return null;
         const defaultLabels = {
             "open-settings": "Abrir configurações",
-            "open-env-settings": "Abrir configurações avançadas",
+            "open-env-settings": "Abrir Pastas e Transcrição",
             "open-installer": "Baixar instalador oficial",
         };
         const label = item.action_label || defaultLabels[item.action] || "Abrir configurações";
@@ -59,8 +59,9 @@
             btn.dataset.action = item.action;
             btn.textContent = label;
             btn.addEventListener("click", () => {
-                if (item.action === "open-env-settings" && window.BanidoEnvSettings && typeof window.BanidoEnvSettings.open === "function") {
-                    window.BanidoEnvSettings.open();
+                const targetTab = item.action === "open-env-settings" ? "env" : "general";
+                if (typeof window.BanidoSettings?.open === "function") {
+                    window.BanidoSettings.open(targetTab);
                 } else {
                     $("btn-open-settings")?.click();
                 }
@@ -272,6 +273,15 @@
         }
     }
 
+    function selectNextActionableTab() {
+        const { current, done } = computeSteps();
+        if (!done) return null;
+        const targetTab = current === 3 ? "tab-vozes" : "tab-publicar";
+        renderSteps();
+        selectTab(targetTab);
+        return targetTab;
+    }
+
     function setupSteps() {
         const nav = $("flow-steps");
         if (!nav) return;
@@ -321,14 +331,6 @@
 
         $("custom-game-input")?.addEventListener("input", schedule);
         renderSteps();
-    }
-
-    // Ao trocar de vídeo, volta para a primeira aba
-    function setupVideoChangeReset() {
-        const list = $("video-list");
-        list?.addEventListener("click", (e) => {
-            if (e.target.closest(".video-item")) selectTab("tab-titulo");
-        });
     }
 
     // ------------------------------------------------------------------
@@ -456,12 +458,11 @@
         });
     }
 
-    window.BanidoGuide = { loadSetupCheck, setSetupCheckVisible };
+    window.BanidoGuide = { loadSetupCheck, setSetupCheckVisible, selectNextActionableTab };
 
     document.addEventListener("DOMContentLoaded", () => {
         setupTabs();
         setupSteps();
-        setupVideoChangeReset();
         setupHelp();
         $("btn-setup-recheck")?.addEventListener("click", loadSetupCheck);
     });

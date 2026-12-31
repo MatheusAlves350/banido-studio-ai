@@ -13,6 +13,7 @@
 
     let baselineFolder = "";
     let bound = false;
+    let pickingFolder = false;
 
     function clearFolderError() {
         const input = $("backup-folder-input");
@@ -28,6 +29,7 @@
         if (!createBtn) return;
         bound = true;
         createBtn.addEventListener("click", createBackup);
+        $("backup-pick-folder")?.addEventListener("click", pickFolder);
         $("backup-import-btn")?.addEventListener("click", () => $("backup-import-file")?.click());
         $("backup-import-file")?.addEventListener("change", importFile);
         $("backup-folder-input")?.addEventListener("input", () => {
@@ -58,12 +60,14 @@
             baselineFolder = st.folder || "";
             const input = $("backup-folder-input");
             if (input) input.value = baselineFolder;
+            const pickBtn = $("backup-pick-folder");
+            if (pickBtn) pickBtn.hidden = !st.can_pick_folder;
             const privacy = $("backup-privacy");
             if (privacy) privacy.textContent = st.privacy_notice || "";
             renderList(st.backups || []);
         } catch (e) {
             const list = $("backup-list");
-            if (list) list.textContent = "Não foi possível ler os backups: " + e.message;
+            if (list) list.textContent = "Não foi possível ler os backups: " + formatApiError(e);
         }
         window.BanidoSettings?.updateDirtyState?.();
     }
@@ -87,8 +91,8 @@
             box.innerHTML = "<em>Nenhum backup ainda. Clique em “Fazer backup agora”.</em>";
             return;
         }
-        box.innerHTML = `<table class="ui-table">
-            <thead><tr><th>Data</th><th>Tipo</th><th>Tamanho</th><th></th></tr></thead>
+        box.innerHTML = `<div class="ui-table-wrap" tabindex="0" role="region" aria-label="Lista de backups"><table class="ui-table">
+            <thead><tr><th scope="col">Data</th><th scope="col">Tipo</th><th scope="col">Tamanho</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
             <tbody>${items.map(b => `
                 <tr data-name="${escapeHtml(b.name)}">
                     <td>${escapeHtml(b.modified)}</td><td>${escapeHtml(KIND_LABEL[b.kind] || b.kind)}</td><td>${escapeHtml(b.size_mb)} MB</td>
@@ -96,11 +100,47 @@
                         <button type="button" class="btn-secondary btn-sm" data-act="download">Baixar</button>
                         <button type="button" class="btn-secondary btn-sm" data-act="restore">Restaurar...</button>
                     </td>
-                </tr>`).join("")}</tbody></table>`;
+                </tr>`).join("")}</tbody></table></div>`;
         box.querySelectorAll("button[data-act]").forEach(btn => {
             const name = btn.closest("tr").dataset.name;
-            btn.addEventListener("click", () => (btn.dataset.act === "download" ? download(name) : preview(name)));
+            btn.addEventListener("click", () => (btn.dataset.act === "download" ? download(name, btn) : preview(name, btn)));
         });
+    }
+
+    async function pickFolder() {
+        if (pickingFolder) {
+            setMsg("Já existe uma janela de seleção de pasta aberta. Feche ou conclua a janela atual.", true);
+            return;
+        }
+        const btn = $("backup-pick-folder");
+        const input = $("backup-folder-input");
+        const label = btn ? btn.textContent : "Escolher pasta...";
+        pickingFolder = true;
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = "Aguardando...";
+        }
+        setMsg("Uma janela de pastas foi aberta. Se não aparecer, procure por ela na barra de tarefas.");
+        try {
+            const res = await apiJson(
+                "/api/env-settings/pick-folder?title=" + encodeURIComponent("Escolha a pasta dos backups"),
+                "POST"
+            );
+            if (res.folder && input) {
+                input.value = res.folder;
+                clearFolderError();
+                window.BanidoSettings?.updateDirtyState?.();
+            }
+            setMsg("");
+        } catch (e) {
+            setMsg(formatApiError(e), true);
+        } finally {
+            pickingFolder = false;
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = label;
+            }
+        }
     }
 
     async function createBackup() {
@@ -112,7 +152,7 @@
             setMsg(`Backup criado: ${r.name} (${r.size_mb} MB).`);
             await refresh();
         } catch (e) {
-            setMsg("Não foi possível criar o backup: " + e.message, true);
+            setMsg("Não foi possível criar o backup: " + formatApiError(e), true);
         } finally {
             btn.disabled = false;
         }
@@ -132,19 +172,22 @@
         } catch (e) {
             input.classList.add("is-invalid");
             input.setAttribute("aria-invalid", "true");
-            setMsg(e.message, true);
-            return { ok: false, message: e.message };
+            const msg = formatApiError(e);
+            setMsg(msg, true);
+            return { ok: false, message: msg };
         }
     }
 
-    async function download(name) {
-        try {
-            const { blob, contentDisposition } = await apiBlob("/api/backup/download", "POST", { name });
-            const filename = parseDownloadFilename(contentDisposition, name);
-            triggerBlobDownload(blob, filename);
-        } catch (e) {
-            setMsg("Não foi possível baixar: " + formatApiError(e), true);
-        }
+    async function download(name, triggerBtn) {
+        await withButtonBusy(triggerBtn, async () => {
+            try {
+                const { blob, contentDisposition } = await apiBlob("/api/backup/download", "POST", { name });
+                const filename = parseDownloadFilename(contentDisposition, name);
+                triggerBlobDownload(blob, filename);
+            } catch (e) {
+                setMsg("Não foi possível baixar: " + formatApiError(e), true);
+            }
+        }, { label: "Baixando..." });
     }
 
     async function importFile() {
@@ -152,26 +195,30 @@
         const file = input.files && input.files[0];
         input.value = "";
         if (!file) return;
-        setMsg(`Importando ${file.name}...`);
-        try {
-            const info = await apiJson("/api/backup/import", "POST", file, { cache: "no-store", headers: { "Content-Type": "application/zip" } });
-            setMsg("Backup importado e verificado. Confira o resumo abaixo antes de restaurar.");
-            await refresh();
-            showPreview(info);
-        } catch (e) {
-            setMsg("Não foi possível importar: " + e.message, true);
-        }
+        await withButtonBusy($("backup-import-btn"), async () => {
+            setMsg(`Importando ${file.name}...`);
+            try {
+                const info = await apiJson("/api/backup/import", "POST", file, { cache: "no-store", headers: { "Content-Type": "application/zip" } });
+                setMsg("Backup importado e verificado. Confira o resumo abaixo antes de restaurar.");
+                await refresh();
+                showPreview(info);
+            } catch (e) {
+                setMsg("Não foi possível importar: " + formatApiError(e), true);
+            }
+        }, { label: "Importando..." });
     }
 
-    async function preview(name) {
-        setMsg("Verificando o backup...");
-        try {
-            const info = await post("/api/backup/preview", { name });
-            setMsg("");
-            showPreview(info);
-        } catch (e) {
-            setMsg("Backup com problema: " + e.message, true);
-        }
+    async function preview(name, triggerBtn) {
+        await withButtonBusy(triggerBtn, async () => {
+            setMsg("Verificando o backup...");
+            try {
+                const info = await post("/api/backup/preview", { name });
+                setMsg("");
+                showPreview(info);
+            } catch (e) {
+                setMsg("Backup com problema: " + formatApiError(e), true);
+            }
+        }, { label: "Verificando..." });
     }
 
     function showPreview(info) {
@@ -191,6 +238,48 @@
         $("backup-confirm-restore").addEventListener("click", () => restore(info.name));
     }
 
+    async function restartAfterRestore(btn) {
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = "Reiniciando...";
+        }
+        try {
+            const res = await apiJson("/api/update/restart", "POST");
+            if (!res.restart_supported) {
+                setMsg(res.message || "Feche e abra o Banido Studio de novo pelo atalho para usar o banco restaurado.");
+                return;
+            }
+            setMsg("Reiniciando o Banido Studio para aplicar o banco restaurado... (alguns segundos)");
+            waitForServerAndReload(120000, () => {
+                setMsg("O programa não voltou a tempo. Abra o Banido Studio de novo pelo atalho.", true);
+            });
+        } catch (e) {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = "Reiniciar agora";
+            }
+            setMsg("Não foi possível reiniciar: " + formatApiError(e), true);
+        }
+    }
+
+    function showRestoreRestartMsg(safetyBackup) {
+        const el = $("backup-msg");
+        if (!el) return;
+        el.classList.remove("is-error");
+        el.textContent = "";
+        const text = document.createTextNode(
+            `Restauração concluída. O estado anterior foi guardado em ${safetyBackup}. Reinicie o Banido Studio para usar o banco restaurado. `
+        );
+        const restartBtn = document.createElement("button");
+        restartBtn.type = "button";
+        restartBtn.id = "backup-restart-now";
+        restartBtn.className = "btn-primary btn-sm";
+        restartBtn.textContent = "Reiniciar agora";
+        restartBtn.addEventListener("click", () => restartAfterRestore(restartBtn));
+        el.appendChild(text);
+        el.appendChild(restartBtn);
+    }
+
     async function restore(name) {
         const btn = $("backup-confirm-restore");
         btn.disabled = true;
@@ -198,11 +287,15 @@
         try {
             const r = await post("/api/backup/restore", { name });
             $("backup-preview").style.display = "none";
-            setMsg(`Restauração concluída. O estado anterior foi guardado em ${r.backup_de_seguranca}. Feche e abra o Banido Studio de novo para usar o banco restaurado.`);
+            if (r.restart_supported) {
+                showRestoreRestartMsg(r.backup_de_seguranca);
+            } else {
+                setMsg(`Restauração concluída. O estado anterior foi guardado em ${r.backup_de_seguranca}. Feche e abra o Banido Studio de novo pelo atalho para usar o banco restaurado.`);
+            }
             await refresh();
         } catch (e) {
             btn.disabled = false;
-            setMsg("Não foi possível restaurar: " + e.message, true);
+            setMsg("Não foi possível restaurar: " + formatApiError(e), true);
         }
     }
 
