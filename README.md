@@ -221,7 +221,7 @@ O botão **Versão** no painel avisa quando há novidade no GitHub:
 │   └── static/                  # Interface Web (index.html, CSS, módulos JS em js/ e raiz)
 ├── scripts/                     # Utilitários locais (ex.: bench_single_pass.py para issue #12)
 ├── installer/                   # Scripts PowerShell e Inno Setup para BanidoStudio-Setup.exe
-├── docs/                        # Arquitetura, guias, especificações, capturas e referência Rust
+├── docs/                        # Arquitetura, guias, capturas e referência Rust
 ├── tests/                       # Suíte automatizada com 393+ testes (pytest, Hypothesis, sem GPU)
 ├── .github/workflows/           # ci.yml (mypy, AST rglob, JS check, Ruff, pytest+coverage, Windows CI e sintaxe PowerShell) e release.yml
 ├── CHANGELOG.md                 # Histórico detalhado de versões
