@@ -248,19 +248,63 @@ def test_desinstalar_ps1_resolve_banido_base_dir_relativo_em_relacao_a_codigo():
 
 def test_desinstalar_ps1_limpa_codigo_recursivamente_preservando_ancestrais_e_raiz_codigo():
     ps1 = (RAIZ / "installer" / "Desinstalar.ps1").read_text(encoding="ascii")
+
+    m_rem = re.search(r"function RemoverPreservandoCaminhos\b.*?\n\}", ps1, re.DOTALL)
+    assert m_rem, "function RemoverPreservandoCaminhos nao encontrada"
+    corpo_rem = m_rem.group(0)
+    assert "[string[]]$caminhosProtegidos" in corpo_rem
+    assert "(CaminhosIguais $alvoNorm $pNorm) -or (CaminhoDentroDe $alvoNorm $pNorm)" in corpo_rem
+    assert "CaminhoDentroDe $pNorm $alvoNorm" in corpo_rem
+    assert "RemoverPreservandoCaminhos $item.FullName $protegidosNorm" in corpo_rem
+    assert "Remover $caminhoAlvo" in corpo_rem
+
     m_limp = re.search(r"function LimparCodigoPreservandoDados\b.*?\n\}", ps1, re.DOTALL)
     assert m_limp, "function LimparCodigoPreservandoDados nao encontrada"
     corpo = m_limp.group(0)
-    assert "if (CaminhosIguais $dirDados $dirCodigo) { return }" in corpo
+    assert "[string[]]$dirsProtegidos" in corpo
     assert "Join-Path $dirCodigo '.env'" in corpo
-    assert "if (CaminhosIguais $caminhoItem $envProtegido) { continue }" in corpo
-    assert "if (CaminhosIguais $caminhoItem $dirDados) { continue }" in corpo
-    assert "$item.PSIsContainer -and (CaminhoDentroDe $dirDados $caminhoItem)" in corpo
-    assert "LimparCodigoPreservandoDados $caminhoItem $dirCodigo $dirDados" in corpo
-    assert "Remover $item.FullName" in corpo
+    assert "(CaminhosIguais $atualNorm $pNorm) -or (CaminhoDentroDe $atualNorm $pNorm)" in corpo
+    assert "RemoverPreservandoCaminhos $item.FullName $protegidos" in corpo
 
-    assert "if (CaminhosIguais $dados $codigo)" in ps1
-    assert "LimparCodigoPreservandoDados $codigo $codigo $dados" in ps1
+    assert "LimparCodigoPreservandoDados $codigo $codigo $pastasProtegidas" in ps1
+
+
+def test_desinstalar_e_inno_setup_protegem_todas_as_pastas_do_env():
+    ps1 = (RAIZ / "installer" / "Desinstalar.ps1").read_text(encoding="ascii")
+    iss = (RAIZ / "installer" / "banido_studio.iss").read_text(encoding="utf-8")
+
+    m_ler = re.search(r"function LerEnv\b.*?\n\}", ps1, re.DOTALL)
+    assert m_ler, "function LerEnv nao encontrada"
+    corpo_ler = m_ler.group(0)
+    assert "[regex]::Escape($chave)" in corpo_ler
+    assert "export\\s+" in corpo_ler
+
+    m_obt = re.search(r"function ObterPastasDadosProtegidas\b.*?\n\}", ps1, re.DOTALL)
+    assert m_obt, "function ObterPastasDadosProtegidas nao encontrada"
+    corpo_obt = m_obt.group(0)
+    for chave in (
+        "BANIDO_BASE_DIR",
+        "BANIDO_OBS_DIR",
+        "BANIDO_CLIPS_DIR",
+        "BANIDO_VOICE_BANK_DIR",
+        "BANIDO_MODELS_DIR",
+    ):
+        assert chave in corpo_obt, f"Chave ausente em ObterPastasDadosProtegidas: {chave}"
+    assert "ResolverCaminhoDados $valor $dirCodigo" in corpo_obt
+    assert "CaminhosIguais $existente $resolvido" in corpo_obt
+
+    assert "$pastasProtegidas = @(ObterPastasDadosProtegidas $envFile $codigo)" in ps1
+    assert "foreach ($sub in 'runtime', 'tools', 'cache', 'fonte', 'codigo.bak')" in ps1
+    assert "RemoverPreservandoCaminhos (Join-Path $InstallDir $sub) $pastasProtegidas" in ps1
+    assert "Remover (Join-Path $InstallDir $sub)" not in ps1
+    assert "LimparCodigoPreservandoDados $codigo $codigo $protegidosNoCodigo" in ps1
+
+    secao_del = re.search(r"\[UninstallDelete\](.*?)\[Code\]", iss, re.DOTALL)
+    assert secao_del, "Secao [UninstallDelete] nao encontrada em banido_studio.iss"
+    del_txt = secao_del.group(1)
+    for pasta in ("runtime", "tools", "cache", "fonte", "codigo.bak"):
+        assert f'Type: dirifempty; Name: "{{app}}\\{pasta}"' in del_txt
+        assert f'Type: filesandordirs; Name: "{{app}}\\{pasta}"' not in del_txt
 
 
 def test_desinstalar_bat_preserva_raiz_de_unidade_e_escapa_barra_final():
@@ -287,6 +331,9 @@ def test_desinstalar_ps1_helpers_comportamento_windows(tmp_path):
         "CaminhoDentroDe",
         "ResolverCaminhoDados",
         "Remover",
+        "LerEnv",
+        "ObterPastasDadosProtegidas",
+        "RemoverPreservandoCaminhos",
         "LimparCodigoPreservandoDados",
     ):
         m = re.search(rf"function {nome}\b.*?\n\}}", ps1, re.DOTALL)
@@ -326,12 +373,55 @@ def test_desinstalar_ps1_helpers_comportamento_windows(tmp_path):
     (cod3 / "app" / "main.py").write_text("print(1)", encoding="utf-8")
     (dados3 / "db.sqlite").write_text("ok", encoding="utf-8")
 
+    # Cenario 4: pastas customizadas dentro de codigo\ e dentro de cache\
+    inst4 = tmp_path / "inst_custom"
+    cod4 = inst4 / "codigo"
+    cache4 = inst4 / "cache"
+    (cod4 / "app").mkdir(parents=True)
+    (cod4 / "gravacoes_obs").mkdir(parents=True)
+    (cod4 / "sub" / "cortes_custom").mkdir(parents=True)
+    (cod4 / "sub" / "lixo_sub").mkdir(parents=True)
+    (cache4 / "vozes_custom").mkdir(parents=True)
+    (cache4 / "temporario").mkdir(parents=True)
+    (cod4 / ".env").write_text(
+        "\n".join(
+            [
+                'export BANIDO_BASE_DIR="../dados_ext"',
+                'BANIDO_OBS_DIR="gravacoes_obs"',
+                "BANIDO_CLIPS_DIR=sub/cortes_custom",
+                "BANIDO_VOICE_BANK_DIR=../cache/vozes_custom",
+                "BANIDO_MODELS_DIR=gravacoes_obs",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (cod4 / "app" / "main.py").write_text("print(1)", encoding="utf-8")
+    (cod4 / "gravacoes_obs" / "video.mkv").write_text("mkv", encoding="utf-8")
+    (cod4 / "sub" / "cortes_custom" / "corte.mkv").write_text("cut", encoding="utf-8")
+    (cod4 / "sub" / "lixo_sub" / "tmp.txt").write_text("x", encoding="utf-8")
+    (cache4 / "vozes_custom" / "voz.wav").write_text("wav", encoding="utf-8")
+    (cache4 / "temporario" / "cache.bin").write_text("bin", encoding="utf-8")
+    (cache4 / "lixo.tmp").write_text("x", encoding="utf-8")
+
+    # Cenario 5: BANIDO_OBS_DIR = .. (aponta para $InstallDir -> preserva codigo e cache inteiros)
+    inst5 = tmp_path / "inst_pai"
+    cod5 = inst5 / "codigo"
+    cache5 = inst5 / "cache"
+    (cod5 / "app").mkdir(parents=True)
+    cache5.mkdir(parents=True)
+    (cod5 / ".env").write_text("BANIDO_BASE_DIR=data\nBANIDO_OBS_DIR=..\n", encoding="utf-8")
+    (cod5 / "app" / "main.py").write_text("print(1)", encoding="utf-8")
+    (cache5 / "arquivo.bin").write_text("keep", encoding="utf-8")
+
     def _ps_quote(p: Path) -> str:
         return "'" + str(p).replace("'", "''") + "'"
 
     driver = tmp_path / "run_checks.ps1"
     driver.write_text(
         f""". {_ps_quote(helpers_ps1)}
+$prot4 = @(ObterPastasDadosProtegidas {_ps_quote(cod4 / ".env")} {_ps_quote(cod4)})
+$prot5 = @(ObterPastasDadosProtegidas {_ps_quote(cod5 / ".env")} {_ps_quote(cod5)})
 $res = @{{
     norm_e = NormalizarCaminho 'E:'
     norm_e_slash = NormalizarCaminho 'E:/'
@@ -345,10 +435,16 @@ $res = @{{
     res_ponto = ResolverCaminhoDados '.' {_ps_quote(cod2)}
     res_irmao = ResolverCaminhoDados '../dados' {_ps_quote(cod3)}
     res_abs_barra = ResolverCaminhoDados 'E:/BanidoStudio/data' {_ps_quote(cod1)}
+    ler_export4 = LerEnv {_ps_quote(cod4 / ".env")} 'BANIDO_BASE_DIR'
+    prot4 = $prot4
 }}
-LimparCodigoPreservandoDados {_ps_quote(cod1)} {_ps_quote(cod1)} $res.res_rel
-LimparCodigoPreservandoDados {_ps_quote(cod2)} {_ps_quote(cod2)} $res.res_ponto
-LimparCodigoPreservandoDados {_ps_quote(cod3)} {_ps_quote(cod3)} $res.res_irmao
+LimparCodigoPreservandoDados {_ps_quote(cod1)} {_ps_quote(cod1)} @($res.res_rel)
+LimparCodigoPreservandoDados {_ps_quote(cod2)} {_ps_quote(cod2)} @($res.res_ponto)
+LimparCodigoPreservandoDados {_ps_quote(cod3)} {_ps_quote(cod3)} @($res.res_irmao)
+LimparCodigoPreservandoDados {_ps_quote(cod4)} {_ps_quote(cod4)} $prot4
+RemoverPreservandoCaminhos {_ps_quote(cache4)} $prot4
+LimparCodigoPreservandoDados {_ps_quote(cod5)} {_ps_quote(cod5)} $prot5
+RemoverPreservandoCaminhos {_ps_quote(cache5)} $prot5
 $res | ConvertTo-Json -Compress
 """,
         encoding="utf-8",
@@ -374,6 +470,13 @@ $res | ConvertTo-Json -Compress
     assert out["res_ponto"] == str(cod2)
     assert out["res_irmao"] == str(dados3)
     assert out["res_abs_barra"] == "E:\\BanidoStudio\\data"
+    assert out["ler_export4"] == "../dados_ext"
+    assert out["prot4"] == [
+        str(inst4 / "dados_ext"),
+        str(cod4 / "gravacoes_obs"),
+        str(cod4 / "sub" / "cortes_custom"),
+        str(cache4 / "vozes_custom"),
+    ]
 
     # Cenario 1: .env e data\perfil1 preservados; irmaos removidos
     assert (cod1 / ".env").exists()
@@ -391,6 +494,21 @@ $res | ConvertTo-Json -Compress
     assert (cod3 / ".env").exists()
     assert (dados3 / "db.sqlite").exists()
     assert not (cod3 / "app").exists()
+
+    # Cenario 4: pastas customizadas dentro de codigo\ e cache\ preservadas; resto removido
+    assert (cod4 / ".env").exists()
+    assert (cod4 / "gravacoes_obs" / "video.mkv").exists()
+    assert (cod4 / "sub" / "cortes_custom" / "corte.mkv").exists()
+    assert not (cod4 / "app").exists()
+    assert not (cod4 / "sub" / "lixo_sub").exists()
+    assert (cache4 / "vozes_custom" / "voz.wav").exists()
+    assert not (cache4 / "temporario").exists()
+    assert not (cache4 / "lixo.tmp").exists()
+
+    # Cenario 5: BANIDO_OBS_DIR apontando para $InstallDir preserva codigo e cache inteiros
+    assert (cod5 / ".env").exists()
+    assert (cod5 / "app" / "main.py").exists()
+    assert (cache5 / "arquivo.bin").exists()
 
 
 def test_instalador_busca_nvidia_smi_fora_do_path():
