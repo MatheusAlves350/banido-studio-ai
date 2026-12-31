@@ -14,6 +14,7 @@
     let baselineFolder = "";
     let bound = false;
     let pickingFolder = false;
+    let previewTrigger = null;
 
     function clearFolderError() {
         const input = $("backup-folder-input");
@@ -48,6 +49,7 @@
     async function load() {
         bindDom();
         const previewBox = $("backup-preview");
+        previewTrigger = null;
         if (previewBox) previewBox.style.display = "none";
         clearFolderError();
         setMsg("");
@@ -201,7 +203,7 @@
                 const info = await apiJson("/api/backup/import", "POST", file, { cache: "no-store", headers: { "Content-Type": "application/zip" } });
                 setMsg("Backup importado e verificado. Confira o resumo abaixo antes de restaurar.");
                 await refresh();
-                showPreview(info);
+                showPreview(info, $("backup-import-btn"));
             } catch (e) {
                 setMsg("Não foi possível importar: " + formatApiError(e), true);
             }
@@ -214,15 +216,32 @@
             try {
                 const info = await post("/api/backup/preview", { name });
                 setMsg("");
-                showPreview(info);
+                showPreview(info, triggerBtn);
             } catch (e) {
                 setMsg("Backup com problema: " + formatApiError(e), true);
             }
         }, { label: "Verificando..." });
     }
 
-    function showPreview(info) {
+    function hidePreview(fallbacks = [], options = {}) {
         const box = $("backup-preview");
+        if (!box) return;
+        if (typeof removeOrHideWithFocus === "function") {
+            removeOrHideWithFocus(box, {
+                mutate: (el) => { el.style.display = "none"; },
+                useSiblings: false,
+                fallbacks,
+                preventScroll: true,
+                ...options,
+            });
+        } else {
+            box.style.display = "none";
+        }
+    }
+
+    function showPreview(info, triggerEl = null) {
+        const box = $("backup-preview");
+        previewTrigger = triggerEl || (document.activeElement && document.activeElement !== document.body ? document.activeElement : null);
         const vozes = (info.vozes || []).length ? info.vozes.map(escapeHtml).join(", ") : "nenhuma";
         box.style.display = "block";
         box.innerHTML = `
@@ -234,7 +253,11 @@
             </ul>
             <button type="button" id="backup-confirm-restore" class="btn-primary">Sim, restaurar este backup</button>
             <button type="button" id="backup-cancel-restore" class="btn-secondary">Cancelar</button>`;
-        $("backup-cancel-restore").addEventListener("click", () => { box.style.display = "none"; });
+        $("backup-cancel-restore").addEventListener("click", () => {
+            const trigger = previewTrigger;
+            previewTrigger = null;
+            hidePreview([trigger, "#backup-list button", "#backup-create"]);
+        });
         $("backup-confirm-restore").addEventListener("click", () => restore(info.name));
     }
 
@@ -281,18 +304,24 @@
     }
 
     async function restore(name) {
+        const previewBox = $("backup-preview");
+        const hadFocus = Boolean(previewBox && document.activeElement && previewBox.contains(document.activeElement));
         const btn = $("backup-confirm-restore");
         btn.disabled = true;
         setMsg("Restaurando...");
         try {
             const r = await post("/api/backup/restore", { name });
-            $("backup-preview").style.display = "none";
             if (r.restart_supported) {
                 showRestoreRestartMsg(r.backup_de_seguranca);
             } else {
                 setMsg(`Restauração concluída. O estado anterior foi guardado em ${r.backup_de_seguranca}. Feche e abra o Banido Studio de novo pelo atalho para usar o banco restaurado.`);
             }
             await refresh();
+            previewTrigger = null;
+            hidePreview(
+                ["#backup-restart-now", "#backup-list button", "#backup-create"],
+                { focusWasInside: hadFocus || Boolean(previewBox && document.activeElement && previewBox.contains(document.activeElement)) },
+            );
         } catch (e) {
             btn.disabled = false;
             setMsg("Não foi possível restaurar: " + formatApiError(e), true);

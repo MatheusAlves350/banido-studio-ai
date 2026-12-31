@@ -5,6 +5,7 @@
 
     let info = null;
     let pickingFolder = false;
+    let pendingInlineFocusRestore = false;
 
     const SETUP_TEXTS = {
         intro: "Responda o essencial para o Banido Studio funcionar do seu jeito. Tudo pode ser mudado depois.",
@@ -181,12 +182,32 @@
         const welcomeLead = $("welcome-lead");
         const inlineLead = $("setup-inline-lead");
         const howSteps = $("how-steps");
-        if (card) card.hidden = true;
-        if (emptyState) emptyState.classList.remove("is-setup-active");
-        if (inlineLead) inlineLead.hidden = true;
-        if (welcomeLead) welcomeLead.hidden = false;
-        if (howSteps) howSteps.hidden = false;
-        setReadinessCheckVisible(true);
+        const shouldRestoreFocus = pendingInlineFocusRestore;
+        pendingInlineFocusRestore = false;
+        const revealOverview = () => {
+            if (emptyState) emptyState.classList.remove("is-setup-active");
+            if (inlineLead) inlineLead.hidden = true;
+            if (welcomeLead) welcomeLead.hidden = false;
+            if (howSteps) howSteps.hidden = false;
+            setReadinessCheckVisible(true);
+        };
+        if (card) {
+            if (typeof removeOrHideWithFocus === "function") {
+                removeOrHideWithFocus(card, {
+                    mode: "hide",
+                    useSiblings: false,
+                    focusWasInside: shouldRestoreFocus ? true : undefined,
+                    afterMutate: revealOverview,
+                    fallbacks: ["#btn-setup-recheck", "#content-panel"],
+                    preventScroll: true,
+                });
+            } else {
+                card.hidden = true;
+                revealOverview();
+            }
+        } else {
+            revealOverview();
+        }
     }
 
     function refreshReadinessCheck() {
@@ -238,6 +259,8 @@
     }
 
     async function skip(ctx) {
+        const card = $("setup-inline-card");
+        const hadInlineFocus = ctx.mode === "inline" && Boolean(card && document.activeElement && card.contains(document.activeElement));
         if (ctx.skip) ctx.skip.disabled = true;
         try {
             await apiJson("/api/setup", "POST", { skip: true });
@@ -249,12 +272,15 @@
         if (ctx.skip) ctx.skip.disabled = false;
         if (info) info.needs_setup = false;
         if (ctx.mode === "modal") close();
-        showWorkflowOverview();
         refreshReadinessCheck();
+        pendingInlineFocusRestore = hadInlineFocus;
+        showWorkflowOverview();
     }
 
     async function save(ctx, createMissingFolders = false) {
         const allowCreate = createMissingFolders === true;
+        const card = $("setup-inline-card");
+        const hadInlineFocus = ctx.mode === "inline" && Boolean(card && document.activeElement && card.contains(document.activeElement));
         const btn = ctx.save;
         btn.disabled = true;
         showInlineFeedback(ctx.feedback, "Salvando...", "info");
@@ -277,10 +303,11 @@
                 if (typeof showToast === "function") {
                     showToast("Configuração salva.", { kind: "ok" });
                 }
+                refreshReadinessCheck();
+                pendingInlineFocusRestore = hadInlineFocus;
                 showWorkflowOverview();
                 if (typeof loadSettings === "function") loadSettings(true);
                 if (typeof loadVideos === "function") loadVideos(true);
-                refreshReadinessCheck();
                 btn.disabled = false;
                 return;
             }

@@ -527,7 +527,22 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 
                 Math.abs(endSec - origEndSec) > CUT_DRAFT_EPSILON
             );
             if (editedBadge) editedBadge.hidden = !isEdited;
-            btnRestore.hidden = !isEdited;
+            if (isEdited) {
+                btnRestore.hidden = false;
+            } else if (!btnRestore.hidden && typeof removeOrHideWithFocus === "function") {
+                removeOrHideWithFocus(btnRestore, {
+                    mode: "hide",
+                    siblingSelector: "button",
+                    fallbacks: [
+                        () => btnRestore.closest(".tweak-actions")?.querySelector("button:not([hidden]):not(:disabled)"),
+                        () => tweakRow.querySelector("button:not([hidden]):not(:disabled)"),
+                        () => card.querySelector("button:not([hidden]):not(:disabled)"),
+                    ],
+                    preventScroll: true,
+                });
+            } else {
+                btnRestore.hidden = true;
+            }
         };
 
         const persistCardDraft = () => {

@@ -10,7 +10,7 @@ let transcriptBatchRequestSeq = 0;
 const TRANSCRIPT_REPLACE_ALL_LABEL = "Substituir tudo";
 const TRANSCRIPT_UNDO_BATCH_LABEL = "Desfazer último lote";
 
-function syncTranscriptFeedbackStrip() {
+function syncTranscriptFeedbackStrip({ undoHadFocus } = {}) {
     const strip = document.getElementById("transcript-feedback-strip");
     const glossaryEl = document.getElementById("glossary-suggestions");
     const undoBtn = document.getElementById("btn-transcript-undo-batch");
@@ -20,9 +20,30 @@ function syncTranscriptFeedbackStrip() {
         glossaryEl.style.display = hasGlossary ? "flex" : "none";
     }
     if (undoBtn) {
-        undoBtn.hidden = !hasBatch;
-    }
-    if (strip) {
+        if (hasBatch) {
+            undoBtn.hidden = false;
+            if (strip) strip.hidden = false;
+        } else if (typeof removeOrHideWithFocus === "function") {
+            removeOrHideWithFocus(undoBtn, {
+                mode: "hide",
+                useSiblings: false,
+                focusWasInside: undoHadFocus,
+                afterMutate: () => {
+                    if (strip) strip.hidden = !(hasGlossary || hasBatch);
+                },
+                fallbacks: [
+                    "#glossary-suggestions button",
+                    "#transcript-search-input",
+                    "#btn-toggle-transcript-replace",
+                    "#content-panel",
+                ],
+                preventScroll: true,
+            });
+        } else {
+            undoBtn.hidden = true;
+            if (strip) strip.hidden = !(hasGlossary || hasBatch);
+        }
+    } else if (strip) {
         strip.hidden = !(hasGlossary || hasBatch);
     }
 }
@@ -210,6 +231,7 @@ async function undoLastTranscriptBatch(toastEl = null) {
     const batchId = lastTranscriptBatchId;
     const undoBtn = document.getElementById("btn-transcript-undo-batch");
     const reqSeq = ++transcriptBatchRequestSeq;
+    const undoHadFocus = Boolean(undoBtn && document.activeElement && undoBtn.contains(document.activeElement));
     isTranscriptBatchBusy = true;
     if (undoBtn) {
         undoBtn.disabled = true;
@@ -225,7 +247,7 @@ async function undoLastTranscriptBatch(toastEl = null) {
 
         lastTranscriptBatchId = null;
         _applyTranscriptBatchResponse(reqVideoId, data);
-        syncTranscriptFeedbackStrip();
+        syncTranscriptFeedbackStrip({ undoHadFocus: undoHadFocus || undefined });
         if (typeof renderTranscriptResults === "function") {
             renderTranscriptResults();
         }
