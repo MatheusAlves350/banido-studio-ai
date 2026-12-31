@@ -62,6 +62,48 @@ def test_upsert_env_nao_duplica_chave_com_export(tmp_path):
     assert env.read_text(encoding="utf-8").count("BANIDO_PORT") == 1
 
 
+def test_upsert_env_utf8_bom_preserva_primeira_chave_sem_duplicar_e_grava_sem_bom(tmp_path):
+    env = tmp_path / ".env"
+    conteudo = 'BANIDO_OBS_DIR="E:/Antigo"\nBANIDO_PORT=8765\n'
+    env.write_bytes(b"\xef\xbb\xbf" + conteudo.encode("utf-8"))
+
+    first_run.upsert_env({"BANIDO_OBS_DIR": "E:\\Novo\\OBS"}, path=env)
+
+    raw = env.read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    linhas = raw.decode("utf-8").splitlines()
+    assert linhas == ['BANIDO_OBS_DIR="E:/Novo/OBS"', "BANIDO_PORT=8765"]
+
+
+def test_config_load_dotenv_utf8_bom_e_comentarios_inline(tmp_path, monkeypatch):
+    from app import config
+
+    env = tmp_path / ".env"
+    conteudo = (
+        "BANIDO_TEST_BOM_OBS=C:/Videos/OBS # pasta gravacoes\n"
+        "BANIDO_TEST_BOM_PORT=8765 # porta local\n"
+        "BANIDO_TEST_BOM_HOST=192.168.1.50   # ip lan\n"
+        'BANIDO_TEST_BOM_QUOTED="Som & Voz #1" # comentario apos aspas\n'
+    )
+    env.write_bytes(b"\xef\xbb\xbf" + conteudo.encode("utf-8"))
+
+    for key in (
+        "BANIDO_TEST_BOM_OBS",
+        "BANIDO_TEST_BOM_PORT",
+        "BANIDO_TEST_BOM_HOST",
+        "BANIDO_TEST_BOM_QUOTED",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    config._load_dotenv(env)
+
+    assert config.os.environ["BANIDO_TEST_BOM_OBS"] == "C:/Videos/OBS"
+    assert config.os.environ["BANIDO_TEST_BOM_PORT"] == "8765"
+    assert config.os.environ["BANIDO_TEST_BOM_HOST"] == "192.168.1.50"
+    assert config.os.environ["BANIDO_TEST_BOM_QUOTED"] == "Som & Voz #1"
+    assert "\ufeffBANIDO_TEST_BOM_OBS" not in config.os.environ
+
+
 @pytest.mark.parametrize(
     "suffix",
     [

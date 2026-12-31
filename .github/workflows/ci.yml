@@ -138,6 +138,10 @@ jobs:
             Write-Error "Nenhum script PowerShell encontrado em installer/"
             exit 1
           }
+          if ($scripts.Name -notcontains 'Iniciar.ps1') {
+            Write-Error "Helper PowerShell installer/Iniciar.ps1 nao encontrado"
+            exit 1
+          }
           $hasErrors = $false
           foreach ($script in $scripts) {
             $tokens = $null
@@ -182,14 +186,24 @@ jobs:
           }
           Write-Host "OK: PSScriptAnalyzer sem ocorrencias em $($scripts.Count) scripts de installer/"
 
+      - name: Smoke test Windows launchers and .env UTF-8 BOM (sem PYTHONUTF8)
+        shell: pwsh
+        env:
+          BANIDO_BASE_DIR: ${{ runner.temp }}\banido_ci_smoke_data
+          BANIDO_OBS_DIR: ${{ runner.temp }}\banido_ci_smoke_obs
+          BANIDO_TEMP_DIR: ${{ runner.temp }}\banido_ci_smoke_tmp
+        run: |
+          Remove-Item Env:PYTHONUTF8 -ErrorAction SilentlyContinue
+          pytest -q --tb=short -k "utf8_bom or launcher_windows"
+
       - name: Run unit & API tests (Windows, sem GPU)
         shell: pwsh
         env:
-          PYTHONUTF8: "1"
           BANIDO_BASE_DIR: ${{ runner.temp }}\banido_ci_data
           BANIDO_OBS_DIR: ${{ runner.temp }}\banido_ci_obs
           BANIDO_TEMP_DIR: ${{ runner.temp }}\banido_ci_tmp
         run: |
+          Remove-Item Env:PYTHONUTF8 -ErrorAction SilentlyContinue
           $output = & pytest -q --tb=short -m "not benchmark" 2>&1
           $exitCode = $LASTEXITCODE
           $output | ForEach-Object { Write-Host $_ }

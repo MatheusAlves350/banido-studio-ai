@@ -418,13 +418,24 @@ def read_env_file(path: Path | None = None) -> dict[str, str]:
     values: dict[str, str] = {}
     if not env_path.is_file():
         return values
-    for raw in env_path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for raw in env_path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
         match = re.match(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$", raw)
         if not match:
             continue
         val = match.group(2).strip()
-        if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
-            val = val[1:-1]
+        if val and val[0] in "\"'":
+            quote = val[0]
+            end_idx = val.find(quote, 1)
+            if end_idx != -1:
+                trailing = val[end_idx + 1 :].strip()
+                if not trailing or trailing.startswith("#"):
+                    val = val[1:end_idx]
+            elif len(val) >= 2 and val[-1] == quote:
+                val = val[1:-1]
+        elif val.startswith("#"):
+            val = ""
+        else:
+            val = re.sub(r"\s+#.*$", "", val).strip()
         values[match.group(1)] = val
     return values
 
