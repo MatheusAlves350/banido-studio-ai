@@ -58,11 +58,15 @@ def _mic_segment_is_real(mic_rms: np.ndarray, start_sec: float, end_sec: float) 
     return float(np.mean(sl > -48.0)) >= 0.20 and float(np.percentile(sl, 75)) > -46.0
 
 
-def _track_has_speech(rms: np.ndarray | None, min_active_frac: float = 0.02) -> bool:
-    """Evita rodar o Whisper numa faixa praticamente muda (economiza GPU)."""
+def _track_has_speech(rms: np.ndarray | None, min_active_frames: int = 3) -> bool:
+    """
+    Pula só a faixa praticamente muda: menos de 0,3 s (3 janelas de 100 ms) de som no bloco.
+    Separar fala de ruído é tarefa do filtro de voz (VAD) do Whisper; uma exigência proporcional
+    à duração do bloco fazia falas curtas e isoladas desaparecerem.
+    """
     if rms is None or len(rms) == 0:
         return False
-    return float(np.mean(rms > -48.0)) >= min_active_frac
+    return int(np.count_nonzero(rms > -48.0)) >= min_active_frames
 
 
 def _time_overlap(a: dict[str, Any], b: dict[str, Any]) -> float:

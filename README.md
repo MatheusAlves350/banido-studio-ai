@@ -10,7 +10,7 @@ Do `.mkv` bruto do **OBS Studio** (até **4K 60fps AV1**, multi-track) ao vídeo
 - **Whisper `large-v3` (`faster-whisper`)**: `Beam Size 5`, `word_timestamps=True`, filtro anti-alucinação e suporte automático a **CUDA (`float16` / `int8_float16`)** com fallback para **CPU (`int8`)**.
 - **Pipeline Paralelo em Blocos**: extração segmentada de 5 minutos com pré-buffer, corte em fronteiras de silêncio e **checkpoints incrementais em JSON** (retoma gravações longas exatamente de onde pararam).
 - **Falas Simultâneas (`BANIDO_SEPARATE_TRACKS`)**: opção na tela para transcrever microfone e Discord em passadas separadas (com fallback automático se as faixas forem idênticas).
-- **Glossário do Grupo**: lista editável pela interface (`database/glossario.txt`, até 200 termos) injetada no `initial_prompt` do Whisper para acertar apelidos, gírias e nomes de jogos.
+- **Glossário do Grupo**: lista editável pela interface (`database/glossario.txt`, até 200 termos) enviada ao Whisper como `hotwords`, junto dos nomes do Banco de Vozes, para acertar apelidos, gírias e nomes de jogos em todo o áudio (a lista enviada tem até 400 caracteres).
 - **Editor de Legenda na Interface**: corrija falas direto no painel, regrave o `.srt`, recalcule a descrição/prompt da IA, desfaça a qualquer momento e receba sugestões automáticas de termos corrigidos 2+ vezes para o glossário.
 
 ### 🗣️ Diarização Híbrida & Banco de Vozes

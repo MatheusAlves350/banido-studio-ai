@@ -40,9 +40,11 @@ from app.transcription.chunking import (
     _refine_whisper_segment,
 )
 from app.transcription.hallucination import (
+    _is_hotwords_echo,
     WHISPER_HALLUCINATION_SILENCE_THRESHOLD,
 )
 from app.transcription.prompt import (
+    build_whisper_hotwords,
     build_whisper_initial_prompt,
 )
 from app.transcription.runtime import (
@@ -106,7 +108,7 @@ def _identify_discord_speakers(
     )
 
 
-def _transcribe_with_whisper(model: Any, audio: np.ndarray, initial_prompt: str) -> tuple[Any, Any]:
+def _transcribe_with_whisper(model: Any, audio: np.ndarray, initial_prompt: str, hotwords: str = "") -> tuple[Any, Any]:
     """Invoca model.transcribe com os parâmetros padrão de máxima qualidade do projeto."""
     return model.transcribe(
         audio,
@@ -120,6 +122,7 @@ def _transcribe_with_whisper(model: Any, audio: np.ndarray, initial_prompt: str)
         no_speech_threshold=0.6,
         hallucination_silence_threshold=WHISPER_HALLUCINATION_SILENCE_THRESHOLD,
         initial_prompt=initial_prompt,
+        hotwords=hotwords or None,
     )
 
 
@@ -272,6 +275,7 @@ def _transcribe_block(
     initial_prompt: str,
     separate_tracks: bool | None = None,
     track_status_cb: Callable[[str], None] | None = None,
+    hotwords: str = "",
 ) -> list[dict[str, Any]]:
     """
     Transcreve um bloco. Com microfone isolado (e separate_tracks ativo) roda o Whisper
@@ -280,7 +284,7 @@ def _transcribe_block(
     """
 
     def _run(audio: np.ndarray, forced: str | None) -> list[dict[str, Any]]:
-        gen, _ = _transcribe_with_whisper(model, audio, initial_prompt)
+        gen, _ = _transcribe_with_whisper(model, audio, initial_prompt, hotwords)
         out: list[dict[str, Any]] = []
         for s in gen:
             out.extend(
@@ -288,7 +292,7 @@ def _transcribe_block(
                     s, eff_offset_sec, block_dynamics, use_local_dynamics=True, forced_speaker=forced
                 )
             )
-        return out
+        return [seg for seg in out if not _is_hotwords_echo(seg["text"], hotwords)]
 
     use_separate = SEPARATE_TRACK_TRANSCRIPTION if separate_tracks is None else bool(separate_tracks)
     if not (
@@ -310,11 +314,15 @@ def _transcribe_block(
             for seg in _run(mic_work, HOST_SPEAKER_NAME)
             if _mic_segment_is_real(m_rms, seg["start"] - eff_offset_sec, seg["end"] - eff_offset_sec)
         ]
+    else:
+        print(f"[WHISPER] [{ts_block}] Faixa {HOST_SPEAKER_NAME} muda neste bloco; pulada.", flush=True)
     if _track_has_speech(d_rms):
         print(f"[WHISPER] [{ts_block}] Transcrevendo faixa Discord...", flush=True)
         if track_status_cb:
             track_status_cb("faixa Discord")
         discord_segs = _run(disc_work, "Discord")
+    else:
+        print(f"[WHISPER] [{ts_block}] Faixa Discord muda neste bloco; pulada.", flush=True)
     return merge_track_segments(host_segs, discord_segs)
 
 
@@ -484,7 +492,9 @@ def run_transcription_pipeline(
 
         model = get_whisper_model()
         initial_prompt = build_whisper_initial_prompt(manual_game=manual_game, extra_context=extra_context)
+        hotwords = build_whisper_hotwords(manual_game=manual_game)
         print(f"[WHISPER] Prompt de contexto ativo: {initial_prompt}", flush=True)
+        print(f"[WHISPER] Nomes e termos em destaque: {hotwords}", flush=True)
 
         print(
             f"[WHISPER] Iniciando transcrição Beam=5 (VAD + refinamento por palavra) | Duração: {total_hhmmss} | "
@@ -520,11 +530,15 @@ def run_transcription_pipeline(
                 if chunk_audio.ndim > 1:
                     chunk_audio = chunk_audio.mean(axis=1)
 
-            segments_gen, info = _transcribe_with_whisper(model, chunk_audio, initial_prompt)
+            segments_gen, info = _transcribe_with_whisper(model, chunk_audio, initial_prompt, hotwords)
 
             chunk_seg_start = len(recorder.raw_segments)
             for s in segments_gen:
-                refined_segs = _refine_whisper_segment(s, chunk_offset_sec, dynamics, use_local_dynamics=False)
+                refined_segs = [
+                    seg
+                    for seg in _refine_whisper_segment(s, chunk_offset_sec, dynamics, use_local_dynamics=False)
+                    if not _is_hotwords_echo(seg["text"], hotwords)
+                ]
                 recorder.record(
                     refined_segs,
                     progress_callback=progress_callback,
@@ -710,6 +724,7 @@ def _run_parallel_segmented_pipeline(
 
         skip_whisper = reused_seg_extract and completed_chunks >= total_saved_chunks
         initial_prompt = build_whisper_initial_prompt(manual_game=manual_game, extra_context=extra_context)
+        hotwords = build_whisper_hotwords(manual_game=manual_game)
         if skip_whisper:
             print(
                 f"[CHECKPOINT] Todos os {total_saved_chunks} blocos já estão transcritos ({len(raw_segments)} falas)! "
@@ -722,6 +737,7 @@ def _run_parallel_segmented_pipeline(
             _log_memory_status("[MEMÓRIA PRÉ-WHISPER]")
             model = get_whisper_model()
             print(f"[WHISPER] Prompt de contexto ativo: {initial_prompt}", flush=True)
+            print(f"[WHISPER] Nomes e termos em destaque: {hotwords}", flush=True)
             print(
                 f"[WHISPER] Pipeline paralelo ativo | Beam=5 (VAD + corte por silêncio + refinamento por palavra) | "
                 f"Duração: {total_hhmmss} | ~{est_num_chunks} bloco(s) de {segment_sec // 60} min no SSD",
@@ -929,6 +945,7 @@ def _run_parallel_segmented_pipeline(
                 initial_prompt,
                 separate_tracks=separate_tracks,
                 track_status_cb=_track_cb,
+                hotwords=hotwords,
             )
 
             recorder.record(
