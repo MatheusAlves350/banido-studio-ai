@@ -18,6 +18,7 @@ ORDEM = [
     "events",
     "status",
     "videos",
+    "transcript_checks",
     "transcript",
     "transcript_edit",
     "speakers",

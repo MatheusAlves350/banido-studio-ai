@@ -184,6 +184,9 @@ function _setupCutAndTranscriptListeners() {
     if (trSpeaker) {
         trSpeaker.addEventListener("change", () => renderTranscriptResults());
     }
+    if (typeof ensureTranscriptIssueBindings === "function") {
+        ensureTranscriptIssueBindings();
+    }
     const trToggleReplace = document.getElementById("btn-toggle-transcript-replace");
     if (trToggleReplace) {
         trToggleReplace.addEventListener("click", () => {
