@@ -32,6 +32,7 @@ from app.database import (
 )
 from app import crash_capture
 from app.model_catalog import DEFAULT_GOOGLE_MODEL, DEFAULT_NVIDIA_MODEL
+from app.win_fs import build_short_temp_path, safe_unlink_windows
 from app.win_subproc import (
     assign_process_to_new_job,
     popen_silent,
@@ -477,18 +478,27 @@ def shutdown_active_workers(wait_timeout: float = 5.0) -> int:
 
 
 def _cleanup_orphan_audio_norm_temps(mkv_path: Path | None = None):
-    """Remove arquivos temporários .audio_norm_tmp.mkv caso um job seja cancelado."""
-    targets = []
+    """Remove arquivos temporários de normalização (legados e curtos) caso um job seja cancelado."""
+    targets: list[Path] = []
     if mkv_path is not None:
         targets.append(mkv_path.with_name(f".{mkv_path.stem}.audio_norm_tmp.mkv"))
         targets.append(mkv_path.with_name(f".{mkv_path.stem}.audio_norm_err.log"))
+        for tag, ext in (("audio_norm", "_tmp.mkv"), ("audio_norm_err", ".log")):
+            try:
+                targets.append(build_short_temp_path(mkv_path, tag, ext))
+            except OSError:
+                pass
     elif OBS_RECORDINGS_DIR.exists():
-        targets.extend(OBS_RECORDINGS_DIR.glob(".*.audio_norm_tmp.mkv"))
-        targets.extend(OBS_RECORDINGS_DIR.glob(".*.audio_norm_err.log"))
-    for p in targets:
+        for pattern in (
+            ".*.audio_norm_tmp.mkv",
+            ".*.audio_norm_err.log",
+            ".b_*_an_tmp.mkv",
+            ".b_*_an.log",
+        ):
+            targets.extend(OBS_RECORDINGS_DIR.rglob(pattern))
+    for p in dict.fromkeys(targets):
         try:
-            if p.exists():
-                p.unlink()
+            safe_unlink_windows(p, missing_ok=True)
         except Exception:
             pass
 
