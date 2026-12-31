@@ -10,6 +10,7 @@ let lastTranscriptFilterKey = "";
 let lastMatchedEntries = [];
 let lastRenderedMatchCount = 0;
 let lastTranscriptPreviewSpec = null;
+let activeTranscriptIssueIdx = null;
 
 let transcriptAudioUrlCache = new Map();
 let transcriptAudioRequestSeq = 0;
@@ -55,7 +56,21 @@ function isOverlapSegment(seg) {
     return Boolean(seg && (seg.overlap || seg.multi_speaker || seg.speaker === "Vários"));
 }
 
-function buildTranscriptSegmentIndexEntry(seg, idx) {
+function _evaluateEntryIssues(seg, nextSeg) {
+    if (typeof evaluateTranscriptSegmentIssues === "function") {
+        return evaluateTranscriptSegmentIssues(seg, nextSeg);
+    }
+    return {
+        issues: [],
+        duration: 0,
+        chars: 0,
+        maxLineChars: 0,
+        cps: null,
+        displayText: "",
+    };
+}
+
+function buildTranscriptSegmentIndexEntry(seg, idx, nextSeg = null) {
     const speaker = (seg && seg.speaker) || "Discord";
     return {
         seg,
@@ -64,6 +79,7 @@ function buildTranscriptSegmentIndexEntry(seg, idx) {
         textLower: String((seg && seg.text) || "").toLowerCase(),
         speakerLower: String((seg && seg.speaker) || "").toLowerCase(),
         isOverlap: isOverlapSegment(seg),
+        issueCheck: _evaluateEntryIssues(seg, nextSeg),
     };
 }
 
@@ -82,28 +98,227 @@ function ensureTranscriptIndex() {
     ) {
         indexedSegments = new Array(len);
         for (let idx = 0; idx < len; idx++) {
-            indexedSegments[idx] = buildTranscriptSegmentIndexEntry(activeSegments[idx], idx);
+            const nextSeg = idx + 1 < len ? activeSegments[idx + 1] : null;
+            indexedSegments[idx] = buildTranscriptSegmentIndexEntry(activeSegments[idx], idx, nextSeg);
         }
     }
     return indexedSegments;
 }
 
-function updateTranscriptSegmentIndex(idx) {
+function _refreshIndexedEntry(idx) {
     if (!Array.isArray(activeSegments) || idx < 0 || idx >= activeSegments.length) return;
     const seg = activeSegments[idx];
-    if (!Array.isArray(indexedSegments) || indexedSegments.length !== activeSegments.length) {
-        ensureTranscriptIndex();
-        return;
-    }
+    const nextSeg = idx + 1 < activeSegments.length ? activeSegments[idx + 1] : null;
     const entry = indexedSegments[idx];
     if (!entry || entry.seg !== seg) {
-        indexedSegments[idx] = buildTranscriptSegmentIndexEntry(seg, idx);
+        indexedSegments[idx] = buildTranscriptSegmentIndexEntry(seg, idx, nextSeg);
         return;
     }
     entry.speaker = (seg && seg.speaker) || "Discord";
     entry.textLower = String((seg && seg.text) || "").toLowerCase();
     entry.speakerLower = String((seg && seg.speaker) || "").toLowerCase();
     entry.isOverlap = isOverlapSegment(seg);
+    entry.issueCheck = _evaluateEntryIssues(seg, nextSeg);
+}
+
+function updateTranscriptSegmentIndex(idx) {
+    if (!Array.isArray(activeSegments) || idx < 0 || idx >= activeSegments.length) return;
+    if (!Array.isArray(indexedSegments) || indexedSegments.length !== activeSegments.length) {
+        ensureTranscriptIndex();
+        refreshTranscriptIssueSummary();
+        return;
+    }
+    _refreshIndexedEntry(idx);
+    if (idx > 0) {
+        _refreshIndexedEntry(idx - 1);
+    }
+    refreshTranscriptIssueSummary();
+}
+
+function _getNavigableIssueMatches() {
+    const category = document.getElementById("transcript-issue-category")?.value || "";
+    const out = [];
+    for (let i = 0; i < lastMatchedEntries.length; i++) {
+        const entry = lastMatchedEntries[i];
+        const issues = entry?.issueCheck?.issues;
+        if (!Array.isArray(issues) || issues.length === 0) continue;
+        if (category && !issues.includes(category)) continue;
+        out.push({ matchPos: i, entry });
+    }
+    return out;
+}
+
+function _syncTranscriptIssueNavButtons() {
+    const prevBtn = document.getElementById("btn-transcript-prev-issue");
+    const nextBtn = document.getElementById("btn-transcript-next-issue");
+    if (!prevBtn && !nextBtn) return;
+    const hasNavigable = _getNavigableIssueMatches().length > 0;
+    if (prevBtn) prevBtn.disabled = !hasNavigable;
+    if (nextBtn) nextBtn.disabled = !hasNavigable;
+}
+
+function refreshTranscriptIssueSummary() {
+    const entries = ensureTranscriptIndex();
+    const counts = {
+        cps_high: 0,
+        line_too_long: 0,
+        too_short: 0,
+        too_long: 0,
+        time_overlap: 0,
+    };
+    let segmentsWithIssues = 0;
+    let totalIssues = 0;
+    for (let i = 0; i < entries.length; i++) {
+        const issues = entries[i]?.issueCheck?.issues;
+        if (!Array.isArray(issues) || issues.length === 0) continue;
+        segmentsWithIssues++;
+        for (let j = 0; j < issues.length; j++) {
+            const code = issues[j];
+            counts[code] = (counts[code] || 0) + 1;
+            totalIssues++;
+        }
+    }
+
+    const issuesBadge = document.getElementById("transcript-issues-badge");
+    if (issuesBadge) {
+        if (totalIssues > 0) {
+            const label = segmentsWithIssues === 1 ? "fala com aviso" : "falas com aviso";
+            const issueWord = totalIssues === 1 ? "aviso" : "avisos";
+            issuesBadge.textContent = `${totalIssues.toLocaleString("pt-BR")} ${issueWord}`;
+            const labelMap = typeof SUBTITLE_ISSUE_LABELS !== "undefined" ? SUBTITLE_ISSUE_LABELS : {};
+            const details = Object.keys(counts)
+                .filter(k => counts[k] > 0)
+                .map(k => `${labelMap[k] || k}: ${counts[k]}`);
+            issuesBadge.title = `${segmentsWithIssues} ${label} (${details.join(" · ")})`;
+            issuesBadge.hidden = false;
+        } else {
+            issuesBadge.textContent = "";
+            issuesBadge.title = "";
+            issuesBadge.hidden = true;
+        }
+    }
+    _syncTranscriptIssueNavButtons();
+}
+
+function ensureTranscriptIssueBindings() {
+    if (typeof document === "undefined") return;
+    const issuesChk = document.getElementById("transcript-issues-only");
+    if (issuesChk && issuesChk.dataset.bound !== "1") {
+        issuesChk.addEventListener("change", () => renderTranscriptResults());
+        issuesChk.dataset.bound = "1";
+    }
+    const categorySel = document.getElementById("transcript-issue-category");
+    if (categorySel && categorySel.dataset.bound !== "1") {
+        categorySel.addEventListener("change", () => renderTranscriptResults());
+        categorySel.dataset.bound = "1";
+    }
+    const prevBtn = document.getElementById("btn-transcript-prev-issue");
+    if (prevBtn && prevBtn.dataset.bound !== "1") {
+        prevBtn.addEventListener("click", () => navigateTranscriptIssue(-1));
+        prevBtn.dataset.bound = "1";
+    }
+    const nextBtn = document.getElementById("btn-transcript-next-issue");
+    if (nextBtn && nextBtn.dataset.bound !== "1") {
+        nextBtn.addEventListener("click", () => navigateTranscriptIssue(1));
+        nextBtn.dataset.bound = "1";
+    }
+    const tabPanel = document.getElementById("tab-transcricao");
+    if (tabPanel && tabPanel.dataset.issueKeyBound !== "1") {
+        tabPanel.addEventListener("keydown", (ev) => {
+            if (ev.key !== "F8" || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+            ev.preventDefault();
+            navigateTranscriptIssue(ev.shiftKey ? -1 : 1);
+        });
+        tabPanel.dataset.issueKeyBound = "1";
+    }
+}
+
+function navigateTranscriptIssue(direction = 1) {
+    const list = document.getElementById("transcript-results-list");
+    if (!list) return null;
+    const targets = _getNavigableIssueMatches();
+    if (targets.length === 0) {
+        if (typeof announceStatus === "function") {
+            announceStatus("Nenhum aviso encontrado com o filtro atual.");
+        }
+        return null;
+    }
+
+    let chosenPos = 0;
+    if (activeTranscriptIssueIdx === null) {
+        chosenPos = direction < 0 ? targets.length - 1 : 0;
+    } else {
+        const curPos = targets.findIndex(item => item.entry.idx === activeTranscriptIssueIdx);
+        if (curPos >= 0) {
+            chosenPos = (curPos + (direction < 0 ? -1 : 1) + targets.length) % targets.length;
+        } else if (direction < 0) {
+            let prevPos = targets.length - 1;
+            for (let i = targets.length - 1; i >= 0; i--) {
+                if (targets[i].entry.idx < activeTranscriptIssueIdx) {
+                    prevPos = i;
+                    break;
+                }
+            }
+            chosenPos = prevPos;
+        } else {
+            let nextPos = 0;
+            for (let i = 0; i < targets.length; i++) {
+                if (targets[i].entry.idx > activeTranscriptIssueIdx) {
+                    nextPos = i;
+                    break;
+                }
+            }
+            chosenPos = nextPos;
+        }
+    }
+
+    const chosen = targets[chosenPos];
+    activeTranscriptIssueIdx = chosen.entry.idx;
+
+    if (chosen.matchPos >= lastRenderedMatchCount) {
+        const neededPages = Math.ceil((chosen.matchPos + 1) / TRANSCRIPT_PAGE_SIZE);
+        transcriptVisiblePages = Math.max(transcriptVisiblePages, neededPages);
+        const nextLimit = Math.min(lastMatchedEntries.length, transcriptVisiblePages * TRANSCRIPT_PAGE_SIZE);
+        const fragment = document.createDocumentFragment();
+        for (let i = lastRenderedMatchCount; i < nextLimit; i++) {
+            fragment.appendChild(_buildTranscriptRowElement(lastMatchedEntries[i], lastTranscriptPreviewSpec));
+        }
+        list.appendChild(fragment);
+        lastRenderedMatchCount = nextLimit;
+        _updateTranscriptCountAndPagination(
+            lastRenderedMatchCount,
+            lastMatchedEntries.length,
+            lastTranscriptPreviewSpec?.occurrenceInfo || null
+        );
+    }
+
+    let targetRow = null;
+    const rows = typeof list.querySelectorAll === "function"
+        ? list.querySelectorAll(".transcript-row")
+        : (list.children || []);
+    for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        const isTarget = Number(row?.dataset?.segmentIndex) === activeTranscriptIssueIdx;
+        if (row?.classList?.toggle) {
+            row.classList.toggle("is-issue-current", isTarget);
+        }
+        if (isTarget) {
+            targetRow = row;
+        }
+    }
+
+    if (targetRow) {
+        if (typeof scrollIntoViewRespectingMotion === "function") {
+            scrollIntoViewRespectingMotion(targetRow, { block: "center" });
+        } else if (typeof targetRow.scrollIntoView === "function") {
+            targetRow.scrollIntoView({ block: "center" });
+        }
+    }
+
+    if (typeof announceStatus === "function") {
+        announceStatus(`Aviso ${chosenPos + 1} de ${targets.length}: fala #${activeTranscriptIssueIdx + 1}`);
+    }
+    return activeTranscriptIssueIdx;
 }
 
 function refreshTranscriptSpeakerFilter() {
@@ -445,7 +660,8 @@ function setupTranscriptExplorer(segments) {
     let overlapCount = 0;
     const speakerSet = new Set();
     for (let idx = 0; idx < activeSegments.length; idx++) {
-        const entry = buildTranscriptSegmentIndexEntry(activeSegments[idx], idx);
+        const nextSeg = idx + 1 < activeSegments.length ? activeSegments[idx + 1] : null;
+        const entry = buildTranscriptSegmentIndexEntry(activeSegments[idx], idx, nextSeg);
         indexedSegments[idx] = entry;
         if (entry.isOverlap) overlapCount++;
         speakerSet.add(entry.speaker);
@@ -481,11 +697,19 @@ function setupTranscriptExplorer(segments) {
         if (searchInp) {
             searchInp.value = "";
         }
+        activeTranscriptIssueIdx = null;
         resetTranscriptAudioPlayer();
         if (typeof resetTranscriptReplaceState === "function") {
             resetTranscriptReplaceState();
         }
+        const issuesChk = document.getElementById("transcript-issues-only");
+        if (issuesChk) issuesChk.checked = false;
+        const categorySel = document.getElementById("transcript-issue-category");
+        if (categorySel) categorySel.value = "";
     }
+
+    ensureTranscriptIssueBindings();
+    refreshTranscriptIssueSummary();
 
     const overlapChk = document.getElementById("transcript-overlap-only");
     if (overlapChk) {
@@ -697,6 +921,29 @@ function _buildTranscriptRowElement(entry, previewSpec = null) {
             textBox.appendChild(overlapMark);
         }
     }
+    const issueCheck = entry.issueCheck;
+    if (issueCheck && Array.isArray(issueCheck.issues) && issueCheck.issues.length > 0) {
+        row.classList.add("has-issues");
+        if (activeTranscriptIssueIdx !== null && activeTranscriptIssueIdx === idx) {
+            row.classList.add("is-issue-current");
+        }
+        if (textBox) {
+            for (let k = 0; k < issueCheck.issues.length; k++) {
+                const code = issueCheck.issues[k];
+                const issueMark = document.createElement("span");
+                const severityCls = code === "time_overlap" ? "is-error" : "is-warn";
+                issueMark.className = `tag-badge ${severityCls} transcript-issue-badge`;
+                issueMark.dataset.issueCode = code;
+                issueMark.textContent = typeof formatTranscriptIssueBadgeText === "function"
+                    ? formatTranscriptIssueBadgeText(code, issueCheck)
+                    : code;
+                issueMark.title = typeof formatTranscriptIssueTooltip === "function"
+                    ? formatTranscriptIssueTooltip(code, issueCheck)
+                    : "";
+                textBox.appendChild(issueMark);
+            }
+        }
+    }
 
     const btnEdit = document.createElement("button");
     btnEdit.type = "button";
@@ -777,15 +1024,18 @@ function renderTranscriptResults() {
     const q = rawQuery.toLowerCase();
     const spkFilter = document.getElementById("transcript-speaker-filter")?.value || "";
     const overlapOnly = Boolean(document.getElementById("transcript-overlap-only")?.checked);
+    const issuesOnly = Boolean(document.getElementById("transcript-issues-only")?.checked);
+    const issueCategory = document.getElementById("transcript-issue-category")?.value || "";
     const replaceOpen = isTranscriptReplaceOpen();
     const replaceText = replaceOpen ? (document.getElementById("transcript-replace-input")?.value || "") : "";
     const wholeWord = replaceOpen && Boolean(document.getElementById("transcript-replace-whole-word")?.checked);
     const caseSensitive = replaceOpen && Boolean(document.getElementById("transcript-replace-case")?.checked);
     const currentVideoId = typeof activeVideoId !== "undefined" ? activeVideoId : null;
-    const filterKey = `${currentVideoId ?? ""}::${rawQuery}::${spkFilter}::${overlapOnly ? "1" : "0"}::${replaceOpen ? "1" : "0"}::${wholeWord ? "1" : "0"}::${caseSensitive ? "1" : "0"}`;
+    const filterKey = `${currentVideoId ?? ""}::${rawQuery}::${spkFilter}::${overlapOnly ? "1" : "0"}::${issuesOnly ? "1" : "0"}::${issueCategory}::${replaceOpen ? "1" : "0"}::${wholeWord ? "1" : "0"}::${caseSensitive ? "1" : "0"}`;
     if (filterKey !== lastTranscriptFilterKey) {
         transcriptVisiblePages = 1;
         lastTranscriptFilterKey = filterKey;
+        activeTranscriptIssueIdx = null;
     }
 
     const entries = ensureTranscriptIndex();
@@ -798,6 +1048,12 @@ function renderTranscriptResults() {
         const entry = entries[i];
         if (spkFilter && entry.speaker !== spkFilter) continue;
         if (overlapOnly && !entry.isOverlap) continue;
+        const entryIssues = entry.issueCheck?.issues || [];
+        if (issueCategory) {
+            if (!entryIssues.includes(issueCategory)) continue;
+        } else if (issuesOnly && entryIssues.length === 0) {
+            continue;
+        }
         if (findRegex) {
             const occ = _countTranscriptMatches(String(entry.seg?.text || ""), findRegex);
             if (occ <= 0) continue;
@@ -816,6 +1072,10 @@ function renderTranscriptResults() {
         : { regex: null, replaceText: "", occurrenceInfo };
 
     lastMatchedEntries = matched;
+    if (activeTranscriptIssueIdx !== null && !matched.some(e => e.idx === activeTranscriptIssueIdx)) {
+        activeTranscriptIssueIdx = null;
+    }
+    _syncTranscriptIssueNavButtons();
     const totalMatched = matched.length;
     const shownCount = Math.min(totalMatched, maxRender);
     lastRenderedMatchCount = shownCount;

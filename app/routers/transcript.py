@@ -20,6 +20,7 @@ from app.database import (
     update_transcript_segments,
 )
 from app.transcription.srt import export_srt_file, format_srt_content, format_txt_content, format_vtt_content
+from app.transcription.subtitle_checks import analyze_subtitle_issues
 from app.transcription.edits import (
     MAX_TEXT_LEN,
     clean_speaker,
@@ -189,6 +190,15 @@ def _resolve_existing_srt_path(video: dict[str, Any]) -> Path | None:
     if srt_candidate is None:
         return None
     return security.resolve_contained_path(srt_candidate, config.OBS_RECORDINGS_DIR)
+
+
+@router.get("/api/video/{video_id}/transcript/issues")
+def get_transcript_issues(video_id: int):
+    video = get_video_data_fields(video_id, ("segments",))
+    if not video or not video.get("has_data"):
+        raise HTTPException(status_code=404, detail="Vídeo ou transcrição não encontrados.")
+    segments = video["data"].get("segments") or []
+    return analyze_subtitle_issues(segments)
 
 
 @router.get("/api/video/{video_id}/transcript/download")
