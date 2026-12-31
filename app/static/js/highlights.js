@@ -111,11 +111,22 @@ function formatCutButtonLabel() {
     return `Exportar corte ${orient} ${fmt}`;
 }
 
+function _highlightA11yLabel(visibleLabel, contextText) {
+    if (typeof composeAccessibleLabel === "function") {
+        return composeAccessibleLabel(visibleLabel, contextText);
+    }
+    return `${String(visibleLabel ?? "").trim()} ${String(contextText ?? "").trim()}`.trim();
+}
+
 function updateHighlightCutButtons() {
     const label = formatCutButtonLabel();
     document.querySelectorAll("#highlights-grid .btn-cut").forEach(btn => {
         if (!btn.disabled) {
             btn.textContent = label;
+            const clipTitle = btn.dataset?.clipTitle || "";
+            if (clipTitle) {
+                btn.setAttribute("aria-label", _highlightA11yLabel(label, clipTitle));
+            }
         }
     });
 }
@@ -448,26 +459,16 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 
         const tweakRow = document.createElement("div");
         tweakRow.className = "highlight-tweak-row";
 
-        const mkBtn = (label, onClick, extraClass = "") => {
-            const b = document.createElement("button");
-            b.type = "button";
-            b.className = extraClass ? `btn-tweak ${extraClass}` : "btn-tweak";
-            b.textContent = label;
-            b.addEventListener("click", onClick);
-            return b;
-        };
-
         const batchChk = document.createElement("input");
         batchChk.type = "checkbox";
         batchChk.checked = initialInBatch;
+        batchChk.setAttribute("aria-label", _highlightA11yLabel("Incluir no lote", `o corte ${clipTitle}`));
 
-        const btnRestore = mkBtn("Restaurar", () => {
-            startSec = origStartSec;
-            endSec = origEndSec;
-            _removeHighlightCardDraft(videoId, draftKey);
-            updateRangeLabel();
-            updateCutFilenamePreview(getCurrentTitle(), startSec);
-        }, "btn-tweak-restore");
+        const btnRestore = document.createElement("button");
+        btnRestore.type = "button";
+        btnRestore.className = "btn-tweak btn-tweak-restore";
+        btnRestore.textContent = "Restaurar";
+        btnRestore.setAttribute("aria-label", _highlightA11yLabel("Restaurar", `tempos do corte ${clipTitle}`));
         btnRestore.hidden = true;
 
         const updateRangeLabel = () => {
@@ -485,58 +486,98 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 
             _saveHighlightCardDraft(videoId, draftKey, startSec, endSec, batchChk.checked, origStartSec, origEndSec);
         };
 
+        btnRestore.addEventListener("click", () => {
+            startSec = origStartSec;
+            endSec = origEndSec;
+            _removeHighlightCardDraft(videoId, draftKey);
+            updateRangeLabel();
+            updateCutFilenamePreview(getCurrentTitle(), startSec);
+        });
+
         updateRangeLabel();
 
-        const startGrp = document.createElement("span");
-        startGrp.className = "tweak-group";
-        startGrp.append("Início:", mkBtn("-5s", () => {
-            startSec = Math.max(0, startSec - 5);
-            updateRangeLabel();
-            updateCutFilenamePreview(getCurrentTitle(), startSec);
-            persistCardDraft();
-        }), mkBtn("+5s", () => {
-            startSec = Math.min(endSec - 3, startSec + 5);
-            updateRangeLabel();
-            updateCutFilenamePreview(getCurrentTitle(), startSec);
-            persistCardDraft();
-        }));
-
-        const endGrp = document.createElement("span");
-        endGrp.className = "tweak-group";
-        endGrp.append("Fim:", mkBtn("-5s", () => {
-            endSec = Math.max(startSec + 3, endSec - 5);
-            updateRangeLabel();
-            persistCardDraft();
-        }), mkBtn("+5s", () => {
-            const cap = totalDurationSec > 0 ? totalDurationSec : (endSec + 60);
-            endSec = Math.min(cap, endSec + 5);
-            updateRangeLabel();
-            persistCardDraft();
-        }));
-
-        const tweakActions = document.createElement("span");
-        tweakActions.className = "tweak-actions";
-        tweakActions.append(
-            btnRestore,
-            mkBtn("Pré-visualizar", () => {
-                const cutOpts = getCutExportOptions();
-                openClipPreview({
-                    videoId, title: getCurrentTitle(), startSec, endSec, totalDurationSec,
-                    fps: videoFps || undefined,
-                    suggestion: h.suggestion,
-                    orientation: cutOpts.orientation,
-                    verticalLayout: cutOpts.vertical_layout,
-                    camCorner: cutOpts.cam_corner,
-                    onApply: (s, e) => {
-                        startSec = s;
-                        endSec = e;
+        const startGrp = createAdjustmentGroup({
+            tag: "span",
+            className: "tweak-group",
+            groupLabel: `Ajustar início do corte ${clipTitle}`,
+            visibleLabel: "Início:",
+            buttonContext: `no início do corte ${clipTitle}`,
+            buttons: [
+                {
+                    label: "-5s",
+                    onClick: () => {
+                        startSec = Math.max(0, startSec - 5);
                         updateRangeLabel();
                         updateCutFilenamePreview(getCurrentTitle(), startSec);
                         persistCardDraft();
-                    }
-                });
-            })
-        );
+                    },
+                },
+                {
+                    label: "+5s",
+                    onClick: () => {
+                        startSec = Math.min(endSec - 3, startSec + 5);
+                        updateRangeLabel();
+                        updateCutFilenamePreview(getCurrentTitle(), startSec);
+                        persistCardDraft();
+                    },
+                },
+            ],
+        });
+
+        const endGrp = createAdjustmentGroup({
+            tag: "span",
+            className: "tweak-group",
+            groupLabel: `Ajustar fim do corte ${clipTitle}`,
+            visibleLabel: "Fim:",
+            buttonContext: `no fim do corte ${clipTitle}`,
+            buttons: [
+                {
+                    label: "-5s",
+                    onClick: () => {
+                        endSec = Math.max(startSec + 3, endSec - 5);
+                        updateRangeLabel();
+                        persistCardDraft();
+                    },
+                },
+                {
+                    label: "+5s",
+                    onClick: () => {
+                        const cap = totalDurationSec > 0 ? totalDurationSec : (endSec + 60);
+                        endSec = Math.min(cap, endSec + 5);
+                        updateRangeLabel();
+                        persistCardDraft();
+                    },
+                },
+            ],
+        });
+
+        const btnPreview = document.createElement("button");
+        btnPreview.type = "button";
+        btnPreview.className = "btn-tweak";
+        btnPreview.textContent = "Pré-visualizar";
+        btnPreview.setAttribute("aria-label", _highlightA11yLabel("Pré-visualizar", `corte ${clipTitle}`));
+        btnPreview.addEventListener("click", () => {
+            const cutOpts = getCutExportOptions();
+            openClipPreview({
+                videoId, title: getCurrentTitle(), startSec, endSec, totalDurationSec,
+                fps: videoFps || undefined,
+                suggestion: h.suggestion,
+                orientation: cutOpts.orientation,
+                verticalLayout: cutOpts.vertical_layout,
+                camCorner: cutOpts.cam_corner,
+                onApply: (s, e) => {
+                    startSec = s;
+                    endSec = e;
+                    updateRangeLabel();
+                    updateCutFilenamePreview(getCurrentTitle(), startSec);
+                    persistCardDraft();
+                }
+            });
+        });
+
+        const tweakActions = document.createElement("span");
+        tweakActions.className = "tweak-actions";
+        tweakActions.append(btnRestore, btnPreview);
 
         tweakRow.appendChild(startGrp);
         tweakRow.appendChild(endGrp);
@@ -551,7 +592,11 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 
         btnPrev.className = "btn-secondary btn-sm";
         btnPrev.style.width = "100%";
         btnPrev.style.marginBottom = "5px";
-        btnPrev.textContent = "Ouvir prévia";
+        const setAudioPreviewBtnLabel = (labelText) => {
+            btnPrev.textContent = labelText;
+            btnPrev.setAttribute("aria-label", _highlightA11yLabel(labelText, `do corte ${clipTitle}`));
+        };
+        setAudioPreviewBtnLabel("Ouvir prévia");
 
         const audioPrev = document.createElement("audio");
         audioPrev.controls = true;
@@ -569,7 +614,7 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 
             }
             const orig = btnPrev.textContent;
             btnPrev.disabled = true;
-            btnPrev.textContent = "Carregando prévia...";
+            setAudioPreviewBtnLabel("Carregando prévia...");
             try {
                 const url = `/api/audio/preview/${videoId}?start=${startSec.toFixed(1)}&end=${endSec.toFixed(1)}&t=${Date.now()}`;
                 const { blob } = await apiBlob(url);
@@ -577,11 +622,11 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 
                 audioPrev.src = objUrl;
                 audioPrev.dataset.loadedKey = key;
                 audioPrev.style.display = "block";
-                btnPrev.textContent = "Ouvir de novo";
+                setAudioPreviewBtnLabel("Ouvir de novo");
                 await audioPrev.play().catch(() => { /* autoplay bloqueado pelo navegador */ });
             } catch (e) {
                 showToast("Não foi possível carregar prévia do momento: " + formatApiError(e), { kind: "error" });
-                btnPrev.textContent = orig;
+                setAudioPreviewBtnLabel(orig);
             } finally {
                 btnPrev.disabled = false;
             }
@@ -602,7 +647,10 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 
 
         const btn = document.createElement("button");
         btn.className = "btn-cut";
-        btn.textContent = formatCutButtonLabel();
+        btn.dataset.clipTitle = clipTitle;
+        const cutLabel = formatCutButtonLabel();
+        btn.textContent = cutLabel;
+        btn.setAttribute("aria-label", _highlightA11yLabel(cutLabel, clipTitle));
         btn.addEventListener("click", () => cutHighlight(btn, videoId, startSec, endSec, getCurrentTitle()));
         card.appendChild(btn);
 
@@ -677,6 +725,7 @@ async function exportManualCut() {
 async function cutHighlight(btn, videoId, startSec, endSec, title) {
     try {
         btn.innerText = "Exportando...";
+        if (title) btn.setAttribute("aria-label", _highlightA11yLabel("Exportando...", title));
         btn.disabled = true;
 
         const cutOpts = getCutExportOptions();
@@ -705,7 +754,9 @@ async function cutHighlight(btn, videoId, startSec, endSec, title) {
     } catch (e) {
         showToast("Erro ao gerar corte: " + formatApiError(e), { kind: "error" });
     } finally {
-        btn.textContent = formatCutButtonLabel();
+        const nextLabel = formatCutButtonLabel();
+        btn.textContent = nextLabel;
+        if (title) btn.setAttribute("aria-label", _highlightA11yLabel(nextLabel, title));
         btn.disabled = false;
     }
 }

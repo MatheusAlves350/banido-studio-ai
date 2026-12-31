@@ -82,6 +82,7 @@ function _createClipState(opts) {
         loadSeq: 0,
         activeAbortController: null,
         lastSpeechBoundsKey: "",
+        visibleSpeechCount: 0,
         // Modo shuttle (J / K / L): -1 reverso, 0 normal/parado, 1 avançando
         shuttleDir: 0,
         shuttleRateIdx: 0,
@@ -136,6 +137,7 @@ function _buildClipHandle(kind, label, title) {
 // Linha do tempo interativa (scrubber + faixa de recorte + alças + playhead)
 function _buildClipTimeline(ctx) {
     const timeline = _clipEl("div", "clip-preview-timeline");
+    timeline.setAttribute("role", "img");
     timeline.setAttribute("tabindex", "0");
     timeline.setAttribute("aria-label", "Linha do tempo interativa da pré-visualização");
     ctx.speechLayer = _clipEl("div", "clip-preview-speech-layer");
@@ -193,19 +195,48 @@ function _markClipEnd(ctx) {
     _refreshClip(ctx);
 }
 
-function _buildClipTweakRow(ctx, label, move, markLabel, mark) {
+function _buildClipTweakRow(ctx, boundary, label, move, markLabel, mark) {
+    const clipTitle = ctx.opts.title || "Corte";
+    const groupLabel = `Ajustar ${boundary} do corte ${clipTitle}`;
+    const buttonContext = `no ${boundary} do corte ${clipTitle}`;
+    const markContext = `do corte ${clipTitle}`;
+    const buttons = [
+        { label: "-1s", onClick: () => move(ctx, -1) },
+        { label: "-1 quadro", onClick: () => move(ctx, -ctx.frameStepSec) },
+        { label: "+1 quadro", onClick: () => move(ctx, ctx.frameStepSec) },
+        { label: "+1s", onClick: () => move(ctx, 1) },
+        {
+            label: markLabel,
+            context: markContext,
+            className: "btn-tweak clip-preview-mark-btn",
+            onClick: () => {
+                if (ctx.video.src) mark(ctx);
+            },
+        },
+    ];
+    if (typeof createAdjustmentGroup === "function") {
+        return createAdjustmentGroup({
+            tag: "div",
+            className: "highlight-tweak-row clip-preview-tweak-row",
+            groupLabel,
+            visibleLabel: label,
+            labelClass: "clip-preview-row-label",
+            buttonContext,
+            buttons,
+        });
+    }
     const row = _clipEl("div", "highlight-tweak-row clip-preview-tweak-row");
-    const btnNow = _clipButton(markLabel, () => {
-        if (ctx.video.src) mark(ctx);
-    }, "btn-tweak clip-preview-mark-btn");
-    row.append(
-        _clipEl("span", "clip-preview-row-label", label),
-        _clipButton("-1s", () => move(ctx, -1)),
-        _clipButton("-1 quadro", () => move(ctx, -ctx.frameStepSec)),
-        _clipButton("+1 quadro", () => move(ctx, ctx.frameStepSec)),
-        _clipButton("+1s", () => move(ctx, 1)),
-        btnNow
-    );
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", groupLabel);
+    const labelEl = _clipEl("span", "clip-preview-row-label", label);
+    labelEl.setAttribute("aria-hidden", "true");
+    row.appendChild(labelEl);
+    buttons.forEach(item => {
+        const b = _clipButton(item.label, item.onClick, item.className || "btn-tweak");
+        const contextText = item.context !== undefined ? item.context : buttonContext;
+        b.setAttribute("aria-label", `${item.label} ${contextText}`.trim());
+        row.appendChild(b);
+    });
     return row;
 }
 
@@ -226,6 +257,7 @@ function _buildClipLoadRow(ctx) {
 // Legenda compacta de atalhos de teclado
 function _buildClipShortcutsBar() {
     const bar = _clipEl("div", "clip-preview-shortcuts");
+    bar.setAttribute("role", "group");
     bar.setAttribute("aria-label", "Atalhos de teclado da pré-visualização, ativos com foco no vídeo ou na linha do tempo");
     [
         ["Espaço", "Reproduzir"],
@@ -390,8 +422,10 @@ function _drawClipSpeech(ctx, w0, w1) {
     ctx.speechLayer.replaceChildren();
     if (ctx.speechReadout) ctx.speechReadout.textContent = "";
     const span = Math.max(1, w1 - w0);
+    let visibleCount = 0;
     (typeof activeSegments !== "undefined" ? activeSegments : []).forEach(seg => {
         if (seg.end < w0 || seg.start > w1) return;
+        visibleCount += 1;
         const label = _formatClipSpeechLabel(seg);
         const el = _clipEl("button", "clip-preview-speech");
         el.type = "button";
@@ -415,6 +449,7 @@ function _drawClipSpeech(ctx, w0, w1) {
         el.style.width = `${widthPct}%`;
         ctx.speechLayer.appendChild(el);
     });
+    ctx.visibleSpeechCount = visibleCount;
 }
 
 function _formatClipPrecise(sec) {
@@ -436,6 +471,12 @@ function _drawClipHandle(handle, value, [w0, w1], [min, max]) {
 function _drawClipTimeline(ctx, w0, w1) {
     const span = Math.max(1, w1 - w0);
     _drawClipSpeech(ctx, w0, w1);
+    const speechCount = Number(ctx.visibleSpeechCount) || 0;
+    const speechDesc = speechCount === 1 ? "1 trecho de fala visível" : `${speechCount} trechos de fala visíveis`;
+    ctx.timeline.setAttribute(
+        "aria-label",
+        `Linha do tempo da pré-visualização de ${formatSecondsToHHMMSS(w0)} até ${formatSecondsToHHMMSS(w1)}, ${speechDesc}`
+    );
     const selStart = Math.max(w0, ctx.startSec);
     const selEnd = Math.min(w1, ctx.endSec);
     ctx.selectionBand.hidden = !(selEnd > selStart);
@@ -670,8 +711,8 @@ function _buildClipBody(ctx) {
     const timeline = _buildClipTimeline(ctx);
     ctx.speechReadout = _clipEl("p", "field-hint clip-preview-speech-readout");
     ctx.speechReadout.setAttribute("aria-live", "polite");
-    const startRow = _buildClipTweakRow(ctx, "Início:", _moveClipStart, "Início = ponto atual", _markClipStart);
-    const endRow = _buildClipTweakRow(ctx, "Fim:", _moveClipEnd, "Fim = ponto atual", _markClipEnd);
+    const startRow = _buildClipTweakRow(ctx, "início", "Início:", _moveClipStart, "Início = ponto atual", _markClipStart);
+    const endRow = _buildClipTweakRow(ctx, "fim", "Fim:", _moveClipEnd, "Fim = ponto atual", _markClipEnd);
     const loadRow = _buildClipLoadRow(ctx);
     ctx.status = _clipEl("p", "field-hint clip-preview-status",
         "Escolha uma das prévias abaixo. A prévia é uma cópia leve e fica só no disco temporário.");
