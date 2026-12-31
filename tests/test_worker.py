@@ -899,3 +899,185 @@ def test_passada_unica_reutiliza_ffprobe_no_segmented_audio_extractor(monkeypatc
 
     # Confirma também que sem source_info o pipeline ainda sonda normalmente
     assert callable(tp.run_transcription_pipeline)
+
+
+# ---------------------------------------------------------------------------
+# Preservação e atualização de session_context em _run_video_pipeline
+# ---------------------------------------------------------------------------
+
+
+def _seed_temp_video_db(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    game_name: str = "CS2",
+    session_context: str = "Partida ranqueada com o time",
+) -> tuple[int, Path]:
+    import app.database as db
+
+    db_path = tmp_path / "worker_ctx.db"
+    monkeypatch.setattr(db, "DB_PATH", db_path)
+    db.forget_db_state()
+    db.init_db()
+
+    mkv = tmp_path / "gravacao.mkv"
+    mkv.write_bytes(b"0" * 2048)
+
+    conn = db.get_connection()
+    cur = conn.cursor()
+    cur.execute(
+        """
+        INSERT INTO videos (filename, file_path, size_gb, status, game_name, session_context)
+        VALUES (?, ?, ?, 'pending', ?, ?)
+        """,
+        (mkv.name, str(mkv), 1.0, game_name, session_context),
+    )
+    video_id = int(cur.lastrowid or 0)
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setattr(worker, "DATABASE_DIR", tmp_path / "db")
+    monkeypatch.setattr(worker, "get_video_by_id", db.get_video_by_id)
+    monkeypatch.setattr(worker, "update_video_game_and_context", db.update_video_game_and_context)
+    return video_id, mkv
+
+
+@pytest.mark.parametrize("empty_context", ["", "   ", None])
+def test_run_video_pipeline_preserva_session_context_quando_extra_context_vazio(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    empty_context: Any,
+):
+    import app.database as db
+
+    saved_context = "Partida ranqueada com o time"
+    video_id, _mkv = _seed_temp_video_db(monkeypatch, tmp_path, game_name="CS2", session_context=saved_context)
+
+    class _StopAfterMetadata(Exception):
+        pass
+
+    captured: dict[str, Any] = {}
+
+    def _stop_prepare(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        raise _StopAfterMetadata()
+
+    monkeypatch.setattr(worker, "_prepare_video_inputs", _stop_prepare)
+
+    with pytest.raises(_StopAfterMetadata):
+        worker._run_video_pipeline(
+            job_id=1,
+            video_id=video_id,
+            mode="full",
+            manual_game="  Valorant  ",
+            engine="gemini",
+            custom_model="",
+            extra_context=empty_context,
+            normalize_audio=False,
+            separate_tracks=None,
+            temp_job_dir=tmp_path / "work",
+            t_start=0.0,
+            report=lambda _m, _p: None,
+        )
+
+    video = db.get_video_by_id(video_id, include_data=False)
+    assert video is not None
+    assert video["game_name"] == "Valorant"
+    assert video["session_context"] == saved_context
+    assert captured["effective_game"] == "Valorant"
+    assert captured["effective_context"] == saved_context
+
+
+def test_run_video_pipeline_ignora_entradas_apenas_com_espacos(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    import app.database as db
+
+    video_id, _mkv = _seed_temp_video_db(
+        monkeypatch, tmp_path, game_name="CS2", session_context="Contexto original salvo"
+    )
+
+    update_calls: list[dict[str, Any]] = []
+    real_update = db.update_video_game_and_context
+
+    def _spy_update(**kwargs: Any) -> None:
+        update_calls.append(kwargs)
+        real_update(**kwargs)
+
+    class _StopAfterMetadata(Exception):
+        pass
+
+    monkeypatch.setattr(worker, "update_video_game_and_context", _spy_update)
+    monkeypatch.setattr(worker, "_prepare_video_inputs", lambda **kwargs: (_ for _ in ()).throw(_StopAfterMetadata()))
+
+    with pytest.raises(_StopAfterMetadata):
+        worker._run_video_pipeline(
+            job_id=1,
+            video_id=video_id,
+            mode="ai_only",
+            manual_game="   ",
+            engine="gemini",
+            custom_model="",
+            extra_context="   ",
+            normalize_audio=False,
+            separate_tracks=None,
+            temp_job_dir=tmp_path / "work",
+            t_start=0.0,
+            report=lambda _m, _p: None,
+        )
+
+    assert update_calls == []
+    video = db.get_video_by_id(video_id, include_data=False)
+    assert video is not None
+    assert video["game_name"] == "CS2"
+    assert video["session_context"] == "Contexto original salvo"
+
+
+def test_run_video_pipeline_atualiza_session_context_e_salva_contexto_padrao(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    import app.database as db
+
+    video_id, _mkv = _seed_temp_video_db(monkeypatch, tmp_path, game_name="CS2", session_context="Contexto antigo")
+
+    update_calls: list[dict[str, Any]] = []
+    real_update = db.update_video_game_and_context
+
+    def _spy_update(**kwargs: Any) -> None:
+        update_calls.append(kwargs)
+        real_update(**kwargs)
+
+    class _StopAfterMetadata(Exception):
+        pass
+
+    monkeypatch.setattr(worker, "update_video_game_and_context", _spy_update)
+    monkeypatch.setattr(worker, "_prepare_video_inputs", lambda **kwargs: (_ for _ in ()).throw(_StopAfterMetadata()))
+
+    with pytest.raises(_StopAfterMetadata):
+        worker._run_video_pipeline(
+            job_id=1,
+            video_id=video_id,
+            mode="full",
+            manual_game="  Valorant  ",
+            engine="gemini",
+            custom_model="",
+            extra_context="  Ranked com amigos no Discord  ",
+            normalize_audio=False,
+            separate_tracks=None,
+            temp_job_dir=tmp_path / "work",
+            t_start=0.0,
+            report=lambda _m, _p: None,
+        )
+
+    assert update_calls == [
+        {
+            "video_id": video_id,
+            "game_name": "Valorant",
+            "session_context": "Ranked com amigos no Discord",
+            "save_default_context": True,
+        }
+    ]
+    video = db.get_video_by_id(video_id, include_data=False)
+    assert video is not None
+    assert video["game_name"] == "Valorant"
+    assert video["session_context"] == "Ranked com amigos no Discord"
+    history = {item["name"]: item for item in db.get_game_history(limit=20)}
+    assert history["Valorant"]["default_context"] == "Ranked com amigos no Discord"

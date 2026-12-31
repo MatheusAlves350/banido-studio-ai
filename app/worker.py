@@ -682,14 +682,16 @@ def _run_video_pipeline(
     mosaic_jpg = mosaics_dir / f"{video_id}_mosaic.jpg"
     srt_path = mkv_path.with_suffix(".srt")
 
-    effective_game = (manual_game or "").strip() or (video.get("game_name") or "").strip()
-    effective_context = (extra_context or "").strip() or (video.get("session_context") or "").strip()
-    if manual_game or extra_context:
+    clean_game = (manual_game or "").strip()
+    clean_ctx = (extra_context or "").strip()
+    effective_game = clean_game or (video.get("game_name") or "").strip()
+    effective_context = clean_ctx or (video.get("session_context") or "").strip()
+    if clean_game or clean_ctx:
         update_video_game_and_context(
             video_id=video_id,
-            game_name=manual_game.strip() if manual_game.strip() else None,
-            session_context=extra_context.strip() if extra_context is not None else None,
-            save_default_context=bool(manual_game.strip() and extra_context.strip()),
+            game_name=clean_game or None,
+            session_context=clean_ctx or None,
+            save_default_context=bool(clean_game and clean_ctx),
         )
 
     inputs = _prepare_video_inputs(
