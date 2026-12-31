@@ -19,17 +19,40 @@ from typing import Any
 
 from app.database import get_job_by_id, get_setting
 from app.friendly_errors import friendly_text
-from app.win_subproc import popen_silent
+from app.win_subproc import resolve_powershell_exe, run_silent
 
 WEBHOOK_SETTING = "discord_webhook_url"
 _WEBHOOK_RE = re.compile(r"^https://(?:(?:canary|ptb)\.)?(?:discord|discordapp)\.com/api/webhooks/\d+/[\w-]+/?$")
+_TOAST_TIMEOUT_SEC = 15
 
 _TOAST_SCRIPT = (
-    "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; "
-    "$n = New-Object System.Windows.Forms.NotifyIcon; "
-    "$n.Icon = [System.Drawing.SystemIcons]::Information; $n.Visible = $true; "
-    "$n.ShowBalloonTip(10000, $env:BANIDO_TOAST_TITLE, $env:BANIDO_TOAST_TEXT, "
-    "[System.Windows.Forms.ToolTipIcon]::Info); Start-Sleep -Seconds 11; $n.Dispose()"
+    "$ErrorActionPreference = 'Stop'\n"
+    "$rawTitle = [string]$env:BANIDO_TOAST_TITLE\n"
+    "$rawText = [string]$env:BANIDO_TOAST_TEXT\n"
+    "try {\n"
+    "  [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]\n"
+    "  [void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]\n"
+    "  $title = [System.Security.SecurityElement]::Escape($rawTitle)\n"
+    "  $text = [System.Security.SecurityElement]::Escape($rawText)\n"
+    "  $xml = New-Object Windows.Data.Xml.Dom.XmlDocument\n"
+    "  $xml.LoadXml(\"<toast><visual><binding template='ToastGeneric'><text>$title</text><text>$text</text></binding></visual></toast>\")\n"
+    "  $appId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe'\n"
+    "  $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)\n"
+    "  [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show($toast)\n"
+    "} catch {\n"
+    "  Add-Type -AssemblyName System.Windows.Forms\n"
+    "  Add-Type -AssemblyName System.Drawing\n"
+    "  $n = New-Object System.Windows.Forms.NotifyIcon\n"
+    "  try {\n"
+    "    $n.Icon = [System.Drawing.SystemIcons]::Information\n"
+    "    $n.Visible = $true\n"
+    "    $n.ShowBalloonTip(5000, $rawTitle, $rawText, [System.Windows.Forms.ToolTipIcon]::Info)\n"
+    "    Start-Sleep -Seconds 5\n"
+    "  } finally {\n"
+    "    $n.Visible = $false\n"
+    "    $n.Dispose()\n"
+    "  }\n"
+    "}\n"
 )
 
 
@@ -67,22 +90,67 @@ def describe_job_end(job: dict[str, Any] | None) -> dict[str, str] | None:
     return None
 
 
-def send_windows_toast(title: str, text: str) -> bool:
+def _short_error_detail(raw: str | None, fallback: str) -> str:
+    text = " ".join((raw or "").split()).strip()
+    if not text:
+        return fallback
+    return text[:200]
+
+
+def send_windows_toast_result(title: str, text: str) -> dict[str, str]:
+    """Envia toast nativo WinRT no Windows e devolve status explícito e detalhe curto em caso de falha."""
     if os.name != "nt":
-        return False
+        return {"status": "unsupported", "error": ""}
     try:
         env = os.environ.copy()
-        env["BANIDO_TOAST_TITLE"] = title[:60]
-        env["BANIDO_TOAST_TEXT"] = text[:250]
-        popen_silent(
-            ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", _TOAST_SCRIPT],
+        env["BANIDO_TOAST_TITLE"] = str(title or "")[:60]
+        env["BANIDO_TOAST_TEXT"] = str(text or "")[:250]
+        res = run_silent(
+            [
+                resolve_powershell_exe(),
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                _TOAST_SCRIPT,
+            ],
             env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_TOAST_TIMEOUT_SEC,
         )
-        return True
-    except Exception:
-        return False
+    except subprocess.TimeoutExpired:
+        return {"status": "error", "error": "O PowerShell demorou demais para exibir o aviso do Windows."}
+    except FileNotFoundError:
+        return {"status": "error", "error": "PowerShell do Windows não foi encontrado no sistema."}
+    except Exception as exc:
+        return {
+            "status": "error",
+            "error": _short_error_detail(str(exc), "Falha ao executar o PowerShell para exibir o aviso."),
+        }
+
+    returncode = getattr(res, "returncode", 0)
+    if returncode == 0:
+        return {"status": "sent", "error": ""}
+
+    stderr = getattr(res, "stderr", "") or ""
+    stdout = getattr(res, "stdout", "") or ""
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode("utf-8", errors="replace")
+    if isinstance(stdout, bytes):
+        stdout = stdout.decode("utf-8", errors="replace")
+    detail = _short_error_detail(
+        stderr or stdout,
+        f"O PowerShell retornou código {returncode} ao enviar o aviso.",
+    )
+    return {"status": "error", "error": detail}
+
+
+def send_windows_toast(title: str, text: str) -> bool:
+    return send_windows_toast_result(title, text)["status"] == "sent"
 
 
 def send_discord(webhook_url: str, text: str) -> bool:
@@ -109,6 +177,18 @@ def notify(title: str, text: str) -> dict[str, bool]:
     if hook:
         result["discord"] = send_discord(hook, f"**{title}**\n{text}")
     return result
+
+
+def notify_async(title: str, text: str) -> None:
+    """Envia pelos canais configurados em segundo plano (thread daemon), sem bloquear o chamador."""
+
+    def _run() -> None:
+        try:
+            notify(title, text)
+        except Exception:
+            pass
+
+    threading.Thread(target=_run, daemon=True).start()
 
 
 def notify_job_end(job_id: int, wait: bool = False) -> None:

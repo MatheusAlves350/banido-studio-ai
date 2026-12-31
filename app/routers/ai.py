@@ -1,25 +1,59 @@
 """Rotas do fluxo manual com o Claude Web (prompt e importação da resposta)."""
 
-from fastapi import APIRouter
-from fastapi import HTTPException
+from typing import Any
+
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
+
+from app import friendly_errors
 
 from app.database import (
     get_video_by_id,
     get_video_data_fields,
     get_video_validation_metadata,
     save_video_result,
+    update_raw_transcript_prompt,
     update_video_info,
 )
-from app.ai.prompt import generate_claude_web_prompt
+from app.ai.prompt import format_transcript_for_ai, generate_claude_web_prompt
 from app.ai.parsing import parse_claude_web_response
-from app.ai.youtube import ALLOWED_AI_KEYS, build_youtube_description
+from app.ai.youtube import ALLOWED_AI_KEYS, apply_youtube_overrides, build_youtube_description
 from app.thumbnails import sanitize_thumbnails
+from app.voice_bank import list_known_voice_names
 from app.worker_control import (
     _ensure_not_busy,
 )
 
 router = APIRouter()
+
+
+def _get_or_rebuild_raw_transcript_prompt(video_id: int) -> str:
+    """Lê `raw_transcript_prompt` via projeção leve e reconstrói sob demanda quando ausente ou vazio."""
+    video = get_video_data_fields(video_id, ("raw_transcript_prompt",))
+    if not video or not video.get("has_data"):
+        raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
+    raw_prompt = video["data"].get("raw_transcript_prompt")
+    if isinstance(raw_prompt, str) and raw_prompt.strip():
+        return raw_prompt
+
+    full_video = get_video_by_id(video_id)
+    if not full_video or not full_video.get("data"):
+        raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
+    ai_data = full_video["data"]
+    segments = ai_data.get("segments") or []
+    if not segments:
+        return str(raw_prompt or "")
+
+    rebuilt = format_transcript_for_ai(
+        segments,
+        ai_data.get("hype_scores", []),
+        manual_game=ai_data.get("main_game", full_video.get("game_name", "")),
+        known_friends=list_known_voice_names(exclude_host=False),
+        extra_context=full_video.get("session_context", ""),
+    )
+    if rebuilt:
+        update_raw_transcript_prompt(video_id, rebuilt)
+    return rebuilt
 
 
 @router.get("/api/ai/estimate/{video_id}")
@@ -28,19 +62,14 @@ def estimate_ai_tokens(video_id: int, engine: str = "gemini", model: str = ""):
     from app.ai.tokens import estimate_request
     from app.config import DATABASE_DIR
 
-    video = get_video_by_id(video_id)
-    if not video or not video.get("data"):
-        raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
-    transcript = video["data"].get("raw_transcript_prompt", "")
+    transcript = _get_or_rebuild_raw_transcript_prompt(video_id)
     mosaics = list((DATABASE_DIR / "mosaics").glob(f"{video_id}_mosaic*.jpg"))
     return estimate_request(transcript, engine, model, mosaic_count=len(mosaics))
 
 
-@router.get("/api/validate-metadata/{video_id}")
-def validate_metadata(video_id: int, title: str = ""):
-    """Avisos sobre título, descrição, tags e capítulos antes de publicar (B4)."""
+def _load_validation_ai_data(video_id: int) -> dict[str, Any]:
     from pathlib import Path
-    from app.ai.validator import validate_youtube_metadata, probe_video_format
+    from app.ai.validator import probe_video_format
 
     video = get_video_validation_metadata(video_id)
     if not video or not video.get("has_data"):
@@ -51,7 +80,41 @@ def validate_metadata(video_id: int, title: str = ""):
         ai_data["video_info"] = probed
         if probed and video.get("has_video_data"):
             update_video_info(video_id, probed)
+    apply_youtube_overrides(ai_data)
+    return ai_data
+
+
+@router.get("/api/validate-metadata/{video_id}")
+def validate_metadata(video_id: int, title: str = ""):
+    """Avisos sobre título, descrição, tags e capítulos antes de publicar (B4)."""
+    from app.ai.validator import validate_youtube_metadata
+
+    ai_data = _load_validation_ai_data(video_id)
     return validate_youtube_metadata(ai_data, title=title)
+
+
+class ValidateMetadataRequest(BaseModel):
+    title: str = ""
+    description: str | None = None
+    tags_csv: str | None = None
+    chapters: list[dict[str, Any]] | None = None
+    chapters_text: str | None = None
+
+
+@router.post("/api/validate-metadata/{video_id}")
+def validate_metadata_post(video_id: int, req: ValidateMetadataRequest):
+    """Valida edições não salvas de título, descrição, tags e capítulos em tempo real."""
+    from app.ai.validator import validate_youtube_metadata
+
+    ai_data = _load_validation_ai_data(video_id)
+    return validate_youtube_metadata(
+        ai_data,
+        title=req.title,
+        description=req.description,
+        tags_csv=req.tags_csv,
+        chapters=req.chapters,
+        chapters_text=req.chapters_text,
+    )
 
 
 class RegenerateTitleRequest(BaseModel):
@@ -171,7 +234,9 @@ def suggest_thumbnails(video_id: int, req: ThumbnailRequest):
     if not frames:
         raise HTTPException(status_code=500, detail="Não foi possível extrair quadros deste vídeo.")
 
-    texts, note = [], ""
+    texts: list[str] = []
+    note = ""
+    note_error_info: dict[str, Any] | None = None
     if req.engine in ("gemini", "nvidia"):
         key = get_setting("google_api_key" if req.engine == "gemini" else "nvidia_api_key", "")
         model = req.model or get_setting(
@@ -182,7 +247,10 @@ def suggest_thumbnails(video_id: int, req: ThumbnailRequest):
             try:
                 texts = suggest_thumbnail_texts(ai_data, make_generator(req.engine, key, model))
             except Exception as e:
-                note = f"Quadros prontos, mas a IA não sugeriu textos: {e}"
+                note_error_info = friendly_errors.explain(str(e))
+                note = (
+                    f"Quadros prontos, mas a IA não sugeriu textos. {note_error_info['what']} {note_error_info['todo']}"
+                ).strip()
         else:
             note = "Quadros prontos. Configure a chave da IA para receber sugestões de texto."
 
@@ -195,7 +263,7 @@ def suggest_thumbnails(video_id: int, req: ThumbnailRequest):
         srt_path=video.get("srt_path", ""),
         ai_data=ai_data,
     )
-    return {"frames": frames, "texts": texts, "note": note}
+    return {"frames": frames, "texts": texts, "note": note, "note_error_info": note_error_info}
 
 
 @router.get("/api/ollama/status")
@@ -208,10 +276,7 @@ def get_ollama_status():
 
 @router.get("/api/claude-prompt/{video_id}")
 def get_claude_prompt(video_id: int):
-    video = get_video_data_fields(video_id, ("raw_transcript_prompt",))
-    if not video or not video.get("has_data"):
-        raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
-    raw_prompt = video["data"].get("raw_transcript_prompt", "")
+    raw_prompt = _get_or_rebuild_raw_transcript_prompt(video_id)
     full_prompt = generate_claude_web_prompt(raw_prompt)
     return {"prompt": full_prompt}
 

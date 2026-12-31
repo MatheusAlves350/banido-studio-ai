@@ -1,6 +1,9 @@
 """Exportação de legendas SRT."""
 
 from pathlib import Path
+import uuid
+
+from app.win_fs import safe_replace_windows, safe_unlink_windows
 
 
 def seconds_to_srt_time(seconds: float) -> str:
@@ -51,7 +54,18 @@ def format_txt_content(segments: list[dict]) -> str:
 
 
 def export_srt_file(segments: list[dict], srt_path: Path):
+    srt_path = Path(srt_path)
     content = format_srt_content(segments)
-    with open(srt_path, "w", encoding="utf-8") as f:
-        f.write(content)
+    srt_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = srt_path.with_name(f".{srt_path.name}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            f.write(content)
+            f.flush()
+        if not tmp_path.exists() or tmp_path.stat().st_size <= 0:
+            raise OSError(f"Arquivo temporário de legenda vazio ou truncado: {tmp_path}")
+        safe_replace_windows(tmp_path, srt_path)
+    except Exception:
+        safe_unlink_windows(tmp_path, missing_ok=True)
+        raise
     print(f"[SRT] Legenda exportada com sucesso ({len(segments)} falas): {srt_path}", flush=True)

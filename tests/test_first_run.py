@@ -215,3 +215,213 @@ def test_pick_folder_windows_preserva_utf8_espacos_e_unc_e_remove_temp(monkeypat
 
     assert first_run.pick_folder_windows("Escolha a pasta") == caminho_esperado
     assert not os.path.exists(visto["out_path"])
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "cp1252", "cp850"])
+def test_pick_folder_windows_decodifica_stderr_utf8_cp1252_e_cp850_sem_corrupcao(monkeypatch, encoding):
+    import os
+
+    mensagem = "Não foi possível abrir o diálogo de seleção: permissão negada em Gravações"
+    visto = {}
+
+    def fake_run(_cmd, **kwargs):
+        visto["out_path"] = kwargs["env"]["BANIDO_DIALOG_OUT"]
+        return types.SimpleNamespace(returncode=1, stdout=b"", stderr=mensagem.encode(encoding))
+
+    with monkeypatch.context() as mp:
+        mp.setattr(first_run.os, "name", "nt")
+        mp.setattr(first_run.subprocess, "run", fake_run)
+        with pytest.raises(RuntimeError) as exc_info:
+            first_run.pick_folder_windows("Escolha a pasta")
+
+    erro = str(exc_info.value)
+    assert "\ufffd" not in erro
+    assert erro == mensagem
+    assert not os.path.exists(visto["out_path"])
+
+
+def test_win_folder_picker_com_selecao_cancelamento_e_erro(monkeypatch, tmp_path):
+    import ctypes
+
+    from app import win_folder_picker as wfp
+
+    # Fora do Windows retorna vazio sem tocar em DLLs
+    with monkeypatch.context() as mp:
+        mp.setattr(wfp.os, "name", "posix")
+        assert wfp.pick_folder("Linux") == ""
+
+    def _run_fake_com(*, show_hr: int, chosen_path: str = ""):
+        state = {
+            "options_set": None,
+            "title_set": None,
+            "owner_hwnd_seen": None,
+            "dialog_released": 0,
+            "item_released": 0,
+            "freed_ptrs": [],
+            "destroyed_hwnds": [],
+            "co_uninit": 0,
+        }
+        path_buf = ctypes.create_unicode_buffer(chosen_path)
+        path_addr = ctypes.addressof(path_buf)
+
+        com_func = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)
+
+        # Vtable simulada para IShellItem
+        @com_func(ctypes.c_uint32, ctypes.c_void_p)
+        def item_release(_this):
+            state["item_released"] += 1
+            return 0
+
+        @com_func(ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p))
+        def item_get_display_name(_this, sigdn, out_ptr):
+            assert sigdn == wfp.SIGDN_FILESYSPATH
+            out_ptr[0] = path_addr
+            return 0
+
+        item_vtable = (ctypes.c_void_p * 8)()
+        item_vtable[wfp._VT_RELEASE] = ctypes.cast(item_release, ctypes.c_void_p)
+        item_vtable[wfp._VT_SHELL_ITEM_GET_DISPLAY_NAME] = ctypes.cast(item_get_display_name, ctypes.c_void_p)
+        item_obj = ctypes.c_void_p(ctypes.addressof(item_vtable))
+
+        # Vtable simulada para IFileOpenDialog
+        @com_func(ctypes.c_uint32, ctypes.c_void_p)
+        def dlg_release(_this):
+            state["dialog_released"] += 1
+            return 0
+
+        @com_func(ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p)
+        def dlg_show(_this, hwnd):
+            state["owner_hwnd_seen"] = hwnd
+            return show_hr
+
+        @com_func(ctypes.c_int32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32))
+        def dlg_get_options(_this, out_opts):
+            out_opts[0] = 0x1000
+            return 0
+
+        @com_func(ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint32)
+        def dlg_set_options(_this, opts):
+            state["options_set"] = opts
+            return 0
+
+        @com_func(ctypes.c_int32, ctypes.c_void_p, ctypes.c_wchar_p)
+        def dlg_set_title(_this, title):
+            state["title_set"] = title
+            return 0
+
+        @com_func(ctypes.c_int32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+        def dlg_get_result(_this, out_item):
+            out_item[0] = ctypes.addressof(item_obj)
+            return 0
+
+        dlg_vtable = (ctypes.c_void_p * 24)()
+        dlg_vtable[wfp._VT_RELEASE] = ctypes.cast(dlg_release, ctypes.c_void_p)
+        dlg_vtable[wfp._VT_DIALOG_SHOW] = ctypes.cast(dlg_show, ctypes.c_void_p)
+        dlg_vtable[wfp._VT_DIALOG_GET_OPTIONS] = ctypes.cast(dlg_get_options, ctypes.c_void_p)
+        dlg_vtable[wfp._VT_DIALOG_SET_OPTIONS] = ctypes.cast(dlg_set_options, ctypes.c_void_p)
+        dlg_vtable[wfp._VT_DIALOG_SET_TITLE] = ctypes.cast(dlg_set_title, ctypes.c_void_p)
+        dlg_vtable[wfp._VT_DIALOG_GET_RESULT] = ctypes.cast(dlg_get_result, ctypes.c_void_p)
+        dlg_obj = ctypes.c_void_p(ctypes.addressof(dlg_vtable))
+
+        class FakeOle32:
+            def CoInitializeEx(self, _reserved, coinit):
+                assert coinit & wfp.COINIT_APARTMENTTHREADED
+                return 0
+
+            def CoUninitialize(self):
+                state["co_uninit"] += 1
+
+            def CoCreateInstance(self, _clsid, _outer, clsctx, _iid, out_ppv):
+                assert clsctx == wfp.CLSCTX_INPROC_SERVER
+                out_ppv._obj.value = ctypes.addressof(dlg_obj)
+                return 0
+
+            def CoTaskMemFree(self, ptr):
+                state["freed_ptrs"].append(ptr.value)
+
+        class FakeUser32:
+            def GetSystemMetrics(self, _idx):
+                return 1920
+
+            def CreateWindowExW(self, ex_style, cls_name, *_args):
+                assert ex_style & wfp.WS_EX_TOPMOST
+                assert cls_name == "STATIC"
+                return 0x1234
+
+            def SetLayeredWindowAttributes(self, *_args):
+                return 1
+
+            def ShowWindow(self, *_args):
+                return 1
+
+            def SetWindowPos(self, *_args):
+                return 1
+
+            def SetForegroundWindow(self, *_args):
+                return 1
+
+            def DestroyWindow(self, hwnd):
+                state["destroyed_hwnds"].append(hwnd.value)
+                return 1
+
+        # Mantém referências vivas aos callbacks e buffers durante a chamada COM
+        _keepalive = (
+            path_buf,
+            item_release,
+            item_get_display_name,
+            item_vtable,
+            item_obj,
+            dlg_release,
+            dlg_show,
+            dlg_get_options,
+            dlg_set_options,
+            dlg_set_title,
+            dlg_get_result,
+            dlg_vtable,
+            dlg_obj,
+        )
+        assert _keepalive
+
+        with monkeypatch.context() as mp:
+            mp.setattr(wfp.os, "name", "nt")
+            mp.setattr(wfp, "_get_ole32", lambda: FakeOle32())
+            mp.setattr(wfp, "_get_user32", lambda: FakeUser32())
+            result = wfp.pick_folder("Escolha a pasta do OBS")
+        return result, state, path_addr
+
+    # 1. Seleção com acentos e espaços
+    caminho = r"E:\Vídeos\Gravações OBS"
+    result, state, path_addr = _run_fake_com(show_hr=0, chosen_path=caminho)
+    assert result == caminho
+    assert state["options_set"] == (0x1000 | wfp.FOS_PICKFOLDERS | wfp.FOS_FORCEFILESYSTEM)
+    assert state["title_set"] == "Escolha a pasta do OBS"
+    assert state["owner_hwnd_seen"] == 0x1234
+    assert state["freed_ptrs"] == [path_addr]
+    assert state["item_released"] == 1
+    assert state["dialog_released"] == 1
+    assert state["destroyed_hwnds"] == [0x1234]
+    assert state["co_uninit"] == 1
+
+    # 2. Cancelamento (ERROR_CANCELLED = 0x800704C7) retorna vazio sem erro
+    cancel_hr = ctypes.c_int32(wfp.HRESULT_ERROR_CANCELLED).value
+    result_cancel, state_cancel, _ = _run_fake_com(show_hr=cancel_hr)
+    assert result_cancel == ""
+    assert state_cancel["item_released"] == 0
+    assert state_cancel["dialog_released"] == 1
+    assert state_cancel["destroyed_hwnds"] == [0x1234]
+    assert state_cancel["co_uninit"] == 1
+
+    # 3. Falha HRESULT levanta RuntimeError
+    fail_hr = ctypes.c_int32(0x80004005).value
+    with pytest.raises(RuntimeError, match="0x80004005"):
+        _run_fake_com(show_hr=fail_hr)
+
+    # 4. Ponto de entrada main() grava UTF-8 sem BOM
+    out_file = tmp_path / "picked.txt"
+    monkeypatch.setenv("BANIDO_DIALOG_TITLE", "Pasta")
+    monkeypatch.setenv("BANIDO_DIALOG_OUT", str(out_file))
+    monkeypatch.setattr(wfp, "pick_folder", lambda _t: caminho)
+    assert wfp.main() == 0
+    raw = out_file.read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    assert raw.decode("utf-8") == caminho

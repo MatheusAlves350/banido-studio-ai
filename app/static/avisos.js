@@ -79,32 +79,53 @@
 
     async function clearWebhook() {
         const ok = await confirmDialog({
-            title: "Remover webhook do Discord",
+            title: "Remover link do Discord",
             message: "Remover o link do Discord? Os avisos do Windows continuam.",
             confirmLabel: "Remover",
             danger: true,
         });
         if (!ok) return;
-        try {
-            showState(await apiJson("/api/notify/webhook", "POST", { clear: true }));
-            window.BanidoSettings?.updateDirtyState?.();
-        } catch (e) {
-            $("discord-webhook-feedback").innerHTML = `<span class="text-error">${escapeHtml(formatApiError(e))}</span>`;
+        await withButtonBusy($("btn-clear-discord-webhook"), async () => {
+            try {
+                showState(await apiJson("/api/notify/webhook", "POST", { clear: true }));
+                window.BanidoSettings?.updateDirtyState?.();
+            } catch (e) {
+                $("discord-webhook-feedback").innerHTML = `<span class="text-error">${escapeHtml(formatApiError(e))}</span>`;
+            }
+        }, { label: "Removendo..." });
+    }
+
+    function formatWindowsTestStatus(r) {
+        const status = r.windows_status || (r.windows ? "sent" : "unsupported");
+        if (status === "sent") return "aviso do Windows enviado";
+        if (status === "error") {
+            const detalhe = typeof r.windows_error === "string" ? r.windows_error.trim().replace(/\.+$/, "") : "";
+            return detalhe
+                ? `falha ao enviar aviso do Windows: ${detalhe}`
+                : "não foi possível enviar o aviso do Windows";
         }
+        return "o aviso do Windows só funciona no Windows";
     }
 
     async function sendTest() {
-        const fb = $("notify-test-feedback");
-        fb.textContent = "Enviando...";
-        try {
-            const r = await apiJson("/api/notify/test", "POST");
-            const partes = [];
-            partes.push(r.windows ? "aviso do Windows enviado" : "o aviso do Windows só funciona no Windows");
-            if (r.discord_configured) partes.push(r.discord ? "Discord enviado" : "o Discord não recebeu (confira o link)");
-            fb.textContent = partes.join("; ") + ".";
-        } catch (e) {
-            fb.innerHTML = `<span class="text-error">${escapeHtml(formatApiError(e))}</span>`;
-        }
+        await withButtonBusy($("btn-test-notify"), async () => {
+            const fb = $("notify-test-feedback");
+            if (!fb) return;
+            fb.textContent = "Enviando...";
+            try {
+                const r = await apiJson("/api/notify/test", "POST");
+                const partes = [formatWindowsTestStatus(r)];
+                if (r.discord_configured) partes.push(r.discord ? "Discord enviado" : "o Discord não recebeu (confira o link)");
+                const msg = `${partes.join("; ")}.`;
+                if (r.windows_status === "error") {
+                    fb.innerHTML = `<span class="text-error">${escapeHtml(msg)}</span>`;
+                } else {
+                    fb.textContent = msg;
+                }
+            } catch (e) {
+                fb.innerHTML = `<span class="text-error">${escapeHtml(formatApiError(e))}</span>`;
+            }
+        }, { label: "Enviando..." });
     }
 
     // Faixa na tela quando um processamento termina (o mesmo aviso, para quem não vê o balão do Windows).
@@ -196,6 +217,5 @@
         });
         $("btn-clear-discord-webhook")?.addEventListener("click", clearWebhook);
         $("btn-test-notify")?.addEventListener("click", sendTest);
-        $("btn-open-settings")?.addEventListener("click", loadState);
     });
 })();

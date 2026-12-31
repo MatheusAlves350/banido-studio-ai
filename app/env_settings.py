@@ -45,6 +45,7 @@ def _field(
     minimum=None,
     maximum=None,
     integer=False,
+    autocomplete="off",
 ):
     return {
         "key": key,
@@ -59,6 +60,7 @@ def _field(
         "minimum": minimum,
         "maximum": maximum,
         "integer": integer,
+        "autocomplete": autocomplete,
     }
 
 
@@ -70,6 +72,7 @@ FIELDS: list[dict[str, Any]] = [
         "Identidade",
         "Nome do dono do microfone (Faixa 2). Aparece nas transcrições e nos títulos.",
         "Host",
+        autocomplete="name",
     ),
     _field("BANIDO_GROUP_NAME", "Nome do canal ou do grupo", TEXT, "Identidade", "", "Banido Studio"),
     _field(
@@ -326,7 +329,7 @@ FIELDS: list[dict[str, Any]] = [
         "Tamanho máximo da conversa no Ollama",
         NUMBER,
         "Inteligência artificial e títulos",
-        "Em tokens. Valores altos usam mais memória da placa de vídeo. De 4096 a 262144.",
+        "Tamanho máximo do texto enviado de uma vez. Valores altos usam mais memória da placa de vídeo. De 4096 a 262144.",
         "32768",
         advanced=True,
         minimum=4096,
@@ -382,10 +385,10 @@ FIELDS: list[dict[str, Any]] = [
     ),
     _field(
         "BANIDO_MOSAIC_CUDA_BATCH",
-        "Entradas CUDA por lote de mosaico",
+        "Quadros por lote na placa de vídeo (mosaico)",
         NUMBER,
         "Mosaicos",
-        "De 1 a 16. Limita quantos quadros entram de uma vez no FFmpeg com CUDA para evitar erro de memória no NVDEC.",
+        "De 1 a 16. Limita quantos quadros são processados de uma vez na placa de vídeo para evitar falta de memória.",
         "4",
         advanced=True,
         minimum=1,

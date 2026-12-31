@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from app.config import VOICE_BANK_DIR, MODELS_DIR, HOST_SPEAKER_NAME
 from app.audio_pipeline import DISCORD_NORM_FILTER, get_audio_stream_count_and_duration
-from app.win_fs import safe_rename_windows, safe_replace_windows
+from app.win_fs import safe_rename_windows, safe_replace_windows, safe_rmtree_windows
 from app.win_subproc import run_silent
 
 _classifier = None
@@ -183,27 +183,53 @@ def rename_voice_profile(old_name: str, new_name: str) -> dict[str, Any]:
 
 def merge_voice_profiles(source_name: str, target_name: str) -> dict[str, Any]:
     """Mescla todas as amostras .wav de `source_name` em `target_name` e remove a pasta de origem."""
-    import shutil
+    import uuid
 
     src_dir = _find_existing_friend_dir(source_name)
     dst_dir = _find_existing_friend_dir(target_name)
     if src_dir.resolve() == dst_dir.resolve():
         raise ValueError("Escolha dois perfis diferentes para mesclar.")
 
-    moved_files: list[str] = []
-    for wav_p in sorted(src_dir.glob("*.wav"), key=lambda p: p.name.lower()):
-        dest_wav = dst_dir / wav_p.name
-        if dest_wav.exists():
-            stem = wav_p.stem
-            suffix = wav_p.suffix
-            counter = 1
-            while dest_wav.exists():
-                dest_wav = dst_dir / f"{stem}_merged_{counter}{suffix}"
-                counter += 1
-        shutil.move(str(wav_p), str(dest_wav))
-        moved_files.append(dest_wav.name)
+    tmp_src_dir = VOICE_BANK_DIR / f".merge_tmp_{uuid.uuid4().hex[:8]}"
+    safe_rename_windows(src_dir, tmp_src_dir)
 
-    shutil.rmtree(src_dir)
+    moved_pairs: list[tuple[Path, Path]] = []
+    moved_files: list[str] = []
+    try:
+        for wav_p in sorted(tmp_src_dir.glob("*.wav"), key=lambda p: p.name.lower()):
+            dest_wav = dst_dir / wav_p.name
+            if dest_wav.exists():
+                stem = wav_p.stem
+                suffix = wav_p.suffix
+                counter = 1
+                while dest_wav.exists():
+                    dest_wav = dst_dir / f"{stem}_merged_{counter}{suffix}"
+                    counter += 1
+            safe_rename_windows(wav_p, dest_wav)
+            moved_pairs.append((wav_p, dest_wav))
+            moved_files.append(dest_wav.name)
+
+        safe_rmtree_windows(tmp_src_dir, missing_ok=False)
+    except Exception:
+        for orig_wav, dest_wav in reversed(moved_pairs):
+            if dest_wav.exists() and tmp_src_dir.exists():
+                try:
+                    safe_rename_windows(dest_wav, orig_wav)
+                except Exception as rb_err:
+                    print(
+                        f"[VOZES] Aviso no rollback da mesclagem ao devolver '{dest_wav.name}': {rb_err}",
+                        flush=True,
+                    )
+        if tmp_src_dir.exists() and not src_dir.exists():
+            try:
+                safe_rename_windows(tmp_src_dir, src_dir)
+            except Exception as rb_err:
+                print(
+                    f"[VOZES] Aviso no rollback da mesclagem ao restaurar '{src_dir.name}': {rb_err}",
+                    flush=True,
+                )
+        raise
+
     total_target_wavs = len(list(dst_dir.glob("*.wav")))
     return {
         "source_name": src_dir.name,
@@ -216,11 +242,9 @@ def merge_voice_profiles(source_name: str, target_name: str) -> dict[str, Any]:
 
 def delete_voice_profile(friend_name: str) -> dict[str, Any]:
     """Remove definitivamente a pasta de um perfil em vozes_amigos/."""
-    import shutil
-
     target_dir = _find_existing_friend_dir(friend_name)
     wav_count = len(list(target_dir.glob("*.wav")))
-    shutil.rmtree(target_dir)
+    safe_rmtree_windows(target_dir, missing_ok=False)
     return {
         "friend": target_dir.name,
         "deleted_wavs": wav_count,
@@ -711,11 +735,11 @@ def _cli_main():
     parser = argparse.ArgumentParser(
         description="Subprocesso isolado de coleta e recálculo de amostras vocais (SpeechBrain)"
     )
-    parser.add_argument("--mode", choices=["friend", "host", "rebuild", "cluster"], required=True)
+    parser.add_argument("--mode", choices=["friend", "friend-batch", "host", "rebuild", "cluster"], required=True)
     parser.add_argument("--mkv", default="")
     parser.add_argument("--segments-json", default="")
     parser.add_argument("--speaker-tag", default="")
-    parser.add_argument("--friend-name", default="")
+    parser.add_argument("--friend-name", action="append", default=None)
     parser.add_argument("--max-samples", type=int, default=3)
     parser.add_argument("--video-id", type=int, default=None)
     parser.add_argument("--input-json", default="")
@@ -774,12 +798,64 @@ def _cli_main():
 
     from app.voice_bank_samples import (
         harvest_friend_voice_samples_from_mkv,
+        harvest_friends_batch_from_mkv,
         harvest_host_voice_samples_from_mkv,
         rebuild_voice_bank_from_folders,
     )
 
+    if args.mode == "friend-batch":
+        if not args.input_json or not args.output_json:
+            parser.error("--input-json e --output-json são obrigatórios para o modo friend-batch.")
+        payload = json.loads(Path(args.input_json).read_text(encoding="utf-8"))
+        mkv_path = Path(payload["mkv_path"])
+        raw_segments = payload.get("segments") or []
+        raw_assignments = payload.get("assignments") or []
+        assignments: list[tuple[str, str]] = []
+        for item in raw_assignments:
+            if isinstance(item, dict):
+                assignments.append((str(item.get("speaker_tag", "")), str(item.get("friend_name", ""))))
+            elif isinstance(item, (list, tuple)) and len(item) >= 2:
+                assignments.append((str(item[0]), str(item[1])))
+        max_samples = int(payload.get("max_samples", args.max_samples))
+        video_id_val = payload.get("video_id", args.video_id)
+        video_id = int(video_id_val) if video_id_val is not None else None
+
+        items = harvest_friends_batch_from_mkv(
+            mkv_path=mkv_path,
+            segments=raw_segments,
+            assignments=assignments,
+            max_samples=max_samples,
+            video_id=video_id,
+        )
+        out_path = Path(args.output_json)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = out_path.with_name(f"{out_path.name}.tmp")
+        tmp_path.write_text(json.dumps({"items": items}, ensure_ascii=False), encoding="utf-8")
+        safe_replace_windows(tmp_path, out_path)
+        return
+
     if args.mode == "rebuild":
-        res = rebuild_voice_bank_from_folders(friend_name=args.friend_name or None)
+        requested_friends: list[str] = []
+        seen_keys: set[str] = set()
+        for raw_name in args.friend_name or []:
+            cleaned = str(raw_name or "").strip()
+            if cleaned and cleaned not in seen_keys:
+                seen_keys.add(cleaned)
+                requested_friends.append(cleaned)
+        if args.input_json:
+            payload = json.loads(Path(args.input_json).read_text(encoding="utf-8"))
+            raw_list = payload if isinstance(payload, list) else (payload.get("friend_names") or [])
+            for raw_name in raw_list:
+                cleaned = str(raw_name or "").strip()
+                if cleaned and cleaned not in seen_keys:
+                    seen_keys.add(cleaned)
+                    requested_friends.append(cleaned)
+
+        if len(requested_friends) > 1:
+            res = rebuild_voice_bank_from_folders(friend_names=requested_friends)
+        else:
+            single_friend = requested_friends[0] if requested_friends else None
+            res = rebuild_voice_bank_from_folders(friend_name=single_friend)
         print("BANIDO_HARVEST_JSON:" + json.dumps(res, ensure_ascii=False), flush=True)
         return
 
@@ -792,11 +868,12 @@ def _cli_main():
             Path(args.mkv), segments, max_samples=args.max_samples, video_id=args.video_id
         )
     else:
+        single_friend = (args.friend_name[-1] if args.friend_name else "") or ""
         res = harvest_friend_voice_samples_from_mkv(
             Path(args.mkv),
             segments,
             args.speaker_tag,
-            args.friend_name,
+            single_friend,
             max_samples=args.max_samples,
             video_id=args.video_id,
         )
