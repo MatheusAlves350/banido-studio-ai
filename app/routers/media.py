@@ -1,5 +1,6 @@
 """Rotas de mídia: renomear, prévia de áudio, cortes e capítulos."""
 
+import json
 import math
 from typing import Literal
 from fastapi import APIRouter
@@ -14,7 +15,13 @@ from app.database import get_video_by_id, get_video_data_fields, update_video_pa
 from app.ai.validator import probe_video_format
 from app.ai.youtube import build_chapters_text
 from app.lossless_media import rename_mkv_and_srt, export_lossless_highlight, embed_chapters_into_mkv
-from app.clip_preview import build_preview_proxy, clamp_window
+from app.clip_preview import (
+    WAVEFORM_DEFAULT_BINS,
+    build_preview_proxy,
+    build_preview_waveform,
+    clamp_waveform_bins,
+    clamp_window,
+)
 from app.voice_bank import extract_highlight_preview_wav
 from app.win_fs import WINDOWS_MAX_PATH_LEN, safe_write_text_windows
 from app.worker_control import (
@@ -145,6 +152,44 @@ def preview_clip_video(
         filename=preview_mp4.name,
         headers={"X-Video-Fps": _preview_fps_header(mkv_path)},
     )
+
+
+@router.get("/api/video/waveform/{video_id}")
+def preview_clip_waveform(
+    video_id: int,
+    start: float = 0.0,
+    end: float = 15.0,
+    bins: int = WAVEFORM_DEFAULT_BINS,
+):
+    """Retorna picos normalizados de áudio em cache para a linha do tempo de pré-visualização."""
+    video = get_video_by_id(video_id, include_data=False)
+    if not video:
+        raise HTTPException(status_code=404, detail="Vídeo não encontrado")
+    mkv_path = Path(video["file_path"])
+    if not mkv_path.exists():
+        raise HTTPException(status_code=404, detail="Arquivo MKV não encontrado no disco")
+
+    s, e = clamp_window(
+        _tempo_finito(start, "start"), _tempo_finito(end, "end"), float(video.get("duration_sec") or 0.0)
+    )
+    safe_bins = clamp_waveform_bins(bins)
+    preview_dir = TEMP_DIR / "previews"
+    cache_json = (
+        preview_dir / f"wave_v{video_id}_{int(video.get('mtime') or 0)}_{int(s * 10)}_{int(e * 10)}_b{safe_bins}.json"
+    )
+    if cache_json.exists() and cache_json.stat().st_size > 2:
+        try:
+            cached = json.loads(cache_json.read_text(encoding="utf-8"))
+            if isinstance(cached, dict) and isinstance(cached.get("peaks"), list):
+                return cached
+        except (OSError, ValueError):
+            pass
+
+    payload = build_preview_waveform(mkv_path, s, e, cache_json, bins=safe_bins)
+    if payload is None:
+        raise HTTPException(status_code=500, detail="Não foi possível extrair a forma de onda do trecho.")
+    security.prune_directory(preview_dir)
+    return payload
 
 
 class CutRequest(BaseModel):

@@ -22,6 +22,7 @@
     --err: #ea766c;
     --scrollbar-track: #181b20;
     --scrollbar-thumb: #78808c;
+    --waveform-bar: #8d95a0;
 
     --font-ui: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
     --font-data: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
@@ -69,6 +70,7 @@
     --err: #b3261e;
     --scrollbar-track: #e8e4da;
     --scrollbar-thumb: #9aa0a8;
+    --waveform-bar: #6b727d;
     --bg-sidebar: #ece9e1;
 }
 
@@ -2263,8 +2265,8 @@ dialog.modal-card[open] {
 .clip-preview-video-vertical { width: auto; max-width: 280px; aspect-ratio: 9 / 16; max-height: 52vh; margin-inline: auto; display: block; }
 .clip-preview-timeline {
     position: relative;
-    height: 40px;
-    min-height: 40px;
+    height: 58px;
+    min-height: 58px;
     flex-shrink: 0;
     background: var(--bg);
     border: 1px solid var(--line-control);
@@ -2277,12 +2279,29 @@ dialog.modal-card[open] {
 .clip-preview-speech-layer {
     position: absolute;
     inset: 0;
+    z-index: 1;
     pointer-events: none;
+}
+.clip-preview-waveform {
+    position: absolute;
+    top: 4px;
+    left: 0;
+    right: 0;
+    bottom: 14px;
+    width: 100%;
+    height: calc(100% - 18px);
+    display: block;
+    z-index: 1;
+    pointer-events: none;
+    color: var(--waveform-bar);
+}
+.clip-preview-waveform[hidden] {
+    display: none;
 }
 .clip-preview-speech {
     position: absolute;
-    bottom: 6px;
-    height: 10px;
+    bottom: 4px;
+    height: 8px;
     background: var(--muted);
     opacity: 0.8;
     border-radius: 2px;
@@ -2301,6 +2320,7 @@ dialog.modal-card[open] {
     position: absolute;
     top: 0;
     bottom: 0;
+    z-index: 2;
     background: color-mix(in oklab, var(--accent) 18%, transparent);
     border-top: 1px solid var(--accent);
     border-bottom: 1px solid var(--accent);
@@ -2913,6 +2933,9 @@ dialog.tour-card:is(:popover-open, .\:popover-open, [open]) { display: block; }
 /* ---------- Preferência de mais contraste e Tema de Alto Contraste ---------- */
 
 @media (prefers-contrast: more) {
+    :root {
+        --waveform-bar: var(--text);
+    }
     .filter-pill.is-active,
     .filter-pill[aria-pressed="true"],
     .cut-seg-btn.is-active,
@@ -3054,6 +3077,24 @@ dialog.tour-card:is(:popover-open, .\:popover-open, [open]) { display: block; }
         background: Highlight;
         color: HighlightText;
         border-color: Highlight;
+    }
+    .clip-preview-waveform {
+        color: CanvasText;
+    }
+    .clip-preview-timeline {
+        border: 2px solid CanvasText;
+    }
+    .clip-preview-selection {
+        border-top: 2px solid Highlight;
+        border-bottom: 2px solid Highlight;
+    }
+    .clip-preview-handle {
+        forced-color-adjust: none;
+        background: Highlight;
+    }
+    .clip-preview-playhead {
+        forced-color-adjust: none;
+        background: CanvasText;
     }
     button[aria-busy="true"],
     button[aria-busy="true"]:disabled {

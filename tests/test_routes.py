@@ -38,6 +38,7 @@ ROTAS_ESPERADAS = [
     ("POST", "/api/rename/{video_id}", "rename_video"),
     ("GET", "/api/audio/preview/{video_id}", "preview_highlight_audio"),
     ("GET", "/api/video/preview/{video_id}", "preview_clip_video"),
+    ("GET", "/api/video/waveform/{video_id}", "preview_clip_waveform"),
     ("POST", "/api/cut", "cut_highlight"),
     ("POST", "/api/cut/batch", "start_cut_batch"),
     ("GET", "/api/cut/batch/active", "get_active_cut_batch"),
