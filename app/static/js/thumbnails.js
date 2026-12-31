@@ -1,5 +1,6 @@
 // Sugestão de miniatura (B6): quadros 1280x720 nos picos de hype e dois textos curtos para escolher.
 const SAFE_THUMBNAIL_URL_RE = /^\/mosaics\/[A-Za-z0-9._-]+$/;
+let _thumbnailRequestSeq = 0;
 
 function isSafeThumbnailUrl(url) {
     return typeof url === "string"
@@ -8,9 +9,23 @@ function isSafeThumbnailUrl(url) {
         && url !== "/mosaics/.";
 }
 
+function resetThumbnailState() {
+    _thumbnailRequestSeq += 1;
+    const grid = document.getElementById("thumbnail-grid");
+    const texts = document.getElementById("thumbnail-texts");
+    const status = document.getElementById("thumbnail-status");
+    const btn = document.getElementById("btn-suggest-thumbnails");
+    if (grid) grid.replaceChildren();
+    if (texts) texts.replaceChildren();
+    if (status) status.textContent = "";
+    if (btn) btn.disabled = false;
+}
+
 function renderThumbnails(t) {
     const grid = document.getElementById("thumbnail-grid");
     const texts = document.getElementById("thumbnail-texts");
+    const status = document.getElementById("thumbnail-status");
+    if (status) status.textContent = "";
     if (!grid || !texts) return;
     grid.replaceChildren();
     texts.replaceChildren();
@@ -104,18 +119,23 @@ function renderThumbnails(t) {
 }
 
 async function suggestThumbnails() {
-    if (!activeVideoId) return;
+    const reqVideoId = activeVideoId;
+    if (!reqVideoId) return;
+    const reqSeq = ++_thumbnailRequestSeq;
     const status = document.getElementById("thumbnail-status");
     const btn = document.getElementById("btn-suggest-thumbnails");
-    const engine = document.getElementById("select-engine").value;
+    const engineEl = document.getElementById("select-engine");
+    const engine = engineEl ? engineEl.value : "";
     const modelSel = document.getElementById("select-active-model");
-    status.textContent = "Escolhendo quadros... pode levar alguns segundos.";
-    btn.disabled = true;
+    const isStale = () => reqSeq !== _thumbnailRequestSeq || String(reqVideoId) !== String(activeVideoId);
+    if (status) status.textContent = "Escolhendo quadros... pode levar alguns segundos.";
+    if (btn) btn.disabled = true;
     try {
-        const d = await apiJson(`/api/thumbnails/${activeVideoId}`, {
+        const d = await apiJson(`/api/thumbnails/${reqVideoId}`, {
             method: "POST",
             body: { engine: engine === "manual_claude" ? "" : engine, model: modelSel ? modelSel.value : "" }
         });
+        if (isStale()) return;
         renderThumbnails(d);
         let noteText = typeof d.note === "string" ? d.note.trim() : "";
         if (!noteText && d.note_error_info && typeof d.note_error_info === "object") {
@@ -124,13 +144,14 @@ async function suggestThumbnails() {
                 noteText = `Quadros prontos, mas a IA não sugeriu textos. ${parts.join(" ")}`;
             }
         }
-        status.textContent = noteText || "Pronto.";
+        if (status) status.textContent = noteText || "Pronto.";
     } catch (e) {
+        if (isStale()) return;
         const msg = formatApiError(e, "Não foi possível gerar as miniaturas agora.");
-        status.textContent = msg;
+        if (status) status.textContent = msg;
         showToast("Não foi possível gerar as miniaturas: " + msg, { kind: "error" });
     } finally {
-        btn.disabled = false;
+        if (btn && reqSeq === _thumbnailRequestSeq) btn.disabled = false;
     }
 }
 
