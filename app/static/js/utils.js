@@ -544,11 +544,9 @@ function scrollIntoViewRespectingMotion(el, options = {}) {
 }
 
 const _LIVE_ROLES = new Set(["status", "alert", "log", "marquee", "timer"]);
-const _inlineFeedbackSeq = new WeakMap();
+const _liveRegionSeq = new WeakMap();
 
-function showInlineFeedback(target, message = "", kind = "info") {
-    const el = typeof target === "string" ? document.getElementById(target) : target;
-    if (!el) return;
+function _ensureLiveSemantics(el, defaultRole = "status") {
     const existingRole = typeof el.getAttribute === "function"
         ? String(el.getAttribute("role") || "").trim().toLowerCase()
         : "";
@@ -560,42 +558,91 @@ function showInlineFeedback(target, message = "", kind = "info") {
         if (existingLive === "off" && typeof el.removeAttribute === "function") {
             el.removeAttribute("aria-live");
         }
-        el.setAttribute("role", "status");
+        el.setAttribute("role", defaultRole);
     }
     if (typeof el.getAttribute === "function" && typeof el.setAttribute === "function" && !el.getAttribute("aria-atomic")) {
         el.setAttribute("aria-atomic", "true");
     }
+}
 
-    const base = el.classList && typeof el.classList.contains === "function" && el.classList.contains("setup-feedback")
-        ? "setup-feedback"
-        : "inline-feedback";
-    el.className = `${base}${kind ? " is-" + kind : ""}`;
+function revealLiveRegion(target, content = "", options = {}) {
+    const el = typeof target === "string" ? document.getElementById(target) : target;
+    if (!el) return;
 
-    const seq = (_inlineFeedbackSeq.get(el) || 0) + 1;
-    _inlineFeedbackSeq.set(el, seq);
+    const {
+        role = "status",
+        hideMode = "hidden",
+        display = "block",
+        clear = null,
+        onHide = null,
+    } = options || {};
 
-    const text = message || "";
-    if (!text) {
-        el.hidden = true;
-        el.textContent = "";
+    _ensureLiveSemantics(el, role);
+
+    const seq = (_liveRegionSeq.get(el) || 0) + 1;
+    _liveRegionSeq.set(el, seq);
+
+    const isFn = typeof content === "function";
+    const text = isFn ? "" : (content ? String(content) : "");
+    const shouldHide = !isFn && !text;
+
+    if (shouldHide) {
+        if (typeof onHide === "function") {
+            onHide(el);
+        } else if (hideMode === "display") {
+            if (el.style) el.style.display = "none";
+        } else {
+            el.hidden = true;
+        }
+        if (typeof clear === "function") {
+            clear(el);
+        } else {
+            el.textContent = "";
+        }
         return;
     }
 
     const wasHidden = Boolean(el.hidden) || el.style?.display === "none";
-    el.hidden = false;
-    if (el.style?.display === "none") {
+    if (el.hidden) {
+        el.hidden = false;
+    }
+    if (hideMode === "display") {
+        if (el.style) el.style.display = display || "block";
+    } else if (el.style?.display === "none") {
         el.style.display = "";
     }
 
-    if (wasHidden && typeof requestAnimationFrame === "function") {
-        el.textContent = "";
-        requestAnimationFrame(() => {
-            if (_inlineFeedbackSeq.get(el) !== seq || el.hidden) return;
+    const applyContent = () => {
+        if (isFn) {
+            content(el);
+        } else {
             el.textContent = text;
+        }
+    };
+
+    if (wasHidden && typeof requestAnimationFrame === "function") {
+        if (typeof clear === "function") {
+            clear(el);
+        } else if (!isFn) {
+            el.textContent = "";
+        }
+        requestAnimationFrame(() => {
+            if (_liveRegionSeq.get(el) !== seq || el.hidden || el.style?.display === "none") return;
+            applyContent();
         });
     } else {
-        el.textContent = text;
+        applyContent();
     }
+}
+
+function showInlineFeedback(target, message = "", kind = "info") {
+    const el = typeof target === "string" ? document.getElementById(target) : target;
+    if (!el) return;
+    const base = el.classList && typeof el.classList.contains === "function" && el.classList.contains("setup-feedback")
+        ? "setup-feedback"
+        : "inline-feedback";
+    el.className = `${base}${kind ? " is-" + kind : ""}`;
+    revealLiveRegion(el, message || "", { role: "status" });
 }
 
 function supportsPopover() {
@@ -1025,7 +1072,6 @@ function showToast(message, options = {}) {
     const el = document.createElement("div");
     el.id = opts.id || `toast-${++_toastSeq}`;
     el.className = `toast-item is-${kind}`;
-    el.setAttribute("role", "status");
     if (supportsPopover()) {
         el.setAttribute("popover", "manual");
     }

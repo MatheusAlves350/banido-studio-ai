@@ -1349,6 +1349,52 @@ function _renderProgressDetails(v) {
     }
 }
 
+function _clearErrorContainer() {
+    const titleEl = document.getElementById("error-title");
+    const msgEl = document.getElementById("error-msg");
+    const todoEl = document.getElementById("error-todo");
+    const techEl = document.getElementById("error-tech");
+    const techTextEl = document.getElementById("error-tech-text");
+    const ctxWrap = document.getElementById("error-contextual-actions");
+    if (titleEl) titleEl.innerText = "";
+    if (msgEl) msgEl.innerText = "";
+    if (todoEl) {
+        todoEl.innerText = "";
+        todoEl.hidden = true;
+    }
+    if (techTextEl) techTextEl.innerText = "";
+    if (techEl) techEl.hidden = true;
+    if (ctxWrap && typeof ctxWrap.replaceChildren === "function") ctxWrap.replaceChildren();
+}
+
+function _hideErrorContainer(errorContainer) {
+    if (!errorContainer) return;
+    if (typeof revealLiveRegion === "function") {
+        revealLiveRegion(errorContainer, null, {
+            role: "alert",
+            hideMode: "display",
+            clear: _clearErrorContainer,
+        });
+    } else {
+        errorContainer.style.display = "none";
+    }
+}
+
+function _showErrorContainer(errorContainer, title, v) {
+    if (!errorContainer) return;
+    if (typeof revealLiveRegion === "function") {
+        revealLiveRegion(errorContainer, () => showFriendlyError(title, v), {
+            role: "alert",
+            hideMode: "display",
+            display: "block",
+            clear: _clearErrorContainer,
+        });
+    } else {
+        errorContainer.style.display = "block";
+        showFriendlyError(title, v);
+    }
+}
+
 function _renderProcessingState(v) {
     const progressContainer = document.getElementById("progress-container");
     const resultsContainer = document.getElementById("results-container");
@@ -1360,7 +1406,7 @@ function _renderProcessingState(v) {
 
     progressContainer.style.display = "block";
     resultsContainer.style.display = "none";
-    errorContainer.style.display = "none";
+    _hideErrorContainer(errorContainer);
 
     btnStart.disabled = true;
     btnStart.innerText = "Processando...";
@@ -1410,7 +1456,7 @@ function _renderIdleState(v) {
 
     if (v.status === "completed") {
         progressContainer.style.display = "none";
-        errorContainer.style.display = "none";
+        _hideErrorContainer(errorContainer);
         resultsContainer.style.display = "block";
         btnReanalyze.style.display = "inline-block";
         btnReset.style.display = "inline-block";
@@ -1421,10 +1467,9 @@ function _renderIdleState(v) {
         shouldAutoSelectResultTab = false;
         progressContainer.style.display = "none";
         resultsContainer.style.display = "none";
-        errorContainer.style.display = "block";
         btnReanalyze.style.display = v.has_video_data ? "inline-block" : "none";
         btnReset.style.display = "inline-block";
-        showFriendlyError("O processamento falhou:", v);
+        _showErrorContainer(errorContainer, "O processamento falhou:", v);
         setConsoleExpanded(true);
         applyWorkspaceLayoutForStatus(v);
     } else {
@@ -1436,10 +1481,9 @@ function _renderIdleState(v) {
         btnReset.style.display = "none";
 
         if (v.progress_msg && v.progress_msg.includes("interrompido")) {
-            errorContainer.style.display = "block";
-            showFriendlyError("O processamento anterior foi interrompido:", v);
+            _showErrorContainer(errorContainer, "O processamento anterior foi interrompido:", v);
         } else {
-            errorContainer.style.display = "none";
+            _hideErrorContainer(errorContainer);
         }
         applyWorkspaceLayoutForStatus(v);
     }
@@ -1500,11 +1544,31 @@ function renderCompletedVideo(v) {
 
     // Aviso de IA caso o SRT tenha dado certo mas a nuvem tenha falhado
     const warnBox = document.getElementById("ai-warning-box");
-    if (data.ai_warning) {
-        warnBox.style.display = "block";
-        document.getElementById("ai-warning-text").innerText = data.ai_warning;
-    } else {
-        warnBox.style.display = "none";
+    const warnText = document.getElementById("ai-warning-text");
+    if (warnBox) {
+        if (data.ai_warning) {
+            if (typeof revealLiveRegion === "function") {
+                revealLiveRegion(warnBox, () => {
+                    if (warnText) warnText.innerText = data.ai_warning;
+                }, {
+                    role: "alert",
+                    hideMode: "display",
+                    display: "block",
+                    clear: () => { if (warnText) warnText.innerText = ""; },
+                });
+            } else {
+                warnBox.style.display = "block";
+                if (warnText) warnText.innerText = data.ai_warning;
+            }
+        } else if (typeof revealLiveRegion === "function") {
+            revealLiveRegion(warnBox, null, {
+                role: "alert",
+                hideMode: "display",
+                clear: () => { if (warnText) warnText.innerText = ""; },
+            });
+        } else {
+            warnBox.style.display = "none";
+        }
     }
 
     // Jogos detectados (Jogo Principal + Outros Jogos)

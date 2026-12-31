@@ -226,6 +226,7 @@
       "resetThumbnailState",
       "resetTranscriptReplaceState",
       "resumePausedProcessing",
+      "revealLiveRegion",
       "revokeAllPreviewUrls",
       "saveGlossaryEditor",
       "saveSettings",

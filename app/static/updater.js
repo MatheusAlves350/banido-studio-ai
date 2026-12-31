@@ -65,6 +65,7 @@
             banner.className = "upd-banner";
             banner.hidden = true;
             banner.setAttribute("role", "status");
+            banner.setAttribute("aria-atomic", "true");
             banner.innerHTML = `
                 <div class="upd-banner-text">
                     <strong>Nova versão disponível.</strong>
@@ -82,15 +83,31 @@
                 if (key) {
                     try { localStorage.setItem("banido-upd-dismissed", key); } catch (_) { /* armazenamento local indisponível */ }
                 }
-                if (typeof removeOrHideWithFocus === "function") {
-                    removeOrHideWithFocus(banner, {
-                        mode: "hide",
-                        useSiblings: false,
-                        fallbacks: ["#btn-toggle-sidebar", "#content-panel"],
-                        preventScroll: true,
+                const hideDismissed = () => {
+                    if (typeof removeOrHideWithFocus === "function") {
+                        removeOrHideWithFocus(banner, {
+                            mode: "hide",
+                            useSiblings: false,
+                            fallbacks: ["#btn-toggle-sidebar", "#content-panel"],
+                            preventScroll: true,
+                        });
+                    } else {
+                        banner.hidden = true;
+                    }
+                };
+                if (typeof revealLiveRegion === "function") {
+                    const titleEl = banner.querySelector("strong");
+                    const detailEl = document.getElementById("upd-banner-detail");
+                    revealLiveRegion(banner, null, {
+                        role: "status",
+                        onHide: hideDismissed,
+                        clear: () => {
+                            if (titleEl) titleEl.textContent = "";
+                            if (detailEl) detailEl.textContent = "";
+                        },
                     });
                 } else {
-                    banner.hidden = true;
+                    hideDismissed();
                 }
             });
         }
@@ -112,7 +129,7 @@
                         <div><dt>Página oficial</dt><dd><a id="upd-repo-link" target="_blank" rel="noopener"></a></dd></div>
                         <div><dt>Última verificação</dt><dd id="upd-checked"></dd></div>
                     </dl>
-                    <p id="upd-summary" class="upd-summary"></p>
+                    <p id="upd-summary" class="upd-summary" role="status" aria-atomic="true"></p>
                     <div id="upd-commits-wrap" hidden>
                         <h4>O que mudou</h4>
                         <ul id="upd-commits" class="upd-commits"></ul>
@@ -213,7 +230,9 @@
             try { dismissed = dismissed || localStorage.getItem("banido-upd-dismissed"); } catch (_) { /* armazenamento local indisponível */ }
             const show = info.update_available && apply.state !== "done" && !reconnecting && newest !== dismissed;
             const shouldHide = !show && apply.state !== "done" && !reconnecting;
-            if (shouldHide) {
+            const titleEl = banner.querySelector("strong");
+            const detail = document.getElementById("upd-banner-detail");
+            const hideBanner = () => {
                 if (typeof removeOrHideWithFocus === "function") {
                     removeOrHideWithFocus(banner, {
                         mode: "hide",
@@ -224,28 +243,55 @@
                 } else {
                     banner.hidden = true;
                 }
-            } else {
-                banner.hidden = false;
-            }
-            const detail = document.getElementById("upd-banner-detail");
-            if (reconnecting) {
-                banner.hidden = false;
-                const titleEl = banner.querySelector("strong");
-                if (titleEl) titleEl.textContent = depsRestart ? "Atualizando dependências..." : "Atualizando...";
-                if (detail && !state.reconnectWarnShown) {
-                    detail.textContent = depsRestart
-                        ? "O servidor vai fechar para instalar os novos componentes e reabrir este painel sozinho em alguns minutos."
-                        : "O instalador foi aberto. Este painel vai reabrir sozinho quando terminar; não feche a janela do instalador.";
+            };
+            const clearBannerText = () => {
+                if (titleEl) titleEl.textContent = "";
+                if (detail) detail.textContent = "";
+            };
+            if (shouldHide) {
+                if (typeof revealLiveRegion === "function") {
+                    revealLiveRegion(banner, null, {
+                        role: "status",
+                        onHide: hideBanner,
+                        clear: clearBannerText,
+                    });
+                } else {
+                    hideBanner();
                 }
-            } else if (apply.state === "done") {
-                banner.hidden = false;
-                const titleEl = banner.querySelector("strong");
-                if (titleEl) titleEl.textContent = "Atualização baixada.";
-                if (detail) detail.textContent = "Reinicie o Banido Studio para começar a usar a nova versão.";
-            } else if (show && detail) {
-                detail.textContent = installed
-                    ? `Versão ${info.latest_version || ""} pronta para instalar.`
-                    : `${plural(info.behind, "melhoria", "melhorias")} desde a sua versão.`;
+            } else {
+                let nextTitle = "Nova versão disponível.";
+                // null mantém o texto atual (aviso de demora na reconexão).
+                let nextDetail = "";
+                if (reconnecting) {
+                    nextTitle = depsRestart ? "Atualizando dependências..." : "Atualizando...";
+                    if (state.reconnectWarnShown) {
+                        nextDetail = null;
+                    } else {
+                        nextDetail = depsRestart
+                            ? "O servidor vai fechar para instalar os novos componentes e reabrir este painel sozinho em alguns minutos."
+                            : "O instalador foi aberto. Este painel vai reabrir sozinho quando terminar; não feche a janela do instalador.";
+                    }
+                } else if (apply.state === "done") {
+                    nextTitle = "Atualização baixada.";
+                    nextDetail = "Reinicie o Banido Studio para começar a usar a nova versão.";
+                } else if (show) {
+                    nextDetail = installed
+                        ? `Versão ${info.latest_version || ""} pronta para instalar.`
+                        : `${plural(info.behind, "melhoria", "melhorias")} desde a sua versão.`;
+                }
+                const writeBannerText = () => {
+                    if (titleEl) titleEl.textContent = nextTitle;
+                    if (detail && nextDetail !== null) detail.textContent = nextDetail;
+                };
+                if (typeof revealLiveRegion === "function") {
+                    revealLiveRegion(banner, writeBannerText, {
+                        role: "status",
+                        clear: clearBannerText,
+                    });
+                } else {
+                    banner.hidden = false;
+                    writeBannerText();
+                }
             }
         }
 

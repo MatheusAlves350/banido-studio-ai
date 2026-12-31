@@ -319,7 +319,7 @@ function startTranscriptEdit(row, seg, idx) {
                 ${edit ? '<button type="button" class="btn-secondary btn-sm" data-act="undo">Voltar ao original</button>' : ""}
             </div>
         </div>
-        <small class="field-hint" data-role="msg"></small>`;
+        <small class="field-hint" data-role="msg" role="status" aria-atomic="true"></small>`;
     const editIdxEl = box.querySelector("[data-role=edit-index]");
     if (editIdxEl) {
         editIdxEl.textContent = `Editando fala #${idx + 1}`;

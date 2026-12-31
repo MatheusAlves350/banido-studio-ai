@@ -71,7 +71,18 @@ function updateSettingsDirtyState() {
 
     const restartNotice = document.getElementById("settings-restart-notice");
     if (restartNotice) {
-        restartNotice.hidden = report.counts.env === 0;
+        const defaultMsg = "Alterações em Pastas e Transcrição exigem reiniciar o programa ao salvar.";
+        const noticeMsg = restartNotice.dataset?.message
+            || (restartNotice.textContent && restartNotice.textContent.trim())
+            || defaultMsg;
+        if (restartNotice.dataset && !restartNotice.dataset.message) {
+            restartNotice.dataset.message = noticeMsg;
+        }
+        if (typeof revealLiveRegion === "function") {
+            revealLiveRegion(restartNotice, report.counts.env > 0 ? noticeMsg : "", { role: "status" });
+        } else {
+            restartNotice.hidden = report.counts.env === 0;
+        }
     }
 
     const discardBtn = document.getElementById("btn-discard-settings");
