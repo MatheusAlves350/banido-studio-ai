@@ -1,3 +1,9 @@
+const SILENCE_PROFILES = {
+    padrao: { noise_db: -35.0, min_duration: 1.0, margin_sec: 0.2 },
+    conservador: { noise_db: -45.0, min_duration: 1.5, margin_sec: 0.2 },
+    agressivo: { noise_db: -30.0, min_duration: 0.6, margin_sec: 0.2 },
+};
+
 const cutExportState = {
     orientation: "16_9",
     container: "mkv",
@@ -7,6 +13,8 @@ const cutExportState = {
     group_by_source: false,
     savedKeepAllTracks: false,
     savedExactCut: false,
+    remove_silence: false,
+    silence_profile: "padrao",
 };
 
 const VALID_CUT_NAME_PATTERNS = new Set(["padrao", "titulo_primeiro", "titulo_tempo"]);
@@ -88,11 +96,16 @@ function getCutExportOptions() {
     const exactChk = document.getElementById("chk-exact-cut");
     const patternSel = document.getElementById("select-name-pattern");
     const subfolderChk = document.getElementById("chk-group-subfolder");
+    const silenceChk = document.getElementById("chk-remove-silence");
+    const silenceProfileSel = document.getElementById("select-silence-profile");
     const isVertical = cutExportState.orientation === "9_16";
     const isMp4 = cutExportState.container === "mp4";
     const rawPattern = patternSel?.value || cutExportState.name_pattern;
     const namePattern = VALID_CUT_NAME_PATTERNS.has(rawPattern) ? rawPattern : "padrao";
     const groupBySource = subfolderChk ? Boolean(subfolderChk.checked) : Boolean(cutExportState.group_by_source);
+    const removeSilence = silenceChk ? Boolean(silenceChk.checked) : Boolean(cutExportState.remove_silence);
+    const rawProfile = silenceProfileSel?.value || cutExportState.silence_profile;
+    const profile = SILENCE_PROFILES[rawProfile] || SILENCE_PROFILES.padrao;
     return {
         orientation: cutExportState.orientation,
         container: cutExportState.container,
@@ -102,6 +115,10 @@ function getCutExportOptions() {
         exact_cut: isVertical ? true : Boolean(exactChk?.checked),
         name_pattern: namePattern,
         group_by_source: groupBySource,
+        remove_silence: removeSilence,
+        silence_noise_db: profile.noise_db,
+        silence_min_duration: profile.min_duration,
+        silence_margin_sec: profile.margin_sec,
     };
 }
 
@@ -183,17 +200,36 @@ function syncCutOptionsUI() {
     if (exactLine) exactLine.classList.toggle("is-disabled", isVertical);
     if (exactNote) exactNote.textContent = isVertical ? "(obrigatório em 9:16)" : "";
 
+    const silenceChk = document.getElementById("chk-remove-silence");
+    if (silenceChk && silenceChk.checked !== cutExportState.remove_silence) {
+        silenceChk.checked = cutExportState.remove_silence;
+    }
+    const silenceWrap = document.getElementById("silence-profile-wrap");
+    if (silenceWrap) silenceWrap.hidden = !cutExportState.remove_silence;
+    const silenceSel = document.getElementById("select-silence-profile");
+    if (silenceSel && silenceSel.value !== cutExportState.silence_profile) {
+        silenceSel.value = cutExportState.silence_profile;
+    }
+
     const hint = document.getElementById("cut-options-hint");
     if (hint) {
+        let baseHint = "";
         if (!isVertical && !isMp4) {
-            hint.textContent = "Em 16:9 MKV sem corte exato, o vídeo é copiado sem perda de qualidade e pode começar 1 ou 2 segundos antes (no quadro-chave anterior).";
+            baseHint = "Em 16:9 MKV sem corte exato, o vídeo é copiado sem perda de qualidade e pode começar 1 ou 2 segundos antes (no quadro-chave anterior).";
         } else if (!isVertical && isMp4) {
-            hint.textContent = "Em 16:9 MP4 sem corte exato, o vídeo é remuxado sem recodificar (qualidade original), com áudio AAC estéreo e início rápido para web.";
+            baseHint = "Em 16:9 MP4 sem corte exato, o vídeo é remuxado sem recodificar (qualidade original), com áudio AAC estéreo e início rápido para web.";
         } else if (isVertical && isMp4) {
-            hint.textContent = "Shorts, TikTok e Reels recebem MP4 1080x1920 em alta qualidade (CRF 16) com áudio YouTube Gold estéreo.";
+            baseHint = "Shorts, TikTok e Reels recebem MP4 1080x1920 em alta qualidade (CRF 16) com áudio YouTube Gold estéreo.";
         } else {
-            hint.textContent = "Em 9:16 MKV, o vídeo sai em 1080x1920 (CRF 16) e você pode manter todas as faixas de áudio separadas para editar depois.";
+            baseHint = "Em 9:16 MKV, o vídeo sai em 1080x1920 (CRF 16) e você pode manter todas as faixas de áudio separadas para editar depois.";
         }
+        if (cutExportState.remove_silence) {
+            const exactActive = isVertical || cutExportState.savedExactCut;
+            baseHint += exactActive
+                ? " Remoção de silêncios ativa com corte exato no quadro (CRF 16)."
+                : " Remoção de silêncios ativa sem recodificar o vídeo (emendas nos quadros-chave).";
+        }
+        hint.textContent = baseHint;
     }
 
     const patternSel = document.getElementById("select-name-pattern");
@@ -254,7 +290,19 @@ function setupCutOptions() {
     document.getElementById("chk-exact-cut")?.addEventListener("change", (e) => {
         if (cutExportState.orientation === "16_9") {
             cutExportState.savedExactCut = Boolean(e.target.checked);
+            syncCutOptionsUI();
         }
+    });
+
+    document.getElementById("chk-remove-silence")?.addEventListener("change", (e) => {
+        cutExportState.remove_silence = Boolean(e.target.checked);
+        syncCutOptionsUI();
+    });
+
+    document.getElementById("select-silence-profile")?.addEventListener("change", (e) => {
+        const val = e.target.value;
+        cutExportState.silence_profile = SILENCE_PROFILES[val] ? val : "padrao";
+        syncCutOptionsUI();
     });
 
     document.getElementById("select-name-pattern")?.addEventListener("change", (e) => {
@@ -658,13 +706,19 @@ async function exportManualCut() {
                 vertical_layout: cutOpts.vertical_layout,
                 cam_corner: cutOpts.cam_corner,
                 name_pattern: cutOpts.name_pattern,
-                group_by_source: cutOpts.group_by_source
+                group_by_source: cutOpts.group_by_source,
+                remove_silence: cutOpts.remove_silence,
+                silence_noise_db: cutOpts.silence_noise_db,
+                silence_min_duration: cutOpts.silence_min_duration,
+                silence_margin_sec: cutOpts.silence_margin_sec
             }
         });
         const clipsDir = studioConfig.clips_dir || "Cortes";
         const savedTarget = data.clip_path || `${clipsDir}/${data.filename}`;
+        const silenceInfo = describeSilenceTrim(data);
         const verif = describeCutVerification(data.verification).replace(/\n+/g, " ").trim();
-        const fullMsg = `Corte exportado: ${savedTarget}${verif ? " — " + verif : ""}`;
+        const details = [silenceInfo, verif].filter(Boolean).join(" — ");
+        const fullMsg = `Corte exportado: ${savedTarget}${details ? " — " + details : ""}`;
         showInlineFeedback("manual-cut-feedback", fullMsg, "ok");
         showToast(fullMsg, { kind: "ok", persistent: true });
     } catch (e) {
@@ -700,13 +754,19 @@ async function cutHighlight(btn, videoId, startSec, endSec, title) {
                 vertical_layout: cutOpts.vertical_layout,
                 cam_corner: cutOpts.cam_corner,
                 name_pattern: cutOpts.name_pattern,
-                group_by_source: cutOpts.group_by_source
+                group_by_source: cutOpts.group_by_source,
+                remove_silence: cutOpts.remove_silence,
+                silence_noise_db: cutOpts.silence_noise_db,
+                silence_min_duration: cutOpts.silence_min_duration,
+                silence_margin_sec: cutOpts.silence_margin_sec
             }
         });
         const clipsDir = studioConfig.clips_dir || "Cortes";
         const savedTarget = data.clip_path || `${clipsDir}/${data.filename}`;
+        const silenceInfo = describeSilenceTrim(data);
         const verif = describeCutVerification(data.verification).replace(/\n+/g, " ").trim();
-        showToast(`Corte exportado: ${savedTarget}${verif ? " — " + verif : ""}`, { kind: "ok", persistent: true });
+        const details = [silenceInfo, verif].filter(Boolean).join(" — ");
+        showToast(`Corte exportado: ${savedTarget}${details ? " — " + details : ""}`, { kind: "ok", persistent: true });
     } catch (e) {
         showToast("Erro ao gerar corte: " + formatApiError(e), { kind: "error" });
     } finally {
@@ -715,6 +775,20 @@ async function cutHighlight(btn, videoId, startSec, endSec, title) {
     }
 }
 
+
+function describeSilenceTrim(data) {
+    if (!data || !data.remove_silence) return "";
+    if (data.silence_fallback) {
+        return data.silence_notice || "Nenhuma pausa longa encontrada; exportado sem alterações.";
+    }
+    const removedSec = Number(data.silence_removed_sec || 0);
+    const pauses = Number(data.silence_pauses_removed || 0);
+    if (pauses > 0 && removedSec > 0) {
+        const pausaLabel = pauses === 1 ? "pausa removida" : "pausas removidas";
+        return `${pauses} ${pausaLabel} (${removedSec.toFixed(1).replace(".", ",")}s economizados)`;
+    }
+    return "";
+}
 
 // C4: texto da conferência automática do corte (verde, amarelo ou vermelho).
 function describeCutVerification(v) {

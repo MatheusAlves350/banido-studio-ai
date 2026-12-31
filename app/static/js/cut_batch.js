@@ -201,6 +201,10 @@ async function startBatchCut() {
                 exact_cut: Boolean(document.getElementById("chk-exact-cut")?.checked),
                 name_pattern: document.getElementById("select-name-pattern")?.value || "padrao",
                 group_by_source: Boolean(document.getElementById("chk-group-subfolder")?.checked),
+                remove_silence: Boolean(document.getElementById("chk-remove-silence")?.checked),
+                silence_noise_db: -35.0,
+                silence_min_duration: 1.0,
+                silence_margin_sec: 0.2,
             };
         const data = await apiJson("/api/cut/batch", {
             method: "POST",
@@ -215,7 +219,11 @@ async function startBatchCut() {
                 vertical_layout: cutOpts.vertical_layout,
                 cam_corner: cutOpts.cam_corner,
                 name_pattern: cutOpts.name_pattern || "padrao",
-                group_by_source: Boolean(cutOpts.group_by_source)
+                group_by_source: Boolean(cutOpts.group_by_source),
+                remove_silence: Boolean(cutOpts.remove_silence),
+                silence_noise_db: Number.isFinite(cutOpts.silence_noise_db) ? cutOpts.silence_noise_db : -35.0,
+                silence_min_duration: Number.isFinite(cutOpts.silence_min_duration) ? cutOpts.silence_min_duration : 1.0,
+                silence_margin_sec: Number.isFinite(cutOpts.silence_margin_sec) ? cutOpts.silence_margin_sec : 0.2
             }
         });
         if (reqVideoId !== activeVideoId) return;
@@ -310,7 +318,10 @@ function renderBatchStatus(data) {
         const li = document.createElement("li");
         let text = `${_formatBatchRangeTime(it.start_sec)} até ${_formatBatchRangeTime(it.end_sec)} - ${it.title}: ${BATCH_STATUS_LABEL[it.status] || it.status}`;
         if (it.status === "done" && it.result) {
-            text += ` (${it.result.filename})${describeCutVerification(it.result.verification).replace(/\n+/g, " ")}`;
+            const silenceNote =
+                typeof globalThis.describeSilenceTrim === "function" ? globalThis.describeSilenceTrim(it.result) : "";
+            const verifNote = describeCutVerification(it.result.verification).replace(/\n+/g, " ");
+            text += ` (${it.result.filename})${silenceNote ? ` - ${silenceNote}` : ""}${verifNote}`;
         }
         if (it.error) text += ` - ${it.error}`;
         li.textContent = text;
