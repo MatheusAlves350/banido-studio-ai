@@ -13,6 +13,7 @@ import soundfile as sf
 
 from app import config as app_config
 from app.audio_pipeline import (
+    SILENCE_DBFS,
     SegmentedAudioExtractor,
     analyze_audio_dynamics,
     analyze_segmented_hype,
@@ -902,7 +903,7 @@ def _run_parallel_segmented_pipeline(
                             )
                             has_isolated_mic = False
             else:
-                m_rms = np.zeros_like(d_rms)
+                m_rms = np.full_like(d_rms, SILENCE_DBFS)
 
             block_dynamics = {"has_isolated_mic": has_isolated_mic, "mic_rms": m_rms, "discord_rms": d_rms}
 
@@ -999,7 +1000,11 @@ def _run_parallel_segmented_pipeline(
             carry_dur = len(carryover_disc) / float(wav_sr)
             eff_offset_sec = max(0.0, chunk_offset_sec - carry_dur)
             d_rms = compute_rms_100ms(carryover_disc, wav_sr)
-            m_rms = compute_rms_100ms(carryover_mic, wav_sr) if carryover_mic is not None else np.zeros_like(d_rms)
+            m_rms = (
+                compute_rms_100ms(carryover_mic, wav_sr)
+                if carryover_mic is not None
+                else np.full_like(d_rms, SILENCE_DBFS)
+            )
             block_dynamics = {"has_isolated_mic": has_isolated_mic, "mic_rms": m_rms, "discord_rms": d_rms}
             mix_tail = build_balanced_mix_array(carryover_mic, carryover_disc, has_isolated_mic=has_isolated_mic)
             tail_segs = _transcribe_block(
