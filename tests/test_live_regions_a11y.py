@@ -693,10 +693,74 @@ def test_regioes_live_no_dom_real_via_playwright():
                             role: document.getElementById("transcript-match-count")?.getAttribute("role"),
                             atomic: document.getElementById("transcript-match-count")?.getAttribute("aria-atomic"),
                         },
+                        connectionLive: {
+                            role: document.getElementById("connection-status-live")?.getAttribute("role"),
+                            atomic: document.getElementById("connection-status-live")?.getAttribute("aria-atomic"),
+                        },
+                        setupSummary: {
+                            role: document.getElementById("setup-summary")?.getAttribute("role"),
+                            atomic: document.getElementById("setup-summary")?.getAttribute("aria-atomic"),
+                        },
+                        errorContainer: {
+                            role: document.getElementById("error-container")?.getAttribute("role"),
+                            atomic: document.getElementById("error-container")?.getAttribute("aria-atomic"),
+                        },
+                        aiWarningBox: {
+                            role: document.getElementById("ai-warning-box")?.getAttribute("role"),
+                            atomic: document.getElementById("ai-warning-box")?.getAttribute("aria-atomic"),
+                        },
+                        packSaveStatus: {
+                            role: document.getElementById("pack-save-status")?.getAttribute("role"),
+                            atomic: document.getElementById("pack-save-status")?.getAttribute("aria-atomic"),
+                        },
+                        settingsDirtySummary: {
+                            role: document.getElementById("settings-dirty-summary")?.getAttribute("role"),
+                            atomic: document.getElementById("settings-dirty-summary")?.getAttribute("aria-atomic"),
+                        },
+                        settingsRestartNotice: {
+                            role: document.getElementById("settings-restart-notice")?.getAttribute("role"),
+                            atomic: document.getElementById("settings-restart-notice")?.getAttribute("aria-atomic"),
+                        },
                     })"""
                 )
                 assert static_attrs["batchStatus"] == {"role": "status", "atomic": "true"}
                 assert static_attrs["transcriptCount"] == {"role": "status", "atomic": "true"}
+                assert static_attrs["connectionLive"] == {"role": "status", "atomic": "true"}
+                assert static_attrs["setupSummary"] == {"role": "status", "atomic": "true"}
+                assert static_attrs["errorContainer"] == {"role": "alert", "atomic": "true"}
+                assert static_attrs["aiWarningBox"] == {"role": "alert", "atomic": "true"}
+                assert static_attrs["packSaveStatus"] == {"role": "status", "atomic": "true"}
+                assert static_attrs["settingsDirtySummary"] == {"role": "status", "atomic": "true"}
+                assert static_attrs["settingsRestartNotice"] == {"role": "status", "atomic": "true"}
+
+                # Toast não deve declarar role="status" em .toast-item (canal único via announceStatus)
+                toast_check = page.evaluate(
+                    """() => {
+                        const notified = [];
+                        const origAriaNotify = document.ariaNotify;
+                        if (typeof origAriaNotify === "function") {
+                            document.ariaNotify = (msg) => { notified.push(String(msg)); };
+                        }
+                        try {
+                            const toastEl = window.showToast("Alterações salvas", { kind: "ok", durationMs: 60000 });
+                            const liveText = (document.getElementById("toast-live")?.textContent || "").trim();
+                            const res = {
+                                itemRole: toastEl?.getAttribute("role") ?? null,
+                                announced: notified.length ? notified[notified.length - 1] : liveText,
+                            };
+                            if (toastEl && typeof window.dismissToast === "function") {
+                                window.dismissToast(toastEl, { restoreFocus: false });
+                            }
+                            return res;
+                        } finally {
+                            if (typeof origAriaNotify === "function") {
+                                document.ariaNotify = origAriaNotify;
+                            }
+                        }
+                    }"""
+                )
+                assert toast_check["itemRole"] is None
+                assert toast_check["announced"] == "Alterações salvas"
 
                 # Guardrail showInlineFeedback em nó sem atributos ARIA
                 guardrail = page.evaluate(
@@ -732,3 +796,690 @@ def test_regioes_live_no_dom_real_via_playwright():
         servidor.shutdown()
         servidor.server_close()
         thread.join(timeout=2)
+
+
+def test_index_html_expoe_novas_regioes_live_e_alertas():
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    expected = {
+        "connection-status-live": "status",
+        "setup-summary": "status",
+        "error-container": "alert",
+        "ai-warning-box": "alert",
+        "pack-save-status": "status",
+        "settings-dirty-summary": "status",
+        "settings-restart-notice": "status",
+    }
+    for element_id, expected_role in expected.items():
+        tag = _extract_tag_by_id(html, element_id)
+        assert f'role="{expected_role}"' in tag, f'#{element_id} deve declarar role="{expected_role}": {tag}'
+        assert 'aria-atomic="true"' in tag, f'#{element_id} deve declarar aria-atomic="true": {tag}'
+
+
+def test_modulos_js_declaram_regioes_live_em_templates_dinamicos():
+    transcript_edit_js = (STATIC_DIR / "js" / "transcript_edit.js").read_text(encoding="utf-8")
+    assert 'data-role="msg" role="status" aria-atomic="true"' in transcript_edit_js
+
+    obs_js = (STATIC_DIR / "obs.js").read_text(encoding="utf-8")
+    assert '<div id="obs-running-warn" class="obs-warn" role="alert" aria-atomic="true"' in obs_js
+    assert '<p id="obs-mode-warn" class="obs-warn" role="status" aria-atomic="true"' in obs_js
+    assert '<div id="obs-diff" class="obs-diff" role="status" aria-atomic="true">' in obs_js
+
+    updater_js = (STATIC_DIR / "updater.js").read_text(encoding="utf-8")
+    assert 'banner.setAttribute("role", "status");' in updater_js
+    assert 'banner.setAttribute("aria-atomic", "true");' in updater_js
+    assert '<p id="upd-summary" class="upd-summary" role="status" aria-atomic="true"></p>' in updater_js
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node ausente")
+def test_reveal_live_region_atraso_de_quadro_e_cancelamento():
+    utils_js = (STATIC_DIR / "js" / "utils.js").read_text(encoding="utf-8")
+    script = (
+        f"const UTILS_SRC = {json.dumps(utils_js)};\n"
+        + r"""
+const vm = require("vm");
+const assert = require("assert");
+
+class FakeEl {
+    constructor(id, { hidden = false, display = "" } = {}) {
+        this.id = id;
+        this.hidden = hidden;
+        this.style = { display };
+        this.textContent = "";
+        this.attrs = {};
+    }
+    getAttribute(k) { return Object.hasOwn(this.attrs, k) ? this.attrs[k] : null; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    removeAttribute(k) { delete this.attrs[k]; }
+}
+
+const rafQueue = [];
+const sandbox = {
+    console,
+    WeakMap,
+    Set,
+    String,
+    Boolean,
+    Object,
+    Array,
+    requestAnimationFrame(fn) { rafQueue.push(fn); return rafQueue.length; },
+    document: { getElementById: () => null },
+    window: {},
+};
+vm.runInNewContext(UTILS_SRC, sandbox);
+
+// 1. Modo display: none -> block com callback de escrita e limpeza
+const box = new FakeEl("err-box", { display: "none" });
+let rendered = "antigo";
+sandbox.revealLiveRegion(box, () => { rendered = "Falha no FFmpeg"; }, {
+    role: "alert",
+    hideMode: "display",
+    display: "block",
+    clear: () => { rendered = ""; },
+});
+assert.strictEqual(box.getAttribute("role"), "alert");
+assert.strictEqual(box.getAttribute("aria-atomic"), "true");
+assert.strictEqual(box.style.display, "block");
+assert.strictEqual(rendered, "", "Conteúdo deve ficar limpo até o próximo quadro");
+assert.strictEqual(rafQueue.length, 1);
+
+rafQueue.shift()();
+assert.strictEqual(rendered, "Falha no FFmpeg");
+
+// 2. Ocultar antes do rAF cancela anúncio obsoleto
+const race = new FakeEl("race-box", { hidden: true });
+sandbox.revealLiveRegion(race, "Salvando...", { role: "status" });
+assert.strictEqual(race.hidden, false);
+assert.strictEqual(race.textContent, "");
+sandbox.revealLiveRegion(race, "", { role: "status" });
+while (rafQueue.length) rafQueue.shift()();
+assert.strictEqual(race.hidden, true);
+assert.strictEqual(race.textContent, "");
+
+console.log(JSON.stringify({ ok: true }));
+"""
+    )
+    out = _run_node_json(script)
+    assert out["ok"] is True
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node ausente")
+def test_show_toast_sem_role_status_duplicado_usa_apenas_announce_status():
+    utils_js = (STATIC_DIR / "js" / "utils.js").read_text(encoding="utf-8")
+    script = (
+        f"const UTILS_SRC = {json.dumps(utils_js)};\n"
+        + r"""
+const vm = require("vm");
+const assert = require("assert");
+
+class FakeNode {
+    constructor(tag, id = "") {
+        this.tagName = tag.toUpperCase();
+        this.id = id;
+        this.className = "";
+        this.dataset = {};
+        this.style = {};
+        this.attrs = {};
+        this.children = [];
+        this._text = "";
+        this.classList = {
+            contains: (c) => this.className.split(/\s+/).includes(c),
+            add: (c) => { if (!this.classList.contains(c)) this.className = `${this.className} ${c}`.trim(); },
+            remove: (c) => { this.className = this.className.split(/\s+/).filter(x => x !== c).join(" "); },
+        };
+    }
+    get textContent() { return this._text; }
+    set textContent(v) { this._text = String(v ?? ""); }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    getAttribute(k) { return Object.hasOwn(this.attrs, k) ? this.attrs[k] : null; }
+    removeAttribute(k) { delete this.attrs[k]; }
+    appendChild(child) { this.children.push(child); return child; }
+    addEventListener() {}
+    querySelectorAll() { return []; }
+    querySelector() { return null; }
+    matches() { return false; }
+    contains() { return false; }
+    getBoundingClientRect() { return { height: 40, width: 200 }; }
+}
+
+const byId = new Map();
+const region = new FakeNode("div", "toast-region");
+const live = new FakeNode("div", "toast-live");
+live.setAttribute("aria-live", "polite");
+live.setAttribute("aria-atomic", "true");
+byId.set("toast-region", region);
+byId.set("toast-live", live);
+
+let liveWrites = 0;
+const origDesc = Object.getOwnPropertyDescriptor(FakeNode.prototype, "textContent");
+Object.defineProperty(live, "textContent", {
+    get() { return origDesc.get.call(this); },
+    set(v) { liveWrites += 1; origDesc.set.call(this, v); },
+});
+
+const sandbox = {
+    console,
+    WeakMap,
+    Set,
+    String,
+    Boolean,
+    Object,
+    Array,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    document: {
+        body: new FakeNode("body"),
+        activeElement: null,
+        getElementById: (id) => byId.get(id) || null,
+        createElement: (tag) => new FakeNode(tag),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+    },
+    window: {},
+};
+vm.runInNewContext(UTILS_SRC, sandbox);
+
+const toast1 = sandbox.showToast("Pacote salvo", { kind: "ok" });
+assert.strictEqual(toast1.getAttribute("role"), null, ".toast-item não deve declarar role='status'");
+assert.strictEqual(liveWrites, 1);
+assert.strictEqual(live.textContent.trim(), "Pacote salvo");
+
+const toast2 = sandbox.showToast("Corte marcado", {
+    kind: "ok",
+    actionLabel: "Ir para corte",
+    onAction: () => {},
+});
+assert.strictEqual(toast2.getAttribute("role"), null);
+assert.strictEqual(liveWrites, 2);
+assert.strictEqual(live.textContent.trim(), "Corte marcado Ações disponíveis.");
+
+console.log(JSON.stringify({ ok: true }));
+"""
+    )
+    out = _run_node_json(script)
+    assert out["ok"] is True
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node ausente")
+def test_connection_status_anuncia_somente_transicoes_de_estado():
+    state_js = (STATIC_DIR / "js" / "state.js").read_text(encoding="utf-8")
+    status_js = (STATIC_DIR / "js" / "status.js").read_text(encoding="utf-8")
+    script = (
+        f"const STATE_SRC = {json.dumps(state_js)};\n"
+        f"const STATUS_SRC = {json.dumps(status_js)};\n"
+        + r"""
+const vm = require("vm");
+const assert = require("assert");
+
+function makeEl(id, display = "") {
+    const classes = new Set();
+    return {
+        id,
+        style: { display },
+        innerText: "",
+        textContent: "",
+        innerHTML: "",
+        classList: {
+            add: (...c) => c.forEach(x => classes.add(x)),
+            remove: (...c) => c.forEach(x => classes.delete(x)),
+            contains: (c) => classes.has(c),
+        },
+    };
+}
+
+const liveAnnouncements = [];
+const liveEl = makeEl("connection-status-live");
+let liveText = "";
+Object.defineProperty(liveEl, "textContent", {
+    get() { return liveText; },
+    set(v) { liveText = String(v ?? ""); liveAnnouncements.push(liveText); },
+});
+
+const elements = {
+    "btn-normalize-batch": makeEl("btn-normalize-batch"),
+    "batch-audio-status": makeEl("batch-audio-status", "none"),
+    "connection-status": makeEl("connection-status"),
+    "connection-status-live": liveEl,
+    "server-pulse-dot": makeEl("server-pulse-dot"),
+    "history-count-badge": makeEl("history-count-badge"),
+};
+
+let nextResponse = { active_count: 0, active_jobs: [], total_jobs: 0, batch_audio_active: false };
+let shouldThrow = false;
+
+const sandbox = {
+    console,
+    Math,
+    Boolean,
+    String,
+    Object,
+    Array,
+    Promise,
+    CustomEvent: class CustomEvent { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
+    document: { getElementById: (id) => elements[id] || null },
+    window: { dispatchEvent() {} },
+    escapeHtml: (s) => String(s ?? ""),
+    formatDuration: (s) => `${s || 0}s`,
+    formatEta: (s) => (s ? `${s}s` : ""),
+    loadVideos() {},
+    fetchVideoDetails() {},
+    apiJson: async () => {
+        if (shouldThrow) throw new Error("offline");
+        return nextResponse;
+    },
+};
+
+vm.runInNewContext(STATE_SRC + "\n" + STATUS_SRC, sandbox);
+
+(async () => {
+    // connecting -> ready
+    await sandbox.pollServerStatus();
+    assert.strictEqual(elements["connection-status"].innerText, "Pronto");
+    assert.deepStrictEqual(liveAnnouncements, ["Pronto"]);
+
+    // ready -> ready (não repete)
+    await sandbox.pollServerStatus();
+    assert.deepStrictEqual(liveAnnouncements, ["Pronto"]);
+
+    // ready -> processing (anuncia transição uma vez)
+    nextResponse = {
+        active_count: 1,
+        active_jobs: [{ last_step: "Transcrevendo", elapsed_sec: 10, eta_sec: 60 }],
+        total_jobs: 1,
+        batch_audio_active: false,
+    };
+    await sandbox.pollServerStatus();
+    assert.strictEqual(elements["connection-status"].innerText, "Processando (10s • Restam 60s)");
+    assert.deepStrictEqual(liveAnnouncements, ["Pronto", "Processando"]);
+
+    // processing -> processing com cronômetro/ETA atualizado (atualiza visual, não anuncia)
+    nextResponse = {
+        active_count: 1,
+        active_jobs: [{ last_step: "Transcrevendo", elapsed_sec: 25, eta_sec: 45 }],
+        total_jobs: 1,
+        batch_audio_active: false,
+    };
+    await sandbox.pollServerStatus();
+    assert.strictEqual(elements["connection-status"].innerText, "Processando (25s • Restam 45s)");
+    assert.deepStrictEqual(liveAnnouncements, ["Pronto", "Processando"]);
+
+    // processing -> disconnected (anuncia uma vez)
+    shouldThrow = true;
+    await sandbox.pollServerStatus();
+    assert.strictEqual(elements["connection-status"].innerText, "Desconectado: abra o Banido Studio novamente");
+    assert.deepStrictEqual(liveAnnouncements, [
+        "Pronto",
+        "Processando",
+        "Desconectado: abra o Banido Studio novamente",
+    ]);
+
+    // disconnected -> disconnected (não repete)
+    await sandbox.pollServerStatus();
+    assert.strictEqual(liveAnnouncements.length, 3);
+
+    // disconnected -> ready (anuncia reconexão)
+    shouldThrow = false;
+    nextResponse = { active_count: 0, active_jobs: [], total_jobs: 1, batch_audio_active: false };
+    await sandbox.pollServerStatus();
+    assert.deepStrictEqual(liveAnnouncements, [
+        "Pronto",
+        "Processando",
+        "Desconectado: abra o Banido Studio novamente",
+        "Pronto",
+    ]);
+
+    console.log(JSON.stringify({ ok: true }));
+})().catch(err => {
+    console.error(err);
+    process.exit(1);
+});
+"""
+    )
+    out = _run_node_json(script)
+    assert out["ok"] is True
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node ausente")
+def test_regioes_ocultas_adiam_conteudo_por_um_quadro():
+    utils_js = (STATIC_DIR / "js" / "utils.js").read_text(encoding="utf-8")
+    state_js = (STATIC_DIR / "js" / "state.js").read_text(encoding="utf-8")
+    videos_js = (STATIC_DIR / "js" / "videos.js").read_text(encoding="utf-8")
+    pacote_js = (STATIC_DIR / "pacote.js").read_text(encoding="utf-8")
+    updater_js = (STATIC_DIR / "updater.js").read_text(encoding="utf-8")
+    settings_js = (STATIC_DIR / "js" / "settings.js").read_text(encoding="utf-8")
+    script = (
+        f"const UTILS_SRC = {json.dumps(utils_js)};\n"
+        f"const STATE_SRC = {json.dumps(state_js)};\n"
+        f"const VIDEOS_SRC = {json.dumps(videos_js)};\n"
+        f"const PACOTE_SRC = {json.dumps(pacote_js)};\n"
+        f"const UPDATER_SRC = {json.dumps(updater_js)};\n"
+        f"const SETTINGS_SRC = {json.dumps(settings_js)};\n"
+        + r"""
+const vm = require("vm");
+const assert = require("assert");
+
+class FakeEl {
+    constructor(tag, id = "") {
+        this.tagName = tag.toUpperCase();
+        this.id = id;
+        this.hidden = false;
+        this.disabled = false;
+        this.open = false;
+        this.value = "";
+        this.className = "";
+        this.dataset = {};
+        this.style = { display: "" };
+        this.attrs = {};
+        this.innerText = "";
+        this.textContent = "";
+        this.innerHTML = "";
+        this.children = [];
+        this.listeners = {};
+        this.classList = {
+            add: (...c) => c.forEach(x => { if (!this.className.split(/\s+/).includes(x)) this.className = `${this.className} ${x}`.trim(); }),
+            remove: (...c) => { this.className = this.className.split(/\s+/).filter(x => !c.includes(x)).join(" "); },
+            contains: (c) => this.className.split(/\s+/).includes(c),
+            toggle: (c, on) => {
+                const enable = on === undefined ? !this.classList.contains(c) : Boolean(on);
+                if (enable) this.classList.add(c);
+                else this.classList.remove(c);
+            },
+        };
+    }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    getAttribute(k) { return Object.hasOwn(this.attrs, k) ? this.attrs[k] : null; }
+    removeAttribute(k) { delete this.attrs[k]; }
+    appendChild(child) { this.children.push(child); return child; }
+    insertBefore(child) { this.children.unshift(child); return child; }
+    replaceChildren() { this.children = []; }
+    addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); }
+    querySelector(sel) {
+        if (sel === "strong") return this._strong || null;
+        if (sel.startsWith("#")) return this._bySel?.[sel] || null;
+        return null;
+    }
+    querySelectorAll() { return []; }
+}
+
+// 1. #error-container e #ai-warning-box (videos.js)
+{
+    const rafQueue = [];
+    const els = {};
+    const reg = (id, display = "") => {
+        const el = new FakeEl("div", id);
+        el.style.display = display;
+        els[id] = el;
+        return el;
+    };
+    reg("progress-container", "none");
+    reg("results-container", "none");
+    reg("error-container", "none");
+    reg("btn-start-process");
+    reg("btn-normalize-audio");
+    reg("btn-reanalyze-ai", "none");
+    reg("btn-reset-process", "none");
+    reg("error-title");
+    reg("error-msg");
+    reg("error-todo").hidden = true;
+    reg("error-tech").hidden = true;
+    reg("error-tech-text");
+    reg("error-contextual-actions");
+    reg("btn-retry-now");
+    reg("ai-warning-box", "none");
+    reg("ai-warning-text");
+    reg("games-summary-card", "none");
+    reg("detected-main-game");
+    reg("detected-other-games-wrap", "none");
+    reg("detected-other-games-list");
+
+    const ctx = {
+        console,
+        WeakMap,
+        Set,
+        Map,
+        String,
+        Boolean,
+        Object,
+        Array,
+        Promise,
+        requestAnimationFrame(fn) { rafQueue.push(fn); return rafQueue.length; },
+        document: {
+            getElementById: (id) => els[id] || (els[id] = new FakeEl("div", id)),
+            createElement: (tag) => new FakeEl(tag),
+            querySelector: () => null,
+            querySelectorAll: () => [],
+        },
+        window: {},
+        setConsoleExpanded() {},
+        applyWorkspaceLayoutForStatus() {},
+        revokeAllPreviewUrls() {},
+        renderSpeakers() {},
+        renderChapters() {},
+        renderTopics() {},
+        renderHighlights() {},
+        renderPublishPack() {},
+        setupTranscriptExplorer() {},
+        showGlossarySuggestions() {},
+    };
+    vm.runInNewContext(UTILS_SRC + "\n" + STATE_SRC + "\n" + VIDEOS_SRC, ctx);
+
+    ctx._renderIdleState({
+        id: 1,
+        status: "error",
+        has_video_data: false,
+        progress_msg: "Falha ao abrir arquivo",
+    });
+    assert.strictEqual(els["error-container"].style.display, "block");
+    assert.strictEqual(els["error-title"].innerText, "", "#error-container deve aguardar um quadro antes de escrever");
+    assert.strictEqual(els["error-msg"].innerText, "");
+    assert.strictEqual(rafQueue.length, 1);
+
+    rafQueue.shift()();
+    assert.strictEqual(els["error-title"].innerText, "O processamento falhou:");
+    assert.strictEqual(els["error-msg"].innerText, "Falha ao abrir arquivo");
+
+    // #ai-warning-box ao sair de display: none
+    ctx.renderCompletedVideo({
+        id: 2,
+        status: "completed",
+        data: { ai_warning: "Cota do Gemini excedida." },
+    });
+    assert.strictEqual(els["ai-warning-box"].style.display, "block");
+    assert.strictEqual(els["ai-warning-text"].innerText, "", "#ai-warning-box deve aguardar um quadro");
+    assert.strictEqual(rafQueue.length, 1);
+
+    rafQueue.shift()();
+    assert.strictEqual(els["ai-warning-text"].innerText, "Cota do Gemini excedida.");
+}
+
+// 2. #pack-save-status (pacote.js)
+{
+    const rafQueue = [];
+    const els = {};
+    for (const id of [
+        "pack-save-status", "pack-desc", "pack-tags", "pack-chapters", "pack-title-input",
+        "pack-title-count", "pack-desc-count", "pack-tags-count", "pack-chapters-count",
+        "pack-empty", "btn-pack-save", "btn-pack-reset",
+        "pack-desc-edited", "pack-tags-edited", "pack-chapters-edited",
+    ]) {
+        els[id] = new FakeEl("div", id);
+    }
+    els["pack-save-status"].hidden = true;
+
+    const ctx = {
+        console,
+        WeakMap,
+        Set,
+        Map,
+        String,
+        Boolean,
+        Object,
+        Array,
+        Promise,
+        setTimeout: () => 1,
+        clearTimeout: () => {},
+        requestAnimationFrame(fn) { rafQueue.push(fn); return rafQueue.length; },
+        updateStatusBadge() {},
+        document: {
+            getElementById: (id) => els[id] || null,
+            addEventListener() {},
+            querySelector: () => null,
+            querySelectorAll: () => [],
+        },
+        window: {},
+    };
+    ctx.window = ctx;
+    vm.runInNewContext(UTILS_SRC + "\n" + PACOTE_SRC, ctx);
+
+    ctx.renderPublishPack({
+        youtube_description: "Descrição",
+        youtube_tags_csv: "tag1, tag2",
+        chapters: [],
+    });
+    assert.strictEqual(els["pack-save-status"].hidden, false);
+    assert.strictEqual(els["pack-save-status"].textContent, "", "#pack-save-status deve aguardar um quadro");
+    assert.strictEqual(rafQueue.length, 1);
+
+    rafQueue.shift()();
+    assert.strictEqual(els["pack-save-status"].textContent, "Salvo");
+}
+
+// 3. #upd-banner (updater.js)
+{
+    const rafQueue = [];
+    const main = new FakeEl("main");
+    const footer = new FakeEl("div");
+    const els = {};
+    const bannerStrong = new FakeEl("strong");
+    const bannerDetail = new FakeEl("span", "upd-banner-detail");
+    els["upd-banner-detail"] = bannerDetail;
+    const domReadyFns = [];
+    const timeouts = [];
+
+    const ctx = {
+        console,
+        WeakMap,
+        Set,
+        Map,
+        String,
+        Boolean,
+        Object,
+        Array,
+        Promise,
+        setTimeout: (fn) => { timeouts.push(fn); return timeouts.length; },
+        clearTimeout: () => {},
+        setInterval: () => 1,
+        requestAnimationFrame(fn) { rafQueue.push(fn); return rafQueue.length; },
+        localStorage: { getItem: () => null, setItem() {} },
+        apiJson: async () => ({
+            local: { mode: "installed", version: "1.0.0" },
+            update_available: true,
+            latest_version: "1.1.0",
+            can_apply: true,
+            apply: { state: "idle" },
+        }),
+        document: {
+            body: new FakeEl("body"),
+            readyState: "complete",
+            getElementById: (id) => els[id] || null,
+            createElement: (tag) => {
+                const el = new FakeEl(tag);
+                if (tag === "div") {
+                    el._strong = bannerStrong;
+                    el._bySel = {
+                        "#upd-banner-open": new FakeEl("button"),
+                        "#upd-banner-dismiss": new FakeEl("button"),
+                    };
+                } else if (tag === "dialog") {
+                    el._bySel = {
+                        "#upd-close": new FakeEl("button"),
+                        "#upd-check": new FakeEl("button"),
+                        "#upd-apply": new FakeEl("button"),
+                        "#upd-restart": new FakeEl("button"),
+                    };
+                }
+                const origIdDesc = { value: "" };
+                Object.defineProperty(el, "id", {
+                    get() { return origIdDesc.value; },
+                    set(v) { origIdDesc.value = v; if (v) els[v] = el; },
+                });
+                return el;
+            },
+            querySelector: (sel) => {
+                if (sel === ".main-content") return main;
+                if (sel === ".sidebar-footer") return footer;
+                return null;
+            },
+            querySelectorAll: () => [],
+            addEventListener(ev, fn) { if (ev === "DOMContentLoaded") domReadyFns.push(fn); },
+        },
+        window: {},
+    };
+    ctx.window = ctx;
+    vm.runInNewContext(UTILS_SRC + "\n" + UPDATER_SRC, ctx);
+    domReadyFns.forEach(fn => fn());
+    timeouts.forEach(fn => fn());
+
+    (async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        const banner = els["upd-banner"];
+        assert.ok(banner, "#upd-banner deveria ser criado");
+        assert.strictEqual(banner.getAttribute("role"), "status");
+        assert.strictEqual(banner.getAttribute("aria-atomic"), "true");
+        assert.strictEqual(banner.hidden, false);
+        assert.strictEqual(bannerDetail.textContent, "", "#upd-banner deve aguardar um quadro antes de gravar o texto");
+        assert.strictEqual(rafQueue.length, 1);
+
+        rafQueue.shift()();
+        assert.strictEqual(bannerStrong.textContent, "Nova versão disponível.");
+        assert.strictEqual(bannerDetail.textContent, "Versão 1.1.0 pronta para instalar.");
+
+        // 4. #settings-restart-notice (settings.js)
+        const sRaf = [];
+        const sEls = {
+            "settings-dirty-summary": new FakeEl("p", "settings-dirty-summary"),
+            "settings-restart-notice": new FakeEl("p", "settings-restart-notice"),
+            "btn-discard-settings": new FakeEl("button", "btn-discard-settings"),
+        };
+        sEls["settings-restart-notice"].hidden = true;
+        sEls["settings-restart-notice"].textContent = "Alterações em Pastas e Transcrição exigem reiniciar o programa ao salvar.";
+        const sCtx = {
+            console,
+            WeakMap,
+            Set,
+            String,
+            Boolean,
+            Object,
+            Array,
+            requestAnimationFrame(fn) { sRaf.push(fn); return sRaf.length; },
+            document: {
+                getElementById: (id) => sEls[id] || null,
+                querySelector: () => null,
+                querySelectorAll: () => [],
+            },
+            window: {
+                BanidoEnvSettings: { getDirtyCount: () => 1 },
+            },
+        };
+        vm.runInNewContext(UTILS_SRC + "\n" + SETTINGS_SRC, sCtx);
+        sCtx.updateSettingsDirtyState();
+        assert.strictEqual(sEls["settings-restart-notice"].hidden, false);
+        assert.strictEqual(sEls["settings-restart-notice"].textContent, "", "#settings-restart-notice deve aguardar um quadro");
+        assert.strictEqual(sRaf.length, 1);
+        sRaf.shift()();
+        assert.strictEqual(
+            sEls["settings-restart-notice"].textContent,
+            "Alterações em Pastas e Transcrição exigem reiniciar o programa ao salvar."
+        );
+
+        console.log(JSON.stringify({ ok: true }));
+    })().catch(err => {
+        console.error(err);
+        process.exit(1);
+    });
+}
+"""
+    )
+    out = _run_node_json(script)
+    assert out["ok"] is True

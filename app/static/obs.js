@@ -16,9 +16,29 @@
         showInlineFeedback("obs-feedback", message, kind);
     }
 
+    const OBS_RUNNING_WARN_TEXT = "O OBS está aberto. Você pode escolher e ver o que mudaria, mas para aplicar é preciso fechar o OBS. O que aparece aqui é o último estado que o OBS salvou.";
+
     function updateRunningWarn() {
         const warn = $("obs-running-warn");
-        if (warn) warn.hidden = !state?.obs_running;
+        if (!warn) return;
+        const textEl = typeof warn.querySelector === "function" ? warn.querySelector("p") : null;
+        if (typeof revealLiveRegion === "function") {
+            if (state?.obs_running) {
+                revealLiveRegion(warn, () => {
+                    if (textEl) textEl.textContent = OBS_RUNNING_WARN_TEXT;
+                }, {
+                    role: "alert",
+                    clear: () => { if (textEl) textEl.textContent = ""; },
+                });
+            } else {
+                revealLiveRegion(warn, null, {
+                    role: "alert",
+                    clear: () => { if (textEl) textEl.textContent = ""; },
+                });
+            }
+        } else {
+            warn.hidden = !state?.obs_running;
+        }
     }
 
     function tracksText(t) {
@@ -91,11 +111,11 @@
             </tr>`).join("");
         body.innerHTML = `
             <p class="obs-scene">Configuração lida: <code>${escapeHtml(state.scene_name)}</code>${state.profile_name ? ` · Perfil ativo: <code>${escapeHtml(state.profile_name)}</code>` : ""}</p>
-            <div id="obs-running-warn" class="obs-warn"${state.obs_running ? "" : " hidden"}>
+            <div id="obs-running-warn" class="obs-warn" role="alert" aria-atomic="true"${state.obs_running ? "" : " hidden"}>
                 <p>O OBS está aberto. Você pode escolher e ver o que mudaria, mas para aplicar é preciso fechar o OBS. O que aparece aqui é o último estado que o OBS salvou.</p>
                 <button type="button" id="obs-recheck" class="btn-secondary btn-sm">Verificar de novo</button>
             </div>
-            <p id="obs-mode-warn" class="obs-warn"${state.simple_mode_warning ? "" : " hidden"}>${escapeHtml(state.simple_mode_warning || "")}</p>
+            <p id="obs-mode-warn" class="obs-warn" role="status" aria-atomic="true"${state.simple_mode_warning ? "" : " hidden"}>${escapeHtml(state.simple_mode_warning || "")}</p>
             <h4>1. Quantas faixas de áudio gravar</h4>
             <div class="obs-layouts">${layouts}</div>
             <h4>2. O que é cada fonte de áudio</h4>
@@ -107,7 +127,7 @@
             <label class="check-row"><input type="checkbox" id="obs-filters" checked>
                 <span>Acrescentar compressor e limitador no seu microfone e no Discord (recomendado). Filtros que você já tem são mantidos.</span></label>
             <h4>O que vai mudar</h4>
-            <div id="obs-diff" class="obs-diff">Calculando...</div>`;
+            <div id="obs-diff" class="obs-diff" role="status" aria-atomic="true">Calculando...</div>`;
         const recheckBtn = $("obs-recheck");
         if (recheckBtn) recheckBtn.addEventListener("click", recheckObs);
         schedulePreview(false);
@@ -141,8 +161,13 @@
             });
             const modeWarn = $("obs-mode-warn");
             if (modeWarn) {
-                modeWarn.textContent = res.simple_mode_warning || "";
-                modeWarn.hidden = !res.simple_mode_warning;
+                const modeMsg = res.simple_mode_warning || "";
+                if (typeof revealLiveRegion === "function") {
+                    revealLiveRegion(modeWarn, modeMsg, { role: "status" });
+                } else {
+                    modeWarn.textContent = modeMsg;
+                    modeWarn.hidden = !modeMsg;
+                }
             }
             const box = $("obs-diff");
             if (!res.diff.length) {

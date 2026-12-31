@@ -1,5 +1,19 @@
 let statusPollInFlight = null;
 let batchStatusRenderSeq = 0;
+let lastConnectionState = "connecting";
+
+function _updateConnectionStatus(statusText, nextState, displayText, announceText) {
+    if (statusText) {
+        statusText.innerText = displayText;
+    }
+    if (nextState !== lastConnectionState) {
+        lastConnectionState = nextState;
+        const liveEl = document.getElementById("connection-status-live");
+        if (liveEl) {
+            liveEl.textContent = announceText;
+        }
+    }
+}
 
 function pollServerStatus() {
     if (statusPollInFlight) return statusPollInFlight;
@@ -86,11 +100,16 @@ function pollServerStatus() {
                 }
                 if (statusText) {
                     statusText.style.color = "var(--accent-gold)";
-                    const jStep = j.last_step || "";
-                    const jEta = !jStep.startsWith("⏸️ Pausado") && typeof formatEta === "function" ? formatEta(j.eta_sec) : "";
-                    const jEtaSuffix = jEta ? ` • Restam ${jEta}` : "";
-                    statusText.innerText = `Processando (${formatDuration(j.elapsed_sec)}${jEtaSuffix})`;
                 }
+                const jStep = j.last_step || "";
+                const jEta = !jStep.startsWith("⏸️ Pausado") && typeof formatEta === "function" ? formatEta(j.eta_sec) : "";
+                const jEtaSuffix = jEta ? ` • Restam ${jEta}` : "";
+                _updateConnectionStatus(
+                    statusText,
+                    "processing",
+                    `Processando (${formatDuration(j.elapsed_sec)}${jEtaSuffix})`,
+                    "Processando"
+                );
             } else {
                 if (pulseDot) {
                     pulseDot.style.backgroundColor = "var(--success)";
@@ -98,8 +117,8 @@ function pollServerStatus() {
                 }
                 if (statusText) {
                     statusText.style.color = "var(--text-secondary)";
-                    statusText.innerText = "Pronto";
                 }
+                _updateConnectionStatus(statusText, "ready", "Pronto", "Pronto");
             }
 
             if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
@@ -112,8 +131,13 @@ function pollServerStatus() {
             }
             if (statusText) {
                 statusText.style.color = "var(--danger)";
-                statusText.innerText = "Desconectado: abra o Banido Studio novamente";
             }
+            _updateConnectionStatus(
+                statusText,
+                "disconnected",
+                "Desconectado: abra o Banido Studio novamente",
+                "Desconectado: abra o Banido Studio novamente"
+            );
         } finally {
             statusPollInFlight = null;
         }

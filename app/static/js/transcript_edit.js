@@ -274,7 +274,7 @@ function startTranscriptEdit(row, seg, idx) {
             <button type="button" class="btn-secondary btn-sm" data-act="cancel">Cancelar</button>
             ${edit ? '<button type="button" class="btn-secondary btn-sm" data-act="undo">Voltar ao original</button>' : ""}
         </div>
-        <small class="field-hint" data-role="msg"></small>`;
+        <small class="field-hint" data-role="msg" role="status" aria-atomic="true"></small>`;
     const speakerSelect = box.querySelector(".transcript-edit-speaker");
     if (speakerSelect) {
         const speakerOptions = getTranscriptSpeakerOptions(currentSpeaker);
