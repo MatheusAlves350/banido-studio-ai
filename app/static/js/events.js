@@ -69,6 +69,121 @@ function _setupSidebarToggle() {
     }
 }
 
+function _setupSidebarToolsMenu() {
+    const btn = document.getElementById("btn-sidebar-tools");
+    const menu = document.getElementById("sidebar-tools-menu");
+    if (!btn || !menu) return;
+
+    const hasNativePopover = typeof supportsPopover === "function"
+        ? supportsPopover()
+        : (typeof HTMLElement !== "undefined" && Object.hasOwn(HTMLElement.prototype, "popover"));
+
+    const isMenuOpen = () => {
+        if (hasNativePopover && typeof menu.matches === "function") {
+            try {
+                return menu.matches(":popover-open");
+            } catch (_) { /* fallback para classe .is-open */ }
+        }
+        return menu.classList.contains("is-open");
+    };
+
+    const positionMenu = () => {
+        if (typeof btn.getBoundingClientRect !== "function" || typeof window === "undefined") return;
+        const rect = btn.getBoundingClientRect();
+        if (!rect || (!rect.width && !rect.height)) return;
+        const gap = 6;
+        const menuWidth = menu.offsetWidth || 212;
+        const menuHeight = menu.offsetHeight || 152;
+        const vw = window.innerWidth || 1280;
+        const left = Math.max(8, Math.min(rect.right - menuWidth, vw - menuWidth - 8));
+        const top = Math.max(8, rect.top - menuHeight - gap);
+        menu.style.left = `${Math.round(left)}px`;
+        menu.style.top = `${Math.round(top)}px`;
+        menu.style.right = "auto";
+        menu.style.bottom = "auto";
+    };
+
+    const syncExpanded = (open) => {
+        btn.setAttribute("aria-expanded", open ? "true" : "false");
+        if (open) positionMenu();
+    };
+
+    const closeMenu = ({ restoreFocus = false } = {}) => {
+        if (hasNativePopover && typeof menu.hidePopover === "function") {
+            try {
+                if (isMenuOpen()) menu.hidePopover();
+            } catch (_) { /* popover já fechado */ }
+        } else {
+            menu.classList.remove("is-open");
+            syncExpanded(false);
+        }
+        if (restoreFocus && typeof btn.focus === "function") {
+            btn.focus();
+        }
+    };
+
+    if (typeof menu.addEventListener === "function") {
+        menu.addEventListener("toggle", (e) => {
+            const open = e && typeof e.newState === "string" ? e.newState === "open" : isMenuOpen();
+            syncExpanded(open);
+        });
+        menu.addEventListener("click", (e) => {
+            const target = e && e.target;
+            const item = target && typeof target.closest === "function" ? target.closest('[role="menuitem"]') : null;
+            if (item && !item.disabled) {
+                closeMenu();
+            }
+        });
+        menu.addEventListener("keydown", (e) => {
+            if (!e) return;
+            if (e.key === "Escape" && !hasNativePopover && isMenuOpen()) {
+                e.preventDefault();
+                closeMenu({ restoreFocus: true });
+                return;
+            }
+            if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+            if (typeof menu.querySelectorAll !== "function") return;
+            const items = Array.from(menu.querySelectorAll('[role="menuitem"]')).filter((el) => !el.disabled);
+            if (!items.length) return;
+            e.preventDefault();
+            const currentIdx = items.indexOf(document.activeElement);
+            let nextIdx = 0;
+            if (e.key === "ArrowDown") {
+                nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % items.length;
+            } else if (e.key === "ArrowUp") {
+                nextIdx = currentIdx <= 0 ? items.length - 1 : currentIdx - 1;
+            } else if (e.key === "End") {
+                nextIdx = items.length - 1;
+            }
+            if (typeof items[nextIdx].focus === "function") {
+                items[nextIdx].focus();
+            }
+        });
+    }
+
+    if (!hasNativePopover) {
+        btn.addEventListener("click", () => {
+            const nextOpen = !menu.classList.contains("is-open");
+            menu.classList.toggle("is-open", nextOpen);
+            syncExpanded(nextOpen);
+        });
+        if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+            document.addEventListener("click", (e) => {
+                if (!isMenuOpen()) return;
+                const target = e && e.target;
+                if (btn.contains(target) || menu.contains(target)) return;
+                closeMenu();
+            });
+        }
+    }
+
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        window.addEventListener("resize", () => {
+            if (isMenuOpen()) positionMenu();
+        });
+    }
+}
+
 function _setupVideoSearch() {
     document.getElementById("btn-refresh").addEventListener("click", () => loadVideos(true));
     const videoSearchInput = document.getElementById("video-search");
@@ -250,12 +365,10 @@ function _setupCutAndTranscriptListeners() {
 
 function _setupVoiceListeners() {
     document.getElementById("btn-rebuild-voice-bank")?.addEventListener("click", rebuildVoiceBank);
-    document.getElementById("btn-rebuild-voice-bank-sidebar")?.addEventListener("click", rebuildVoiceBank);
     if (typeof confirmAllSpeakers === "function") {
         document.getElementById("btn-confirm-all-speakers")?.addEventListener("click", confirmAllSpeakers);
     }
     document.getElementById("btn-open-voice-cleanup")?.addEventListener("click", openVoiceCleanupModal);
-    document.getElementById("btn-open-voice-cleanup-sidebar")?.addEventListener("click", openVoiceCleanupModal);
     document.getElementById("btn-close-voice-cleanup")?.addEventListener("click", closeVoiceCleanupModal);
     document.getElementById("btn-refresh-voice-cleanup")?.addEventListener("click", () => refreshVoiceCleanupPreview());
     document.getElementById("btn-execute-voice-cleanup")?.addEventListener("click", executeFriendVoiceCleanup);
@@ -446,8 +559,7 @@ function _setupPublishListeners() {
 function _setupHistoryListeners() {
     // History Modal
     const historyModal = document.getElementById("history-modal");
-    document.getElementById("btn-open-history").addEventListener("click", openHistoryModal);
-    document.getElementById("btn-topbar-history").addEventListener("click", openHistoryModal);
+    document.getElementById("btn-topbar-history")?.addEventListener("click", openHistoryModal);
     document.getElementById("btn-refresh-history").addEventListener("click", () => loadHistoryList(true));
     document.getElementById("btn-close-history").addEventListener("click", () => {
         closeDialog(historyModal);
@@ -516,6 +628,7 @@ function _setupSettingsListeners() {
 
 function setupEventListeners() {
     _setupSidebarToggle();
+    _setupSidebarToolsMenu();
     _setupVideoSearch();
     _setupGameContextListeners();
     _setupCutAndTranscriptListeners();
