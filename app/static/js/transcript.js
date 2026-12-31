@@ -362,15 +362,25 @@ function _parseDownloadFilename(disposition, fallbackName) {
 async function downloadTranscriptFile(format = "srt") {
     const currentVideoId = typeof activeVideoId !== "undefined" ? activeVideoId : null;
     if (!currentVideoId) return;
-    const fmt = format === "txt" ? "txt" : "srt";
-    const btn = document.getElementById(fmt === "txt" ? "btn-download-txt" : "btn-download-srt");
+    const fmt = format === "txt" || format === "vtt" ? format : "srt";
+    const btnId = fmt === "txt" ? "btn-download-txt" : fmt === "vtt" ? "btn-download-vtt" : "btn-download-srt";
+    const btn = document.getElementById(btnId);
     const origText = btn ? btn.textContent : "";
+    const speakersEl = document.getElementById("transcript-export-speakers");
+    const timestampsEl = document.getElementById("transcript-export-timestamps");
+    const includeSpeakers = speakersEl ? speakersEl.checked : true;
+    const includeTimestamps = timestampsEl ? timestampsEl.checked : true;
+    const params = new URLSearchParams({
+        format: fmt,
+        include_speakers: includeSpeakers ? "true" : "false",
+        include_timestamps: includeTimestamps ? "true" : "false",
+    });
     if (btn) {
         btn.disabled = true;
         btn.textContent = "Baixando...";
     }
     try {
-        const res = await fetch(`/api/video/${currentVideoId}/transcript/download?format=${fmt}`);
+        const res = await fetch(`/api/video/${currentVideoId}/transcript/download?${params.toString()}`);
         if (!res.ok) {
             const err = await res.json().catch(() => ({}));
             throw new Error(err.detail || (typeof formatHttpStatus === "function" ? formatHttpStatus(res.status) : "Não foi possível concluir o pedido."));

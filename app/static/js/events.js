@@ -237,6 +237,11 @@ function _setupCutAndTranscriptListeners() {
             downloadTranscriptFile("srt");
         }
     });
+    document.getElementById("btn-download-vtt")?.addEventListener("click", () => {
+        if (typeof downloadTranscriptFile === "function") {
+            downloadTranscriptFile("vtt");
+        }
+    });
     document.getElementById("btn-download-txt")?.addEventListener("click", () => {
         if (typeof downloadTranscriptFile === "function") {
             downloadTranscriptFile("txt");

@@ -578,8 +578,21 @@
                                         </div>
                                     </div>
                                     <div class="transcript-export-actions">
-                                        <button type="button" id="btn-download-srt" class="btn-secondary btn-sm">Baixar .srt</button>
-                                        <button type="button" id="btn-download-txt" class="btn-secondary btn-sm">Baixar .txt</button>
+                                        <div class="transcript-export-options">
+                                            <label class="check-row transcript-export-option" for="transcript-export-speakers">
+                                                <input type="checkbox" id="transcript-export-speakers" checked>
+                                                <span>Com locutor</span>
+                                            </label>
+                                            <label class="check-row transcript-export-option" for="transcript-export-timestamps">
+                                                <input type="checkbox" id="transcript-export-timestamps" checked>
+                                                <span>Com horários no .txt</span>
+                                            </label>
+                                        </div>
+                                        <div class="transcript-export-buttons">
+                                            <button type="button" id="btn-download-srt" class="btn-secondary btn-sm">Baixar .srt</button>
+                                            <button type="button" id="btn-download-vtt" class="btn-secondary btn-sm">Baixar .vtt</button>
+                                            <button type="button" id="btn-download-txt" class="btn-secondary btn-sm">Baixar .txt</button>
+                                        </div>
                                     </div>
                                 </div>
                                 <p class="section-desc">Ache aquela frase ou piada, ouça o trecho na hora e corrija texto ou quem falou: o arquivo .srt ao lado do vídeo é refeito e dá para desfazer.</p>
