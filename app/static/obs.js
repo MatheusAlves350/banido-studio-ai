@@ -262,8 +262,22 @@
     }
 
     function addOpenButton() {
+        if ($("btn-open-obs")) return;
+        const slot = $("sidebar-tool-slot-obs") || $("sidebar-tools-menu");
+        if (slot) {
+            const btn = document.createElement("button");
+            btn.id = "btn-open-obs";
+            btn.type = "button";
+            btn.className = "sidebar-tool-item";
+            btn.setAttribute("role", "menuitem");
+            btn.textContent = "Conferir o OBS";
+            btn.title = "Ver e ajustar as faixas de áudio do OBS, sem mexer em nada até você confirmar";
+            btn.addEventListener("click", open);
+            slot.appendChild(btn);
+            return;
+        }
         const host = $("btn-open-fila") || $("btn-open-history");
-        if (!host || $("btn-open-obs")) return;
+        if (!host) return;
         const btn = document.createElement("button");
         btn.id = "btn-open-obs";
         btn.type = "button";

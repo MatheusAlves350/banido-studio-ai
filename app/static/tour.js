@@ -184,10 +184,11 @@
         }
         if (marcarVisto) gravarLS(K_TOUR, "1");
         if (focoEstavaNoCard && !haModalAberto()) {
-            const alvoFoco = (destinoFoco && destinoFoco.isConnected && visivel(destinoFoco) && typeof destinoFoco.focus === "function")
-                ? destinoFoco
-                : $("btn-tour-de-novo");
-            if (alvoFoco && alvoFoco.isConnected && visivel(alvoFoco) && typeof alvoFoco.focus === "function") {
+            const candidatos = [destinoFoco, $("btn-tour-de-novo"), $("btn-sidebar-tools")];
+            const alvoFoco = candidatos.find(
+                el => el && el.isConnected && visivel(el) && typeof el.focus === "function"
+            );
+            if (alvoFoco) {
                 alvoFoco.focus();
             }
         }
@@ -328,8 +329,22 @@
     }
 
     function botaoReabrir() {
+        if ($("btn-tour-de-novo")) return;
+        const slot = $("sidebar-tool-slot-tour") || $("sidebar-tools-menu");
+        if (slot) {
+            const btn = document.createElement("button");
+            btn.id = "btn-tour-de-novo";
+            btn.type = "button";
+            btn.className = "sidebar-tool-item";
+            btn.setAttribute("role", "menuitem");
+            btn.textContent = TEXTOS.reabrir;
+            btn.addEventListener("click", reiniciar);
+            slot.appendChild(btn);
+            sincronizarBotaoReabrir();
+            return;
+        }
         const host = $("btn-open-obs") || $("btn-open-fila") || $("btn-open-history");
-        if (!host || $("btn-tour-de-novo")) return;
+        if (!host) return;
         const btn = document.createElement("button");
         btn.id = "btn-tour-de-novo";
         btn.type = "button";
@@ -351,8 +366,7 @@
             e.preventDefault();
             fecharTour(true);
         });
-        // Espera os outros botões da barra lateral existirem antes de acrescentar o seu.
-        setTimeout(botaoReabrir, 0);
+        botaoReabrir();
 
         const obsConfig = { attributes: true, attributeFilter: ["style", "hidden", "class"] };
         const obs = new MutationObserver((records) => {

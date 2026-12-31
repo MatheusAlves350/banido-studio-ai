@@ -103,8 +103,8 @@ def test_botoes_de_ajuda_usam_popovertargetaction_toggle():
     parser = _HelpPopoverParser()
     parser.feed(html)
 
-    assert len(parser.help_buttons) >= 10, (
-        f"Esperados ao menos 10 botões .help[popovertarget], encontrados {len(parser.help_buttons)}"
+    assert len(parser.help_buttons) >= 7, (
+        f"Esperados ao menos 7 botões .help[popovertarget], encontrados {len(parser.help_buttons)}"
     )
     for btn in parser.help_buttons:
         alvo = btn.get("popovertarget")

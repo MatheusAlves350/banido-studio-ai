@@ -554,18 +554,90 @@ button[aria-busy="true"]:disabled {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 12px 16px 16px;
+    padding: 10px 14px 12px;
     border-top: 1px solid var(--line-soft);
 }
+.sidebar-footer-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+}
 .btn-settings { width: 100%; text-align: left; background: transparent; font-weight: 500; }
-.sidebar-batch { font-size: 0.78125rem; color: var(--muted); }
-.sidebar-batch summary { cursor: pointer; padding: 6px 2px; }
-.sidebar-batch p { margin: 2px 0 8px; font-size: 0.75rem; color: var(--faint); }
+.sidebar-footer-actions .btn-settings {
+    padding: 6px 10px;
+    font-size: 0.78125rem;
+    text-align: center;
+    white-space: nowrap;
+}
+#btn-sidebar-tools[aria-expanded="true"] {
+    border-color: var(--accent);
+    background: var(--panel-2);
+    color: var(--text);
+}
+.sidebar-footer-version {
+    width: 100%;
+}
+.sidebar-tools-menu {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    min-width: 212px;
+    max-width: min(260px, calc(100vw - 16px));
+    padding: 4px;
+    background: var(--panel);
+    border: 1px solid var(--line-control);
+    border-radius: var(--r-ctrl);
+    box-shadow: 0 10px 28px color-mix(in oklab, black 42%, transparent);
+    color: var(--text);
+    z-index: 3000;
+}
+.sidebar-tools-menu[popover]:not(:popover-open):not(.\:popover-open):not(.is-open) {
+    display: none;
+}
+.sidebar-tools-menu:is(:popover-open, .\:popover-open, .is-open) {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+@supports not selector(:popover-open) {
+    .sidebar-tools-menu[popover]:not(.\:popover-open):not(.is-open) {
+        display: none;
+    }
+}
+.sidebar-tool-slot {
+    display: contents;
+}
+.sidebar-tool-item {
+    display: block;
+    width: 100%;
+    padding: 7px 10px;
+    border: 1px solid transparent;
+    border-radius: calc(var(--r-ctrl) - 2px);
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 0.78125rem;
+    font-weight: 500;
+    line-height: 1.3;
+    text-align: left;
+    cursor: pointer;
+}
+.sidebar-tool-item:hover:not(:disabled),
+.sidebar-tool-item:focus-visible {
+    background: var(--panel-2);
+    color: var(--text);
+}
+.sidebar-tool-item.is-error {
+    color: var(--err);
+}
+.sidebar-tool-item.is-ok {
+    color: var(--text);
+}
 .batch-status {
-    margin-top: 6px;
+    margin: 2px 4px 4px;
     padding: 6px 8px;
     border-left: 3px solid var(--accent);
-    background: var(--panel);
+    background: var(--panel-2);
     color: var(--text);
     font-size: 0.75rem;
     font-variant-numeric: tabular-nums;
@@ -587,6 +659,7 @@ button[aria-busy="true"]:disabled {
 .active-video-info h2 { font-size: 1.125rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .active-video-meta { display: flex; align-items: center; gap: 8px; margin-top: 3px; font-size: 0.78125rem; color: var(--muted); flex-wrap: wrap; }
 .topbar-right { display: flex; align-items: center; gap: 14px; flex-shrink: 0; }
+.topbar-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .status-indicator { display: flex; align-items: center; gap: 7px; font-size: 0.78125rem; color: var(--muted); }
 #connection-status { font-variant-numeric: tabular-nums; }
 .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
@@ -2866,6 +2939,19 @@ dialog.tour-card:is(:popover-open, .\:popover-open, [open]) { display: block; }
     .cut-filename-preview {
         color: CanvasText;
         border-top-color: CanvasText;
+    }
+    .sidebar-tools-menu {
+        background: Canvas;
+        color: CanvasText;
+        border-color: CanvasText;
+    }
+    .sidebar-tool-item:hover:not(:disabled),
+    .sidebar-tool-item:focus-visible,
+    #btn-sidebar-tools[aria-expanded="true"] {
+        forced-color-adjust: none;
+        background: Highlight;
+        color: HighlightText;
+        border-color: Highlight;
     }
     button[aria-busy="true"],
     button[aria-busy="true"]:disabled {
