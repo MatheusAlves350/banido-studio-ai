@@ -68,7 +68,7 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: requirements-dev.txt
+          cache-dependency-path: requirements-dev.lock
 
       - uses: actions/setup-node@v4
         with:
@@ -79,9 +79,7 @@ jobs:
           version: "2.6.12"
 
       - name: Install lightweight test & lint dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt
+        run: pip install --require-hashes -r requirements-dev.lock
 
       - name: Type check (mypy, modo brando; ver mypy.ini)
         run: mypy app
@@ -119,7 +117,7 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: requirements-dev.txt
+          cache-dependency-path: requirements-dev.lock
 
       - uses: actions/setup-node@v4
         with:
@@ -127,9 +125,7 @@ jobs:
 
       - name: Install lightweight test dependencies
         shell: pwsh
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt
+        run: pip install --require-hashes -r requirements-dev.lock
 
       - name: Validate PowerShell installer scripts syntax
         shell: pwsh

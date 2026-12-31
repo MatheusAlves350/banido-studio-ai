@@ -29,7 +29,7 @@ O programa é suportado somente no Windows. O CI (`.github/workflows/ci.yml`) ro
 - **Proteção da branch `main` (`ci-gate`):** o job `ci-gate` (`needs: [lint-and-test, windows-test]`, `if: always()`) exige resultado `success` em todos os jobs obrigatórios e atua como status check único no ruleset `Proteger main` (`id: 28038928`). Ao adicionar qualquer novo job crítico em `.github/workflows/ci.yml`, conecte-o à lista `needs` e à verificação de resultados do `ci-gate` no mesmo PR para que ele passe a bloquear merges automaticamente.
 
 ```bash
-pip install -r requirements-dev.txt
+pip install --require-hashes -r requirements-dev.lock
 export BANIDO_BASE_DIR=/tmp/banido_data BANIDO_OBS_DIR=/tmp/banido_obs BANIDO_TEMP_DIR=/tmp/banido_tmp
 
 mypy app
@@ -40,6 +40,9 @@ ruff check app tests
 ruff format --check app tests                  # formatar localmente: ruff format app tests
 coverage run -m pytest -q -m "not benchmark" && coverage report   # piso: 55%
 ```
+
+- **Atualizar dependências de desenvolvimento (`requirements-dev.lock`):** edite `requirements-dev.txt` e regenere o lockfile universal (Linux + Windows, Python 3.11) com hashes SHA-256 antes de abrir PR:
+  `uv pip compile --universal --python-version 3.11 --generate-hashes requirements-dev.txt -o requirements-dev.lock`
 
 - **Rodar microbenchmarks sob demanda:** `pytest -m benchmark` (executa localmente os benchmarks de tempo de parede excluídos do CI padrão).
 No Windows (equivalente ao `windows-test`), além de `pytest -q --tb=short`, valide a sintaxe dos scripts PowerShell em `installer/` (`Instalar.ps1`, `InstalarSemPerguntas.ps1` e `Desinstalar.ps1`) via `[System.Management.Automation.Language.Parser]::ParseFile(...)`.
