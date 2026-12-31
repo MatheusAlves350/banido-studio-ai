@@ -368,7 +368,35 @@ def export_lossless_highlight(
     name_pattern: str = "padrao",
     group_by_source: bool = False,
     source_info: dict[str, Any] | None = None,
+    remove_silence: bool = False,
+    silence_noise_db: float = -35.0,
+    silence_min_duration: float = 1.0,
+    silence_margin_sec: float = 0.2,
 ) -> dict[str, Any]:
+    if remove_silence:
+        from app.silence_trim import export_highlight_with_silence_trim
+
+        return export_highlight_with_silence_trim(
+            mkv_path=mkv_path,
+            start_sec=start_sec,
+            end_sec=end_sec,
+            clip_title=clip_title,
+            boost_discord=boost_discord,
+            keep_all_tracks=keep_all_tracks,
+            exact_cut=exact_cut,
+            orientation=orientation,
+            container=container,
+            vertical_layout=vertical_layout,
+            cam_corner=cam_corner,
+            name_pattern=name_pattern,
+            group_by_source=group_by_source,
+            source_info=source_info,
+            silence_noise_db=silence_noise_db,
+            silence_min_duration=silence_min_duration,
+            silence_margin_sec=silence_margin_sec,
+            fallback_exporter=export_lossless_highlight,
+        )
+
     orientation = orientation if orientation in VALID_ORIENTATIONS else "16_9"
     container = container if container in VALID_CONTAINERS else "mkv"
     vertical_layout = vertical_layout if vertical_layout in VALID_VERTICAL_LAYOUTS else "center_crop"

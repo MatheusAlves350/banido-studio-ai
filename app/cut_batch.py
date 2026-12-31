@@ -178,12 +178,26 @@ def _run(job: dict[str, Any], mkv_path: Path, options: dict[str, Any], busy_chec
                     name_pattern=str(options.get("name_pattern") or "padrao"),
                     group_by_source=bool(options.get("group_by_source", False)),
                     source_info=source_info,
+                    remove_silence=bool(options.get("remove_silence", False)),
+                    silence_noise_db=float(options.get("silence_noise_db", -35.0)),
+                    silence_min_duration=float(options.get("silence_min_duration", 1.0)),
+                    silence_margin_sec=float(options.get("silence_margin_sec", 0.2)),
                 )
             except Exception as e:
                 res = {"success": False, "error": str(e)}
             if res.get("success"):
                 item["status"] = "done"
-                item["result"] = {k: res.get(k) for k in ("filename", "clip_path", "duration", "verification")}
+                item_result = {k: res.get(k) for k in ("filename", "clip_path", "duration", "verification")}
+                for extra_key in (
+                    "remove_silence",
+                    "silence_removed_sec",
+                    "silence_pauses_removed",
+                    "silence_fallback",
+                    "silence_notice",
+                ):
+                    if extra_key in res:
+                        item_result[extra_key] = res.get(extra_key)
+                item["result"] = item_result
             else:
                 item["status"], item["error"] = "error", str(res.get("error") or "Erro ao exportar corte")
     finally:

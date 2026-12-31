@@ -462,6 +462,22 @@
                                             <button type="button" class="help" popovertarget="help-exact-cut" popovertargetaction="toggle" interestfor="help-exact-cut" aria-label="Mais sobre corte exato no quadro" aria-expanded="false">?</button>
                                             <div id="help-exact-cut" class="help-popover" popover="hint" role="tooltip">Refaz a imagem do corte para começar exatamente no segundo escolhido. Em 16:9, deixar desmarcado mantém a qualidade original sem recodificar (-c:v copy). Em 9:16, o corte exato é aplicado automaticamente.</div>
                                         </div>
+                                        <div class="check-line" id="remove-silence-line">
+                                            <label class="check-row" for="chk-remove-silence">
+                                                <input type="checkbox" id="chk-remove-silence">
+                                                <span>Remover pausas de silêncio</span>
+                                            </label>
+                                            <button type="button" class="help" popovertarget="help-remove-silence" popovertargetaction="toggle" interestfor="help-remove-silence" aria-label="Mais sobre remover pausas de silêncio" aria-expanded="false">?</button>
+                                            <div id="help-remove-silence" class="help-popover" popover="hint" role="tooltip">Remove pausas longas de silêncio mantendo 0,2s de margem antes e depois da fala. Em 16:9 sem corte exato, os trechos ativos são copiados sem perda de qualidade nos quadros-chave. Com Corte exato marcado (ou em 9:16), o vídeo é recodificado em alta qualidade (CRF 16) para emendas precisas no quadro. Use o perfil Conservador se a voz do Discord estiver baixa.</div>
+                                            <div class="silence-profile-field" id="silence-profile-wrap" hidden>
+                                                <label for="select-silence-profile">Perfil:</label>
+                                                <select id="select-silence-profile">
+                                                    <option value="padrao" selected>Padrão (-35 dB, 1,0s)</option>
+                                                    <option value="conservador">Conservador para Discord baixo (-45 dB, 1,5s)</option>
+                                                    <option value="agressivo">Agressivo (-30 dB, 0,6s)</option>
+                                                </select>
+                                            </div>
+                                        </div>
                                     </div>
                                     <div class="cut-filename-preview" id="cut-filename-preview" aria-live="polite"></div>
                                     <span class="field-hint" id="cut-options-hint">Em 16:9 MKV sem corte exato, o vídeo é copiado sem perda de qualidade e pode começar 1 ou 2 segundos antes (no quadro-chave anterior).</span>
