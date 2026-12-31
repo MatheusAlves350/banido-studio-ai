@@ -1,13 +1,14 @@
 """F4: rotas de backup e restauração do banco de vozes e do banco de dados."""
 
 import os
+import sqlite3
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from app import backup, security, updater
+from app import backup, queue_manager, security, updater
 from app.config import SERVER_HOST
 from app.win_fs import safe_replace_windows
 from app.worker_control import (
@@ -36,6 +37,21 @@ def _run(fn, *args):
         return fn(*args)
     except backup.BackupError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except PermissionError:
+        raise HTTPException(
+            status_code=409,
+            detail="Não foi possível concluir a operação porque um arquivo está em uso ou sem permissão de escrita. Feche outros programas que estejam usando a pasta e tente novamente.",
+        )
+    except sqlite3.OperationalError:
+        raise HTTPException(
+            status_code=409,
+            detail="O banco de dados está temporariamente ocupado ou bloqueado. Aguarde alguns instantes e tente novamente.",
+        )
+    except OSError:
+        raise HTTPException(
+            status_code=400,
+            detail="Não foi possível acessar ou gravar os arquivos no disco. Verifique o espaço livre e as permissões da pasta.",
+        )
 
 
 def _can_pick_folder() -> bool:
@@ -104,7 +120,7 @@ async def backup_import(request: Request):
 
 @router.post("/api/backup/restore")
 def backup_restore(req: BackupName):
-    with RESTORE_RWLOCK.write_lock(), PROCESS_LOCK:
+    with RESTORE_RWLOCK.write_lock(), queue_manager.pause_scheduler_for_maintenance(), PROCESS_LOCK:
         reconcile_worker_processes()
         if ACTIVE_PROCESSES:
             raise HTTPException(
