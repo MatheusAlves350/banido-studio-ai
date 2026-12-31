@@ -5,6 +5,7 @@ const CLIP_PREVIEW_EDGE_SEC = 5;         // folga para testar as bordas
 const CLIP_PREVIEW_MAX_SEC = 120;        // limite do servidor por prévia
 const CLIP_PREVIEW_MIN_DURATION_SEC = 1; // duração mínima de um corte
 const CLIP_PREVIEW_SHUTTLE_RATES = [1, 1.5, 2, 4];
+const CLIP_PREVIEW_WAVEFORM_BINS = 240;
 
 function _parsePreviewFps(val) {
     const n = typeof val === "number" ? val : Number.parseFloat(String(val ?? "").trim());
@@ -81,6 +82,9 @@ function _createClipState(opts) {
         closed: false,
         loadSeq: 0,
         activeAbortController: null,
+        waveformAbortController: null,
+        waveformPeaks: [],
+        waveformCleanups: [],
         lastSpeechBoundsKey: "",
         // Modo shuttle (J / K / L): -1 reverso, 0 normal/parado, 1 avançando
         shuttleDir: 0,
@@ -139,12 +143,15 @@ function _buildClipTimeline(ctx) {
     timeline.setAttribute("tabindex", "0");
     timeline.setAttribute("aria-label", "Linha do tempo interativa da pré-visualização");
     ctx.speechLayer = _clipEl("div", "clip-preview-speech-layer");
+    ctx.waveformCanvas = _clipEl("canvas", "clip-preview-waveform");
+    ctx.waveformCanvas.setAttribute("aria-hidden", "true");
+    ctx.waveformCanvas.hidden = true;
     ctx.selectionBand = _clipEl("div", "clip-preview-selection");
     ctx.startHandle = _buildClipHandle("start", "Início do corte", "Arraste para ajustar o início");
     ctx.endHandle = _buildClipHandle("end", "Fim do corte", "Arraste para ajustar o fim");
     ctx.playheadEl = _clipEl("div", "clip-preview-playhead");
     ctx.playheadEl.setAttribute("aria-hidden", "true");
-    timeline.append(ctx.speechLayer, ctx.selectionBand, ctx.startHandle, ctx.endHandle, ctx.playheadEl);
+    timeline.append(ctx.speechLayer, ctx.waveformCanvas, ctx.selectionBand, ctx.startHandle, ctx.endHandle, ctx.playheadEl);
     ctx.timeline = timeline;
     return timeline;
 }
@@ -261,6 +268,139 @@ function _abortClipFetch(ctx) {
     if (ctx.activeAbortController) {
         try { ctx.activeAbortController.abort(); } catch (_) { /* falha ignorada */ }
         ctx.activeAbortController = null;
+    }
+    if (ctx.waveformAbortController) {
+        try { ctx.waveformAbortController.abort(); } catch (_) { /* falha ignorada */ }
+        ctx.waveformAbortController = null;
+    }
+}
+
+function _clearClipWaveform(ctx) {
+    ctx.waveformPeaks = [];
+    if (!ctx.waveformCanvas) return;
+    ctx.waveformCanvas.hidden = true;
+    const g = typeof ctx.waveformCanvas.getContext === "function" ? ctx.waveformCanvas.getContext("2d") : null;
+    if (g && typeof g.clearRect === "function") {
+        g.clearRect(0, 0, ctx.waveformCanvas.width || 0, ctx.waveformCanvas.height || 0);
+    }
+}
+
+function _resolveWaveformColor(canvas) {
+    if (typeof getComputedStyle === "function") {
+        try {
+            const computed = getComputedStyle(canvas);
+            const color = (computed?.color || "").trim();
+            if (color) return color;
+        } catch (_) { /* falha ignorada */ }
+    }
+    return "#9198a1";
+}
+
+function _drawClipWaveform(ctx) {
+    const canvas = ctx.waveformCanvas;
+    const peaks = ctx.waveformPeaks;
+    if (!canvas || !Array.isArray(peaks) || peaks.length === 0) {
+        if (canvas) canvas.hidden = true;
+        return;
+    }
+    canvas.hidden = false;
+    const rect = typeof canvas.getBoundingClientRect === "function"
+        ? canvas.getBoundingClientRect()
+        : { width: 0, height: 0 };
+    const fallbackRect = ctx.timeline && typeof ctx.timeline.getBoundingClientRect === "function"
+        ? ctx.timeline.getBoundingClientRect()
+        : { width: 240, height: 58 };
+    const cssW = rect.width > 0 ? rect.width : (fallbackRect.width > 0 ? fallbackRect.width : 240);
+    const cssH = rect.height > 0 ? rect.height : Math.max(18, (fallbackRect.height || 58) - 18);
+    const rawDpr = (typeof window !== "undefined" && Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0)
+        ? window.devicePixelRatio
+        : 1;
+    const dpr = Math.min(2, rawDpr);
+    const width = Math.max(1, Math.round(cssW * dpr));
+    const height = Math.max(1, Math.round(cssH * dpr));
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    const g = typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
+    if (!g) return;
+    g.clearRect(0, 0, width, height);
+    g.fillStyle = _resolveWaveformColor(canvas);
+    const n = peaks.length;
+    const midY = height / 2;
+    const maxHalfH = Math.max(1, (height - 4 * dpr) / 2);
+    const step = width / n;
+    const barW = Math.max(1, Math.floor(step * 0.6));
+    const minHalfH = Math.max(1, Math.round(dpr));
+    for (let i = 0; i < n; i += 1) {
+        const val = Math.max(0, Math.min(1, Number(peaks[i]) || 0));
+        const halfH = Math.max(minHalfH, val * maxHalfH);
+        const x = Math.round(i * step + (step - barW) / 2);
+        const y = Math.round(midY - halfH);
+        const barH = Math.max(2, Math.round(halfH * 2));
+        g.fillRect(x, y, barW, barH);
+    }
+}
+
+function _bindClipWaveformObservers(ctx) {
+    const redraw = () => {
+        if (!ctx.closed && ctx.waveformPeaks.length > 0) _drawClipWaveform(ctx);
+    };
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        window.addEventListener("resize", redraw);
+        ctx.waveformCleanups.push(() => {
+            if (typeof window.removeEventListener === "function") window.removeEventListener("resize", redraw);
+        });
+    }
+    if (typeof ResizeObserver === "function" && ctx.timeline) {
+        try {
+            const ro = new ResizeObserver(redraw);
+            ro.observe(ctx.timeline);
+            ctx.waveformCleanups.push(() => ro.disconnect());
+        } catch (_) { /* falha ignorada */ }
+    }
+    if (typeof MutationObserver === "function" && typeof document !== "undefined" && document.documentElement) {
+        try {
+            const mo = new MutationObserver(redraw);
+            mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+            ctx.waveformCleanups.push(() => mo.disconnect());
+        } catch (_) { /* falha ignorada */ }
+    }
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+        for (const query of ["(forced-colors: active)", "(prefers-contrast: more)"]) {
+            try {
+                const mq = window.matchMedia(query);
+                if (mq && typeof mq.addEventListener === "function") {
+                    mq.addEventListener("change", redraw);
+                    ctx.waveformCleanups.push(() => mq.removeEventListener("change", redraw));
+                }
+            } catch (_) { /* falha ignorada */ }
+        }
+    }
+}
+
+async function _loadClipWaveform(ctx, a, b, seq, controller) {
+    if (typeof apiJson !== "function") return;
+    const params = new URLSearchParams({
+        start: a.toFixed(2),
+        end: b.toFixed(2),
+        bins: String(CLIP_PREVIEW_WAVEFORM_BINS),
+    });
+    const url = `/api/video/waveform/${ctx.opts.videoId}?${params.toString()}`;
+    const init = { method: "GET" };
+    if (controller) init.signal = controller.signal;
+    try {
+        const data = await apiJson(url, init);
+        if (ctx.closed || seq !== ctx.loadSeq || !ctx.dialog.open) return;
+        if (data?.has_audio && Array.isArray(data.peaks) && data.peaks.length > 0) {
+            ctx.waveformPeaks = data.peaks;
+            _drawClipWaveform(ctx);
+        } else {
+            _clearClipWaveform(ctx);
+        }
+    } catch (_) {
+        if (ctx.closed || seq !== ctx.loadSeq) return;
+        _clearClipWaveform(ctx);
+    } finally {
+        if (ctx.waveformAbortController === controller) ctx.waveformAbortController = null;
     }
 }
 
@@ -436,6 +576,7 @@ function _drawClipHandle(handle, value, [w0, w1], [min, max]) {
 function _drawClipTimeline(ctx, w0, w1) {
     const span = Math.max(1, w1 - w0);
     _drawClipSpeech(ctx, w0, w1);
+    if (ctx.waveformPeaks.length > 0) _drawClipWaveform(ctx);
     const selStart = Math.max(w0, ctx.startSec);
     const selEnd = Math.min(w1, ctx.endSec);
     ctx.selectionBand.hidden = !(selEnd > selStart);
@@ -566,6 +707,10 @@ function _disposeClipPreview(ctx) {
     ctx.closed = true;
     ctx.loadSeq += 1;
     _abortClipFetch(ctx);
+    for (const cleanup of ctx.waveformCleanups) {
+        try { cleanup(); } catch (_) { /* falha ignorada */ }
+    }
+    ctx.waveformCleanups = [];
     _stopClipShuttle(ctx, true);
     ctx.drag.stop();
     try { video.pause(); } catch (_) { /* falha ignorada */ }
@@ -628,13 +773,17 @@ function _limitClipRange(ctx, rawStart, rawEnd) {
 async function _loadClipPreview(ctx, [rawStart, rawEnd]) {
     const seq = ++ctx.loadSeq;
     _abortClipFetch(ctx);
+    _clearClipWaveform(ctx);
     _stopClipShuttle(ctx, true);
     const [a, b] = _limitClipRange(ctx, rawStart, rawEnd);
     ctx.loadBtns.forEach(x => { x.disabled = true; });
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const waveformController = typeof AbortController !== "undefined" ? new AbortController() : null;
     ctx.activeAbortController = controller;
+    ctx.waveformAbortController = waveformController;
     const { baseUrl, streamUrl } = _buildClipPreviewUrls(ctx, a, b);
     const isCurrent = () => !ctx.closed && seq === ctx.loadSeq;
+    _loadClipWaveform(ctx, a, b, seq, waveformController);
 
     try {
         const headerFps = await _requestClipPreview(baseUrl, controller);
@@ -690,6 +839,7 @@ function openClipPreview(opts) {
     _buildClipBody(ctx);
     _buildClipFooter(ctx);
     _bindClipDrag(ctx);
+    _bindClipWaveformObservers(ctx);
 
     ctx.video.addEventListener("loadedmetadata", () => _refreshClip(ctx));
     ctx.video.addEventListener("timeupdate", () => _updateClipPlayhead(ctx));

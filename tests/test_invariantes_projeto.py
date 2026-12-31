@@ -43,6 +43,7 @@ TESTS_DIR = RAIZ / "tests"
 SUBSTITUICOES_ATOMICAS_NAO_MKV: set[tuple[str, str | None]] = {
     ("app/backup.py", "create_backup"),
     ("app/backup.py", "restore_backup"),
+    ("app/clip_preview.py", "_write_waveform_json"),
     ("app/clip_preview.py", "build_preview_proxy"),
     ("app/crash_capture.py", "_atomic_write_text"),
     ("app/first_run.py", "upsert_env"),
