@@ -196,8 +196,9 @@ def test_run_apply_installer_usa_codigo_de_saida_de_atualizacao(tmp_path, monkey
     updater._run_apply_installer(root=tmp_path)
 
     assert updater.UPDATE_EXIT_CODE == 4
+    assert updater.INSTALLER_EXIT_DELAY_SEC == 6.0
     assert launched == [fake_exe]
-    assert scheduled == [(2.5, updater.UPDATE_EXIT_CODE)]
+    assert scheduled == [(updater.INSTALLER_EXIT_DELAY_SEC, updater.UPDATE_EXIT_CODE)]
     assert updater.get_apply_state()["state"] == "done"
     assert updater.is_update_in_progress() is True
 
@@ -464,7 +465,7 @@ def test_start_apply_despacha_instalador_com_python_exe_informado(tmp_path, monk
 
     assert res["started"] is True
     assert launched == [fake_exe]
-    assert scheduled == [(2.5, updater.UPDATE_EXIT_CODE)]
+    assert scheduled == [(updater.INSTALLER_EXIT_DELAY_SEC, updater.UPDATE_EXIT_CODE)]
     assert invalidated == [True]
     assert st["state"] == "done"
     assert st["needs_restart"] is False
