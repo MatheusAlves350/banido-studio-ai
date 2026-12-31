@@ -509,7 +509,7 @@ def test_metadata_search_filters_sort_and_empty_states():
         searchEl.value = "termo que nao existe";
         filterVideos();
         const noMatchKind = list.children[0]?.dataset?.emptyKind || null;
-        const noMatchHasObsPrompt = list.innerHTML.includes("Coloque os arquivos .mkv");
+        const noMatchHasObsPrompt = list.innerHTML.includes("Coloque arquivos .mkv, .mp4, .mov ou .ts");
         const noMatchCount = countEl.textContent;
         const clearBtn = list.querySelector("#btn-clear-sidebar-filters");
         clearBtn.dispatchEvent({ type: "click" });
@@ -517,7 +517,7 @@ def test_metadata_search_filters_sort_and_empty_states():
         const afterClearSearch = searchEl.value;
 
         console.log(JSON.stringify({
-            emptyObsHasPrompt: emptyObsHtml.includes("Coloque os arquivos .mkv"),
+            emptyObsHasPrompt: emptyObsHtml.includes("Coloque arquivos .mkv, .mp4, .mov ou .ts"),
             emptyObsCount,
             initialIds,
             initialCount,

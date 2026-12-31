@@ -187,7 +187,8 @@ def rename_mkv_and_srt(original_mkv_path: Path, title: str, game_name: str = "")
 
     new_stem = _truncate_stem_for_windows_max_path(parent_dir, prefix_date, clean_title, base_name)
 
-    new_mkv_path = parent_dir / f"{new_stem}.mkv"
+    ext = original_mkv_path.suffix or ".mkv"
+    new_mkv_path = parent_dir / f"{new_stem}{ext}"
     if new_mkv_path != original_mkv_path and new_mkv_path.exists():
         new_mkv_path = _unique_path(new_mkv_path)
 
@@ -196,7 +197,7 @@ def rename_mkv_and_srt(original_mkv_path: Path, title: str, game_name: str = "")
             safe_rename_windows(original_mkv_path, new_mkv_path)
             print(f"Vídeo renomeado para: {new_mkv_path.name}")
     except Exception as e:
-        return {"success": False, "error": f"Erro ao renomear MKV: {e}"}
+        return {"success": False, "error": f"Erro ao renomear vídeo: {e}"}
 
     old_srt = original_mkv_path.with_suffix(".srt")
     new_srt = new_mkv_path.with_suffix(".srt")
@@ -684,7 +685,9 @@ def embed_chapters_into_mkv(
         return {"success": False, "error": "Nenhum capítulo ou melhor momento válido para embutir."}
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="banido_chapters_"))
-    mkvpropedit = find_mkvpropedit()
+    source_suffix = mkv_path.suffix or ".mkv"
+    is_mkv_container = source_suffix.lower() == ".mkv"
+    mkvpropedit = find_mkvpropedit() if is_mkv_container else None
     t0 = time.time()
 
     try:
@@ -754,7 +757,7 @@ def embed_chapters_into_mkv(
         meta_path = tmp_dir / "chapters.ffmeta"
         meta_path.write_text("\n".join(meta_lines) + "\n", encoding="utf-8")
 
-        temp_mkv = mkv_path.with_name(f".{mkv_path.stem}.chapters_tmp.mkv")
+        temp_mkv = mkv_path.with_name(f".{mkv_path.stem}.chapters_tmp{source_suffix}")
         cmd = [
             "ffmpeg",
             "-y",

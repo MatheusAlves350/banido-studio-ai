@@ -197,10 +197,16 @@
         }
     }
 
-    function open() {
+    async function open() {
+        if (!info) {
+            await load();
+        }
         buildModal();
-        populateFields(getCtx("setup", "modal"));
+        if (info) {
+            populateFields(getCtx("setup", "modal"));
+        }
         openDialogModal($("setup-modal"));
+        $("setup-obs")?.focus?.();
     }
 
     function close() {
@@ -314,6 +320,11 @@
         }
         return info;
     }
+
+    window.BanidoSetup = {
+        open,
+        close,
+    };
 
     document.addEventListener("DOMContentLoaded", async () => {
         await load();

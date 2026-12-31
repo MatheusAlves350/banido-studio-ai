@@ -10,7 +10,16 @@ from pathlib import Path
 from typing import Any
 
 from app import windows_probe
-from app.config import OBS_RECORDINGS_DIR, TEMP_DIR, MODELS_DIR, VOICE_BANK_DIR, PC_SPECS, WHISPER_MODEL_SIZE
+from app.config import (
+    OBS_RECORDINGS_DIR,
+    TEMP_DIR,
+    MODELS_DIR,
+    VOICE_BANK_DIR,
+    PC_SPECS,
+    WHISPER_MODEL_SIZE,
+    SUPPORTED_VIDEO_EXTENSIONS,
+    iter_supported_video_files,
+)
 
 OK, WARN, ERROR = "ok", "warn", "error"
 
@@ -174,16 +183,19 @@ def _check_obs_folder() -> dict[str, str]:
             action_label="Escolher pasta das gravações",
             technical=f"Pasta configurada: {OBS_RECORDINGS_DIR}",
         )
-    count = sum(1 for _ in OBS_RECORDINGS_DIR.glob("*.mkv"))
+    video_files = iter_supported_video_files(OBS_RECORDINGS_DIR)
+    count = len(video_files)
     if count == 0:
+        formats_label = ", ".join(ext.lstrip(".").upper() for ext in SUPPORTED_VIDEO_EXTENSIONS[:-1])
+        last_format = SUPPORTED_VIDEO_EXTENSIONS[-1].lstrip(".").upper()
         return _item(
             "obs_folder",
             WARN,
             "Nenhuma gravação encontrada na pasta",
-            "Escolha no OBS a pasta de gravações em formato MKV ou selecione outra pasta no programa.",
-            action="open-env-settings",
-            action_label="Escolher pasta das gravações",
-            technical=f"Pasta usada: {OBS_RECORDINGS_DIR}",
+            f"Pasta usada: {OBS_RECORDINGS_DIR}",
+            f"No OBS, em Configurações > Saída > Gravação, escolha {formats_label} ou {last_format} e esta pasta (inclusive subpastas). Ou copie seus arquivos para ela.",
+            action="open-setup-folder",
+            action_label="Escolher pasta",
         )
     plural = "gravação encontrada" if count == 1 else "gravações encontradas"
     return _item("obs_folder", OK, f"{count} {plural}", f"Pasta: {OBS_RECORDINGS_DIR}")
@@ -205,7 +217,7 @@ def _check_disk() -> dict[str, str]:
     tmp_free = _free_gb(TEMP_DIR)
     biggest = 0.0
     try:
-        biggest = max((p.stat().st_size for p in OBS_RECORDINGS_DIR.glob("*.mkv")), default=0) / (1024**3)
+        biggest = max((p.stat().st_size for p in iter_supported_video_files(OBS_RECORDINGS_DIR)), default=0) / (1024**3)
     except Exception:
         pass
     detail = f"Livre no disco das gravações: {_fmt_free_gb(rec_free)}. No disco temporário: {_fmt_free_gb(tmp_free)}."
