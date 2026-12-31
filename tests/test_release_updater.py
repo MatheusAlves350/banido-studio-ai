@@ -245,7 +245,60 @@ def test_launch_installer_nao_suprime_caixas_de_alerta(monkeypatch, tmp_path: Pa
     args, kwargs = chamadas[0]
     assert args == [str(exe), "/SILENT", "/NORESTART", "/ATUALIZACAO=1", f"/SERVERPID={os.getpid()}"]
     assert "/SUPPRESSMSGBOXES" not in args
+    assert not any(a.startswith("/DIR=") for a in args)
     assert kwargs["close_fds"] is True
+
+
+def test_resolve_install_dir_detecta_pai_de_codigo_e_trata_fallbacks(tmp_path: Path):
+    instalacao = tmp_path / "Banido Estúdio Teste"
+    codigo = instalacao / "codigo"
+    codigo.mkdir(parents=True)
+    assert ru.resolve_install_dir(codigo) == instalacao.resolve()
+
+    codigo_maiusculo = tmp_path / "Outra Cópia" / "CODIGO"
+    codigo_maiusculo.mkdir(parents=True)
+    assert ru.resolve_install_dir(codigo_maiusculo) == (tmp_path / "Outra Cópia").resolve()
+
+    sem_codigo = tmp_path / "banido-studio-ai"
+    sem_codigo.mkdir()
+    assert ru.resolve_install_dir(sem_codigo) is None
+
+    raiz_codigo = Path(tmp_path.anchor) / "codigo"
+    assert ru.resolve_install_dir(raiz_codigo) is None
+
+
+def test_launch_installer_passa_dir_com_espacos_e_acentos_sem_barra_final(monkeypatch, tmp_path: Path):
+    chamadas: list[list[str]] = []
+
+    def fake_popen(args, **kwargs):
+        chamadas.append(list(args))
+        return object()
+
+    monkeypatch.setattr(ru.subprocess, "Popen", fake_popen)
+    exe = tmp_path / "BanidoStudio-Setup.exe"
+    install_dir = tmp_path / "Minha Cópia" / "Banido Estúdio"
+    ru.launch_installer(exe, server_pid=4321, install_dir=install_dir)
+
+    assert len(chamadas) == 1
+    args = chamadas[0]
+    dir_arg = f"/DIR={str(install_dir).rstrip(chr(92) + '/')}"
+    assert args == [str(exe), "/SILENT", "/NORESTART", "/ATUALIZACAO=1", "/SERVERPID=4321", dir_arg]
+    assert not dir_arg.endswith(("/", "\\"))
+
+
+def test_launch_installer_ignora_install_dir_apenas_com_barras(monkeypatch, tmp_path: Path):
+    chamadas: list[list[str]] = []
+
+    def fake_popen(args, **kwargs):
+        chamadas.append(list(args))
+        return object()
+
+    monkeypatch.setattr(ru.subprocess, "Popen", fake_popen)
+    exe = tmp_path / "BanidoStudio-Setup.exe"
+    ru.launch_installer(exe, install_dir=Path("/"))
+
+    assert len(chamadas) == 1
+    assert not any(a.startswith("/DIR=") for a in chamadas[0])
 
 
 def test_updater_js_exibe_aviso_progressivo_com_instalacao_log_na_reconexao():

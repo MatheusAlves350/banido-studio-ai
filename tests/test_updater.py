@@ -190,7 +190,11 @@ def test_run_apply_installer_usa_codigo_de_saida_de_atualizacao(tmp_path, monkey
         },
     )
     monkeypatch.setattr(updater.release_updater, "download_installer", lambda *a, **kw: fake_exe)
-    monkeypatch.setattr(updater.release_updater, "launch_installer", lambda exe: launched.append(exe))
+    monkeypatch.setattr(
+        updater.release_updater,
+        "launch_installer",
+        lambda exe, install_dir=None: launched.append(exe),
+    )
     monkeypatch.setattr(updater, "schedule_restart", lambda delay_sec=0.8, code=0: scheduled.append((delay_sec, code)))
 
     updater._run_apply_installer(root=tmp_path)
@@ -333,7 +337,11 @@ def test_run_apply_installer_recusa_abrir_instalador_se_surgir_worker_ativo(tmp_
         return fake_exe
 
     monkeypatch.setattr(updater.release_updater, "download_installer", _download_com_worker_concorrente)
-    monkeypatch.setattr(updater.release_updater, "launch_installer", lambda exe: launched.append(exe))
+    monkeypatch.setattr(
+        updater.release_updater,
+        "launch_installer",
+        lambda exe, install_dir=None: launched.append(exe),
+    )
     monkeypatch.setattr(updater, "schedule_restart", lambda delay_sec=0.8, code=0: scheduled.append((delay_sec, code)))
 
     try:
@@ -455,7 +463,11 @@ def test_start_apply_despacha_instalador_com_python_exe_informado(tmp_path, monk
         },
     )
     monkeypatch.setattr(updater.release_updater, "download_installer", lambda *a, **kw: fake_exe)
-    monkeypatch.setattr(updater.release_updater, "launch_installer", lambda exe: launched.append(exe))
+    monkeypatch.setattr(
+        updater.release_updater,
+        "launch_installer",
+        lambda exe, install_dir=None: launched.append(exe),
+    )
     monkeypatch.setattr(updater, "schedule_restart", lambda delay_sec=0.8, code=0: scheduled.append((delay_sec, code)))
     monkeypatch.setattr(updater, "invalidate_cache", lambda: invalidated.append(True))
 
@@ -506,3 +518,76 @@ def test_run_apply_installer_erro_define_estado_e_invalida_cache(tmp_path, monke
     assert Path(st["log_file"]).exists()
     assert scheduled == []
     assert invalidated == [True]
+
+
+def test_run_apply_installer_repassa_dir_da_instalacao_atual_para_popen(tmp_path, monkeypatch):
+    from app import updater
+
+    install_dir = tmp_path / "Minha Cópia"
+    code_root = install_dir / "codigo"
+    code_root.mkdir(parents=True)
+    fake_exe = tmp_path / "BanidoStudio-Setup.exe"
+    fake_exe.write_bytes(b"MZ")
+    popen_calls: list[list[str]] = []
+
+    monkeypatch.setattr(updater, "LOGS_DIR", tmp_path)
+    monkeypatch.setattr(
+        updater,
+        "check_for_updates",
+        lambda force=False, root=None: {
+            "can_apply": True,
+            "latest_version": "0.2.0",
+            "asset_url": "https://github.com/o/r/releases/download/v0.2.0/BanidoStudio-Setup.exe",
+            "asset_size": 2,
+            "sha256_url": "https://github.com/o/r/releases/download/v0.2.0/BanidoStudio-Setup.exe.sha256",
+        },
+    )
+    monkeypatch.setattr(updater.release_updater, "download_installer", lambda *a, **kw: fake_exe)
+    monkeypatch.setattr(
+        updater.release_updater.subprocess,
+        "Popen",
+        lambda args, **kw: popen_calls.append(list(args)) or SimpleNamespace(pid=1),
+    )
+    monkeypatch.setattr(updater, "schedule_restart", lambda delay_sec=0.8, code=0: None)
+
+    updater._run_apply_installer(root=code_root)
+
+    assert len(popen_calls) == 1
+    expected_dir = str(install_dir.resolve()).rstrip("\\/")
+    assert f"/DIR={expected_dir}" in popen_calls[0]
+    assert not expected_dir.endswith(("/", "\\"))
+
+
+def test_run_apply_installer_omite_dir_quando_root_nao_termina_em_codigo(tmp_path, monkeypatch):
+    from app import updater
+
+    outro_root = tmp_path / "copia_fora_padrao"
+    outro_root.mkdir()
+    fake_exe = tmp_path / "BanidoStudio-Setup.exe"
+    fake_exe.write_bytes(b"MZ")
+    popen_calls: list[list[str]] = []
+
+    monkeypatch.setattr(updater, "LOGS_DIR", tmp_path)
+    monkeypatch.setattr(
+        updater,
+        "check_for_updates",
+        lambda force=False, root=None: {
+            "can_apply": True,
+            "latest_version": "0.2.0",
+            "asset_url": "https://github.com/o/r/releases/download/v0.2.0/BanidoStudio-Setup.exe",
+            "asset_size": 2,
+            "sha256_url": "https://github.com/o/r/releases/download/v0.2.0/BanidoStudio-Setup.exe.sha256",
+        },
+    )
+    monkeypatch.setattr(updater.release_updater, "download_installer", lambda *a, **kw: fake_exe)
+    monkeypatch.setattr(
+        updater.release_updater.subprocess,
+        "Popen",
+        lambda args, **kw: popen_calls.append(list(args)) or SimpleNamespace(pid=1),
+    )
+    monkeypatch.setattr(updater, "schedule_restart", lambda delay_sec=0.8, code=0: None)
+
+    updater._run_apply_installer(root=outro_root)
+
+    assert len(popen_calls) == 1
+    assert not any(arg.startswith("/DIR=") for arg in popen_calls[0])
