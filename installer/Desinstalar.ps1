@@ -104,25 +104,80 @@ function Remover([string]$caminho) {
 
 function LerEnv([string]$arq, [string]$chave) {
     if (-not (Test-Path -LiteralPath $arq)) { return $null }
+    $chaveEsc = [regex]::Escape($chave)
     foreach ($l in (Get-Content -LiteralPath $arq -Encoding UTF8)) {
-        if ($l -match "^\s*$chave\s*=\s*(.*)$") { return $Matches[1].Trim().Trim('"').Trim("'") }
+        if ($l -match "^\s*(?:export\s+)?$chaveEsc\s*=\s*(.*)$") { return $Matches[1].Trim().Trim('"').Trim("'") }
     }
     return $null
 }
 
-function LimparCodigoPreservandoDados([string]$dirAtual, [string]$dirCodigo, [string]$dirDados) {
-    if (-not (Test-Path -LiteralPath $dirAtual)) { return }
-    if (CaminhosIguais $dirDados $dirCodigo) { return }
-    $envProtegido = NormalizarCaminho (Join-Path $dirCodigo '.env')
-    foreach ($item in @(Get-ChildItem -LiteralPath $dirAtual -Force)) {
-        $caminhoItem = NormalizarCaminho $item.FullName
-        if (CaminhosIguais $caminhoItem $envProtegido) { continue }
-        if (CaminhosIguais $caminhoItem $dirDados) { continue }
-        if ($item.PSIsContainer -and (CaminhoDentroDe $dirDados $caminhoItem)) {
-            LimparCodigoPreservandoDados $caminhoItem $dirCodigo $dirDados
+function ObterPastasDadosProtegidas([string]$envFile, [string]$dirCodigo) {
+    $lista = New-Object System.Collections.Generic.List[string]
+    $base = ResolverCaminhoDados (LerEnv $envFile 'BANIDO_BASE_DIR') $dirCodigo
+    if (-not [string]::IsNullOrWhiteSpace($base)) { $lista.Add($base) }
+    foreach ($chave in @('BANIDO_BASE_DIR', 'BANIDO_OBS_DIR', 'BANIDO_CLIPS_DIR', 'BANIDO_VOICE_BANK_DIR', 'BANIDO_MODELS_DIR')) {
+        $valor = LerEnv $envFile $chave
+        if ([string]::IsNullOrWhiteSpace($valor)) { continue }
+        try {
+            $resolvido = ResolverCaminhoDados $valor $dirCodigo
+        } catch {
+            Write-Verbose "Caminho invalido em ${chave}: $($_.Exception.Message)"
             continue
         }
-        Remover $item.FullName
+        if ([string]::IsNullOrWhiteSpace($resolvido)) { continue }
+        $jaExiste = $false
+        foreach ($existente in $lista) {
+            if (CaminhosIguais $existente $resolvido) {
+                $jaExiste = $true
+                break
+            }
+        }
+        if (-not $jaExiste) { $lista.Add($resolvido) }
+    }
+    return @($lista.ToArray())
+}
+
+function RemoverPreservandoCaminhos([string]$caminhoAlvo, [string[]]$caminhosProtegidos) {
+    if (-not (Test-Path -LiteralPath $caminhoAlvo)) { return }
+    $alvoNorm = NormalizarCaminho $caminhoAlvo
+    $protegidosNorm = @()
+    foreach ($p in @($caminhosProtegidos)) {
+        if ([string]::IsNullOrWhiteSpace($p)) { continue }
+        $pNorm = NormalizarCaminho $p
+        if ((CaminhosIguais $alvoNorm $pNorm) -or (CaminhoDentroDe $alvoNorm $pNorm)) { return }
+        $protegidosNorm += $pNorm
+    }
+    $ehAncestral = $false
+    foreach ($pNorm in $protegidosNorm) {
+        if (CaminhoDentroDe $pNorm $alvoNorm) {
+            $ehAncestral = $true
+            break
+        }
+    }
+    if (-not $ehAncestral) {
+        Remover $caminhoAlvo
+        return
+    }
+    if (Test-Path -LiteralPath $caminhoAlvo -PathType Container) {
+        foreach ($item in @(Get-ChildItem -LiteralPath $caminhoAlvo -Force)) {
+            RemoverPreservandoCaminhos $item.FullName $protegidosNorm
+        }
+    }
+}
+
+function LimparCodigoPreservandoDados([string]$dirAtual, [string]$dirCodigo, [string[]]$dirsProtegidos) {
+    if (-not (Test-Path -LiteralPath $dirAtual)) { return }
+    $atualNorm = NormalizarCaminho $dirAtual
+    $envProtegido = NormalizarCaminho (Join-Path $dirCodigo '.env')
+    $protegidos = @($envProtegido)
+    foreach ($p in @($dirsProtegidos)) {
+        if ([string]::IsNullOrWhiteSpace($p)) { continue }
+        $pNorm = NormalizarCaminho $p
+        if ((CaminhosIguais $atualNorm $pNorm) -or (CaminhoDentroDe $atualNorm $pNorm)) { return }
+        $protegidos += $pNorm
+    }
+    foreach ($item in @(Get-ChildItem -LiteralPath $dirAtual -Force)) {
+        RemoverPreservandoCaminhos $item.FullName $protegidos
     }
 }
 
@@ -136,6 +191,10 @@ try {
     $envFile = Join-Path $codigo '.env'
     $dadosBruto = LerEnv $envFile 'BANIDO_BASE_DIR'
     $dados = ResolverCaminhoDados $dadosBruto $codigo
+    $pastasProtegidas = @(ObterPastasDadosProtegidas $envFile $codigo)
+    $pastasExtras = @($pastasProtegidas | Where-Object {
+        (-not (CaminhosIguais $_ $dados)) -and (-not (CaminhoDentroDe $_ $dados))
+    })
     $prefixoInstall = PrefixoDiretorio $InstallDir
 
     $apagarDados = $false
@@ -144,6 +203,9 @@ try {
         Write-Host 'DESINSTALAR O BANIDO STUDIO AI' -ForegroundColor Cyan
         Write-Host "Programa: $InstallDir"
         Write-Host "Seus dados (gravacoes, cortes, banco): $dados"
+        if ($pastasExtras.Count -gt 0) {
+            Write-Host "Outras pastas de dados no .env: $($pastasExtras -join ', ')"
+        }
         $r = Perguntar 'Remover o programa? Seus dados serao MANTIDOS. (S/N) [N]' 'N'
         if ($r -notmatch '^[sSyY]') { Write-Host 'Cancelado. Nada foi alterado.'; exit 0 }
         Write-Host ''
@@ -183,8 +245,12 @@ try {
     }
 
     Write-Host 'Removendo programa...'
-    foreach ($sub in 'runtime', 'tools', 'cache', 'fonte') { Remover (Join-Path $InstallDir $sub) }
-    foreach ($f in 'Banido_Studio.bat', 'instalacao.log') { Remover (Join-Path $InstallDir $f) }
+    foreach ($sub in 'runtime', 'tools', 'cache', 'fonte', 'codigo.bak') {
+        RemoverPreservandoCaminhos (Join-Path $InstallDir $sub) $pastasProtegidas
+    }
+    foreach ($f in 'Banido_Studio.bat', 'instalacao.log') {
+        RemoverPreservandoCaminhos (Join-Path $InstallDir $f) $pastasProtegidas
+    }
 
     if ($apagarDados) {
         if ((EhRaizDeUnidade $dados) -or $dados.Length -lt 8) {
@@ -201,19 +267,42 @@ try {
                 else { Write-Host "    $dados foi mantida porque tem arquivos que nao sao do programa." -ForegroundColor Yellow }
             }
         }
-        if (CaminhosIguais $dados $codigo) { Remover (Join-Path $codigo '.env') }
-        elseif ((CaminhoDentroDe $dados $codigo) -and (Test-Path -LiteralPath $dados)) { LimparCodigoPreservandoDados $codigo $codigo $dados }
-        else { Remover $codigo }
+        $codigoCoincideOuContido = $false
+        $protegidosNoCodigo = @()
+        foreach ($p in $pastasProtegidas) {
+            if ((CaminhosIguais $p $codigo) -or (CaminhoDentroDe $codigo $p)) {
+                $codigoCoincideOuContido = $true
+            } elseif ((CaminhoDentroDe $p $codigo) -and (Test-Path -LiteralPath $p)) {
+                $protegidosNoCodigo += $p
+            }
+        }
+        if ($codigoCoincideOuContido) {
+            Remover (Join-Path $codigo '.env')
+        } elseif ($protegidosNoCodigo.Count -gt 0) {
+            LimparCodigoPreservandoDados $codigo $codigo $protegidosNoCodigo
+        } else {
+            Remover $codigo
+        }
     } else {
-        # Mantem o .env (aponta para a pasta de dados) e a pasta de dados se estiver dentro da instalacao.
+        # Mantem o .env (aponta para as pastas de dados) e todas as pastas de dados se estiverem dentro da instalacao.
         if (Test-Path -LiteralPath $codigo) {
-            if (CaminhosIguais $dados $codigo) {
-                Write-Host "Pasta de dados coincide com $codigo; arquivos em codigo foram preservados." -ForegroundColor Yellow
+            $codigoCoincideComDados = $false
+            foreach ($p in $pastasProtegidas) {
+                if ((CaminhosIguais $p $codigo) -or (CaminhoDentroDe $codigo $p)) {
+                    $codigoCoincideComDados = $true
+                    break
+                }
+            }
+            if ($codigoCoincideComDados) {
+                Write-Host "Pasta de dados coincide com ou contem $codigo; arquivos em codigo foram preservados." -ForegroundColor Yellow
             } else {
-                LimparCodigoPreservandoDados $codigo $codigo $dados
+                LimparCodigoPreservandoDados $codigo $codigo $pastasProtegidas
             }
         }
         Write-Host "Dados mantidos em: $dados" -ForegroundColor Green
+        if ($pastasExtras.Count -gt 0) {
+            Write-Host "Outras pastas mantidas: $($pastasExtras -join ', ')" -ForegroundColor Green
+        }
     }
 
     # Remove a pasta de instalacao se ficou vazia (nunca tenta remover raiz de unidade).
