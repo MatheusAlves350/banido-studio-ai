@@ -799,10 +799,15 @@ try {
     $launcher = Join-Path $InstallDir 'Banido_Studio.bat'
     $bat = @(
         '@echo off',
+        'setlocal',
+        'chcp 65001 >nul',
+        'title Banido Studio AI - 4K 60fps AV1 Pipeline',
         'set "ROOT=%~dp0"',
+        'set "PYTHONUTF8=1"',
         'set "PATH=%ROOT%runtime;%ROOT%runtime\Scripts;%ROOT%runtime\Lib\site-packages\torch\lib;%ROOT%tools\ffmpeg;%ROOT%tools\mkvtoolnix;%PATH%"',
         'set "BANIDO_PYTHON=%ROOT%runtime\python.exe"',
-        'call "%ROOT%codigo\Iniciar_Banido_Studio.bat"'
+        'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%ROOT%codigo\installer\Iniciar.ps1"',
+        'exit /b %errorlevel%'
     )
     Set-Content -Path $launcher -Value $bat -Encoding ASCII
 
