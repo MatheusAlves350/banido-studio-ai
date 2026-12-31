@@ -198,6 +198,10 @@ class FakeElement {
     appendChild(n) { this.children.push(n); return n; }
     prepend(n) { this.children.unshift(n); return n; }
     replaceChildren(...nodes) { this.children = [...nodes]; }
+    contains(node) {
+        if (node === this) return true;
+        return this.children.some(c => typeof c.contains === "function" && c.contains(node));
+    }
     remove() { this.removed = true; }
     addEventListener(type, fn) {
         (this.listeners[type] ||= []).push(fn);
@@ -243,7 +247,11 @@ const sandbox = {
     setInterval,
     clearInterval,
     BANIDO_API_TOKEN: "tok-secret",
-    activeSegments: [],
+    activeSegments: [
+        { start: 3, end: 7, speaker: "", text: "" },
+        { start: 12, end: 15, speaker: "Matheus", text: "Boa jogada!" },
+        { start: 40, end: 42, speaker: "Amigo", text: "Fora da janela" },
+    ],
     formatSecondsToHHMMSS(s) {
         const total = Math.max(0, Math.floor(s));
         const h = String(Math.floor(total / 3600)).padStart(2, "0");
@@ -292,15 +300,62 @@ vm.runInNewContext(CLIP_PREVIEW_SRC, sandbox);
 
     const dialog = body.children[0];
     const video = findAll(dialog, el => el.tagName === "VIDEO")[0];
+    const timeline = findAll(dialog, el => el.className.includes("clip-preview-timeline"))[0];
+    const shortcutsBar = findAll(dialog, el => el.className.includes("clip-preview-shortcuts"))[0];
+    const rangeLabel = findAll(dialog, el => el.className.includes("clip-preview-range"))[0];
     const fpsBadge = findAll(dialog, el => el.className.includes("clip-preview-fps-badge"))[0];
+    const speechReadout = findAll(dialog, el => el.className.includes("clip-preview-speech-readout"))[0];
+    const speechButtons = findAll(dialog, el => el.className.split(/\s+/).includes("clip-preview-speech"));
     const startHandle = findAll(dialog, el => el.className.includes("is-start"))[0];
     const endHandle = findAll(dialog, el => el.className.includes("is-end"))[0];
     const buttons = findAll(dialog, el => el.tagName === "BUTTON");
+    const btnClose = buttons.find(b => b.textContent === "Fechar");
     const btnStartPlusFrame = buttons.filter(b => b.textContent === "+1 quadro")[0];
     const btnTestStart = buttons.find(b => b.textContent.includes("Testar o início"));
     const btnApply = buttons.find(b => b.textContent === "Usar estes tempos");
 
+    assert.strictEqual(timeline.getAttribute("tabindex"), "0");
+    assert.ok((shortcutsBar.getAttribute("aria-label") || "").includes("vídeo ou na linha do tempo"));
     assert.strictEqual(fpsBadge.textContent, "60 fps");
+    assert.ok(speechReadout, "área de leitura da fala deve existir");
+    assert.strictEqual(speechReadout.getAttribute("aria-live"), "polite");
+    assert.strictEqual(speechReadout.textContent, "");
+    assert.strictEqual(speechButtons.length, 2);
+    assert.strictEqual(speechButtons[0].tagName, "BUTTON");
+    assert.strictEqual(speechButtons[0].type, "button");
+    assert.strictEqual(speechButtons[0].getAttribute("aria-label"), "00:00:03 [Discord]");
+    assert.strictEqual(speechButtons[1].tagName, "BUTTON");
+    assert.strictEqual(speechButtons[1].type, "button");
+    assert.strictEqual(speechButtons[1].getAttribute("aria-label"), "00:00:12 [Matheus] Boa jogada!");
+    assert.strictEqual(speechButtons[1].title, "00:00:12 [Matheus] Boa jogada!");
+
+    // Focus and mouseenter update the live readout
+    speechButtons[1].dispatch("focus");
+    assert.strictEqual(speechReadout.textContent, "00:00:12 [Matheus] Boa jogada!");
+    speechButtons[0].dispatch("mouseenter");
+    assert.strictEqual(speechReadout.textContent, "00:00:03 [Discord]");
+
+    // Pointerdown on a speech button must not trigger timeline seek drag
+    video.currentTime = 9;
+    const speechPointerEvt = timeline.dispatch("pointerdown", {
+        button: 0,
+        pointerId: 9,
+        clientX: 250,
+        target: speechButtons[1],
+    });
+    assert.strictEqual(speechPointerEvt.defaultPrevented, undefined);
+    assert.strictEqual(video.currentTime, 9);
+
+    // Click on speech button jumps video to segment start (windowStart=5 -> 12-5=7) and resets shuttle
+    video.playbackRate = 2;
+    speechButtons[1].dispatch("click");
+    assert.strictEqual(video.playbackRate, 1);
+    assert.strictEqual(video.currentTime, 7);
+
+    // Segment starting before windowStart (3 < 5) clamps currentTime to 0
+    speechButtons[0].dispatch("click");
+    assert.strictEqual(video.currentTime, 0);
+
     assert.strictEqual(fetchCalls.length, 1);
     assert.strictEqual(fetchCalls[0].opts.headers.Range, "bytes=0-0");
 
@@ -314,43 +369,94 @@ vm.runInNewContext(CLIP_PREVIEW_SRC, sandbox);
     await new Promise(r => setImmediate(r));
 
     assert.strictEqual(fpsBadge.textContent, "59.94 fps");
+    assert.strictEqual(speechReadout.textContent, "");
     assert.ok(video.src.includes("/api/video/preview/42?start=5.00&end=25.00"));
     assert.ok(video.src.includes("token=tok-secret"));
 
     // +1 quadro steps by 1 / 59.94
     btnStartPlusFrame.dispatch("click");
-    // Keyboard shortcuts: ArrowRight steps 1 frame, Shift+ArrowRight steps 1s
+    // Keyboard shortcuts on video: ArrowRight steps 1 frame, Shift+ArrowRight steps 1s
     video.currentTime = 5;
-    dialog.dispatch("keydown", { key: "ArrowRight" });
+    dialog.dispatch("keydown", { key: "ArrowRight", target: video });
     assert.ok(Math.abs(video.currentTime - (5 + 1 / 59.94)) < 1e-4);
 
-    dialog.dispatch("keydown", { key: "ArrowRight", shiftKey: true });
+    dialog.dispatch("keydown", { key: "ArrowRight", shiftKey: true, target: video });
     assert.ok(Math.abs(video.currentTime - (6 + 1 / 59.94)) < 1e-4);
 
-    // Shuttle L increases playbackRate, K resets playbackRate to 1 and pauses
-    dialog.dispatch("keydown", { key: "l" });
-    dialog.dispatch("keydown", { key: "l" });
+    // Shuttle L increases playbackRate, K resets playbackRate to 1 and pauses, J steps backward
+    dialog.dispatch("keydown", { key: "l", target: video });
+    dialog.dispatch("keydown", { key: "l", target: video });
     assert.strictEqual(video.playbackRate, 1.5);
-    dialog.dispatch("keydown", { key: "k" });
+    dialog.dispatch("keydown", { key: "k", target: video });
     assert.strictEqual(video.playbackRate, 1);
     assert.strictEqual(video.paused, true);
 
-    // Space toggles play/pause and resets playbackRate
-    dialog.dispatch("keydown", { code: "Space", key: " " });
+    const beforeReverse = video.currentTime;
+    dialog.dispatch("keydown", { key: "j", target: video });
+    assert.ok(video.currentTime < beforeReverse);
+    dialog.dispatch("keydown", { key: "k", target: video });
+    assert.strictEqual(video.paused, true);
+
+    // Space toggles play/pause and resets playbackRate when focused on video
+    const spaceOnVideo1 = dialog.dispatch("keydown", { code: "Space", key: " ", target: video });
+    assert.strictEqual(spaceOnVideo1.defaultPrevented, true);
     assert.strictEqual(video.paused, false);
-    dialog.dispatch("keydown", { code: "Space", key: " " });
+    const spaceOnVideo2 = dialog.dispatch("keydown", { code: "Space", key: " ", target: video });
+    assert.strictEqual(spaceOnVideo2.defaultPrevented, true);
     assert.strictEqual(video.paused, true);
 
     // Shortcuts ignored inside text inputs
     const fakeInput = new FakeElement("input");
-    dialog.dispatch("keydown", { key: "i", target: fakeInput });
+    const keyOnInput = dialog.dispatch("keydown", { key: "i", target: fakeInput });
+    assert.strictEqual(Boolean(keyOnInput.defaultPrevented), false);
     assert.strictEqual(video.paused, true);
 
-    // I and O keys mark start/end
+    // Space and character shortcuts must NOT hijack buttons or the dialog container
+    video.currentTime = 8; // windowStart=5 -> abs=13 (would change startSec if handled)
+    for (const nonPlayerTarget of [btnApply, btnClose, dialog]) {
+        const rangeBefore = rangeLabel.textContent;
+        const pausedBefore = video.paused;
+        const spaceEvt = dialog.dispatch("keydown", { code: "Space", key: " ", target: nonPlayerTarget });
+        assert.strictEqual(Boolean(spaceEvt.defaultPrevented), false);
+        assert.strictEqual(video.paused, pausedBefore);
+        assert.strictEqual(rangeLabel.textContent, rangeBefore);
+
+        const markEvt = dialog.dispatch("keydown", { key: "i", target: nonPlayerTarget });
+        assert.strictEqual(Boolean(markEvt.defaultPrevented), false);
+        assert.strictEqual(video.paused, pausedBefore);
+        assert.strictEqual(rangeLabel.textContent, rangeBefore);
+    }
+
+    // I and O keys mark start/end when focused on video
     video.currentTime = 7; // windowStart=5 -> abs=12
-    dialog.dispatch("keydown", { key: "i" });
+    dialog.dispatch("keydown", { key: "i", target: video });
     video.currentTime = 11; // abs=16
-    dialog.dispatch("keydown", { key: "o" });
+    dialog.dispatch("keydown", { key: "o", target: video });
+    assert.strictEqual(startHandle.getAttribute("aria-valuenow"), "12");
+    assert.strictEqual(endHandle.getAttribute("aria-valuenow"), "16");
+
+    // Timeline and its handles continue accepting Space and ArrowLeft/ArrowRight
+    const spaceOnTimeline = dialog.dispatch("keydown", { code: "Space", key: " ", target: timeline });
+    assert.strictEqual(spaceOnTimeline.defaultPrevented, true);
+    assert.strictEqual(video.paused, false);
+    dialog.dispatch("keydown", { code: "Space", key: " ", target: timeline });
+    assert.strictEqual(video.paused, true);
+
+    dialog.dispatch("keydown", { key: "ArrowRight", shiftKey: true, target: startHandle });
+    assert.strictEqual(startHandle.getAttribute("aria-valuenow"), "13");
+    dialog.dispatch("keydown", { key: "ArrowLeft", shiftKey: true, target: startHandle });
+    assert.strictEqual(startHandle.getAttribute("aria-valuenow"), "12");
+    const spaceOnStartHandle = dialog.dispatch("keydown", { code: "Space", key: " ", target: startHandle });
+    assert.strictEqual(spaceOnStartHandle.defaultPrevented, true);
+    assert.strictEqual(video.paused, false);
+
+    dialog.dispatch("keydown", { key: "ArrowRight", shiftKey: true, target: endHandle });
+    assert.strictEqual(endHandle.getAttribute("aria-valuenow"), "17");
+    dialog.dispatch("keydown", { key: "ArrowLeft", shiftKey: true, target: endHandle });
+    assert.strictEqual(endHandle.getAttribute("aria-valuenow"), "16");
+    const spaceOnEndHandle = dialog.dispatch("keydown", { code: "Space", key: " ", target: endHandle });
+    assert.strictEqual(spaceOnEndHandle.defaultPrevented, true);
+    assert.strictEqual(video.paused, true);
 
     // Drag startHandle past endHandle: clamped to endSec - 1 (min 1s duration)
     startHandle.dispatch("pointerdown", { button: 0, pointerId: 1, clientX: 295 });

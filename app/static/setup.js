@@ -57,7 +57,7 @@
 
                 <div class="form-group setup-sep">
                     <label for="setup-host"><strong>Seu nome nas falas</strong></label>
-                    <input type="text" id="setup-host" maxlength="60" placeholder="Ex.: Matheus">
+                    <input type="text" id="setup-host" maxlength="60" placeholder="Ex.: Matheus" autocomplete="${escapeHtml(resolveAutocompleteToken("name"))}">
                     <small>${escapeHtml(SETUP_TEXTS.hostHelp)}</small>
                 </div>
 
@@ -103,7 +103,7 @@
 
                 <div class="form-group">
                     <label for="setup-inline-host">Seu nome nas falas</label>
-                    <input type="text" id="setup-inline-host" maxlength="60" placeholder="Ex.: Matheus">
+                    <input type="text" id="setup-inline-host" maxlength="60" placeholder="Ex.: Matheus" autocomplete="${escapeHtml(resolveAutocompleteToken("name"))}">
                     <small>${escapeHtml(SETUP_TEXTS.hostHelp)}</small>
                 </div>
 

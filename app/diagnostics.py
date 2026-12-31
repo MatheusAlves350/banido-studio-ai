@@ -184,6 +184,82 @@ def sanitize_log_text(
     return "\n".join(out_lines)
 
 
+def has_sensitive_content(
+    text: str,
+    *,
+    strip_transcript_lines: bool = True,
+    redact_filenames: bool = False,
+    literal_secrets: Iterable[str] | None = None,
+) -> bool:
+    """
+    Verifica se `text` ainda contém informação sensível que `sanitize_log_text`
+    removeria ou mascararia, sem realocar ou reescrever a string inteira.
+    """
+    if not text:
+        return False
+
+    segredos_literais = _normalize_literal_secrets(literal_secrets)
+    for segredo in segredos_literais:
+        if segredo != "<REDACTED>" and segredo in text:
+            return True
+
+    if strip_transcript_lines and "[FALA #" in text:
+        pos = 0
+        while True:
+            idx = text.find("[FALA #", pos)
+            if idx == -1:
+                break
+            line_start = text.rfind("\n", 0, idx) + 1
+            line_end = text.find("\n", idx)
+            if line_end == -1:
+                line_end = len(text)
+            if _TRANSCRIPT_LINE_RE.match(text[line_start:line_end].strip()):
+                return True
+            pos = line_end + 1
+
+    for pat, repl in _SECRET_PATTERNS:
+        for match in pat.finditer(text):
+            matched = match.group(0)
+            if "\n" in matched or "\r" in matched:
+                continue
+            if match.expand(repl) != matched:
+                return True
+
+    if _WIN_USER_PATH_RE.search(text) or _POSIX_USER_PATH_RE.search(text):
+        return True
+
+    text_len = len(text)
+    for match in _IPV4_RE.finditer(text):
+        ip = match.group(1)
+        if not _is_valid_ipv4(ip) or ip in ("127.0.0.1", "0.0.0.0"):
+            continue
+        line_start = text.rfind("\n", 0, match.start()) + 1
+        line_end = text.find("\n", match.end())
+        if line_end == -1:
+            line_end = text_len
+        if line_end > line_start and text[line_end - 1] == "\r":
+            line_end -= 1
+        line = text[line_start:line_end]
+        if not _is_version_context(line, match.start() - line_start, match.end() - line_start):
+            return True
+
+    if redact_filenames:
+        for match in _MEDIA_FILENAME_RE.finditer(text):
+            start = match.start()
+            end = match.end()
+            if (
+                start > 0
+                and end < text_len
+                and text[start - 1] == "<"
+                and text[end] == ">"
+                and match.group(0) == f"ARQUIVO.{match.group(1)}"
+            ):
+                continue
+            return True
+
+    return False
+
+
 def _read_tail_file(path_str: str, max_lines: int) -> str:
     p = security.resolve_contained_path(path_str, config.LOGS_DIR)
     if p is None or not p.is_file():

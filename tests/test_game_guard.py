@@ -434,6 +434,9 @@ def test_detect_active_obs_recording_ntfs_sharing_violation_and_release(tmp_path
         )
     )
     monkeypatch.setattr(gg, "os", _OsNT())
+    monkeypatch.delattr(gg.ctypes, "WinDLL", raising=False)
+    monkeypatch.delattr(gg.ctypes, "get_last_error", raising=False)
+    monkeypatch.delattr(gg.ctypes, "set_last_error", raising=False)
     monkeypatch.setattr(gg.ctypes, "windll", fake_windll, raising=False)
 
     # 1. Enquanto o OBS mantém o handle de escrita aberto -> ERROR_SHARING_VIOLATION detecta gravação ativa
@@ -445,7 +448,7 @@ def test_detect_active_obs_recording_ntfs_sharing_violation_and_release(tmp_path
     assert disp == gg.OPEN_EXISTING
     assert closed_handles == []
 
-    # Verifica argtypes/restype configurados nas funções NTFS
+    # Verifica argtypes/restype configurados nas funções NTFS (no fallback sem ctypes.get_last_error)
     assert CreateFileW.restype is ctypes.c_void_p
     assert len(CreateFileW.argtypes) == 7
     assert GetLastError.argtypes == []
@@ -459,6 +462,63 @@ def test_detect_active_obs_recording_ntfs_sharing_violation_and_release(tmp_path
     state["locked"] = False
     assert gg.detect_active_obs_recording(tmp_path, recent_sec=15.0, now=now) is None
     assert closed_handles == [901]
+
+
+def test_detect_active_obs_recording_usa_windll_use_last_error_e_ctypes_get_last_error(tmp_path, monkeypatch):
+    from app import game_guard as gg
+
+    now = time.time()
+    rec = tmp_path / "gravacao_windll.mkv"
+    rec.write_bytes(b"0")
+    os.utime(rec, (now - 600, now - 600))
+
+    events: list[str] = []
+    loaded_dlls: list[tuple[str, bool]] = []
+    k32_get_last_error_called = {"called": False}
+
+    def CreateFileW(path, access, share_mode, sec_attrs, disp, flags, template):
+        events.append("CreateFileW")
+        return gg.INVALID_HANDLE_VALUE
+
+    def GetLastError():
+        # Simula erro da thread sobrescrito pelo runtime (retorna 0 em vez de 32)
+        k32_get_last_error_called["called"] = True
+        return 0
+
+    def GetFileInformationByHandle(handle, info_ptr):
+        return 0
+
+    def CloseHandle(handle):
+        return 1
+
+    fake_kernel32 = SimpleNamespace(
+        CreateFileW=CreateFileW,
+        GetLastError=GetLastError,
+        GetFileInformationByHandle=GetFileInformationByHandle,
+        CloseHandle=CloseHandle,
+    )
+
+    def fake_win_dll(name: str, use_last_error: bool = False):
+        loaded_dlls.append((name, use_last_error))
+        return fake_kernel32
+
+    def fake_set_last_error(code: int) -> None:
+        events.append(f"set_last_error:{code}")
+
+    def fake_get_last_error() -> int:
+        events.append("get_last_error")
+        return gg.ERROR_SHARING_VIOLATION
+
+    monkeypatch.setattr(gg, "os", _OsNT())
+    monkeypatch.setattr(gg.ctypes, "WinDLL", fake_win_dll, raising=False)
+    monkeypatch.setattr(gg.ctypes, "set_last_error", fake_set_last_error, raising=False)
+    monkeypatch.setattr(gg.ctypes, "get_last_error", fake_get_last_error, raising=False)
+    monkeypatch.setattr(gg.ctypes, "windll", None, raising=False)
+
+    assert gg.detect_active_obs_recording(tmp_path, recent_sec=15.0, now=now) == "gravacao_windll.mkv"
+    assert loaded_dlls == [("kernel32", True)]
+    assert events == ["set_last_error:0", "CreateFileW", "get_last_error"]
+    assert k32_get_last_error_called["called"] is False
 
 
 def test_detect_active_obs_recording_ntfs_live_file_info_and_finally_close(tmp_path, monkeypatch):
@@ -491,16 +551,17 @@ def test_detect_active_obs_recording_ntfs_live_file_info_and_finally_close(tmp_p
         closed_handles.append(handle)
         return 1
 
-    fake_windll = SimpleNamespace(
-        kernel32=SimpleNamespace(
-            CreateFileW=CreateFileW,
-            GetLastError=GetLastError,
-            GetFileInformationByHandle=GetFileInformationByHandle,
-            CloseHandle=CloseHandle,
-        )
+    fake_kernel32 = SimpleNamespace(
+        CreateFileW=CreateFileW,
+        GetLastError=GetLastError,
+        GetFileInformationByHandle=GetFileInformationByHandle,
+        CloseHandle=CloseHandle,
     )
     monkeypatch.setattr(gg, "os", _OsNT())
-    monkeypatch.setattr(gg.ctypes, "windll", fake_windll, raising=False)
+    monkeypatch.setattr(gg.ctypes, "WinDLL", lambda name, use_last_error=False: fake_kernel32, raising=False)
+    monkeypatch.setattr(gg.ctypes, "set_last_error", lambda _code: None, raising=False)
+    monkeypatch.setattr(gg.ctypes, "get_last_error", lambda: 0, raising=False)
+    monkeypatch.setattr(gg.ctypes, "windll", None, raising=False)
 
     # Metadados ativos via GetFileInformationByHandle detectam escrita recente mesmo com st_mtime antigo
     assert gg.detect_active_obs_recording(tmp_path, recent_sec=15.0, now=now) == "gravacao_live_info.mp4"

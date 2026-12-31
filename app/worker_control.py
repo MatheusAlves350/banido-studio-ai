@@ -251,18 +251,120 @@ def _run_voice_harvest_subprocess(
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def _compute_voice_batch_timeout(
+    item_count: int,
+    *,
+    base_timeout: int = 240,
+    per_item_sec: int = 60,
+    max_timeout: int = 900,
+) -> int:
+    """Calcula timeout proporcional ao número de amigos com limite superior seguro."""
+    extra = max(0, int(item_count) - 1) * per_item_sec
+    return min(max_timeout, base_timeout + extra)
+
+
+def _run_voice_harvest_batch_subprocess(
+    mkv_path: Path,
+    segments: list[dict[str, Any]],
+    assignments: list[tuple[str, str]],
+    max_samples: int = 3,
+    video_id: int | None = None,
+    timeout: int | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Executa a coleta de amostras de vários amigos em um único subprocesso isolado,
+    gravando os segmentos uma única vez e reaproveitando o carregamento do SpeechBrain.
+    """
+    if not assignments:
+        return []
+
+    python_exe = str(VENV_PYTHON) if VENV_PYTHON.exists() else sys.executable
+    tmp_dir = Path(tempfile.mkdtemp(prefix="banido_harvest_batch_ipc_"))
+    input_file = tmp_dir / "input.json"
+    output_file = tmp_dir / "output.json"
+    effective_timeout = (
+        int(timeout)
+        if timeout is not None
+        else _compute_voice_batch_timeout(len(assignments), base_timeout=240, per_item_sec=60, max_timeout=900)
+    )
+    try:
+        payload = {
+            "mkv_path": str(mkv_path),
+            "segments": segments,
+            "assignments": [{"speaker_tag": tag, "friend_name": name} for tag, name in assignments],
+            "max_samples": int(max_samples),
+            "video_id": int(video_id) if video_id is not None else None,
+        }
+        input_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        cmd = [
+            python_exe,
+            "-u",
+            "-m",
+            "app.voice_bank",
+            "--mode",
+            "friend-batch",
+            "--input-json",
+            str(input_file),
+            "--output-json",
+            str(output_file),
+        ]
+        run_kwargs: dict[str, Any] = {
+            "cwd": str(PROJECT_ROOT),
+            "env": _build_worker_env(),
+            "capture_output": True,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "timeout": effective_timeout,
+        }
+
+        res = run_silent_tree(cmd, **run_kwargs)
+        if res.returncode != 0:
+            err_msg = (res.stderr or res.stdout or "").strip()[-400:]
+            raise RuntimeError(f"Subprocesso de voz em lote falhou (código {res.returncode}): {err_msg}")
+
+        if output_file.is_file():
+            out_data = json.loads(output_file.read_text(encoding="utf-8"))
+            items = out_data.get("items")
+            if isinstance(items, list):
+                return items
+
+        raise RuntimeError(
+            "Subprocesso de voz em lote terminou sem gravar o resultado; nenhuma amostra foi confirmada."
+        )
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def _run_voice_rebuild_subprocess(
     friend_name: str | None = None,
-    timeout: int = 360,
+    timeout: int | None = None,
+    friend_names: list[str] | None = None,
 ) -> dict[str, Any]:
     """
     Executa o recálculo completo dos embeddings a partir dos arquivos .wav em vozes_amigos/
     em um subprocesso isolado, liberando memória PyTorch/CUDA ao finalizar.
     """
+    clean_names = [str(n).strip() for n in (friend_names or []) if str(n or "").strip()]
+    if friend_name and str(friend_name).strip():
+        fn = str(friend_name).strip()
+        if fn not in clean_names:
+            clean_names.insert(0, fn)
+
     python_exe = str(VENV_PYTHON) if VENV_PYTHON.exists() else sys.executable
     cmd = [python_exe, "-u", "-m", "app.voice_bank", "--mode", "rebuild"]
-    if friend_name:
-        cmd.extend(["--friend-name", friend_name])
+    for name in clean_names:
+        cmd.extend(["--friend-name", name])
+
+    effective_timeout = (
+        int(timeout)
+        if timeout is not None
+        else (
+            _compute_voice_batch_timeout(len(clean_names), base_timeout=360, per_item_sec=60, max_timeout=900)
+            if len(clean_names) > 1
+            else 360
+        )
+    )
 
     run_kwargs: dict[str, Any] = {
         "cwd": str(PROJECT_ROOT),
@@ -271,7 +373,7 @@ def _run_voice_rebuild_subprocess(
         "text": True,
         "encoding": "utf-8",
         "errors": "replace",
-        "timeout": timeout,
+        "timeout": effective_timeout,
     }
 
     res = run_silent_tree(cmd, **run_kwargs)
@@ -353,6 +455,25 @@ def _cleanup_boot_log(info: dict[str, Any], append_to_job_log: bool = False):
             boot_log.unlink()
         except Exception:
             pass
+
+
+def shutdown_active_workers(wait_timeout: float = 5.0) -> int:
+    """Encerra workers ativos e limpa recursos associados antes do encerramento do servidor."""
+    with PROCESS_LOCK:
+        active_items = list(ACTIVE_PROCESSES.items())
+        ACTIVE_PROCESSES.clear()
+    for _vid, info in active_items:
+        proc = info.get("proc")
+        job_obj = info.get("job_object")
+        if proc and proc.poll() is None:
+            kill_process_tree(proc.pid, job_object=job_obj, proc=proc, wait_timeout=wait_timeout)
+        elif job_obj is not None:
+            try:
+                job_obj.close()
+            except Exception:
+                pass
+        _cleanup_boot_log(info, append_to_job_log=False)
+    return len(active_items)
 
 
 def _cleanup_orphan_audio_norm_temps(mkv_path: Path | None = None):
@@ -502,18 +623,26 @@ def launch_worker_subprocess(
         )
 
 
-def _launch_worker_locked(
+_START_MESSAGES_BY_MODE: dict[str, str] = {
+    "normalize_audio": "Normalizando áudio YouTube Gold (Vídeo 4K 100% lossless)...",
+    "ai_only": "Regerando análise criativa da IA...",
+}
+_DEFAULT_START_MESSAGE = "Inicializando processo dedicado de transcrição/IA..."
+
+
+def _validate_worker_launch(
     video_id: int,
     mode: str,
-    manual_game: str,
-    engine: str,
-    custom_model: str,
-    extra_context: str,
     normalize_audio: bool,
-    separate_tracks: bool | None,
-    notify_end: bool,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], str, dict[str, Any] | None]:
     reconcile_worker_processes()
+    from app import updater
+
+    if updater.is_update_in_progress():
+        raise HTTPException(
+            status_code=409,
+            detail="Há uma atualização em andamento. Aguarde a atualização terminar antes de iniciar um novo processamento.",
+        )
     if 0 in ACTIVE_PROCESSES:
         raise HTTPException(
             status_code=409,
@@ -525,12 +654,18 @@ def _launch_worker_locked(
 
     if video_id in ACTIVE_PROCESSES:
         existing = ACTIVE_PROCESSES[video_id]
-        return {
-            "already_running": True,
-            "job_id": existing["job_id"],
-            "pid": existing["proc"].pid,
-            "message": f"Este vídeo já está em processamento ativo (Job #{existing['job_id']}, PID {existing['proc'].pid}).",
-        }
+        return (
+            video,
+            "",
+            {
+                "already_running": True,
+                "job_id": existing["job_id"],
+                "pid": existing["proc"].pid,
+                "message": (
+                    f"Este vídeo já está em processamento ativo (Job #{existing['job_id']}, PID {existing['proc'].pid})."
+                ),
+            },
+        )
 
     # Um vídeo por vez na placa de vídeo: Whisper large-v3 + SpeechBrain não cabem duas vezes em 8 GB.
     if mode in GPU_MODES:
@@ -554,47 +689,33 @@ def _launch_worker_locked(
         if space["level"] == SPACE_WARNING:
             space_warning = space["message"]
 
-    # Salvar imediatamente o jogo e o contexto escolhidos no vídeo e no histórico de jogos
-    if mode in ("full", "ai_only") and (manual_game.strip() or extra_context.strip()):
-        clean_game = manual_game.strip()
-        clean_ctx = extra_context.strip()
-        update_video_game_and_context(
-            video_id=video_id,
-            game_name=clean_game if clean_game else None,
-            session_context=clean_ctx if clean_ctx else None,
-            save_default_context=bool(clean_game and clean_ctx),
-        )
-    if mode == "normalize_audio" or (mode == "full" and normalize_audio):
-        AUDIO_NORM_CHECK_CACHE.pop(video_id, None)
+    return video, space_warning, None
 
-    # Determinar modelo efetivo para registro claro no histórico
-    effective_model = custom_model
-    if not effective_model:
-        if engine == "gemini":
-            effective_model = get_setting("google_model", DEFAULT_GOOGLE_MODEL)
-        elif engine == "nvidia":
-            effective_model = get_setting("nvidia_model", DEFAULT_NVIDIA_MODEL)
-        elif engine == "ollama":
-            effective_model = get_setting("ollama_model", "") or "ollama-local"
-        else:
-            effective_model = "claude-web-manual"
 
-    job_info = create_job_record(
-        video_id=video_id, filename=video["filename"], engine=engine, model=effective_model, manual_game=manual_game
-    )
-    job_id = job_info["job_id"]
+def _resolve_effective_model(engine: str, custom_model: str) -> str:
+    if custom_model:
+        return custom_model
+    if engine == "gemini":
+        return get_setting("google_model", DEFAULT_GOOGLE_MODEL)
+    if engine == "nvidia":
+        return get_setting("nvidia_model", DEFAULT_NVIDIA_MODEL)
+    if engine == "ollama":
+        return get_setting("ollama_model", "") or "ollama-local"
+    return "claude-web-manual"
 
-    prev_status = str(video.get("status") or "unprocessed")
-    prev_pct = float(video.get("progress_pct") or 0.0)
 
-    if mode == "normalize_audio":
-        start_msg = "Normalizando áudio YouTube Gold (Vídeo 4K 100% lossless)..."
-    elif mode == "ai_only":
-        start_msg = "Regerando análise criativa da IA..."
-    else:
-        start_msg = "Inicializando processo dedicado de transcrição/IA..."
-    update_video_progress(video_id, start_msg, 0.02, "processing")
-
+def _build_worker_command(
+    job_id: int,
+    video_id: int,
+    mode: str,
+    manual_game: str,
+    engine: str,
+    effective_model: str,
+    extra_context: str,
+    normalize_audio: bool,
+    separate_tracks: bool | None,
+    notify_end: bool,
+) -> tuple[list[str], Path | None]:
     python_exe = str(VENV_PYTHON) if VENV_PYTHON.exists() else sys.executable
     cmd = [
         python_exe,
@@ -634,37 +755,93 @@ def _launch_worker_locked(
         cmd.append("--separate-tracks" if separate_tracks else "--no-separate-tracks")
     if not notify_end:
         cmd.append("--no-notify")  # a fila manda um aviso só, no fim de tudo
+    return cmd, context_file
 
+
+def _rollback_failed_spawn(
+    video_id: int,
+    job_id: int,
+    video: dict[str, Any],
+    context_file: Path | None,
+    boot_log: Path,
+    spawn_err: Exception,
+) -> None:
+    if context_file is not None:
+        try:
+            context_file.unlink(missing_ok=True)
+        except Exception:
+            pass
+    try:
+        boot_log.unlink(missing_ok=True)
+    except Exception:
+        pass
+    prev_status = str(video.get("status") or "unprocessed")
+    prev_pct = float(video.get("progress_pct") or 0.0)
+    err_detail = f"Falha ao iniciar processo worker: {spawn_err}"
+    restore_status = (
+        prev_status
+        if prev_status and prev_status != "processing"
+        else ("completed" if has_video_data(video_id) else "error")
+    )
+    restore_pct = prev_pct if restore_status == prev_status else (1.0 if restore_status == "completed" else 0.0)
+    update_video_progress(video_id, err_detail[:200], restore_pct, restore_status)
+    finish_job_record(
+        job_id,
+        status="error",
+        last_step="Falha ao iniciar processo worker",
+        error_detail=err_detail,
+    )
+
+
+def _launch_worker_locked(
+    video_id: int,
+    mode: str,
+    manual_game: str,
+    engine: str,
+    custom_model: str,
+    extra_context: str,
+    normalize_audio: bool,
+    separate_tracks: bool | None,
+    notify_end: bool,
+) -> dict[str, Any]:
+    video, space_warning, already_running = _validate_worker_launch(video_id, mode, normalize_audio)
+    if already_running is not None:
+        return already_running
+    # Salvar imediatamente o jogo e o contexto escolhidos no vídeo e no histórico de jogos
+    clean_game, clean_ctx = manual_game.strip(), extra_context.strip()
+    if mode in ("full", "ai_only") and (clean_game or clean_ctx):
+        update_video_game_and_context(
+            video_id=video_id,
+            game_name=clean_game or None,
+            session_context=clean_ctx or None,
+            save_default_context=bool(clean_game and clean_ctx),
+        )
+    if mode == "normalize_audio" or (mode == "full" and normalize_audio):
+        AUDIO_NORM_CHECK_CACHE.pop(video_id, None)
+    effective_model = _resolve_effective_model(engine, custom_model)
+    job_id = create_job_record(
+        video_id=video_id, filename=video["filename"], engine=engine, model=effective_model, manual_game=manual_game
+    )["job_id"]
+    update_video_progress(video_id, _START_MESSAGES_BY_MODE.get(mode, _DEFAULT_START_MESSAGE), 0.02, "processing")
+    cmd, context_file = _build_worker_command(
+        job_id,
+        video_id,
+        mode,
+        manual_game,
+        engine,
+        effective_model,
+        extra_context,
+        normalize_audio,
+        separate_tracks,
+        notify_end,
+    )
     # Capturar stderr de inicialização (ex: ImportError / DLL CUDA) para nunca falhar silenciosamente
     boot_log = LOGS_DIR / f"job_{job_id}_boot.log"
     try:
         proc, boot_fh, job_obj = _unpack_spawn_result(_spawn_worker(cmd, boot_log))
     except Exception as spawn_err:
-        if context_file is not None:
-            try:
-                context_file.unlink(missing_ok=True)
-            except Exception:
-                pass
-        try:
-            boot_log.unlink(missing_ok=True)
-        except Exception:
-            pass
-        err_detail = f"Falha ao iniciar processo worker: {spawn_err}"
-        restore_status = (
-            prev_status
-            if prev_status and prev_status != "processing"
-            else ("completed" if has_video_data(video_id) else "error")
-        )
-        restore_pct = prev_pct if restore_status == prev_status else (1.0 if restore_status == "completed" else 0.0)
-        update_video_progress(video_id, err_detail[:200], restore_pct, restore_status)
-        finish_job_record(
-            job_id,
-            status="error",
-            last_step="Falha ao iniciar processo worker",
-            error_detail=err_detail,
-        )
+        _rollback_failed_spawn(video_id, job_id, video, context_file, boot_log, spawn_err)
         raise
-
     set_job_pid(job_id, proc.pid)
     ACTIVE_PROCESSES[video_id] = {
         "proc": proc,
@@ -675,7 +852,6 @@ def _launch_worker_locked(
         "job_object": job_obj,
         "context_file": context_file,
     }
-
     return {
         "success": True,
         "already_running": False,

@@ -27,9 +27,10 @@ import time
 
 from app.win_subproc import run_silent
 import urllib.request
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from app import release_updater
 from app.config import PROJECT_ROOT, LOGS_DIR
@@ -280,6 +281,12 @@ def get_apply_state() -> dict[str, Any]:
         return st
 
 
+def is_update_in_progress() -> bool:
+    """Verdadeiro enquanto há atualização em andamento ou instalador já disparado aguardando saída."""
+    with _state_lock:
+        return _apply_state["state"] == "running" or bool(_apply_state.get("installer_started"))
+
+
 def _log(msg: str, log_fh=None):
     line = f"[{datetime.now().strftime('%H:%M:%S')}] {msg}"
     with _state_lock:
@@ -316,7 +323,10 @@ def _build_torch_constraints(py_exe: str, tmp_dir: Path) -> Path | None:
     return c_path
 
 
-def _run_apply(root: Path | None = None, python_exe: str | None = None):
+def _run_apply_lifecycle(
+    root: Path | None,
+    apply_step: Callable[[dict[str, Any], TextIO, Path], tuple[dict[str, Any], Callable[[], None] | None]],
+) -> None:
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
     log_path = LOGS_DIR / f"update_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
     with open(log_path, "w", encoding="utf-8") as log_fh:
@@ -327,56 +337,19 @@ def _run_apply(root: Path | None = None, python_exe: str | None = None):
             if not info.get("can_apply"):
                 raise RuntimeError(info.get("reason") or "Atualização indisponível.")
 
-            old_sha = info["local"].get("sha", "")
-            _log(f"Baixando {info['behind']} novidade(s) de {UPDATE_REPO} ({UPDATE_BRANCH})...", log_fh)
-            merge = _git(["merge", "--ff-only", f"{UPDATE_REMOTE}/{UPDATE_BRANCH}"], timeout=120, root=root)
-            if merge.returncode != 0:
-                raise RuntimeError(f"git merge --ff-only falhou: {(merge.stderr or merge.stdout).strip()[-400:]}")
-            new_sha = get_local_version(root).get("sha", "")
-            _log(f"Código atualizado: {old_sha} → {new_sha}", log_fh)
-
-            deps_updated = False
-            if info.get("requirements_changed"):
-                _log("As dependências mudaram. Instalando com pip (pode levar alguns minutos)...", log_fh)
-                py_exe = python_exe or sys.executable
-                constraints_path = _build_torch_constraints(py_exe, LOGS_DIR)
-                pip_cmd = [py_exe, "-m", "pip", "install"]
-                if constraints_path is not None:
-                    pip_cmd.extend(["-c", str(constraints_path)])
-                pip_cmd.extend(["-r", "requirements.txt"])
-                pip_kwargs: dict[str, Any] = {
-                    "cwd": str(root or PROJECT_ROOT),
-                    "stdout": log_fh,
-                    "stderr": subprocess.STDOUT,
-                    "timeout": 1800,
-                }
-                try:
-                    pip_res = run_silent(pip_cmd, **pip_kwargs)
-                finally:
-                    if constraints_path is not None:
-                        try:
-                            constraints_path.unlink(missing_ok=True)
-                        except Exception:
-                            pass
-                if pip_res.returncode != 0:
-                    raise RuntimeError(
-                        f"pip install terminou com código {pip_res.returncode}. "
-                        f"O código já foi atualizado; veja o log em {log_path.name}."
-                    )
-                deps_updated = True
-                _log("Dependências instaladas.", log_fh)
+            done_fields, after_done = apply_step(info, log_fh, log_path)
 
             with _state_lock:
                 _apply_state.update(
                     {
                         "state": "done",
-                        "needs_restart": True,
-                        "deps_updated": deps_updated,
+                        **done_fields,
                         "finished_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                         "log_file": str(log_path),
                     }
                 )
-            _log("Atualização concluída. Reinicie o Banido Studio para usar a nova versão.", log_fh)
+            if after_done is not None:
+                after_done()
         except Exception as e:
             with _state_lock:
                 _apply_state.update(
@@ -392,62 +365,97 @@ def _run_apply(root: Path | None = None, python_exe: str | None = None):
             invalidate_cache()
 
 
-def _run_apply_installer(root: Path | None = None, python_exe: str | None = None):
-    """Instalação pelo .exe: baixa o novo instalador, abre em modo silencioso e encerra o servidor."""
-    LOGS_DIR.mkdir(parents=True, exist_ok=True)
-    log_path = LOGS_DIR / f"update_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
-    with open(log_path, "w", encoding="utf-8") as log_fh:
-        try:
-            info = check_for_updates(force=True, root=root)
-            if info.get("error"):
-                raise RuntimeError(info["error"])
-            if not info.get("can_apply"):
-                raise RuntimeError(info.get("reason") or "Atualização indisponível.")
+def _run_apply(root: Path | None = None, python_exe: str | None = None):
+    def _step(info: dict[str, Any], log_fh: TextIO, log_path: Path) -> tuple[dict[str, Any], Callable[[], None] | None]:
+        old_sha = info["local"].get("sha", "")
+        _log(f"Baixando {info['behind']} novidade(s) de {UPDATE_REPO} ({UPDATE_BRANCH})...", log_fh)
+        merge = _git(["merge", "--ff-only", f"{UPDATE_REMOTE}/{UPDATE_BRANCH}"], timeout=120, root=root)
+        if merge.returncode != 0:
+            raise RuntimeError(f"git merge --ff-only falhou: {(merge.stderr or merge.stdout).strip()[-400:]}")
+        new_sha = get_local_version(root).get("sha", "")
+        _log(f"Código atualizado: {old_sha} → {new_sha}", log_fh)
 
-            _log(f"Baixando a versão {info.get('latest_version', '')} de {UPDATE_REPO}...", log_fh)
-            exe = release_updater.download_installer(
-                info["asset_url"],
-                UPDATE_REPO,
-                progress=lambda m: _log(m, log_fh),
-                expected_size=int(info.get("asset_size") or 0),
-                sha256_url=info.get("sha256_url") or "",
-            )
+        deps_updated = False
+        if info.get("requirements_changed"):
+            _log("As dependências mudaram. Instalando com pip (pode levar alguns minutos)...", log_fh)
+            py_exe = python_exe or sys.executable
+            constraints_path = _build_torch_constraints(py_exe, LOGS_DIR)
+            pip_cmd = [py_exe, "-m", "pip", "install"]
+            if constraints_path is not None:
+                pip_cmd.extend(["-c", str(constraints_path)])
+            pip_cmd.extend(["-r", "requirements.txt"])
+            pip_kwargs: dict[str, Any] = {
+                "cwd": str(root or PROJECT_ROOT),
+                "stdout": log_fh,
+                "stderr": subprocess.STDOUT,
+                "timeout": 1800,
+            }
+            try:
+                pip_res = run_silent(pip_cmd, **pip_kwargs)
+            finally:
+                if constraints_path is not None:
+                    try:
+                        constraints_path.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+            if pip_res.returncode != 0:
+                raise RuntimeError(
+                    f"pip install terminou com código {pip_res.returncode}. "
+                    f"O código já foi atualizado; veja o log em {log_path.name}."
+                )
+            deps_updated = True
+            _log("Dependências instaladas.", log_fh)
+
+        return (
+            {"needs_restart": True, "deps_updated": deps_updated},
+            lambda: _log("Atualização concluída. Reinicie o Banido Studio para usar a nova versão.", log_fh),
+        )
+
+    _run_apply_lifecycle(root, _step)
+
+
+def _run_apply_installer(root: Path | None = None):
+    """Instalação pelo .exe: baixa o novo instalador, abre em modo silencioso e encerra o servidor."""
+
+    def _step(
+        info: dict[str, Any], log_fh: TextIO, _log_path: Path
+    ) -> tuple[dict[str, Any], Callable[[], None] | None]:
+        _log(f"Baixando a versão {info.get('latest_version', '')} de {UPDATE_REPO}...", log_fh)
+        exe = release_updater.download_installer(
+            info["asset_url"],
+            UPDATE_REPO,
+            progress=lambda m: _log(m, log_fh),
+            expected_size=int(info.get("asset_size") or 0),
+            sha256_url=info.get("sha256_url") or "",
+        )
+        from app import worker_control
+
+        with worker_control.PROCESS_LOCK:
+            worker_control.reconcile_worker_processes()
+            active_count = len(worker_control.ACTIVE_PROCESSES)
+            if active_count:
+                raise RuntimeError(
+                    f"Não é possível abrir o instalador enquanto há {active_count} processamento(s) em andamento. "
+                    "Aguarde terminar ou cancele e tente atualizar novamente."
+                )
             _log(
                 "Abrindo o instalador de atualização. Este painel vai fechar e reabrir sozinho quando terminar (alguns minutos).",
                 log_fh,
             )
             release_updater.launch_installer(exe)
 
-            with _state_lock:
-                _apply_state.update(
-                    {
-                        "state": "done",
-                        "needs_restart": False,
-                        "installer_started": True,
-                        "finished_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                        "log_file": str(log_path),
-                    }
-                )
-            # O servidor precisa fechar para liberar os arquivos; o instalador reabre o painel ao terminar.
-            schedule_restart(delay_sec=2.5, code=UPDATE_EXIT_CODE)
-        except Exception as e:
-            with _state_lock:
-                _apply_state.update(
-                    {
-                        "state": "error",
-                        "finished_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                        "log_file": str(log_path),
-                        "error": str(e),
-                    }
-                )
-            _log(f"ERRO: {e}", log_fh)
-        finally:
-            invalidate_cache()
+        # O servidor precisa fechar para liberar os arquivos; o instalador reabre o painel ao terminar.
+        return (
+            {"needs_restart": False, "installer_started": True},
+            lambda: schedule_restart(delay_sec=2.5, code=UPDATE_EXIT_CODE),
+        )
+
+    _run_apply_lifecycle(root, _step)
 
 
 def start_apply(root: Path | None = None, python_exe: str | None = None, background: bool = True) -> dict[str, Any]:
     with _state_lock:
-        if _apply_state["state"] == "running":
+        if _apply_state["state"] == "running" or _apply_state.get("installer_started"):
             return {"started": False, "message": "Uma atualização já está em andamento."}
         _apply_state.update(
             {
@@ -462,11 +470,15 @@ def start_apply(root: Path | None = None, python_exe: str | None = None, backgro
                 "error": "",
             }
         )
-    target = _run_apply_installer if is_installer_install(root) else _run_apply
-    if background:
-        threading.Thread(target=target, args=(root, python_exe), daemon=True).start()
+    if is_installer_install(root):
+        if background:
+            threading.Thread(target=_run_apply_installer, args=(root,), daemon=True).start()
+        else:
+            _run_apply_installer(root)
+    elif background:
+        threading.Thread(target=_run_apply, args=(root, python_exe), daemon=True).start()
     else:
-        target(root, python_exe)
+        _run_apply(root, python_exe)
     return {"started": True, "message": "Atualização iniciada."}
 
 
@@ -480,6 +492,12 @@ def schedule_restart(delay_sec: float = 0.8, code: int = RESTART_EXIT_CODE):
 
     def _exit():
         time.sleep(delay_sec)
+        try:
+            from app import worker_control
+
+            worker_control.shutdown_active_workers()
+        except Exception:
+            pass
         for stream in (sys.stdout, sys.stderr):
             try:
                 stream.flush()

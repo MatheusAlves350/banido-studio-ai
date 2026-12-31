@@ -82,6 +82,32 @@
         return Boolean(document.querySelector(".help-popover:not([hidden])"));
     }
 
+    function focaveisNoCard(card) {
+        if (!card) return [];
+        const selector = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+        const isVisible = typeof _isFocusableVisible === "function" ? _isFocusableVisible : visivel;
+        return Array.from(card.querySelectorAll(selector)).filter((el) => isVisible(el));
+    }
+
+    function onCardKeydown(e) {
+        if (!tourAberto || e.key !== "Tab") return;
+        if (e.defaultPrevented || haModalAberto() || haHelpPopoverAberto()) return;
+        const focaveis = focaveisNoCard(e.currentTarget);
+        if (!focaveis.length) return;
+        const primeiro = focaveis[0];
+        const ultimo = focaveis[focaveis.length - 1];
+        const ativo = document.activeElement;
+        if (e.shiftKey) {
+            if (ativo === primeiro || !focaveis.includes(ativo)) {
+                e.preventDefault();
+                ultimo.focus();
+            }
+        } else if (ativo === ultimo || !focaveis.includes(ativo)) {
+            e.preventDefault();
+            primeiro.focus();
+        }
+    }
+
     function limparDestaque() {
         document.querySelectorAll(".tour-destaque").forEach(e => { e.classList.remove("tour-destaque"); });
         if (anchorTargetEl) {
@@ -189,13 +215,14 @@
             } else {
                 card.setAttribute("open", "");
             }
+            card.addEventListener("keydown", onCardKeydown);
             document.body.appendChild(card);
         }
         const ultimo = passo === total - 1;
         const hideAttrs = supportsPop() ? ' popovertarget="tour-card" popovertargetaction="hide"' : "";
         card.innerHTML = `
             <div class="tour-topo"><strong>${escapeHtml(TEXTOS.tourTitulo)}</strong><span>${escapeHtml(TEXTOS.contador(passo + 1, total))}</span></div>
-            <h4 id="tour-step-title">${escapeHtml(p.titulo)}</h4>
+            <h4 id="tour-step-title" tabindex="-1">${escapeHtml(p.titulo)}</h4>
             <p>${escapeHtml(p.texto)}</p>
             <div class="tour-acoes">
                 <button type="button" class="btn-link" data-tour="pular"${hideAttrs}>${escapeHtml(TEXTOS.botoes.pular)}</button>
@@ -209,7 +236,7 @@
         }
         destacarEPosicionar(p, card);
         if (moveFocus) {
-            card.querySelector(".btn-primary[data-tour]")?.focus();
+            card.querySelector("#tour-step-title")?.focus();
         }
     }
 
