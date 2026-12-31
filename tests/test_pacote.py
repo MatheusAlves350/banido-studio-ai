@@ -1,4 +1,5 @@
 """Item E2: o pacote de publicação existe na interface e usa só o que o programa já gera."""
+
 import functools
 import http.server
 import re
@@ -22,7 +23,7 @@ def _iniciar_servidor_estatico():
                 self.path = "/index.html"
                 return super().do_GET()
             if caminho.startswith("/static/"):
-                self.path = caminho[len("/static"):]
+                self.path = caminho[len("/static") :]
                 return super().do_GET()
             if caminho.startswith("/api/"):
                 if caminho == "/api/setup/check":
@@ -218,7 +219,14 @@ def test_tab_publicar_consolida_titulo_validacao_capitulos_e_miniaturas():
 
 
 def test_sem_ids_orfaos_da_antiga_aba_youtube():
-    orfaos = ("tab-youtube", "tab-btn-youtube", "yt-description-box", "yt-desc-char-count", "btn-copy-yt-desc", "btn-copy-yt-tags")
+    orfaos = (
+        "tab-youtube",
+        "tab-btn-youtube",
+        "yt-description-box",
+        "yt-desc-char-count",
+        "btn-copy-yt-desc",
+        "btn-copy-yt-tags",
+    )
     arquivos = [
         ESTATICOS / "index.html",
         ESTATICOS / "pacote.js",
@@ -231,4 +239,3 @@ def test_sem_ids_orfaos_da_antiga_aba_youtube():
         conteudo = arq.read_text(encoding="utf-8")
         for orfao in orfaos:
             assert orfao not in conteudo, f"Referência órfã '{orfao}' encontrada em {arq.name}"
-

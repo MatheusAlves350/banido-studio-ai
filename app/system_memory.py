@@ -1,4 +1,5 @@
 """Sondagem compartilhada de memória RAM do sistema (apenas biblioteca padrão)."""
+
 import ctypes
 from dataclasses import dataclass
 import os

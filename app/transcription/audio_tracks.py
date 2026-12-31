@@ -1,12 +1,11 @@
 """Tratamento das faixas de áudio: mix balanceado, detecção de fala e remoção de eco do microfone."""
+
 import difflib
 import shutil
 import numpy as np
 from pathlib import Path
 from typing import Any
-from app.config import (
-    HOST_SPEAKER_NAME
-)
+from app.config import HOST_SPEAKER_NAME
 from app.transcription.hallucination import (
     _normalize_for_hallucination,
 )
@@ -22,14 +21,23 @@ def create_balanced_mix_audio(mic_wav: Path, discord_wav: Path, output_mix_wav: 
         shutil.copyfile(str(discord_wav), str(output_mix_wav))
         return
 
-    print(f"[FFMPEG] Gerando mixagem balanceada ({HOST_SPEAKER_NAME} + Discord normalizado) para o Whisper...", flush=True)
+    print(
+        f"[FFMPEG] Gerando mixagem balanceada ({HOST_SPEAKER_NAME} + Discord normalizado) para o Whisper...", flush=True
+    )
     cmd = [
-        "ffmpeg", "-y",
-        "-i", str(mic_wav),
-        "-i", str(discord_wav),
-        "-filter_complex", "amix=inputs=2:duration=longest:weights=1.0 1.2:normalize=0,alimiter=limit=0.95",
-        "-ac", "1", "-ar", "16000",
-        str(output_mix_wav)
+        "ffmpeg",
+        "-y",
+        "-i",
+        str(mic_wav),
+        "-i",
+        str(discord_wav),
+        "-filter_complex",
+        "amix=inputs=2:duration=longest:weights=1.0 1.2:normalize=0,alimiter=limit=0.95",
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        str(output_mix_wav),
     ]
     res = run_silent(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if res.returncode != 0:
@@ -39,7 +47,7 @@ def create_balanced_mix_audio(mic_wav: Path, discord_wav: Path, output_mix_wav: 
 def _rms_slice(rms: np.ndarray, start_sec: float, end_sec: float) -> np.ndarray:
     s_idx = max(0, int(start_sec * 10))
     e_idx = max(s_idx + 1, int(end_sec * 10))
-    return rms[s_idx:min(e_idx, len(rms))]
+    return rms[s_idx : min(e_idx, len(rms))]
 
 
 def _mic_segment_is_real(mic_rms: np.ndarray, start_sec: float, end_sec: float) -> bool:
@@ -98,7 +106,7 @@ def merge_track_segments(host_segs: list[dict[str, Any]], discord_segs: list[dic
     merged.sort(key=lambda x: (x["start"], x["end"]))
     overlapped_ids: set = set()
     for i, a in enumerate(merged):
-        for b in merged[i + 1:]:
+        for b in merged[i + 1 :]:
             if b["start"] >= a["end"]:
                 break
             if a["speaker"] != b["speaker"]:

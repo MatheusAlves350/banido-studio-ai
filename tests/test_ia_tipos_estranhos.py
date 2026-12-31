@@ -1,4 +1,5 @@
 """Auditoria 09/12: resposta da IA com tipos errados não pode derrubar a análise."""
+
 import pytest
 
 from app.ai.youtube import build_youtube_description, normalize_ai_data

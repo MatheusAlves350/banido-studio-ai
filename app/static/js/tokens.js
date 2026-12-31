@@ -21,20 +21,15 @@ async function refreshTokenEstimate() {
     const model = modelSel ? modelSel.value : "";
     const videoId = activeVideoId;
     try {
-        const res = await fetch(`/api/ai/estimate/${videoId}?engine=${encodeURIComponent(engine)}&model=${encodeURIComponent(model)}`);
+        const d = await apiJson(`/api/ai/estimate/${videoId}?engine=${encodeURIComponent(engine)}&model=${encodeURIComponent(model)}`);
         if (videoId !== activeVideoId) return;
-        if (!res.ok) {
-            box.textContent = "";
-            return;
-        }
-        const d = await res.json();
         const pct = Math.round((d.total_tokens / d.limit_tokens) * 100);
         box.className = `field-hint token-estimate token-${d.level}`;
         box.textContent =
-            `Envio estimado: cerca de ${formatTokenCount(d.total_tokens)} tokens (${pct}% do limite de ${formatTokenCount(d.limit_tokens)}), ${TOKEN_LEVEL_TEXT[d.level] || ""}. Valor aproximado.` +
+            `Tamanho estimado do envio: cerca de ${formatTokenCount(d.total_tokens)} unidades de texto (${pct}% do limite de ${formatTokenCount(d.limit_tokens)}), ${TOKEN_LEVEL_TEXT[d.level] || ""}. Valor aproximado.` +
             (d.suggestion ? ` ${d.suggestion}` : "");
     } catch (_) {
-        box.textContent = "";
+        if (videoId === activeVideoId) box.textContent = "";
     }
 }
 
@@ -44,9 +39,7 @@ async function confirmTokenLimitIfNeeded(videoId, engine, model) {
     if (!videoId || engine === "manual_claude") return true;
     let d;
     try {
-        const res = await fetch(`/api/ai/estimate/${videoId}?engine=${encodeURIComponent(engine || "gemini")}&model=${encodeURIComponent(model || "")}`);
-        if (!res.ok) return true;
-        d = await res.json();
+        d = await apiJson(`/api/ai/estimate/${videoId}?engine=${encodeURIComponent(engine || "gemini")}&model=${encodeURIComponent(model || "")}`);
     } catch (_) {
         return true;
     }
@@ -55,7 +48,7 @@ async function confirmTokenLimitIfNeeded(videoId, engine, model) {
     return confirmDialog({
         title: "Transcrição grande para este modelo",
         message:
-            `O envio fica em cerca de ${formatTokenCount(d.total_tokens)} tokens, e o limite de ${nome} é de cerca de ${formatTokenCount(d.limit_tokens)}.\n\n` +
+            `O envio fica em cerca de ${formatTokenCount(d.total_tokens)} unidades de texto, e o limite de ${nome} é de cerca de ${formatTokenCount(d.limit_tokens)}.\n\n` +
             `A IA pode recusar o pedido depois de você esperar. Para sessões longas, escolha um modelo com limite maior (o Gemini aceita cerca de 1 milhão).\n\n` +
             `A conta é aproximada. Se quiser tentar assim mesmo, clique em Enviar mesmo assim.`,
         confirmLabel: "Enviar mesmo assim",

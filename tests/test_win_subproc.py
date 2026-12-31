@@ -212,8 +212,7 @@ def test_nenhum_modulo_em_app_chama_subprocess_diretamente():
     assert not violacoes, (
         "Chamadas diretas a subprocess.run/Popen encontradas fora de app/win_subproc.py. "
         "Use run_silent() ou popen_silent() de app.win_subproc (ou documente a exceção em "
-        "EXCECOES_SUBPROCESSO_DIRETO se o processo precisar ser desanexado):\n"
-        + "\n".join(violacoes)
+        "EXCECOES_SUBPROCESSO_DIRETO se o processo precisar ser desanexado):\n" + "\n".join(violacoes)
     )
 
     excecoes_obsoletas = set(EXCECOES_SUBPROCESSO_DIRETO) - excecoes_vistas

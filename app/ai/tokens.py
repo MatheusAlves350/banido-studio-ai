@@ -3,6 +3,7 @@
 Analogia: ver o preço da corrida antes de entrar no táxi. A conta é aproximada (cerca de 4 caracteres
 por token) e vem com margem de segurança, porque o número real varia com o idioma.
 """
+
 import math
 import os
 from typing import Any
@@ -86,9 +87,18 @@ def estimate_request(transcript_text: str, engine: str, model: str = "", mosaic_
 
 # Trechos que as APIs costumam usar quando o pedido passa do tamanho aceito.
 _LIMIT_ERROR_HINTS = (
-    "context length", "context_length", "context window", "maximum context",
-    "too many tokens", "token limit", "tokens exceed", "exceeds the maximum",
-    "input is too long", "prompt is too long", "request too large", "too large",
+    "context length",
+    "context_length",
+    "context window",
+    "maximum context",
+    "too many tokens",
+    "token limit",
+    "tokens exceed",
+    "exceeds the maximum",
+    "input is too long",
+    "prompt is too long",
+    "request too large",
+    "too large",
 )
 
 

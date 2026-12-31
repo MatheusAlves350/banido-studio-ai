@@ -1,9 +1,14 @@
 """Glossário do grupo para o Whisper (A5)."""
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app.transcription.glossary import (
-    MAX_TERMS, MAX_TERM_LEN, load_glossary, parse_glossary_text, save_glossary,
+    MAX_TERMS,
+    MAX_TERM_LEN,
+    load_glossary,
+    parse_glossary_text,
+    save_glossary,
 )
 
 router = APIRouter()

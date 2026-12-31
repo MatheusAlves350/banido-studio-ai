@@ -8,6 +8,7 @@ Pontos de cuidado (GPU de 8 GB):
 - O Ollama descarrega o modelo ao terminar (`keep_alive: 0`), para a VRAM voltar ao próximo vídeo.
 - O contexto padrão do Ollama (2.048 tokens) cortaria a transcrição; calculamos `num_ctx` pelo tamanho dela.
 """
+
 import gc
 import ipaddress
 import json
@@ -30,7 +31,7 @@ DEFAULT_URL = "http://127.0.0.1:11434"
 OUTPUT_RESERVE = 4096
 MIN_CTX = 8192
 DEFAULT_CTX_MAX = 32768
-CHAT_TIMEOUT_SEC = 3600.0   # modelo local em GPU de 8 GB pode levar muitos minutos
+CHAT_TIMEOUT_SEC = 3600.0  # modelo local em GPU de 8 GB pode levar muitos minutos
 
 _RFC1918_NETWORKS = (
     ipaddress.ip_network("10.0.0.0/8"),
@@ -149,6 +150,7 @@ def free_gpu_memory() -> None:
     gc.collect()
     try:
         import torch
+
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
     except Exception:
@@ -163,15 +165,16 @@ def ollama_status(timeout: float = 2.0) -> dict[str, Any]:
             data = json.loads(resp.read().decode("utf-8"))
         if not isinstance(data, dict) or not isinstance(data.get("models", []), list):
             return {"running": False, "url": base, "models": [], "error": "Resposta inválida do Ollama."}
-        names = sorted(
-            str(m.get("name"))
-            for m in data.get("models", [])
-            if isinstance(m, dict) and m.get("name")
-        )
+        names = sorted(str(m.get("name")) for m in data.get("models", []) if isinstance(m, dict) and m.get("name"))
         return {"running": True, "url": base, "models": [{"value": n, "label": n} for n in names]}
     except urllib.error.HTTPError as e:
         if 300 <= e.code < 400:
-            return {"running": False, "url": base, "models": [], "error": f"Redirecionamento HTTP ({e.code}) bloqueado."}
+            return {
+                "running": False,
+                "url": base,
+                "models": [],
+                "error": f"Redirecionamento HTTP ({e.code}) bloqueado.",
+            }
         return {"running": False, "url": base, "models": [], "error": f"Ollama respondeu HTTP {e.code}."}
     except (urllib.error.URLError, ConnectionError, TimeoutError):
         return {"running": False, "url": base, "models": [], "error": "Não foi possível conectar ao Ollama."}
@@ -199,17 +202,23 @@ def _chat(base: str, payload: dict[str, Any]) -> str:
     if err or not normalized:
         raise RuntimeError(f"Endereço do Ollama inválido: {err}")
     req = urllib.request.Request(
-        f"{normalized}/api/chat", data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"}, method="POST",
+        f"{normalized}/api/chat",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
     )
     try:
         with _OLLAMA_OPENER.open(req, timeout=CHAT_TIMEOUT_SEC) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         if 300 <= e.code < 400:
-            raise RuntimeError(f"O servidor Ollama em {normalized} tentou redirecionar (HTTP {e.code}), o que não é permitido.")
+            raise RuntimeError(
+                f"O servidor Ollama em {normalized} tentou redirecionar (HTTP {e.code}), o que não é permitido."
+            )
         if e.code == 404:
-            raise RuntimeError(f"O modelo '{payload['model']}' não está baixado no Ollama. Baixe com: ollama pull {payload['model']}")
+            raise RuntimeError(
+                f"O modelo '{payload['model']}' não está baixado no Ollama. Baixe com: ollama pull {payload['model']}"
+            )
         raise RuntimeError(f"Ollama respondeu erro HTTP {e.code}.")
     except (urllib.error.URLError, ConnectionError, TimeoutError):
         raise RuntimeError(f"Não consegui falar com o Ollama em {normalized}. Confira se ele está instalado e aberto.")
@@ -235,7 +244,10 @@ def analyze_with_ollama(
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": transcript_text},
     ]
-    print(f"[IA OLLAMA] Enviando ≈ {estimate_tokens(transcript_text):,} tokens para '{model_name}' (contexto {num_ctx:,}) em {base}...", flush=True)
+    print(
+        f"[IA OLLAMA] Enviando ≈ {estimate_tokens(transcript_text):,} tokens para '{model_name}' (contexto {num_ctx:,}) em {base}...",
+        flush=True,
+    )
     if progress_callback:
         progress_callback(f"Enviando transcrição para a IA local ({model_name})...", 0.92)
 
@@ -244,13 +256,19 @@ def analyze_with_ollama(
         if correction_note:
             messages.append({"role": "user", "content": correction_note})
         payload = {
-            "model": model_name, "messages": messages, "stream": False, "format": "json",
+            "model": model_name,
+            "messages": messages,
+            "stream": False,
+            "format": "json",
             "keep_alive": 0,  # descarrega o modelo ao terminar, devolvendo a VRAM
             "options": {"temperature": get_structure_temperature(), "num_ctx": num_ctx},
         }
         with _ai_heartbeat_session("IA OLLAMA", model_name, progress_callback=progress_callback) as session:
             text = _chat(base, payload)
-        print(f"[IA OLLAMA] Resposta de '{model_name}' em {time.time() - session.t0:.1f}s ({len(text):,} chars). Validando JSON...", flush=True)
+        print(
+            f"[IA OLLAMA] Resposta de '{model_name}' em {time.time() - session.t0:.1f}s ({len(text):,} chars). Validando JSON...",
+            flush=True,
+        )
         return parse_ai_json_response(text, duration_sec=duration_sec, strict=True)
 
     return call_with_schema_retry(_single, tag="IA OLLAMA")
@@ -262,9 +280,18 @@ class OllamaProvider:
     def __init__(self, model_name: str):
         self.model_name = model_name
 
-    def analyze(self, transcript_text, mosaic_jpg_path: Path | None = None, duration_sec=None,
-                progress_callback=None, extra_mosaic_paths=None):
+    def analyze(
+        self,
+        transcript_text,
+        mosaic_jpg_path: Path | None = None,
+        duration_sec=None,
+        progress_callback=None,
+        extra_mosaic_paths=None,
+    ):
         # Modelo local recebe só texto: o mosaico é ignorado, como na NVIDIA.
         return analyze_with_ollama(
-            transcript_text, self.model_name, duration_sec=duration_sec, progress_callback=progress_callback,
+            transcript_text,
+            self.model_name,
+            duration_sec=duration_sec,
+            progress_callback=progress_callback,
         )

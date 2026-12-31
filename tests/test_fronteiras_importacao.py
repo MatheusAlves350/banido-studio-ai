@@ -13,6 +13,7 @@ Regras:
 3. As bibliotecas internas de IA (app.ai) e de transcrição (app.transcription) não dependem
    do servidor web (fastapi/starlette): podem ser usadas pelo worker sem servidor.
 """
+
 import ast
 from pathlib import Path
 
@@ -20,8 +21,14 @@ RAIZ = Path(__file__).resolve().parent.parent
 APP = RAIZ / "app"
 
 BIBLIOTECAS_PESADAS = {
-    "torch", "torchaudio", "faster_whisper", "whisper", "ctranslate2",
-    "speechbrain", "transformers", "onnxruntime",
+    "torch",
+    "torchaudio",
+    "faster_whisper",
+    "whisper",
+    "ctranslate2",
+    "speechbrain",
+    "transformers",
+    "onnxruntime",
 }
 SERVIDOR_WEB = {"fastapi", "starlette", "uvicorn"}
 SUBMODULOS_TRANSCRICAO_WORKER = {
@@ -119,8 +126,7 @@ def test_painel_nao_carrega_submodulos_de_transcricao_do_worker():
     carregados = set(_carregados_ao_abrir("app.main"))
     indevidos = sorted(carregados & SUBMODULOS_TRANSCRICAO_WORKER)
     assert not indevidos, (
-        "O painel não deve carregar submódulos de transcrição exclusivos do worker ao abrir:\n"
-        + "\n".join(indevidos)
+        "O painel não deve carregar submódulos de transcrição exclusivos do worker ao abrir:\n" + "\n".join(indevidos)
     )
 
 

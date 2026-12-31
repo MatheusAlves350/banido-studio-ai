@@ -3,6 +3,218 @@
 // =========================================================================
 
 let transcriptEdits = {};
+let lastTranscriptBatchId = null;
+let isTranscriptBatchBusy = false;
+
+function syncTranscriptFeedbackStrip() {
+    const strip = document.getElementById("transcript-feedback-strip");
+    const glossaryEl = document.getElementById("glossary-suggestions");
+    const undoBtn = document.getElementById("btn-transcript-undo-batch");
+    const hasGlossary = Boolean(glossaryEl && glossaryEl.children.length > 0);
+    const hasBatch = Boolean(lastTranscriptBatchId);
+    if (glossaryEl) {
+        glossaryEl.style.display = hasGlossary ? "flex" : "none";
+    }
+    if (undoBtn) {
+        undoBtn.hidden = !hasBatch;
+    }
+    if (strip) {
+        strip.hidden = !(hasGlossary || hasBatch);
+    }
+}
+
+function resetTranscriptReplaceState() {
+    lastTranscriptBatchId = null;
+    isTranscriptBatchBusy = false;
+    syncTranscriptFeedbackStrip();
+}
+
+function setTranscriptReplaceOpen(open, { restoreFocus = false } = {}) {
+    const replaceRow = document.getElementById("transcript-replace-row");
+    const toggleBtn = document.getElementById("btn-toggle-transcript-replace");
+    const searchInp = document.getElementById("transcript-search-input");
+    const replaceInp = document.getElementById("transcript-replace-input");
+    if (!replaceRow || !toggleBtn) return;
+
+    const isOpen = Boolean(open);
+    replaceRow.hidden = !isOpen;
+    toggleBtn.setAttribute("aria-pressed", isOpen ? "true" : "false");
+    toggleBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+
+    if (searchInp) {
+        searchInp.placeholder = isOpen ? "Localizar na legenda" : "Digite uma palavra ou frase";
+    }
+    if (typeof renderTranscriptResults === "function") {
+        renderTranscriptResults();
+    }
+    if (isOpen) {
+        if (searchInp && !searchInp.value.trim()) {
+            searchInp.focus();
+        } else if (replaceInp) {
+            replaceInp.focus();
+            replaceInp.select?.();
+        }
+    } else if (restoreFocus) {
+        toggleBtn.focus();
+    }
+}
+
+function _applyTranscriptBatchResponse(reqVideoId, data) {
+    transcriptEdits = data.edits || {};
+    const updatedList = Array.isArray(data.updated_segments) ? data.updated_segments : [];
+    for (let i = 0; i < updatedList.length; i++) {
+        const item = updatedList[i];
+        const idx = Number(item?.index);
+        if (!Number.isInteger(idx) || idx < 0 || !Array.isArray(activeSegments) || idx >= activeSegments.length) {
+            continue;
+        }
+        activeSegments[idx].text = String(item.text ?? "");
+        if (typeof updateTranscriptSegmentIndex === "function") {
+            updateTranscriptSegmentIndex(idx);
+        }
+    }
+    if (typeof data.youtube_description === "string") {
+        const ytDesc = data.youtube_description;
+        const cur = allVideos.find(v => v.id === reqVideoId);
+        if (cur && cur.data) cur.data.youtube_description = ytDesc;
+        if (typeof updatePublishPackDescription === "function") {
+            updatePublishPackDescription(ytDesc);
+        }
+        if (typeof refreshMetadataValidation === "function") {
+            refreshMetadataValidation(reqVideoId);
+        }
+    }
+    showGlossarySuggestions(data.glossary_suggestions || []);
+}
+
+async function executeTranscriptReplaceAll() {
+    if (isTranscriptBatchBusy) return;
+    const reqVideoId = typeof activeVideoId !== "undefined" ? activeVideoId : null;
+    if (!reqVideoId) return;
+
+    const findText = (document.getElementById("transcript-search-input")?.value || "").trim();
+    const replaceText = document.getElementById("transcript-replace-input")?.value || "";
+    const wholeWord = Boolean(document.getElementById("transcript-replace-whole-word")?.checked);
+    const caseSensitive = Boolean(document.getElementById("transcript-replace-case")?.checked);
+    const speaker = document.getElementById("transcript-speaker-filter")?.value || "";
+    const overlapOnly = Boolean(document.getElementById("transcript-overlap-only")?.checked);
+
+    if (!findText) {
+        showToast("Informe o termo que deseja localizar antes de substituir.", { kind: "warn" });
+        document.getElementById("transcript-search-input")?.focus();
+        return;
+    }
+
+    const btn = document.getElementById("btn-transcript-replace-all");
+    const origLabel = btn ? btn.textContent : "Substituir tudo";
+    isTranscriptBatchBusy = true;
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Substituindo...";
+    }
+
+    try {
+        const data = await apiJson(`/api/video/${reqVideoId}/transcript/replace-all`, {
+            method: "POST",
+            body: {
+                find: findText,
+                replace: replaceText,
+                whole_word: wholeWord,
+                case_sensitive: caseSensitive,
+                speaker: speaker || null,
+                overlap_only: overlapOnly,
+            },
+        });
+        if (reqVideoId !== activeVideoId) return;
+
+        const segCount = Number(data.replaced_segments) || 0;
+        const occCount = Number(data.replaced_occurrences) || 0;
+        if (segCount <= 0) {
+            showToast("Nenhuma fala correspondente encontrada para substituir.", { kind: "info" });
+            return;
+        }
+
+        lastTranscriptBatchId = data.batch_id || null;
+        _applyTranscriptBatchResponse(reqVideoId, data);
+        syncTranscriptFeedbackStrip();
+        if (typeof renderTranscriptResults === "function") {
+            renderTranscriptResults();
+        }
+
+        const occLabel = occCount === 1 ? "ocorrência" : "ocorrências";
+        const segLabel = segCount === 1 ? "fala" : "falas";
+        if (typeof showToast === "function") {
+            showToast(`Substituídas ${occCount} ${occLabel} em ${segCount} ${segLabel}.`, {
+                kind: "ok",
+                id: "transcript-batch-replace",
+                durationMs: 8000,
+                actionLabel: lastTranscriptBatchId ? "Desfazer lote" : undefined,
+                onAction: lastTranscriptBatchId ? (toastEl) => undoLastTranscriptBatch(toastEl) : undefined,
+            });
+        }
+    } catch (err) {
+        if (reqVideoId === activeVideoId && typeof showToast === "function") {
+            showToast("Não foi possível substituir na legenda: " + formatApiError(err), { kind: "error" });
+        }
+    } finally {
+        isTranscriptBatchBusy = false;
+        if (btn) {
+            btn.textContent = origLabel;
+        }
+        if (typeof renderTranscriptResults === "function") {
+            renderTranscriptResults();
+        }
+    }
+}
+
+async function undoLastTranscriptBatch(toastEl = null) {
+    if (isTranscriptBatchBusy || !lastTranscriptBatchId) return;
+    const reqVideoId = typeof activeVideoId !== "undefined" ? activeVideoId : null;
+    if (!reqVideoId) return;
+
+    const batchId = lastTranscriptBatchId;
+    const undoBtn = document.getElementById("btn-transcript-undo-batch");
+    const origLabel = undoBtn ? undoBtn.textContent : "Desfazer último lote";
+    isTranscriptBatchBusy = true;
+    if (undoBtn) {
+        undoBtn.disabled = true;
+        undoBtn.textContent = "Desfazendo...";
+    }
+
+    try {
+        const data = await apiJson(`/api/video/${reqVideoId}/transcript/undo-batch`, {
+            method: "POST",
+            body: { batch_id: batchId },
+        });
+        if (reqVideoId !== activeVideoId) return;
+
+        lastTranscriptBatchId = null;
+        _applyTranscriptBatchResponse(reqVideoId, data);
+        syncTranscriptFeedbackStrip();
+        if (typeof renderTranscriptResults === "function") {
+            renderTranscriptResults();
+        }
+        if (typeof dismissToast === "function") {
+            dismissToast(toastEl || "transcript-batch-replace");
+        }
+        const restored = Number(data.restored_segments) || 0;
+        const segLabel = restored === 1 ? "fala restaurada" : "falas restauradas";
+        if (typeof showToast === "function") {
+            showToast(`Lote desfeito: ${restored} ${segLabel}.`, { kind: "ok" });
+        }
+    } catch (err) {
+        if (reqVideoId === activeVideoId && typeof showToast === "function") {
+            showToast("Não foi possível desfazer o lote: " + formatApiError(err), { kind: "error" });
+        }
+    } finally {
+        isTranscriptBatchBusy = false;
+        if (undoBtn) {
+            undoBtn.disabled = false;
+            undoBtn.textContent = origLabel;
+        }
+        syncTranscriptFeedbackStrip();
+    }
+}
 
 function getSegmentEdit(seg, idx) {
     if (idx < 0) return null;
@@ -14,18 +226,48 @@ function getSegmentEdit(seg, idx) {
     return Math.abs(segStart - editStart) <= 0.5 ? edit : null;
 }
 
+function getTranscriptSpeakerOptions(currentSpeaker) {
+    const names = new Set();
+    const addName = (val) => {
+        const clean = String(val || "").trim();
+        if (clean) names.add(clean);
+    };
+    addName(currentSpeaker);
+    if (typeof activeSegments !== "undefined" && Array.isArray(activeSegments)) {
+        for (let i = 0; i < activeSegments.length; i++) {
+            addName(activeSegments[i]?.speaker);
+        }
+    }
+    if (typeof activeKnownFriends !== "undefined" && Array.isArray(activeKnownFriends)) {
+        activeKnownFriends.forEach(addName);
+    }
+    if (typeof studioConfig !== "undefined" && studioConfig?.host_name) {
+        addName(studioConfig.host_name);
+    }
+    const datalist = document.getElementById("known-friends-datalist");
+    if (datalist && datalist.children) {
+        for (let i = 0; i < datalist.children.length; i++) {
+            addName(datalist.children[i]?.value);
+        }
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b, "pt-BR"));
+}
+
 function startTranscriptEdit(row, seg, idx) {
     if (idx < 0) return;
     const textBox = row.querySelector(".transcript-row-text");
     const actions = row.querySelector(".transcript-row-actions");
     const edit = getSegmentEdit(seg, idx);
-    const spk = escapeHtml(seg.speaker || "Discord");
+    const currentSpeaker = String(seg.speaker || "Discord").trim() || "Discord";
     const ts = escapeHtml(formatSecondsToHHMMSS(seg.start));
 
     const box = document.createElement("div");
     box.className = "transcript-edit-box";
     box.innerHTML = `
-        <div><span class="chapter-ts">${ts}</span> <span class="transcript-row-speaker">[${spk}]</span></div>
+        <div class="transcript-edit-top">
+            <span class="chapter-ts">${ts}</span>
+            <select class="transcript-edit-speaker" aria-label="Locutor da fala"></select>
+        </div>
         <textarea aria-label="Texto da fala"></textarea>
         <div class="transcript-edit-actions">
             <button type="button" class="btn-primary btn-sm" data-act="save">Salvar</button>
@@ -33,6 +275,17 @@ function startTranscriptEdit(row, seg, idx) {
             ${edit ? '<button type="button" class="btn-secondary btn-sm" data-act="undo">Voltar ao original</button>' : ""}
         </div>
         <small class="field-hint" data-role="msg"></small>`;
+    const speakerSelect = box.querySelector(".transcript-edit-speaker");
+    if (speakerSelect) {
+        const speakerOptions = getTranscriptSpeakerOptions(currentSpeaker);
+        speakerOptions.forEach(name => {
+            const opt = document.createElement("option");
+            opt.value = name;
+            opt.textContent = name;
+            speakerSelect.appendChild(opt);
+        });
+        speakerSelect.value = currentSpeaker;
+    }
     const area = box.querySelector("textarea");
     area.value = seg.text || "";
     const msg = box.querySelector("[data-role=msg]");
@@ -61,45 +314,69 @@ function startTranscriptEdit(row, seg, idx) {
     };
 
     box.addEventListener("click", async (ev) => {
-        const act = ev.target?.closest?.("[data-act]")?.dataset?.act || ev.target?.dataset?.act;
+        const triggerBtn = ev.target?.closest?.("[data-act]") || (ev.target?.dataset?.act ? ev.target : null);
+        const act = triggerBtn?.dataset?.act;
         if (!act) return;
         if (act === "cancel") { rebuildWithFocus(); return; }
-        const reqVideoId = activeVideoId;
-        const url = `/api/video/${reqVideoId}/transcript/${act === "save" ? "edit" : "undo"}`;
-        const payload = { index: idx, start: seg.start };
-        if (act === "save") payload.text = area.value;
-        msg.textContent = "Salvando...";
-        try {
-            const res = await fetch(url, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload)
-            });
-            const data = await res.json().catch(() => ({}));
-            if (reqVideoId !== activeVideoId) return;
-            if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
-            transcriptEdits = data.edits || {};
-            const e = getSegmentEdit(seg, idx);
-            seg.text = typeof data.text === "string" ? data.text : (e ? e.text : (edit ? edit.original : area.value));
-            if (typeof updateTranscriptSegmentIndex === "function") {
-                updateTranscriptSegmentIndex(idx);
-            }
-            if (typeof data.youtube_description === "string") {
-                const ytDesc = data.youtube_description;
-                const cur = allVideos.find(v => v.id === reqVideoId);
-                if (cur && cur.data) cur.data.youtube_description = ytDesc;
-                if (typeof updatePublishPackDescription === "function") {
-                    updatePublishPackDescription(ytDesc);
-                }
-                if (typeof refreshMetadataValidation === "function") {
-                    refreshMetadataValidation(reqVideoId);
+        const actionButtons = typeof box.querySelectorAll === "function"
+            ? Array.from(box.querySelectorAll(".transcript-edit-actions button"))
+            : [];
+        await withButtonBusy(triggerBtn, async () => {
+            const reqVideoId = activeVideoId;
+            const url = `/api/video/${reqVideoId}/transcript/${act === "save" ? "edit" : "undo"}`;
+            const payload = { index: idx, start: seg.start };
+            if (act === "save") {
+                payload.text = area.value;
+                if (speakerSelect && speakerSelect.value) {
+                    payload.speaker = speakerSelect.value;
                 }
             }
-            rebuildWithFocus();
-            showGlossarySuggestions(data.glossary_suggestions || []);
-        } catch (err) {
-            if (reqVideoId === activeVideoId) msg.textContent = "Erro: " + err.message;
-        }
+            msg.textContent = act === "save" ? "Salvando..." : "Restaurando...";
+            try {
+                const data = await apiJson(url, {
+                    method: "POST",
+                    body: payload
+                });
+                if (reqVideoId !== activeVideoId) return;
+                transcriptEdits = data.edits || {};
+                const e = getSegmentEdit(seg, idx);
+                seg.text = typeof data.text === "string" ? data.text : (e ? e.text : (edit ? edit.original : area.value));
+                if (typeof data.speaker === "string" && data.speaker) {
+                    seg.speaker = data.speaker;
+                    if (seg.speaker.toLowerCase() !== "vários" && seg.speaker.toLowerCase() !== "varios") {
+                        seg.multi_speaker = false;
+                    }
+                } else if (act === "save" && speakerSelect && speakerSelect.value) {
+                    seg.speaker = speakerSelect.value;
+                } else if (act === "undo" && edit && edit.original_speaker) {
+                    seg.speaker = edit.original_speaker;
+                }
+                if (typeof updateTranscriptSegmentIndex === "function") {
+                    updateTranscriptSegmentIndex(idx);
+                }
+                if (typeof refreshTranscriptSpeakerFilter === "function") {
+                    refreshTranscriptSpeakerFilter();
+                }
+                if (typeof data.youtube_description === "string") {
+                    const ytDesc = data.youtube_description;
+                    const cur = allVideos.find(v => v.id === reqVideoId);
+                    if (cur && cur.data) cur.data.youtube_description = ytDesc;
+                    if (typeof updatePublishPackDescription === "function") {
+                        updatePublishPackDescription(ytDesc);
+                    }
+                    if (typeof refreshMetadataValidation === "function") {
+                        refreshMetadataValidation(reqVideoId);
+                    }
+                }
+                rebuildWithFocus();
+                showGlossarySuggestions(data.glossary_suggestions || []);
+            } catch (err) {
+                if (reqVideoId === activeVideoId) msg.textContent = "Erro: " + formatApiError(err);
+            }
+        }, {
+            label: act === "save" ? "Salvando..." : "Restaurando...",
+            relatedButtons: actionButtons,
+        });
     });
 }
 
@@ -107,45 +384,45 @@ function showGlossarySuggestions(terms) {
     const el = document.getElementById("glossary-suggestions");
     if (!el) return;
     el.replaceChildren();
-    el.style.display = terms.length ? "block" : "none";
+    el.style.display = terms.length ? "flex" : "none";
     terms.slice(0, 5).forEach(term => {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "btn-tweak";
         btn.textContent = `Adicionar "${term}" ao glossário`;
-        btn.title = "Você corrigiu esta palavra mais de uma vez. Ela ajuda o Whisper nas próximas transcrições.";
+        btn.title = "Você corrigiu esta palavra mais de uma vez. Ela ajuda o programa nas próximas transcrições.";
         btn.addEventListener("click", async () => {
             if (btn.dataset.saving === "1") return;
             btn.dataset.saving = "1";
             btn.setAttribute("aria-disabled", "true");
             try {
-                const cur = await (await fetch("/api/glossary")).json();
-                const res = await fetch("/api/glossary", {
+                const cur = await apiJson("/api/glossary");
+                await apiJson("/api/glossary", {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ text: [...(cur.terms || []), term].join("\n") })
+                    body: { text: [...(cur.terms || []), term].join("\n") }
                 });
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 if (typeof removeOrHideWithFocus === "function") {
                     removeOrHideWithFocus(btn, {
                         mode: "remove",
                         siblingSelector: "button",
                         afterMutate: () => {
-                            if (!el.children.length) el.style.display = "none";
+                            syncTranscriptFeedbackStrip();
                         },
-                        fallbacks: ["#btn-toggle-transcript", "#transcript-search-input", "#content-panel"],
+                        fallbacks: ["#btn-toggle-transcript-replace", "#transcript-search-input", "#content-panel"],
                         preventScroll: true,
                     });
                 } else {
                     btn.remove();
-                    if (!el.children.length) el.style.display = "none";
+                    syncTranscriptFeedbackStrip();
                 }
             } catch (err) {
                 delete btn.dataset.saving;
                 btn.removeAttribute("aria-disabled");
                 btn.textContent = "Erro ao salvar no glossário";
+                showToast("Erro ao salvar no glossário: " + formatApiError(err), { kind: "error" });
             }
         });
         el.appendChild(btn);
     });
+    syncTranscriptFeedbackStrip();
 }

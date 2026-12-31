@@ -24,10 +24,17 @@ def test_ffprobe_helpers_force_utf8_encoding(tmp_path, monkeypatch):
         seen_kwargs.append(kw)
         return SimpleNamespace(
             returncode=0,
-            stdout=json.dumps({
-                "format": {"duration": "42.5", "tags": {"title": "Título com çãõ e byte 0x81"}},
-                "streams": [{"codec_type": "video"}, {"codec_type": "audio"}, {"codec_type": "audio"}, {"codec_type": "audio"}],
-            }),
+            stdout=json.dumps(
+                {
+                    "format": {"duration": "42.5", "tags": {"title": "Título com çãõ e byte 0x81"}},
+                    "streams": [
+                        {"codec_type": "video"},
+                        {"codec_type": "audio"},
+                        {"codec_type": "audio"},
+                        {"codec_type": "audio"},
+                    ],
+                }
+            ),
             stderr="",
         )
 
@@ -57,25 +64,25 @@ def test_voice_recognition_session_calibration_overlap_guard_and_separation(tmp_
 
     dim = 16
     luq_bank = _make_unit(dim, {0: 1.0})
-    luq_sess = _make_unit(dim, {0: 0.72, 1: 0.69})   # ~0.72 sim com bank (antes abaixo ou no limite 0.65)
-    luq_var = _make_unit(dim, {0: 0.50, 1: 0.866})   # ~0.50 sim com bank, ~0.95 com luq_sess!
-    kaio_vec = _make_unit(dim, {2: 1.0})             # outra pessoa desconhecida
-    renan_vec = _make_unit(dim, {2: 0.35, 3: 0.937}) # sim 0.35 com Kaio (antes distance=0.65 < 0.68 fundia na Voz_7!)
+    luq_sess = _make_unit(dim, {0: 0.72, 1: 0.69})  # ~0.72 sim com bank (antes abaixo ou no limite 0.65)
+    luq_var = _make_unit(dim, {0: 0.50, 1: 0.866})  # ~0.50 sim com bank, ~0.95 com luq_sess!
+    kaio_vec = _make_unit(dim, {2: 1.0})  # outra pessoa desconhecida
+    renan_vec = _make_unit(dim, {2: 0.35, 3: 0.937})  # sim 0.35 com Kaio (antes distance=0.65 < 0.68 fundia na Voz_7!)
 
     # Montar áudio WAV sintético de 30s a 16kHz onde cada intervalo tem um valor identificador
     sr = 16000
     audio = np.zeros(sr * 30, dtype=np.float32)
 
     def _fill(start_s, end_s, code):
-        audio[int(start_s * sr):int(end_s * sr)] = float(code)
+        audio[int(start_s * sr) : int(end_s * sr)] = float(code)
 
     # 1. Falas de Luquinhas (âncoras >= 1.5s e falas moderadas + curta 0.6s + micro-fala 0.3s)
-    _fill(0.0, 1.8, 0.1)    # luq_sess
-    _fill(2.0, 3.8, 0.1)    # luq_sess
-    _fill(4.0, 5.6, 0.2)    # luq_var (similaridade 0.50 ao bank, 0.95 à sessão!)
-    _fill(5.8, 6.4, 0.2)    # 0.6s curta de Luquinhas (antes < 1.0s virava 'Discord'!)
-    _fill(6.6, 6.9, 0.2)    # 0.3s interjeição colada entre falas de Luquinhas
-    _fill(7.1, 8.8, 0.2)    # luq_var
+    _fill(0.0, 1.8, 0.1)  # luq_sess
+    _fill(2.0, 3.8, 0.1)  # luq_sess
+    _fill(4.0, 5.6, 0.2)  # luq_var (similaridade 0.50 ao bank, 0.95 à sessão!)
+    _fill(5.8, 6.4, 0.2)  # 0.6s curta de Luquinhas (antes < 1.0s virava 'Discord'!)
+    _fill(6.6, 6.9, 0.2)  # 0.3s interjeição colada entre falas de Luquinhas
+    _fill(7.1, 8.8, 0.2)  # luq_var
 
     # 2. Trecho em que TODO MUNDO fala junto (0..1.5s = Luquinhas, 1.5..3.0s = Kaio)
     _fill(10.0, 11.5, 0.1)
@@ -179,8 +186,8 @@ def test_single_expressive_speaker_never_marked_varios(tmp_path, monkeypatch):
     audio = np.zeros(sr * 25, dtype=np.float32)
     # 4 falas de 3s-6s da mesma pessoa, com metades expressivas diferentes (0.1 vs 0.2)
     for s_sec, m_sec, e_sec in [(4.0, 7.0, 10.0), (10.0, 12.0, 14.0), (14.0, 17.0, 20.0), (20.0, 21.5, 23.0)]:
-        audio[int(s_sec * sr):int(m_sec * sr)] = 0.1
-        audio[int(m_sec * sr):int(e_sec * sr)] = 0.2
+        audio[int(s_sec * sr) : int(m_sec * sr)] = 0.1
+        audio[int(m_sec * sr) : int(e_sec * sr)] = 0.2
 
     wav_path = tmp_path / "solo.wav"
     sf.write(str(wav_path), audio, sr, subtype="FLOAT")
@@ -227,9 +234,31 @@ def test_select_candidate_segments_skips_overlaps_and_saves_prototypes(tmp_path,
     vb.VOICE_BANK_DIR.mkdir(parents=True, exist_ok=True)
 
     segs = [
-        {"start": 0.0, "end": 9.0, "speaker": "Voz_1", "cluster_tag": "Voz_1", "multi_speaker": True, "overlap": True, "text": "caos"},
-        {"start": 10.0, "end": 14.5, "speaker": "Voz_1", "cluster_tag": "Voz_1", "speaker_confidence": 0.85, "text": "limpo 1"},
-        {"start": 20.0, "end": 23.0, "speaker": "Voz_1", "cluster_tag": "Voz_1", "speaker_confidence": 0.78, "text": "limpo 2"},
+        {
+            "start": 0.0,
+            "end": 9.0,
+            "speaker": "Voz_1",
+            "cluster_tag": "Voz_1",
+            "multi_speaker": True,
+            "overlap": True,
+            "text": "caos",
+        },
+        {
+            "start": 10.0,
+            "end": 14.5,
+            "speaker": "Voz_1",
+            "cluster_tag": "Voz_1",
+            "speaker_confidence": 0.85,
+            "text": "limpo 1",
+        },
+        {
+            "start": 20.0,
+            "end": 23.0,
+            "speaker": "Voz_1",
+            "cluster_tag": "Voz_1",
+            "speaker_confidence": 0.78,
+            "text": "limpo 2",
+        },
     ]
     picked = vbs._select_candidate_segments(segs, "Voz_1", "Luquinhas", max_samples=2)
     assert len(picked) == 2
@@ -251,15 +280,17 @@ def test_extract_video_participants_ignores_varios_discord():
     from app.ai.youtube import extract_video_participants
     from app.config import HOST_SPEAKER_NAME
 
-    parts = extract_video_participants({
-        "segments": [
-            {"speaker": HOST_SPEAKER_NAME},
-            {"speaker": "Luquinhas"},
-            {"speaker": "Vários"},
-            {"speaker": "Vários (Discord)"},
-            {"speaker": "Discord"},
-        ]
-    })
+    parts = extract_video_participants(
+        {
+            "segments": [
+                {"speaker": HOST_SPEAKER_NAME},
+                {"speaker": "Luquinhas"},
+                {"speaker": "Vários"},
+                {"speaker": "Vários (Discord)"},
+                {"speaker": "Discord"},
+            ]
+        }
+    )
     assert parts == [HOST_SPEAKER_NAME, "Luquinhas"]
 
 
@@ -279,7 +310,10 @@ def test_ui_filename_before_rename_sidebar_toggle_and_history_scroll():
 
     # 2. Histórico com min-height: 0 e overflow para não cortar o log embaixo
     assert "grid-template-rows: minmax(0, 1fr)" in css
-    assert ".history-log-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;" in css
+    assert (
+        ".history-log-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;"
+        in css
+    )
     assert ".history-console { flex: 1; min-height: 0; max-height: none; overflow: auto;" in css
 
     # 3. describeRecording devolve o nome real do arquivo antes de renomear (via node)
@@ -311,11 +345,13 @@ def test_trim_silence_for_embedding_removes_padding_and_keeps_fallback():
     assert len(trimmed) >= int(sr * 0.95)
 
     # Fallback seguro: se sobrar menos que min_keep_sec, mantém áudio original
-    short_burst = np.concatenate([
-        np.zeros(sr, dtype=np.float32),
-        (0.15 * np.sin(2 * np.pi * 220.0 * t_voice[: int(sr * 0.2)])).astype(np.float32),
-        np.zeros(sr, dtype=np.float32),
-    ])
+    short_burst = np.concatenate(
+        [
+            np.zeros(sr, dtype=np.float32),
+            (0.15 * np.sin(2 * np.pi * 220.0 * t_voice[: int(sr * 0.2)])).astype(np.float32),
+            np.zeros(sr, dtype=np.float32),
+        ]
+    )
     assert len(vb._trim_silence_for_embedding(short_burst, sample_rate=sr, min_keep_sec=0.45)) == len(short_burst)
 
     # Silêncio puro ou sinal constante retorna sem alterações
@@ -345,7 +381,7 @@ def test_cluster_logs_similarity_diagnostics_for_unmatched_voices(tmp_path, monk
     for i in range(5):
         s_sec = 1.0 + i * 2.5
         e_sec = s_sec + 2.0
-        audio[int(s_sec * sr):int(e_sec * sr)] = 0.1
+        audio[int(s_sec * sr) : int(e_sec * sr)] = 0.1
         segs.append({"start": s_sec, "end": e_sec, "text": f"Fala {i + 1}", "speaker": "Discord"})
 
     wav_path = tmp_path / "diag.wav"
@@ -404,7 +440,7 @@ def test_min_cluster_size_2_prevents_singleton_voz_explosion(tmp_path, monkeypat
     segs = []
     vec_by_code = {}
     for idx, (s_sec, e_sec, code, vec) in enumerate(spans):
-        audio[int(s_sec * sr):int(e_sec * sr)] = code
+        audio[int(s_sec * sr) : int(e_sec * sr)] = code
         vec_by_code[int(round(code * 10))] = vec
         segs.append({"start": s_sec, "end": e_sec, "text": f"Fala {idx + 1}", "speaker": "Discord"})
 
@@ -444,11 +480,14 @@ def test_margin_check_uses_2_decimal_places(tmp_path, monkeypatch):
     prof_joao = _make_unit(dim, {0: 1.0})
     prof_gustavo = _make_unit(dim, {1: 1.0})
     # Raw diff = 0.451 - 0.394 = 0.057 (< 0.06 em float bruto, mas 0.45 - 0.39 = 0.06 em 2 casas!)
-    cluster_vec = _make_unit(dim, {
-        0: 0.451,
-        1: 0.394,
-        2: float(np.sqrt(1.0 - 0.451**2 - 0.394**2)),
-    })
+    cluster_vec = _make_unit(
+        dim,
+        {
+            0: 0.451,
+            1: 0.394,
+            2: float(np.sqrt(1.0 - 0.451**2 - 0.394**2)),
+        },
+    )
 
     sr = 16000
     audio = np.zeros(sr * 10, dtype=np.float32)
@@ -456,7 +495,7 @@ def test_margin_check_uses_2_decimal_places(tmp_path, monkeypatch):
     for i in range(3):
         s_sec = 0.5 + i * 2.5
         e_sec = s_sec + 2.0
-        audio[int(s_sec * sr):int(e_sec * sr)] = 0.1
+        audio[int(s_sec * sr) : int(e_sec * sr)] = 0.1
         segs.append({"start": s_sec, "end": e_sec, "text": f"Fala {i + 1}", "speaker": "Discord"})
 
     wav_path = tmp_path / "rounding.wav"
@@ -504,7 +543,9 @@ def test_rebuild_voice_bank_from_folders_processes_all_valid_wavs_and_skips_mixe
     # 1 curto (< 1.0s)
     sf.write(str(luq_dir / "short.wav"), np.full(int(sr * 0.4), 0.1, dtype=np.float32), sr, subtype="FLOAT")
     # 1 misturado (>= 2.4s com primeira metade Luquinhas e segunda metade Kaio)
-    mixed = np.concatenate([np.full(int(sr * 1.5), 0.1, dtype=np.float32), np.full(int(sr * 1.5), 0.2, dtype=np.float32)])
+    mixed = np.concatenate(
+        [np.full(int(sr * 1.5), 0.1, dtype=np.float32), np.full(int(sr * 1.5), 0.2, dtype=np.float32)]
+    )
     sf.write(str(luq_dir / "mixed.wav"), mixed, sr, subtype="FLOAT")
     # 1 outlier extremo
     sf.write(str(luq_dir / "outlier.wav"), np.full(sr * 2, 0.3, dtype=np.float32), sr, subtype="FLOAT")
@@ -576,7 +617,9 @@ def test_api_rebuild_voice_bank_and_ui_buttons(monkeypatch):
         lambda friend_name=None: {
             "rebuilt_friends": ["Luquinhas"],
             "skipped_friends": [],
-            "details": [{"friend": "Luquinhas", "wav_total": 5, "wav_used": 4, "wav_discarded": 1, "prototypes_saved": 4}],
+            "details": [
+                {"friend": "Luquinhas", "wav_total": 5, "wav_used": 4, "wav_discarded": 1, "prototypes_saved": 4}
+            ],
         },
     )
     monkeypatch.setattr(voices_router, "list_known_voice_names", lambda exclude_host=False: ["Luquinhas"])
@@ -693,8 +736,18 @@ def test_api_voice_bank_cleanup_preview_and_per_friend_execution(tmp_path, monke
 
     monkeypatch.setattr(voices_router, "reconcile_worker_processes", lambda: None)
     monkeypatch.setattr(voices_router, "ACTIVE_PROCESSES", {})
-    monkeypatch.setattr(voices_router, "plan_voice_bank_cleanup", lambda friend_name=None: vb_cleanup.plan_voice_bank_cleanup(friend_name=friend_name, keep_max=2))
-    monkeypatch.setattr(voices_router, "execute_voice_bank_cleanup", lambda friend_name, filenames=None: vb_cleanup.execute_voice_bank_cleanup(friend_name=friend_name, filenames=filenames, keep_max=2))
+    monkeypatch.setattr(
+        voices_router,
+        "plan_voice_bank_cleanup",
+        lambda friend_name=None: vb_cleanup.plan_voice_bank_cleanup(friend_name=friend_name, keep_max=2),
+    )
+    monkeypatch.setattr(
+        voices_router,
+        "execute_voice_bank_cleanup",
+        lambda friend_name, filenames=None: vb_cleanup.execute_voice_bank_cleanup(
+            friend_name=friend_name, filenames=filenames, keep_max=2
+        ),
+    )
 
     client = TestClient(app_main.app, headers={"X-Banido-Token": app_main.API_AUTH_TOKEN})
     prev_res = client.get("/api/speakers/cleanup-preview")
@@ -713,5 +766,101 @@ def test_api_voice_bank_cleanup_preview_and_per_friend_execution(tmp_path, monke
     assert client.post("/api/speakers/cleanup", json={"friend_name": "Luquinhas"}).status_code == 409
 
 
+def test_execute_voice_bank_cleanup_single_scan_and_scoped_api_update(tmp_path, monkeypatch):
+    import os
+    from fastapi.testclient import TestClient
+    import app.main as app_main
+    import app.routers.voices as voices_router
+    import app.voice_bank as vb
+    import app.voice_bank_cleanup as vb_cleanup
 
+    monkeypatch.setattr(vb, "VOICE_BANK_DIR", tmp_path / "vozes_amigos")
+    monkeypatch.setattr(vb, "MAX_PROTOTYPES_PER_FRIEND", 2)
+    luq_dir = vb.VOICE_BANK_DIR / "Luquinhas"
+    gus_dir = vb.VOICE_BANK_DIR / "Gustavo"
+    luq_dir.mkdir(parents=True, exist_ok=True)
+    gus_dir.mkdir(parents=True, exist_ok=True)
 
+    sr = 16000
+    for idx, (fname, secs) in enumerate(
+        [("old.wav", 2.0), ("mid.wav", 2.0), ("new.wav", 2.0), ("short.wav", 0.4)],
+        start=1,
+    ):
+        p = luq_dir / fname
+        sf.write(str(p), np.full(int(sr * secs), 0.1, dtype=np.float32), sr, subtype="FLOAT")
+        os.utime(p, (1700000000 + idx * 100, 1700000000 + idx * 100))
+    np.save(str(luq_dir / "embedding.npy"), np.ones(16, dtype=np.float32))
+
+    for idx, fname in enumerate(["g1.wav", "g2.wav", "g3.wav"], start=1):
+        p = gus_dir / fname
+        sf.write(str(p), np.full(sr * 2, 0.1, dtype=np.float32), sr, subtype="FLOAT")
+        os.utime(p, (1700000000 + idx * 100, 1700000000 + idx * 100))
+    np.save(str(gus_dir / "embedding.npy"), np.ones(16, dtype=np.float32))
+
+    sf_calls: list[str] = []
+    orig_sf_info = vb_cleanup.sf.info
+
+    def tracked_sf_info(path, *args, **kwargs):
+        sf_calls.append(str(path))
+        return orig_sf_info(path, *args, **kwargs)
+
+    plan_calls: list[str | None] = []
+    orig_plan = vb_cleanup.plan_voice_bank_cleanup
+
+    def tracked_plan(friend_name=None, keep_max=2):
+        plan_calls.append(friend_name)
+        return orig_plan(friend_name=friend_name, keep_max=keep_max)
+
+    monkeypatch.setattr(vb_cleanup.sf, "info", tracked_sf_info)
+    monkeypatch.setattr(vb_cleanup, "plan_voice_bank_cleanup", tracked_plan)
+
+    # 1. execute_voice_bank_cleanup deve varrer o perfil apenas uma vez e nunca ler Gustavo
+    res = vb_cleanup.execute_voice_bank_cleanup(friend_name="Luquinhas", filenames=["old.wav"], keep_max=2)
+    assert res["deleted_files"] == ["old.wav"]
+    assert plan_calls == ["Luquinhas"]
+    assert len(sf_calls) == 4
+    assert all("Gustavo" not in call for call in sf_calls)
+
+    expected_remaining = orig_plan(friend_name="Luquinhas", keep_max=2)["friends"][0]
+    assert res["remaining_plan"] == expected_remaining
+
+    # 2. POST /api/speakers/cleanup reutiliza remaining_plan sem novo scan global na rota
+    sf_calls.clear()
+    plan_calls.clear()
+    router_plan_calls: list[str | None] = []
+
+    def tracked_router_plan(friend_name=None):
+        router_plan_calls.append(friend_name)
+        return orig_plan(friend_name=friend_name, keep_max=2)
+
+    monkeypatch.setattr(voices_router, "reconcile_worker_processes", lambda: None)
+    monkeypatch.setattr(voices_router, "ACTIVE_PROCESSES", {})
+    monkeypatch.setattr(voices_router, "plan_voice_bank_cleanup", tracked_router_plan)
+    monkeypatch.setattr(
+        voices_router,
+        "execute_voice_bank_cleanup",
+        lambda friend_name, filenames=None: vb_cleanup.execute_voice_bank_cleanup(
+            friend_name=friend_name, filenames=filenames, keep_max=2
+        ),
+    )
+
+    client = TestClient(app_main.app, headers={"X-Banido-Token": app_main.API_AUTH_TOKEN})
+    resp = client.post("/api/speakers/cleanup", json={"friend_name": "Luquinhas", "filenames": ["short.wav"]})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "plan" not in body
+    assert body["cleanup"]["deleted_files"] == ["short.wav"]
+    assert router_plan_calls == []
+    assert plan_calls == ["Luquinhas"]
+    assert all("Gustavo" not in call for call in sf_calls)
+    assert body["plan_update"]["removed_friends"] == []
+    assert len(body["plan_update"]["updated_friends"]) == 1
+    assert body["plan_update"]["updated_friends"][0]["friend"] == "Luquinhas"
+    assert body["plan_update"]["updated_friends"][0]["delete_count"] == 0
+    assert body["plan_update"]["updated_friends"][0]["total_wavs"] == 2
+
+    # 3. Mock sem remaining_plan não quebra a rota e devolve updated_friends vazio
+    monkeypatch.setattr(voices_router, "execute_voice_bank_cleanup", lambda **k: {"removed": []})
+    fallback_resp = client.post("/api/speakers/cleanup", json={"friend_name": "Luquinhas", "filenames": []})
+    assert fallback_resp.status_code == 200
+    assert fallback_resp.json()["plan_update"] == {"updated_friends": [], "removed_friends": []}

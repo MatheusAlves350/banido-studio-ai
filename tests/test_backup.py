@@ -1,4 +1,5 @@
 """F4: backup e restauração do banco de vozes e do SQLite. Sem GPU, sem modelos e sem rede."""
+
 import re
 import sqlite3
 import zipfile
@@ -48,9 +49,14 @@ def _nomes(zip_path):
 def test_backup_tem_vozes_banco_e_configuracoes_sem_chaves(ambiente):
     z = bk.create_backup()
     nomes = _nomes(z)
-    assert {"manifest.json", "banido_studio.db", "settings.json",
-            "vozes_amigos/Ana/embedding.npy", "vozes_amigos/Ana/amostra1.wav",
-            "vozes_amigos/Bruno/embedding.npy"} <= set(nomes)
+    assert {
+        "manifest.json",
+        "banido_studio.db",
+        "settings.json",
+        "vozes_amigos/Ana/embedding.npy",
+        "vozes_amigos/Ana/amostra1.wav",
+        "vozes_amigos/Bruno/embedding.npy",
+    } <= set(nomes)
     with zipfile.ZipFile(z) as zf:
         assert CHAVE.encode() not in zf.read("banido_studio.db")
         assert CHAVE not in zf.read("settings.json").decode()
@@ -126,6 +132,7 @@ def test_automatico_so_a_cada_7_dias_e_mantem_as_4_ultimas(ambiente):
         f.write_bytes(b"x")
         t = (agora - timedelta(days=30 + i)).timestamp()
         import os
+
         os.utime(f, (t, t))
     manual = bk.create_backup()
     bk.prune_auto_backups()
@@ -202,11 +209,13 @@ def test_restaurar_backup_de_versao_antiga_aplica_migracoes(ambiente, tmp_path):
     z = bk.create_backup()
     antigo = tmp_path / "antigo.db"
     conn = sqlite3.connect(str(antigo))
-    conn.execute("CREATE TABLE videos (id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT UNIQUE, file_path TEXT, "
-                 "size_gb REAL, duration_sec REAL, mtime REAL, status TEXT DEFAULT 'unprocessed', "
-                 "progress_msg TEXT DEFAULT '', progress_pct REAL DEFAULT 0.0, game_name TEXT DEFAULT '', "
-                 "chosen_title TEXT DEFAULT '', mosaic_path TEXT DEFAULT '', srt_path TEXT DEFAULT '', "
-                 "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+    conn.execute(
+        "CREATE TABLE videos (id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT UNIQUE, file_path TEXT, "
+        "size_gb REAL, duration_sec REAL, mtime REAL, status TEXT DEFAULT 'unprocessed', "
+        "progress_msg TEXT DEFAULT '', progress_pct REAL DEFAULT 0.0, game_name TEXT DEFAULT '', "
+        "chosen_title TEXT DEFAULT '', mosaic_path TEXT DEFAULT '', srt_path TEXT DEFAULT '', "
+        "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)"
+    )
     conn.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)")
     conn.execute("INSERT INTO videos (filename, file_path, status) VALUES ('velho.mkv', 'x', 'processing')")
     conn.commit()
@@ -358,9 +367,10 @@ def test_restore_sanitiza_caminhos_e_ignora_segredos_do_backup(ambiente, tmp_pat
 
 
 def _clonar_backup_com_extras(base_zip, destino, extras, compresslevel=9):
-    with zipfile.ZipFile(base_zip, "r") as src, zipfile.ZipFile(
-        destino, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=compresslevel
-    ) as dst:
+    with (
+        zipfile.ZipFile(base_zip, "r") as src,
+        zipfile.ZipFile(destino, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=compresslevel) as dst,
+    ):
         for item in src.infolist():
             dst.writestr(item.filename, src.read(item.filename))
         for nome, conteudo in extras:
@@ -460,3 +470,219 @@ def test_casos_de_borda_arquivo_pequeno_compressivel_e_compress_size_zero(ambien
     with pytest.raises(bk.BackupError, match="compressão"):
         bk._check_compression_ratio(bk.MIN_RATIO_CHECK_BYTES, 0, "vozes_amigos/Ana/forjado.txt")
 
+
+def test_restore_aplica_allowlist_de_settings_e_limpa_estado_transitorio_da_fila(ambiente, tmp_path):
+    import json
+    import time
+    import app.queue_manager as qm
+
+    canary_dir = tmp_path / "canary_backup_dir_externo"
+    future_deadline = str(int(time.time()) + 300)
+
+    z = bk.create_backup()
+    src_db = tmp_path / "src_settings.db"
+    with zipfile.ZipFile(z) as zf:
+        src_db.write_bytes(zf.read(bk.DB_NAME_IN_ZIP))
+
+    conn = sqlite3.connect(str(src_db))
+    conn.executemany(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+        [
+            ("ai_provider", "nvidia"),
+            ("google_model", "gemini-2.5-pro"),
+            ("nvidia_model", "meta/llama-3.3-70b-instruct"),
+            ("ollama_model", "qwen2.5:14b"),
+            ("backup_dir", str(canary_dir)),
+            ("queue_power_action", "sleep"),
+            ("queue_power_deadline", future_deadline),
+            ("queue_power_confirmed", "1"),
+            ("queue_after", "shutdown"),
+            ("queue_batch_active", "1"),
+            ("queue_start_at", "2099-01-01 23:00"),
+            ("queue_round_started_at", "2026-01-01 00:00:00"),
+            ("setup_done", "1"),
+            ("chave_desconhecida", "valor-inesperado"),
+        ],
+    )
+    qm.ensure_table()
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS process_queue ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, video_id INTEGER NOT NULL, position INTEGER NOT NULL, "
+        "status TEXT NOT NULL DEFAULT 'waiting', engine TEXT DEFAULT 'gemini', model TEXT DEFAULT '', "
+        "normalize_audio INTEGER DEFAULT 0, separate_tracks INTEGER, job_id INTEGER, "
+        "error TEXT DEFAULT '', added_at TEXT, finished_at TEXT)"
+    )
+    conn.execute("INSERT INTO process_queue (video_id, position, status, job_id) VALUES (1, 1, 'running', 99)")
+    conn.commit()
+    conn.close()
+
+    mod_zip = _substituir_db_no_zip(z, src_db, tmp_path / "banido-backup-settings.zip")
+    bk.restore_backup(mod_zip)
+
+    # Apenas as chaves portáveis da allowlist são restauradas
+    assert db.get_setting("ai_provider") == "nvidia"
+    assert db.get_setting("google_model") == "gemini-2.5-pro"
+    assert db.get_setting("nvidia_model") == "meta/llama-3.3-70b-instruct"
+    assert db.get_setting("ollama_model") == "qwen2.5:14b"
+    # Segredo local continua preservado
+    assert db.get_setting("google_api_key") == CHAVE
+
+    # backup_dir injetado é rejeitado e o diretório canário não é criado
+    assert bk.get_backup_dir() == ambiente["base"] / "backups"
+    assert not canary_dir.exists()
+
+    # Estado transitório da fila e confirmação de energia não são importados
+    assert qm.pending_power() is None
+    snap = qm.snapshot()
+    assert snap["active"] is False
+    assert snap["settings"]["after"] == "none"
+    assert snap["settings"]["start_at"] == ""
+    assert snap["settings"]["power_confirmed"] is False
+    assert snap["items"][0]["status"] == qm.WAITING
+    assert snap["items"][0]["job_id"] is None
+
+    # Chaves bloqueadas/desconhecidas não existem no SQLite nem em settings.json
+    conn = sqlite3.connect(str(ambiente["db"]))
+    stored = dict(conn.execute("SELECT key, value FROM settings").fetchall())
+    conn.close()
+    settings_json = json.loads((ambiente["base"] / "database" / "settings.json").read_text(encoding="utf-8"))
+    for blocked in (
+        "backup_dir",
+        "queue_power_action",
+        "queue_power_deadline",
+        "queue_power_confirmed",
+        "queue_after",
+        "queue_batch_active",
+        "queue_start_at",
+        "queue_round_started_at",
+        "setup_done",
+        "chave_desconhecida",
+    ):
+        assert blocked not in stored
+        assert blocked not in settings_json
+
+
+def test_restore_preserva_backup_dir_local_quando_ja_configurado(ambiente, tmp_path):
+    local_dir = tmp_path / "meus_backups_locais"
+    injected_dir = tmp_path / "dir_injetado_externo"
+    bk.set_backup_dir(str(local_dir))
+
+    z = bk.create_backup()
+    src_db = tmp_path / "src_local_dir.db"
+    with zipfile.ZipFile(z) as zf:
+        src_db.write_bytes(zf.read(bk.DB_NAME_IN_ZIP))
+
+    conn = sqlite3.connect(str(src_db))
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('backup_dir', ?)", (str(injected_dir),))
+    conn.commit()
+    conn.close()
+
+    mod_zip = _substituir_db_no_zip(z, src_db, tmp_path / "banido-backup-local-dir.zip")
+    bk.restore_backup(mod_zip)
+
+    assert bk.get_backup_dir() == local_dir
+    assert not injected_dir.exists()
+
+
+def test_restauracao_que_falha_no_meio_mantem_biblioteca_e_chaves(ambiente, monkeypatch):
+    z = bk.create_backup()
+
+    def disco_cheio():
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(bk, "_migrate_restored_db", disco_cheio)
+    conn = sqlite3.connect(str(ambiente["db"]))
+    conn.execute("INSERT INTO videos (filename, file_path, size_gb) VALUES ('depois-do-backup.mkv', 'y', 1.0)")
+    conn.commit()
+    conn.close()
+
+    with pytest.raises(bk.BackupError, match="continuam como estavam"):
+        bk.restore_backup(z)
+
+    conn = sqlite3.connect(str(ambiente["db"]))
+    nomes = {r[0] for r in conn.execute("SELECT filename FROM videos")}
+    conn.close()
+    assert nomes == {"a.mkv", "depois-do-backup.mkv"}
+    assert db.get_setting("google_api_key") == CHAVE
+    assert not list(ambiente["db"].parent.glob("*.antes-de-restaurar"))
+
+
+def test_backup_aceita_indice_esperado_de_job_history_e_recria_em_backup_antigo(ambiente, tmp_path):
+    # Backup gerado com o esquema atual já contém idx_job_history_video_id_id
+    z_atual = bk.create_backup()
+    src_db = tmp_path / "atual.db"
+    with zipfile.ZipFile(z_atual) as zf:
+        src_db.write_bytes(zf.read(bk.DB_NAME_IN_ZIP))
+    conn = sqlite3.connect(str(src_db))
+    idx_no_backup = conn.execute(
+        "SELECT tbl_name, sql FROM sqlite_master WHERE type='index' AND name='idx_job_history_video_id_id'"
+    ).fetchone()
+    conn.close()
+    assert idx_no_backup == (
+        "job_history",
+        "CREATE INDEX idx_job_history_video_id_id ON job_history (video_id, id DESC)",
+    )
+
+    info = bk.verify_backup(z_atual)
+    assert info["banco_sera_substituido"] is True
+    bk.restore_backup(z_atual)
+
+    conn = sqlite3.connect(str(ambiente["db"]))
+    idx_restaurado = conn.execute(
+        "SELECT tbl_name, sql FROM sqlite_master WHERE type='index' AND name='idx_job_history_video_id_id'"
+    ).fetchone()
+    conn.close()
+    assert idx_restaurado == (
+        "job_history",
+        "CREATE INDEX idx_job_history_video_id_id ON job_history (video_id, id DESC)",
+    )
+
+    # Backup antigo sem idx_job_history_video_id_id também é aceito e o índice é recriado na restauração
+    sem_indice_db = tmp_path / "sem_indice.db"
+    sem_indice_db.write_bytes(src_db.read_bytes())
+    conn = sqlite3.connect(str(sem_indice_db))
+    conn.execute("DROP INDEX idx_job_history_video_id_id")
+    conn.commit()
+    conn.close()
+
+    z_antigo = _substituir_db_no_zip(z_atual, sem_indice_db, tmp_path / "banido-backup-sem-indice.zip")
+    bk.verify_backup(z_antigo)
+    bk.restore_backup(z_antigo)
+
+    conn = sqlite3.connect(str(ambiente["db"]))
+    idx_recriado = conn.execute(
+        "SELECT tbl_name, sql FROM sqlite_master WHERE type='index' AND name='idx_job_history_video_id_id'"
+    ).fetchone()
+    conn.close()
+    assert idx_recriado == (
+        "job_history",
+        "CREATE INDEX idx_job_history_video_id_id ON job_history (video_id, id DESC)",
+    )
+
+
+@pytest.mark.parametrize(
+    "tampered_ddl",
+    [
+        "CREATE INDEX idx_job_history_video_id_id ON job_history (lower(filename))",
+        "CREATE INDEX idx_job_history_video_id_id ON job_history (video_id, id DESC) WHERE status = 'running'",
+        "CREATE UNIQUE INDEX idx_job_history_video_id_id ON job_history (video_id, id DESC)",
+        "CREATE INDEX idx_job_history_video_id_id ON job_history (video_id, id ASC)",
+        "CREATE INDEX idx_job_history_video_id_id ON videos (filename)",
+    ],
+)
+def test_backup_rejeita_indice_adulterado_com_nome_da_allowlist(ambiente, tmp_path, tampered_ddl):
+    z = bk.create_backup()
+    mal_db = tmp_path / "mal_idx.db"
+    with zipfile.ZipFile(z) as zf:
+        mal_db.write_bytes(zf.read(bk.DB_NAME_IN_ZIP))
+    conn = sqlite3.connect(str(mal_db))
+    conn.execute("DROP INDEX idx_job_history_video_id_id")
+    conn.execute(tampered_ddl)
+    conn.commit()
+    conn.close()
+
+    mal_zip = _substituir_db_no_zip(z, mal_db, tmp_path / "banido-backup-idx-adulterado.zip")
+    with pytest.raises(bk.BackupError, match="índice inesperado"):
+        bk.verify_backup(mal_zip)
+    with pytest.raises(bk.BackupError, match="índice inesperado"):
+        bk.restore_backup(mal_zip)

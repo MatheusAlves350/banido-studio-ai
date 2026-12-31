@@ -1,11 +1,10 @@
 """Rotas de atualização do programa."""
+
 from fastapi import APIRouter
 import sys
 from fastapi import HTTPException
 
-from app.config import (
-    VENV_PYTHON
-)
+from app.config import VENV_PYTHON
 from app.worker_control import (
     ACTIVE_PROCESSES,
     reconcile_worker_processes,
@@ -18,6 +17,7 @@ router = APIRouter()
 # ==============================================================================
 # ATUALIZAÇÕES (GitHub)
 # ==============================================================================
+
 
 @router.get("/api/update/status")
 def update_status():
@@ -38,7 +38,7 @@ def _ensure_idle_for_update(action_desc: str):
     if ACTIVE_PROCESSES:
         raise HTTPException(
             status_code=409,
-            detail=f"Não é possível {action_desc} enquanto há {len(ACTIVE_PROCESSES)} processamento(s) em andamento. Aguarde terminar ou cancele."
+            detail=f"Não é possível {action_desc} enquanto há {len(ACTIVE_PROCESSES)} processamento(s) em andamento. Aguarde terminar ou cancele.",
         )
 
 
@@ -62,7 +62,7 @@ def update_restart():
         return {
             "success": False,
             "restart_supported": False,
-            "message": "Feche esta janela/terminal do servidor e abra o Banido Studio de novo pelo Iniciar_Banido_Studio.bat."
+            "message": "Feche esta janela/terminal do servidor e abra o Banido Studio de novo pelo Iniciar_Banido_Studio.bat.",
         }
     updater.schedule_restart()
     return {"success": True, "restart_supported": True, "message": "Reiniciando o servidor..."}

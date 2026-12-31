@@ -21,6 +21,9 @@ ignore = [
 # Testes trocam funções por lambdas e checam exceções genéricas de propósito.
 "tests/**" = ["B017"]
 
+[tool.ruff.format]
+line-ending = "lf"
+
 [tool.coverage.run]
 source = ["app"]
 

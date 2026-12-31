@@ -30,7 +30,7 @@
         if (!select) return;
         select.value = stored();
         select.addEventListener("change", () => {
-            try { localStorage.setItem(KEY, select.value); } catch (_) {}
+            try { localStorage.setItem(KEY, select.value); } catch (_) { /* armazenamento local indisponível */ }
             apply(select.value);
         });
     });

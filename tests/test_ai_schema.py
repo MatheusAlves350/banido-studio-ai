@@ -1,13 +1,18 @@
 """B7: esquema da resposta da IA, temperatura e correção única."""
+
 import pytest
 from app.ai import schema
 from app.ai.parsing import parse_ai_json_response, call_with_schema_retry
 from app.ai.schema import AISchemaError, validate_ai_schema, get_structure_temperature
 
 VALIDO = {
-    "main_game": "GTA V", "session_summary": "Noite boa.", "title_options": ["GTA V - Algo"],
-    "chapters": [{"timestamp": "00:00:00", "title": "Início"}], "topics": [],
-    "highlights": [{"start": 10, "end": 40, "title": "x"}], "speaker_mapping": {},
+    "main_game": "GTA V",
+    "session_summary": "Noite boa.",
+    "title_options": ["GTA V - Algo"],
+    "chapters": [{"timestamp": "00:00:00", "title": "Início"}],
+    "topics": [],
+    "highlights": [{"start": 10, "end": 40, "title": "x"}],
+    "speaker_mapping": {},
 }
 
 
@@ -24,6 +29,7 @@ def test_detecta_campos_faltando_e_tipos_errados():
 
 def test_parse_estrito_levanta_e_parse_tolerante_aceita():
     import json
+
     texto = json.dumps({"main_game": "X"})
     with pytest.raises(AISchemaError) as e:
         parse_ai_json_response(texto, strict=True)

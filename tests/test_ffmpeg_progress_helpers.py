@@ -1,4 +1,5 @@
 """Testes unitários para os helpers compartilhados de progresso do FFmpeg."""
+
 import subprocess
 
 import pytest

@@ -1,9 +1,11 @@
 """Prompt do sistema, formatação da transcrição e prompt manual do Claude Web."""
+
 from app.config import HOST_SPEAKER_NAME, GROUP_NAME
-from app.ai.youtube import _seconds_to_hhmmss
+from app.timecode import format_seconds_to_hhmmss
 
 
-SYSTEM_PROMPT = f"""Você é o Diretor Criativo e Editor-Chefe do canal gamer "{GROUP_NAME}".
+SYSTEM_PROMPT = (
+    f"""Você é o Diretor Criativo e Editor-Chefe do canal gamer "{GROUP_NAME}".
 Sua função é transformar gravações brutas de amigos jogando no Discord em conteúdo incrível, engraçado e pronto para o YouTube.
 
 ⚠️ CONTEXTO ÉTICO E DIRETRIZ OBRIGATÓRIA DE HUMOR:
@@ -15,7 +17,8 @@ Você DEVE analisar, classificar e escolher os melhores momentos EXCLUSIVAMENTE 
 SUAS TAREFAS:
 1. IDENTIFICAR NOMES DOS AMIGOS PELO CONTEXTO:
    - [{HOST_SPEAKER_NAME}] já está identificado.
-""" + """   - Descubra quem são as outras vozes ([Voz_1], [Voz_2], [Voz_3]...) prestando atenção quando eles se chamam pelo nome e na resposta imediata seguinte.
+"""
+    + """   - Descubra quem são as outras vozes ([Voz_1], [Voz_2], [Voz_3]...) prestando atenção quando eles se chamam pelo nome e na resposta imediata seguinte.
    - REGRA DE GRAFIA: Se a lista [NOMES OFICIAIS DO GRUPO (BANCO DE VOZES)] for informada no início da transcrição, USE EXATAMENTE A GRAFIA OFICIAL dessa lista (ex: se existir "João Pedro - JP", escreva "João Pedro - JP" e NUNCA "Joao"). Só use um nome fora da lista se tiver certeza de que é outra pessoa.
    - Se não houver evidência clara para uma voz, escreva exatamente "Desconhecido (sem pistas suficientes)".
 2. CONFIRMAR O JOGO PRINCIPAL DA SESSÃO:
@@ -73,7 +76,7 @@ RETORNE EXCLUSIVAMENTE UM OBJETO JSON VÁLIDO com a seguinte estrutura:
   ]
 }
 """
-
+)
 
 
 def format_transcript_for_ai(
@@ -81,7 +84,7 @@ def format_transcript_for_ai(
     hype_scores: list[dict],
     manual_game: str = "",
     known_friends: list[str] | None = None,
-    extra_context: str = ""
+    extra_context: str = "",
 ) -> str:
     lines = []
     if manual_game:
@@ -94,6 +97,7 @@ def format_transcript_for_ai(
     if known_friends is None:
         try:
             from app.voice_bank import list_known_voice_names
+
             known_friends = list_known_voice_names(exclude_host=False)
         except Exception:
             known_friends = []
@@ -101,7 +105,8 @@ def format_transcript_for_ai(
     if known_friends:
         lines.append(
             "[NOMES OFICIAIS DO GRUPO (BANCO DE VOZES - use EXATAMENTE esta grafia ao identificar ou citar amigos)]: "
-            + ", ".join(known_friends) + "."
+            + ", ".join(known_friends)
+            + "."
         )
 
     lines.append("[TRANSCRIÇÃO CRONOLÓGICA COM TELEMETRIA DE HYPE]:\n")
@@ -113,7 +118,7 @@ def format_transcript_for_ai(
 
     for seg in segments:
         s_sec = seg["start"]
-        ts_str = _seconds_to_hhmmss(s_sec)
+        ts_str = format_seconds_to_hhmmss(s_sec, mode="round")
 
         w_idx = int(s_sec // 5)
         hype_tag = ""
@@ -128,7 +133,6 @@ def format_transcript_for_ai(
         lines.append(f"[{ts_str}] [{speaker}]{hype_tag}: {text}")
 
     return "\n".join(lines)
-
 
 
 def generate_claude_web_prompt(transcript_text: str) -> str:

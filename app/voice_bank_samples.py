@@ -3,6 +3,8 @@
 Separado de app/voice_bank.py (issue #14). O comportamento é o mesmo; os nomes que os testes
 trocam (pasta do banco, classificador, extração de embeddings) são lidos sempre por `vb.`.
 """
+
+import subprocess
 import tempfile
 import shutil
 import time
@@ -13,22 +15,22 @@ from typing import Any
 from app.config import HOST_SPEAKER_NAME
 from app.audio_pipeline import DISCORD_NORM_FILTER, get_audio_stream_count_and_duration
 from app import voice_bank as vb
-from app.voice_bank import MIN_TRAINING_SEC, _normalize_name_key, _normalize_vec, _segment_sample_quality, extract_embedding_for_segment, resolve_canonical_friend_name
+from app.voice_bank import (
+    MIN_TRAINING_SEC,
+    _normalize_name_key,
+    _normalize_vec,
+    _segment_sample_quality,
+    extract_embedding_for_segment,
+    resolve_canonical_friend_name,
+)
 from app.win_subproc import run_silent
 
 
 def _select_candidate_segments(
-    segments: list[dict],
-    speaker_tag: str,
-    friend_name: str,
-    max_samples: int = 3
+    segments: list[dict], speaker_tag: str, friend_name: str, max_samples: int = 3
 ) -> list[dict]:
     clean_name = resolve_canonical_friend_name(friend_name) or friend_name.strip()
-    match_targets = {
-        speaker_tag.strip().lower(),
-        friend_name.strip().lower(),
-        clean_name.lower()
-    }
+    match_targets = {speaker_tag.strip().lower(), friend_name.strip().lower(), clean_name.lower()}
 
     def matches_speaker(seg: dict) -> bool:
         if seg.get("multi_speaker") or seg.get("overlap"):
@@ -46,8 +48,12 @@ def _select_candidate_segments(
     if not candidate_segs:
         # Fallback caso só existam trechos com overlap marcado
         candidate_segs = [
-            s for s in segments
-            if (str(s.get("cluster_tag", "")).strip().lower() in match_targets or str(s.get("speaker", "")).strip().lower() in match_targets)
+            s
+            for s in segments
+            if (
+                str(s.get("cluster_tag", "")).strip().lower() in match_targets
+                or str(s.get("speaker", "")).strip().lower() in match_targets
+            )
             and (float(s["end"]) - float(s["start"])) >= 1.5
         ]
 
@@ -55,7 +61,9 @@ def _select_candidate_segments(
     return candidate_segs[:max_samples]
 
 
-def _save_embeddings_to_bank(friend_dir: Path, clean_name: str, collected_embs: list[np.ndarray], saved_files: list[str]):
+def _save_embeddings_to_bank(
+    friend_dir: Path, clean_name: str, collected_embs: list[np.ndarray], saved_files: list[str]
+):
     if not collected_embs:
         return
 
@@ -75,6 +83,7 @@ def _save_embeddings_to_bank(friend_dir: Path, clean_name: str, collected_embs: 
         if meta_file.exists():
             try:
                 import json
+
                 meta = json.loads(meta_file.read_text(encoding="utf-8"))
                 old_count = int(meta.get("sample_count", 0))
             except Exception:
@@ -95,7 +104,7 @@ def _save_embeddings_to_bank(friend_dir: Path, clean_name: str, collected_embs: 
                 print(
                     f"[VOZES] Filtro de consistência para '{clean_name}': "
                     f"{len(filtered_embs) - len(inliers)} amostra(s) atípica(s) descartada(s) do centróide.",
-                    flush=True
+                    flush=True,
                 )
             filtered_embs = inliers
 
@@ -131,23 +140,105 @@ def _save_embeddings_to_bank(friend_dir: Path, clean_name: str, collected_embs: 
     elif old_vec is not None:
         existing_protos.append(old_vec)
 
-    combined_protos = (existing_protos + filtered_embs)[-vb.MAX_PROTOTYPES_PER_FRIEND:]
+    combined_protos = (existing_protos + filtered_embs)[-vb.MAX_PROTOTYPES_PER_FRIEND :]
     if combined_protos:
         np.save(str(bank_file), np.stack(combined_protos, axis=0).astype(np.float32))
 
     try:
         import json
+
         meta_file.write_text(
-            json.dumps({"friend": clean_name, "sample_count": total_count, "updated_at": int(time.time())}, ensure_ascii=False, indent=2),
-            encoding="utf-8"
+            json.dumps(
+                {"friend": clean_name, "sample_count": total_count, "updated_at": int(time.time())},
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
         )
     except Exception:
         pass
     print(
         f"[VOZES] Banco de Vozes atualizado para '{clean_name}': "
         f"+{len(saved_files)} amostra(s) salva(s) (total ponderado: {total_count}).",
-        flush=True
+        flush=True,
     )
+
+
+def _build_sample_wav_path(friend_dir: Path, batch_ts: int, ts_tag: int, video_id: int | None, idx: int) -> Path:
+    prefix = f"amostra_v{int(video_id)}_" if video_id is not None else "amostra_"
+    candidate = friend_dir / f"{prefix}{batch_ts}_{ts_tag}s.wav"
+    if not candidate.exists():
+        return candidate
+    return friend_dir / f"{prefix}{batch_ts}_{ts_tag}s_{idx}.wav"
+
+
+def _extract_friend_samples_with_context(
+    mkv_path: Path,
+    selected: list[dict[str, Any]],
+    friend_dir: Path,
+    clean_name: str,
+    map_spec: str,
+    classifier: Any,
+    video_id: int | None = None,
+) -> dict[str, Any]:
+    saved_files = []
+    collected_embs = []
+    batch_ts = int(time.time())
+    tmp_dir = Path(tempfile.mkdtemp(prefix="banido_harvest_"))
+
+    try:
+        for idx, seg in enumerate(selected):
+            dur = max(1.0, float(seg["end"]) - float(seg["start"]))
+            ts_tag = int(seg["start"])
+            out_wav = _build_sample_wav_path(friend_dir, batch_ts, ts_tag, video_id, idx)
+            tmp_wav = tmp_dir / f"clip_{idx}.wav"
+
+            cmd = [
+                "ffmpeg",
+                "-y",
+                "-ss",
+                f"{float(seg['start']):.2f}",
+                "-t",
+                f"{dur:.2f}",
+                "-i",
+                str(mkv_path),
+                "-map",
+                map_spec,
+                "-vn",
+                "-af",
+                DISCORD_NORM_FILTER,
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "pcm_s16le",
+                str(tmp_wav),
+            ]
+            try:
+                res = run_silent(cmd, capture_output=True, timeout=60)
+            except subprocess.TimeoutExpired:
+                tmp_wav.unlink(missing_ok=True)
+                continue
+            if res.returncode != 0 or not tmp_wav.exists():
+                continue
+
+            chunk, sr = sf.read(str(tmp_wav), dtype="float32")
+            if len(chunk) < sr * 1.0:
+                continue
+
+            shutil.copyfile(str(tmp_wav), str(out_wav))
+            saved_files.append(str(out_wav.name))
+
+            emb = extract_embedding_for_segment(classifier, chunk, sr)
+            if emb is not None:
+                collected_embs.append(emb)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    _save_embeddings_to_bank(friend_dir, clean_name, collected_embs, saved_files)
+
+    return {"friend": clean_name, "samples_saved": saved_files, "profile_path": str(friend_dir / "embedding.npy")}
 
 
 def harvest_friend_voice_samples_from_mkv(
@@ -155,7 +246,8 @@ def harvest_friend_voice_samples_from_mkv(
     segments: list[dict],
     speaker_tag: str,
     friend_name: str,
-    max_samples: int = 3
+    max_samples: int = 3,
+    video_id: int | None = None,
 ) -> dict[str, Any]:
     """
     Versão ultrarrápida para confirmação manual na interface web:
@@ -170,68 +262,116 @@ def harvest_friend_voice_samples_from_mkv(
 
     selected = _select_candidate_segments(segments, speaker_tag, friend_name, max_samples=max_samples)
     if not selected:
-        return {
-            "friend": clean_name,
-            "samples_saved": [],
-            "profile_path": str(friend_dir / "embedding.npy")
-        }
+        return {"friend": clean_name, "samples_saved": [], "profile_path": str(friend_dir / "embedding.npy")}
 
     stream_count, _ = get_audio_stream_count_and_duration(mkv_path)
     map_spec = "0:a:2" if stream_count >= 3 else "0:a:0"
 
     classifier = vb.get_classifier()
-    saved_files = []
-    collected_embs = []
-    batch_ts = int(time.time())
-    tmp_dir = Path(tempfile.mkdtemp(prefix="banido_harvest_"))
+    return _extract_friend_samples_with_context(
+        mkv_path=mkv_path,
+        selected=selected,
+        friend_dir=friend_dir,
+        clean_name=clean_name,
+        map_spec=map_spec,
+        classifier=classifier,
+        video_id=video_id,
+    )
 
-    try:
-        for idx, seg in enumerate(selected):
-            dur = max(1.0, float(seg["end"]) - float(seg["start"]))
-            ts_tag = int(seg["start"])
-            out_wav = friend_dir / f"amostra_{batch_ts}_{ts_tag}s.wav"
-            tmp_wav = tmp_dir / f"clip_{idx}.wav"
 
-            cmd = [
-                "ffmpeg", "-y",
-                "-ss", f"{float(seg['start']):.2f}",
-                "-t", f"{dur:.2f}",
-                "-i", str(mkv_path),
-                "-map", map_spec,
-                "-vn", "-af", DISCORD_NORM_FILTER,
-                "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
-                str(tmp_wav)
-            ]
-            res = run_silent(cmd, capture_output=True)
-            if res.returncode != 0 or not tmp_wav.exists():
-                continue
+def harvest_friends_batch_from_mkv(
+    mkv_path: Path,
+    segments: list[dict[str, Any]],
+    assignments: list[tuple[str, str]],
+    max_samples: int = 3,
+    video_id: int | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Coleta amostras de múltiplos amigos em uma única passagem:
+    inspeciona o MKV uma vez, carrega vb.get_classifier() uma vez e isola exceções por item.
+    """
+    results: list[dict[str, Any]] = []
+    if not assignments:
+        return results
 
-            chunk, sr = sf.read(str(tmp_wav), dtype="float32")
-            if len(chunk) < sr * 1.0:
-                continue
+    map_spec: str | None = None
+    classifier: Any = None
+    mkv_probe_err: Exception | None = None
+    classifier_err: Exception | None = None
 
-            shutil.copyfile(str(tmp_wav), str(out_wav))
-            saved_files.append(str(out_wav.name))
+    for speaker_tag, friend_name in assignments:
+        clean_name = ""
+        try:
+            clean_name = resolve_canonical_friend_name(friend_name)
+            if not clean_name:
+                res: dict[str, Any] = {"friend": "", "samples_saved": [], "profile_path": ""}
+            else:
+                friend_dir = vb.VOICE_BANK_DIR / clean_name
+                friend_dir.mkdir(parents=True, exist_ok=True)
+                selected = _select_candidate_segments(segments, speaker_tag, friend_name, max_samples=max_samples)
+                if not selected:
+                    res = {
+                        "friend": clean_name,
+                        "samples_saved": [],
+                        "profile_path": str(friend_dir / "embedding.npy"),
+                    }
+                else:
+                    if map_spec is None:
+                        if mkv_probe_err is not None:
+                            raise mkv_probe_err
+                        try:
+                            stream_count, _ = get_audio_stream_count_and_duration(mkv_path)
+                            map_spec = "0:a:2" if stream_count >= 3 else "0:a:0"
+                        except Exception as probe_exc:
+                            mkv_probe_err = probe_exc
+                            raise
+                    if classifier is None:
+                        if classifier_err is not None:
+                            raise classifier_err
+                        try:
+                            classifier = vb.get_classifier()
+                        except Exception as clf_exc:
+                            classifier_err = clf_exc
+                            raise
+                    res = _extract_friend_samples_with_context(
+                        mkv_path=mkv_path,
+                        selected=selected,
+                        friend_dir=friend_dir,
+                        clean_name=clean_name,
+                        map_spec=map_spec,
+                        classifier=classifier,
+                        video_id=video_id,
+                    )
+            results.append(
+                {
+                    "speaker_tag": speaker_tag,
+                    "friend_name": res.get("friend") or clean_name,
+                    "ok": True,
+                    "result": res,
+                    "error": None,
+                }
+            )
+        except Exception as e:
+            raw_err = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+            print(f"[VOZES] Erro ao coletar amostras de '{clean_name or friend_name}': {raw_err}", flush=True)
+            results.append(
+                {
+                    "speaker_tag": speaker_tag,
+                    "friend_name": clean_name or friend_name,
+                    "ok": False,
+                    "result": {},
+                    "error": raw_err,
+                }
+            )
 
-            emb = extract_embedding_for_segment(classifier, chunk, sr)
-            if emb is not None:
-                collected_embs.append(emb)
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-
-    _save_embeddings_to_bank(friend_dir, clean_name, collected_embs, saved_files)
-
-    return {
-        "friend": clean_name,
-        "samples_saved": saved_files,
-        "profile_path": str(friend_dir / "embedding.npy")
-    }
+    return results
 
 
 def harvest_host_voice_samples_from_mkv(
     mkv_path: Path,
     segments: list[dict],
-    max_samples: int = 3
+    max_samples: int = 3,
+    video_id: int | None = None,
 ) -> dict[str, Any]:
     """
     Versão ultrarrápida para salvar amostras da voz do anfitrião direto da Faixa 2 do MKV (0:a:1).
@@ -242,11 +382,7 @@ def harvest_host_voice_samples_from_mkv(
 
     selected = _select_candidate_segments(segments, HOST_SPEAKER_NAME, clean_name, max_samples=max_samples)
     if not selected:
-        return {
-            "friend": clean_name,
-            "samples_saved": [],
-            "profile_path": str(friend_dir / "embedding.npy")
-        }
+        return {"friend": clean_name, "samples_saved": [], "profile_path": str(friend_dir / "embedding.npy")}
 
     stream_count, _ = get_audio_stream_count_and_duration(mkv_path)
     map_spec = "0:a:1" if stream_count >= 2 else "0:a:0"
@@ -261,19 +397,34 @@ def harvest_host_voice_samples_from_mkv(
         for idx, seg in enumerate(selected):
             dur = max(1.0, float(seg["end"]) - float(seg["start"]))
             ts_tag = int(seg["start"])
-            out_wav = friend_dir / f"amostra_{batch_ts}_{ts_tag}s.wav"
+            out_wav = _build_sample_wav_path(friend_dir, batch_ts, ts_tag, video_id, idx)
             tmp_wav = tmp_dir / f"clip_{idx}.wav"
 
             cmd = [
-                "ffmpeg", "-y",
-                "-ss", f"{float(seg['start']):.2f}",
-                "-t", f"{dur:.2f}",
-                "-i", str(mkv_path),
-                "-map", map_spec,
-                "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
-                str(tmp_wav)
+                "ffmpeg",
+                "-y",
+                "-ss",
+                f"{float(seg['start']):.2f}",
+                "-t",
+                f"{dur:.2f}",
+                "-i",
+                str(mkv_path),
+                "-map",
+                map_spec,
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "pcm_s16le",
+                str(tmp_wav),
             ]
-            res = run_silent(cmd, capture_output=True)
+            try:
+                res = run_silent(cmd, capture_output=True, timeout=60)
+            except subprocess.TimeoutExpired:
+                tmp_wav.unlink(missing_ok=True)
+                continue
             if res.returncode != 0 or not tmp_wav.exists():
                 continue
 
@@ -292,14 +443,13 @@ def harvest_host_voice_samples_from_mkv(
 
     _save_embeddings_to_bank(friend_dir, clean_name, collected_embs, saved_files)
 
-    return {
-        "friend": clean_name,
-        "samples_saved": saved_files,
-        "profile_path": str(friend_dir / "embedding.npy")
-    }
+    return {"friend": clean_name, "samples_saved": saved_files, "profile_path": str(friend_dir / "embedding.npy")}
 
 
-def rebuild_voice_bank_from_folders(friend_name: str | None = None) -> dict[str, Any]:
+def rebuild_voice_bank_from_folders(
+    friend_name: str | None = None,
+    friend_names: list[str] | None = None,
+) -> dict[str, Any]:
     """
     Recalcula embedding.npy, embeddings_bank.npy e profile_meta.json a partir de TODOS
     os arquivos .wav válidos encontrados nas pastas de vozes_amigos/.
@@ -310,10 +460,23 @@ def rebuild_voice_bank_from_folders(friend_name: str | None = None) -> dict[str,
     if not vb.VOICE_BANK_DIR.exists():
         return {"rebuilt_friends": [], "skipped_friends": [], "details": []}
 
-    target_key = _normalize_name_key(friend_name) if friend_name else ""
+    target_keys: set[str] = set()
+    if friend_name:
+        key = _normalize_name_key(friend_name)
+        if key:
+            target_keys.add(key)
+    if friend_names is not None:
+        for fn in friend_names:
+            key = _normalize_name_key(fn)
+            if key:
+                target_keys.add(key)
+        if not target_keys:
+            return {"rebuilt_friends": [], "skipped_friends": [], "details": []}
+
     friend_dirs = [
-        d for d in sorted(vb.VOICE_BANK_DIR.iterdir(), key=lambda p: p.name.lower())
-        if d.is_dir() and (not target_key or _normalize_name_key(d.name) == target_key)
+        d
+        for d in sorted(vb.VOICE_BANK_DIR.iterdir(), key=lambda p: p.name.lower())
+        if d.is_dir() and (not target_keys or _normalize_name_key(d.name) in target_keys)
     ]
 
     rebuilt_friends: list[str] = []
@@ -376,7 +539,8 @@ def rebuild_voice_bank_from_folders(friend_name: str | None = None) -> dict[str,
         )
         half_embs = (
             vb.extract_embeddings_batch(classifier, half_items, sample_rate=sr_target, batch_size=12, min_sec=1.0)
-            if half_items else {}
+            if half_items
+            else {}
         )
 
         extracted: list[np.ndarray] = []
@@ -412,7 +576,7 @@ def rebuild_voice_bank_from_folders(friend_name: str | None = None) -> dict[str,
             skipped_friends.append(friend_dir.name)
             continue
 
-        proto_mat = all_mat[:vb.MAX_PROTOTYPES_PER_FRIEND]
+        proto_mat = all_mat[: vb.MAX_PROTOTYPES_PER_FRIEND]
         np.save(str(friend_dir / "embedding.npy"), centroid)
         np.save(str(friend_dir / "embeddings_bank.npy"), proto_mat)
         try:

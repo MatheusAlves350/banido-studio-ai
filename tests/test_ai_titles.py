@@ -1,11 +1,16 @@
 """B9: estilos de título e refazer um título só."""
+
 import pytest
 from app.ai.prompt import SYSTEM_PROMPT
 from app.ai.schema import TEMPERATURE_CREATIVE
 from app.ai.titles import finalize_title, regenerate_title, build_title_request, TITLE_STYLES
 
-DADOS = {"main_game": "GTA V", "session_summary": "Noite caótica.", "chapters": [{"timestamp": "00:00:00", "title": "Início"}],
-         "title_options": ["GTA V - A", "GTA V - B", "GTA V - C", "GTA V - D", "GTA V - E"]}
+DADOS = {
+    "main_game": "GTA V",
+    "session_summary": "Noite caótica.",
+    "chapters": [{"timestamp": "00:00:00", "title": "Início"}],
+    "title_options": ["GTA V - A", "GTA V - B", "GTA V - C", "GTA V - D", "GTA V - E"],
+}
 
 
 def test_prompt_pede_cinco_titulos_em_tons_diferentes():

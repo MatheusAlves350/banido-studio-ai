@@ -12,6 +12,7 @@ devolvemos um aviso em linguagem simples:
 As tolerâncias abaixo são deliberadamente amplas (ver "Riscos" da especificação C4)
 e ficam num só lugar para serem apertadas depois das medições manuais do item A1.
 """
+
 import json
 import subprocess
 from pathlib import Path
@@ -20,17 +21,22 @@ from typing import Any
 from app.win_subproc import run_silent
 
 # Corte sem recodificar começa no quadro-chave anterior, então algum excesso é normal.
-DURATION_WARN_SEC = 1.0      # acima disso: amarelo
-DURATION_BAD_SEC = 10.0      # acima disso (ou abaixo de metade do pedido): vermelho
-SYNC_WARN_SEC = 0.5          # diferença entre o início do vídeo e o do áudio: amarelo
-SYNC_BAD_SEC = 3.0           # vermelho
+DURATION_WARN_SEC = 1.0  # acima disso: amarelo
+DURATION_BAD_SEC = 10.0  # acima disso (ou abaixo de metade do pedido): vermelho
+SYNC_WARN_SEC = 0.5  # diferença entre o início do vídeo e o do áudio: amarelo
+SYNC_BAD_SEC = 3.0  # vermelho
 
 
 def probe_media(path: Path) -> dict[str, Any]:
     """Roda o ffprobe e devolve um resumo simples (levanta exceção se o arquivo for ilegível)."""
     res = run_silent(
         ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True, timeout=60,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+        timeout=60,
     )
     data = json.loads(res.stdout or "{}")
     streams = data.get("streams") or []
@@ -38,6 +44,12 @@ def probe_media(path: Path) -> dict[str, Any]:
     def _num(v: Any) -> float | None:
         try:
             return float(v)
+        except (TypeError, ValueError):
+            return None
+
+    def _int(v: Any) -> int | None:
+        try:
+            return int(v)
         except (TypeError, ValueError):
             return None
 
@@ -49,6 +61,8 @@ def probe_media(path: Path) -> dict[str, Any]:
         "audio_streams": len(audio),
         "video_start": _num(video[0].get("start_time")) if video else None,
         "audio_start": _num(audio[0].get("start_time")) if audio else None,
+        "width": _int(video[0].get("width")) if video else None,
+        "height": _int(video[0].get("height")) if video else None,
     }
 
 
@@ -60,9 +74,29 @@ def read_whole_file(path: Path) -> dict[str, Any]:
     """
     try:
         res = run_silent(
-            ["ffmpeg", "-v", "error", "-xerror", "-nostats", "-progress", "pipe:1",
-             "-i", str(path), "-map", "0", "-c", "copy", "-f", "null", "-"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-xerror",
+                "-nostats",
+                "-progress",
+                "pipe:1",
+                "-i",
+                str(path),
+                "-map",
+                "0",
+                "-c",
+                "copy",
+                "-f",
+                "null",
+                "-",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=600,
         )
     except (OSError, subprocess.SubprocessError):
         return {"readable": False, "measured_duration": None}
@@ -82,6 +116,7 @@ def evaluate_clip(
     expected_audio_tracks: int,
     readable: bool = True,
     measured_duration: float | None = None,
+    expected_dimensions: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
     """Decide verde/amarelo/vermelho. Função pura (não chama ffprobe), por isso fácil de testar."""
     problems: list[str] = []
@@ -93,7 +128,17 @@ def evaluate_clip(
         problems.append("O corte ficou sem imagem.")
     audio_found = int(probe.get("audio_streams", 0))
     if audio_found < max(1, expected_audio_tracks):
-        problems.append(f"O corte tem {audio_found} faixa(s) de áudio, mas eram esperadas {max(1, expected_audio_tracks)}.")
+        problems.append(
+            f"O corte tem {audio_found} faixa(s) de áudio, mas eram esperadas {max(1, expected_audio_tracks)}."
+        )
+
+    width = probe.get("width")
+    height = probe.get("height")
+    if expected_dimensions is not None:
+        exp_w, exp_h = expected_dimensions
+        if width != exp_w or height != exp_h:
+            got = f"{width}x{height}" if (width is not None and height is not None) else "desconhecida"
+            problems.append(f"A resolução do corte ({got}) difere do esperado ({exp_w}x{exp_h}).")
 
     duration = float(probe.get("duration") or 0.0)
     if measured_duration is not None and 0 < measured_duration < duration - 1.5:
@@ -119,13 +164,16 @@ def evaluate_clip(
             notices.append(f"Imagem e som começam com {drift:.1f} s de diferença. Confira a sincronia.")
 
     if problems:
-        status, message = "bad", " ".join(problems) + " O arquivo foi mantido, mas é suspeito: considere exportar de novo."
+        status, message = (
+            "bad",
+            " ".join(problems) + " O arquivo foi mantido, mas é suspeito: considere exportar de novo.",
+        )
     elif notices:
         status, message = "warn", " ".join(notices)
     else:
         status, message = "ok", "Corte conferido."
 
-    return {
+    result: dict[str, Any] = {
         "status": status,
         "message": message,
         "duration": round(duration, 2),
@@ -133,9 +181,19 @@ def evaluate_clip(
         "audio_streams": audio_found,
         "expected_audio_tracks": max(1, expected_audio_tracks),
     }
+    if width is not None:
+        result["width"] = width
+    if height is not None:
+        result["height"] = height
+    return result
 
 
-def verify_clip(clip_path: Path, expected_duration: float, expected_audio_tracks: int) -> dict[str, Any]:
+def verify_clip(
+    clip_path: Path,
+    expected_duration: float,
+    expected_audio_tracks: int,
+    expected_dimensions: tuple[int, int] | None = None,
+) -> dict[str, Any]:
     """Confere um corte já salvo. Nunca levanta exceção: falha de leitura vira resultado vermelho."""
     clip_path = Path(clip_path)
     try:
@@ -148,6 +206,10 @@ def verify_clip(clip_path: Path, expected_duration: float, expected_audio_tracks
         }
     scan = read_whole_file(clip_path)
     return evaluate_clip(
-        probe, expected_duration, expected_audio_tracks,
-        readable=scan["readable"], measured_duration=scan["measured_duration"],
+        probe,
+        expected_duration,
+        expected_audio_tracks,
+        readable=scan["readable"],
+        measured_duration=scan["measured_duration"],
+        expected_dimensions=expected_dimensions,
     )

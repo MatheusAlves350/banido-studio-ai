@@ -1,4 +1,5 @@
 """Confirmar voz não pode gravar por cima de um processamento que começou no meio (issue #130)."""
+
 import threading
 import time
 
@@ -70,7 +71,7 @@ def test_processamento_comeca_enquanto_espera_a_trava(ambiente):
         except HTTPException as e:
             resultado["status"] = e.status_code
 
-    with worker_control.SPEAKER_CONFIRM_LOCK:
+    with worker_control.get_video_lock(7):
         t = threading.Thread(target=confirmar)
         t.start()
         time.sleep(0.1)  # a confirmação passou da primeira checagem e espera a trava
@@ -82,6 +83,9 @@ def test_processamento_comeca_enquanto_espera_a_trava(ambiente):
 
 
 def test_processamento_comeca_durante_a_extracao_das_amostras(ambiente, monkeypatch):
+    srt_chamadas = []
+    monkeypatch.setattr(voices, "export_srt_file", lambda segs, path: srt_chamadas.append(path))
+
     def extrai_e_alguem_inicia(**k):
         _marca_processando()
         return {"ok": True}
@@ -91,6 +95,7 @@ def test_processamento_comeca_durante_a_extracao_das_amostras(ambiente, monkeypa
         voices.confirm_speaker(_req())
     assert erro.value.status_code == 409
     assert ambiente == []
+    assert srt_chamadas == []
 
 
 def test_amostras_do_host_rechecam_dentro_da_trava(ambiente, monkeypatch):
@@ -104,7 +109,7 @@ def test_amostras_do_host_rechecam_dentro_da_trava(ambiente, monkeypatch):
         except HTTPException as e:
             resultado["status"] = e.status_code
 
-    with worker_control.SPEAKER_CONFIRM_LOCK:
+    with worker_control.VOICE_BANK_LOCK:
         t = threading.Thread(target=coletar)
         t.start()
         time.sleep(0.1)

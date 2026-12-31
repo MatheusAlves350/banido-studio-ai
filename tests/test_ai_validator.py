@@ -1,11 +1,20 @@
 """B4: validador de metadados do YouTube e tag 4K 60fps só quando confirmada."""
+
+import pytest
+
 from app.ai.validator import validate_youtube_metadata, is_4k60
 from app.ai.youtube import build_youtube_tags_csv, get_fixed_tags
 
 BASE = {
-    "main_game": "GTA V", "session_summary": "Noite de perseguições absurdas entre amigos.",
-    "chapters": [{"timestamp": "00:00:00", "title": "a"}, {"timestamp": "00:05:00", "title": "b"}, {"timestamp": "00:10:00", "title": "c"}],
-    "youtube_tags_csv": "GTA V, Discord", "youtube_description": "🎮 Noite de perseguições absurdas entre amigos.\n...",
+    "main_game": "GTA V",
+    "session_summary": "Noite de perseguições absurdas entre amigos.",
+    "chapters": [
+        {"timestamp": "00:00:00", "title": "a"},
+        {"timestamp": "00:05:00", "title": "b"},
+        {"timestamp": "00:10:00", "title": "c"},
+    ],
+    "youtube_tags_csv": "GTA V, Discord",
+    "youtube_description": "🎮 Noite de perseguições absurdas entre amigos.\n...",
 }
 
 
@@ -211,7 +220,9 @@ def test_validate_metadata_endpoint_equivalencia_404_probe_unico_e_sem_parse_de_
     video_file.write_bytes(b"video-bytes")
 
     large_transcript = "FALANTE_01: " + ("teste de transcricao muito longa " * 500)
-    large_segments = [{"start": float(i), "end": float(i + 1), "speaker": "Host", "text": f"fala {i}"} for i in range(1500)]
+    large_segments = [
+        {"start": float(i), "end": float(i + 1), "speaker": "Host", "text": f"fala {i}"} for i in range(1500)
+    ]
     payload = dict(
         BASE,
         youtube_tags_csv="GTA V, 4K 60fps",
@@ -349,15 +360,15 @@ def test_get_video_validation_metadata_fallback_json_malformado_e_operational_er
     assert res_after["data"]["video_info"] == {"width": 3840, "height": 2160, "fps": 60.0}
 
 
+@pytest.mark.benchmark
 def test_benchmark_latencia_validate_metadata_antes_e_depois(tmp_path, monkeypatch):
     """Mede latência de 10 requisições consecutivas com transcrição grande e video_info ausente."""
     import time
     import types
     from pathlib import Path
-    from fastapi.testclient import TestClient
     import app.ai.validator as val
     import app.database as db
-    import app.main as m
+    from app.routers import ai as ai_router
 
     val.clear_probe_cache()
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "bench.db")
@@ -371,7 +382,12 @@ def test_benchmark_latencia_validate_metadata_antes_e_depois(tmp_path, monkeypat
         BASE,
         raw_transcript_prompt="FALANTE_01: " + ("conversa longa de gameplay em grupo " * 4000),
         segments=[
-            {"start": float(i), "end": float(i + 1.5), "speaker": f"Amigo_{i % 5}", "text": f"frase numero {i} da partida"}
+            {
+                "start": float(i),
+                "end": float(i + 1.5),
+                "speaker": f"Amigo_{i % 5}",
+                "text": f"frase numero {i} da partida",
+            }
             for i in range(6000)
         ],
         hype_scores=[0.25] * 6000,
@@ -397,14 +413,13 @@ def test_benchmark_latencia_validate_metadata_antes_e_depois(tmp_path, monkeypat
         validate_youtube_metadata(d_old, title=f"GTA V - Titulo {i}")
     elapsed_before = time.perf_counter() - t0_before
 
-    # Caminho DEPOIS: endpoint otimizado com projeção SQL + cache + persistência de video_info
+    # Caminho DEPOIS: handler otimizado com projeção SQL + cache + persistência de video_info
+    # (chamado diretamente na mesma camada do caminho ANTES, sem o overhead assimétrico do TestClient)
     val.clear_probe_cache()
-    client = TestClient(m.app, headers={"X-Banido-Token": m.API_AUTH_TOKEN})
     t0_after = time.perf_counter()
     for i in range(10):
-        r = client.get(f"/api/validate-metadata/{vid}", params={"title": f"GTA V - Titulo {i}"})
-        assert r.status_code == 200
+        res = ai_router.validate_metadata(vid, title=f"GTA V - Titulo {i}")
+        assert res["ok"]
     elapsed_after = time.perf_counter() - t0_after
 
     assert elapsed_after < elapsed_before
-

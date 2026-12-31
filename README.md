@@ -72,7 +72,11 @@ Veja o guia completo em [docs/INSTALACAO_AMIGOS.md](docs/INSTALACAO_AMIGOS.md). 
 2. Siga o assistente escolhendo onde instalar o programa e onde salvar dados/gravações (recomendado: cerca de **25 GB livres** se no mesmo disco — 10 GB programa + 15 GB dados).
 3. Abra pelo atalho **Banido Studio AI** na Área de Trabalho e configure suas chaves de IA em **Configurações**.
 
-> **Nota do Windows SmartScreen:** como o instalador não possui certificado digital pago, o Windows pode exibir "O Windows protegeu o computador". Clique em **Mais informações → Executar assim mesmo**.
+> **Nota do Windows SmartScreen:** como o instalador não possui certificado digital pago, o Windows pode exibir "O Windows protegeu o computador". Antes de clicar em **Mais informações → Executar assim mesmo**, você pode confirmar a origem oficial do arquivo usando o [GitHub CLI](https://cli.github.com/):
+>
+> ```powershell
+> gh attestation verify BanidoStudio-Setup.exe --repo MatheusAlves350/banido-studio-ai
+> ```
 
 ---
 
@@ -217,7 +221,7 @@ O botão **Versão** no painel avisa quando há novidade no GitHub:
 │   └── static/                  # Interface Web (index.html, CSS, módulos JS em js/ e raiz)
 ├── scripts/                     # Utilitários locais (ex.: bench_single_pass.py para issue #12)
 ├── installer/                   # Scripts PowerShell e Inno Setup para BanidoStudio-Setup.exe
-├── docs/                        # Guias de instalação, desinstalação e capturas de tela
+├── docs/                        # Arquitetura, guias, especificações, capturas e referência Rust
 ├── tests/                       # Suíte automatizada com 393+ testes (pytest, Hypothesis, sem GPU)
 ├── .github/workflows/           # ci.yml (mypy, AST rglob, JS check, Ruff, pytest+coverage, Windows CI e sintaxe PowerShell) e release.yml
 ├── CHANGELOG.md                 # Histórico detalhado de versões
@@ -228,12 +232,28 @@ O botão **Versão** no painel avisa quando há novidade no GitHub:
 
 ## 🧪 Testes Automatizados
 
-Os testes rodam sem GPU, PyTorch ou Whisper — apenas com `requirements-dev.txt`:
+Os testes e linters rodam sem GPU, PyTorch, Whisper ou `node_modules` — apenas com `requirements-dev.txt`, Node.js e o binário do Biome `2.6.12`:
 
 ```bash
 pip install -r requirements-dev.txt
+pre-commit install
+pre-commit run --all-files
+```
+
+Para executar localmente o mesmo conjunto de verificações do CI (`.github/workflows/ci.yml`), usando diretórios isolados via `BANIDO_BASE_DIR`, `BANIDO_OBS_DIR` e `BANIDO_TEMP_DIR`:
+
+```bash
+export BANIDO_BASE_DIR=/tmp/banido_data BANIDO_OBS_DIR=/tmp/banido_obs BANIDO_TEMP_DIR=/tmp/banido_tmp
+
 mypy app
+python -c "import ast, pathlib; [ast.parse(f.read_text(encoding='utf-8'), filename=str(f)) for f in pathlib.Path('app').rglob('*.py')]"
+find app/static -name '*.js' -print0 | xargs -0 -n1 node --check
+biome lint app/static
 ruff check app tests
-coverage run -m pytest -q
+ruff format --check app tests
+coverage run -m pytest -q -m "not benchmark"
 coverage report
 ```
+
+- **Biome `2.6.12` sem `node_modules`:** baixe o binário da versão fixada em `biome.json` (no Windows, `biome-win32-x64.exe` em `https://github.com/biomejs/biome/releases/tag/%40biomejs%2Fbiome%402.6.12`, renomeado para `biome.exe` no `PATH`; no Linux, `curl -sSL -o /tmp/biome https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.12/biome-linux-x64 && chmod +x /tmp/biome`).
+- **PowerShell (Windows):** defina `$env:BANIDO_BASE_DIR`, `$env:BANIDO_OBS_DIR` e `$env:BANIDO_TEMP_DIR` apontando para pastas temporárias (ex.: `$env:TEMP\banido_data`) antes de rodar `pytest` ou `coverage`.

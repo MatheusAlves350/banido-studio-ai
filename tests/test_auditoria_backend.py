@@ -1,4 +1,5 @@
 """Testes das correções de backend da auditoria (#132.2, #132.3, #132.5 e segurança/corridas)."""
+
 import ctypes
 import io
 import json
@@ -60,11 +61,19 @@ def test_run_power_action_sleep_uses_ctypes(monkeypatch):
     fake_powrprof = types.SimpleNamespace(SetSuspendState=fake_fn)
     fake_windll = types.SimpleNamespace(powrprof=fake_powrprof)
 
+    loaded_dlls = []
+
+    def fake_win_dll(name, use_last_error=False):
+        loaded_dlls.append((name, use_last_error))
+        return getattr(fake_windll, name, None)
+
     monkeypatch.setattr(qm.os, "name", "nt")
-    monkeypatch.setattr(qm.ctypes, "windll", fake_windll, raising=False)
+    monkeypatch.setattr(qm.ctypes, "WinDLL", fake_win_dll, raising=False)
+    monkeypatch.setattr(qm.ctypes, "windll", None, raising=False)
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail("não deveria usar rundll32/Popen"))
 
     assert qm.run_power_action("sleep") is True
+    assert ("powrprof", True) in loaded_dlls
     assert fake_fn.argtypes == [ctypes.c_ubyte, ctypes.c_ubyte, ctypes.c_ubyte]
     assert fake_fn.restype is ctypes.c_ubyte
     assert chamadas == [(False, False, False)]
@@ -77,54 +86,69 @@ def test_run_power_action_sleep_uses_ctypes(monkeypatch):
 
 
 def test_pick_folder_windows_uses_env_var_without_interpolation(monkeypatch):
+    import inspect
+    import sys
+
     from app import first_run
 
     capturado = {}
+    caminho_utf8 = r"C:\Vídeos\Gravações OBS"
 
     def fake_run(cmd, **kwargs):
         capturado["cmd"] = cmd
         capturado["env"] = kwargs.get("env") or {}
-        return types.SimpleNamespace(returncode=0, stdout="C:\\Videos\n".encode("utf-8"), stderr=b"")
+        capturado["timeout"] = kwargs.get("timeout")
+        out_file = capturado["env"].get("BANIDO_DIALOG_OUT")
+        assert out_file and os.path.isfile(out_file)
+        with open(out_file, "w", encoding="utf-8") as fh:
+            fh.write(caminho_utf8)
+        return types.SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
     titulo_malicioso = "x'); Write-Host ‘boom’;"
-    monkeypatch.setattr(first_run.os, "name", "nt")
-    monkeypatch.setenv("SystemRoot", r"C:\Windows")
-    monkeypatch.setattr(first_run.subprocess, "run", fake_run)
+    with monkeypatch.context() as mp:
+        mp.setattr(first_run.os, "name", "nt")
+        mp.setattr(first_run.subprocess, "run", fake_run)
+        out = first_run.pick_folder_windows(titulo_malicioso)
 
-    out = first_run.pick_folder_windows(titulo_malicioso)
-    assert out == "C:\\Videos"
-    assert capturado["cmd"][0] == r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
-    script = capturado["cmd"][-1]
-    assert "$env:BANIDO_DIALOG_TITLE" in script
-    assert "TopMost = $true" in script
-    assert "OpenFileDialog" in script
-    assert "FolderBrowserDialog" not in script
-    assert titulo_malicioso not in script
-    assert "boom" not in script
+    assert out == caminho_utf8
+    assert not os.path.exists(capturado["env"]["BANIDO_DIALOG_OUT"])
+    assert capturado["cmd"] == [sys.executable, "-m", "app.win_folder_picker"]
+    assert capturado["timeout"] == 600
+    assert capturado["env"]["PYTHONUTF8"] == "1"
     assert capturado["env"]["BANIDO_DIALOG_TITLE"] == titulo_malicioso
+    assert not any("powershell" in str(arg).lower() for arg in capturado["cmd"])
+    src = inspect.getsource(first_run.pick_folder_windows)
+    assert "Add-Type -TypeDefinition" not in src
+    assert "powershell.exe" not in src
 
 
 def test_pick_folder_windows_trata_erro_returncode_e_cancelamento(monkeypatch):
     from app import first_run
 
     monkeypatch.setattr(first_run.os, "name", "nt")
+    vistos = []
 
-    # Cancelamento normal: returncode 0 e stdout vazio não geram erro
-    monkeypatch.setattr(
-        first_run.subprocess,
-        "run",
-        lambda *a, **k: types.SimpleNamespace(returncode=0, stdout=b"", stderr=b""),
-    )
+    # Cancelamento normal: returncode 0 e arquivo de saída vazio não geram erro
+    def fake_cancel(*args, **kwargs):
+        out_file = kwargs["env"]["BANIDO_DIALOG_OUT"]
+        vistos.append(out_file)
+        assert os.path.isfile(out_file)
+        return types.SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(first_run.subprocess, "run", fake_cancel)
     assert first_run.pick_folder_windows("Cancelar") == ""
+    assert not os.path.exists(vistos[-1])
 
-    # Falha do PowerShell: returncode != 0 levanta RuntimeError com stderr
-    monkeypatch.setattr(
-        first_run.subprocess,
-        "run",
-        lambda *a, **k: types.SimpleNamespace(returncode=1, stdout=b"", stderr="Falha COM no dialogo".encode("utf-8")),
-    )
+    # Falha do PowerShell: returncode != 0 levanta RuntimeError com stderr e limpa arquivo temporário
+    def fake_error(*args, **kwargs):
+        out_file = kwargs["env"]["BANIDO_DIALOG_OUT"]
+        vistos.append(out_file)
+        return types.SimpleNamespace(returncode=1, stdout=b"", stderr="Falha COM no dialogo".encode("utf-8"))
+
+    monkeypatch.setattr(first_run.subprocess, "run", fake_error)
     with pytest.raises(RuntimeError, match="Falha COM no dialogo"):
         first_run.pick_folder_windows("Erro")
+    assert not os.path.exists(vistos[-1])
 
 
 def test_pick_folder_windows_rejeita_concorrencia_e_libera_trava(monkeypatch):
@@ -140,11 +164,16 @@ def test_pick_folder_windows_rejeita_concorrencia_e_libera_trava(monkeypatch):
     monkeypatch.setattr(first_run.os, "name", "nt")
     entered = threading.Event()
     release = threading.Event()
+    arquivos_temp = []
 
     def slow_run(*args, **kwargs):
+        out_file = kwargs["env"]["BANIDO_DIALOG_OUT"]
+        arquivos_temp.append(out_file)
         entered.set()
         release.wait(timeout=5)
-        return types.SimpleNamespace(returncode=0, stdout=b"D:\\OBS\n", stderr=b"")
+        with open(out_file, "w", encoding="utf-8") as fh:
+            fh.write("D:\\OBS")
+        return types.SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
     monkeypatch.setattr(first_run.subprocess, "run", slow_run)
 
@@ -164,15 +193,18 @@ def test_pick_folder_windows_rejeita_concorrencia_e_libera_trava(monkeypatch):
         t.join(timeout=5)
 
     assert resultados["folder"] == "D:\\OBS"
+    assert not os.path.exists(arquivos_temp[-1])
     assert not first_run._FOLDER_PICKER_LOCK.locked()
 
-    # Libera trava mesmo em TimeoutExpired
+    # Libera trava e remove arquivo temporário mesmo em TimeoutExpired
     def timeout_run(*args, **kwargs):
-        raise subprocess.TimeoutExpired(cmd="powershell.exe", timeout=600)
+        arquivos_temp.append(kwargs["env"]["BANIDO_DIALOG_OUT"])
+        raise subprocess.TimeoutExpired(cmd="python", timeout=600)
 
     monkeypatch.setattr(first_run.subprocess, "run", timeout_run)
     with pytest.raises(subprocess.TimeoutExpired):
         first_run.pick_folder_windows("Timeout")
+    assert not os.path.exists(arquivos_temp[-1])
     assert not first_run._FOLDER_PICKER_LOCK.locked()
 
 
@@ -332,7 +364,16 @@ def test_session_context_preserved_when_empty(tmp_path, monkeypatch):
     visto = {}
     monkeypatch.setattr(wc, "reconcile_worker_processes", lambda: None)
     monkeypatch.setattr(wc, "ACTIVE_PROCESSES", {})
-    monkeypatch.setattr(wc, "get_video_by_id", lambda v, include_data=True: {"id": v, "filename": "v.mkv", "size_gb": 1.0, "file_path": str(tmp_path / "v.mkv")})
+    monkeypatch.setattr(
+        wc,
+        "get_video_by_id",
+        lambda v, include_data=True: {
+            "id": v,
+            "filename": "v.mkv",
+            "size_gb": 1.0,
+            "file_path": str(tmp_path / "v.mkv"),
+        },
+    )
     monkeypatch.setattr(wc, "update_video_game_and_context", lambda **kw: visto.update(kw))
     monkeypatch.setattr(wc, "create_job_record", lambda **kw: {"job_id": 99})
     monkeypatch.setattr(wc, "update_video_progress", lambda *a, **k: None)
@@ -376,8 +417,20 @@ def test_ai_router_busy_and_empty_data(monkeypatch):
 
     client = TestClient(m.app, headers={"X-Banido-Token": m.API_AUTH_TOKEN})
 
-    # data == {} (retorno padrão de get_video_by_id quando data_json está vazio) deve dar 404
+    # data == {} (retorno padrão quando data_json está vazio) deve dar 404
     monkeypatch.setattr(rai, "get_video_by_id", lambda vid: {"id": vid, "data": {}})
+    monkeypatch.setattr(
+        rai,
+        "get_video_data_fields",
+        lambda vid, fields: {
+            "id": vid,
+            "file_path": "",
+            "duration_sec": 0.0,
+            "mtime": 0.0,
+            "has_data": False,
+            "data": {},
+        },
+    )
     monkeypatch.setattr(rai, "_ensure_not_busy", lambda *a, **k: None)
     assert client.get("/api/ai/estimate/1").status_code == 404
     assert client.get("/api/validate-metadata/1").status_code == 404

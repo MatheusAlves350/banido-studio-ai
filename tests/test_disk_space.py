@@ -1,4 +1,5 @@
 """F8: alerta de espaço em disco antes de processar. Roda sem GPU, sem modelos e sem rede."""
+
 from collections import namedtuple
 
 import pytest
@@ -69,6 +70,7 @@ def test_pastas_no_mesmo_disco_somam_as_necessidades(monkeypatch, tmp_path):
 def test_sem_conseguir_medir_nao_bloqueia(monkeypatch, tmp_path):
     def falha(p):
         raise OSError("sem acesso")
+
     monkeypatch.setattr(ds.shutil, "disk_usage", falha)
     r = ds.check_process_space(_video(), True, tmp_path / "tmp", tmp_path / "obs")
     assert r["level"] == ds.OK
@@ -79,7 +81,9 @@ def test_iniciar_processamento_responde_507_quando_falta_espaco(monkeypatch, tmp
     import app.worker_control as wc
 
     monkeypatch.setattr(wc, "reconcile_worker_processes", lambda: None)
-    monkeypatch.setattr(wc, "get_video_by_id", lambda vid, include_data=True: {"id": vid, "filename": "a.mkv", **_video(gb=40)})
+    monkeypatch.setattr(
+        wc, "get_video_by_id", lambda vid, include_data=True: {"id": vid, "filename": "a.mkv", **_video(gb=40)}
+    )
     monkeypatch.setattr(wc, "create_job_record", lambda **k: pytest.fail("não deveria criar job sem espaço"))
     monkeypatch.setattr(ds, "free_bytes", lambda p: 1 * GB)
     with pytest.raises(HTTPException) as e:
@@ -102,7 +106,8 @@ def test_video_ja_normalizado_nao_conta_espaco_do_mkv(monkeypatch, tmp_path):
     seen = {}
     monkeypatch.setattr(wc, "reconcile_worker_processes", lambda: None)
     monkeypatch.setattr(
-        wc, "get_video_by_id",
+        wc,
+        "get_video_by_id",
         lambda vid, include_data=True: {"id": vid, "filename": "a.mkv", "audio_normalized": 1, **_video(gb=40)},
     )
 
@@ -146,4 +151,3 @@ def test_bloqueio_em_temporarios_sugere_trocar_pasta_de_temporarios(monkeypatch,
     assert r["level"] == ds.BLOCKED
     assert str(temp_dir) in r["message"]
     assert "pasta de temporários" in r["message"]
-

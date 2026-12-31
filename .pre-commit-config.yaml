@@ -1,0 +1,32 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: ruff check
+        language: system
+        types_or: [python, pyi]
+        files: ^(app|tests)/
+      - id: ruff-format-check
+        name: ruff format --check
+        entry: ruff format --check
+        language: system
+        types_or: [python, pyi]
+        files: ^(app|tests)/
+      - id: mypy
+        name: mypy app
+        entry: mypy app
+        language: system
+        pass_filenames: false
+        types_or: [python, pyi]
+        files: ^app/
+      - id: js-syntax-check
+        name: node --check
+        entry: node -e "const cp=require('child_process'); for (const f of process.argv.slice(1)) { const r=cp.spawnSync(process.execPath, ['--check', f], {stdio:'inherit'}); if (r.error) throw r.error; if (r.status !== 0) process.exit(r.status || 1); }"
+        language: system
+        files: ^app/static/.*\.js$
+      - id: biome-lint
+        name: biome lint
+        entry: biome lint
+        language: system
+        files: ^app/static/.*\.js$

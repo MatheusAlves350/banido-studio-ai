@@ -1,4 +1,5 @@
 """Testes de segurança para imposição de BANIDO_ALLOWED_HOSTS e TrustedHostMiddleware."""
+
 import asyncio
 
 from fastapi import FastAPI
@@ -137,4 +138,3 @@ def test_login_page_html_possui_rotulo_visivel_associado_a_senha():
     page_with_err = login_page_html("Senha incorreta.")
     assert '<p class="err">Senha incorreta.</p>' in page_with_err
     assert '<label for="login-password">Senha de acesso</label>' in page_with_err
-

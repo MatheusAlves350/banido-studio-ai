@@ -5,11 +5,14 @@ diagnóstico inicial e relatórios de suporte.
 Não importa PyTorch, ctranslate2 nem faster_whisper (usa apenas stdlib e
 importlib.metadata para manter a inicialização rápida e segura no painel web).
 """
+
+import ctypes
 import importlib
 import os
 import platform
 import re
 import shutil
+from collections.abc import Iterable
 from importlib import metadata
 from typing import Any
 
@@ -17,6 +20,41 @@ from app.win_subproc import run_silent
 
 # Bibliotecas que carregam CUDA/cuDNN no processo de transcrição (issue #127).
 GPU_PACKAGES = ("ctranslate2", "faster-whisper", "torch", "torchaudio", "speechbrain")
+
+TH32CS_SNAPPROCESS = 0x00000002
+MAX_PATH = 260
+INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+
+class _PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", ctypes.c_uint32),
+        ("cntUsage", ctypes.c_uint32),
+        ("th32ProcessID", ctypes.c_uint32),
+        ("th32DefaultHeapID", ctypes.c_size_t),
+        ("th32ModuleID", ctypes.c_uint32),
+        ("cntThreads", ctypes.c_uint32),
+        ("th32ParentProcessID", ctypes.c_uint32),
+        ("pcPriClassBase", ctypes.c_int32),
+        ("dwFlags", ctypes.c_uint32),
+        ("szExeFile", ctypes.c_wchar * MAX_PATH),
+    ]
+
+
+def _configure_win32_fn(
+    fn: Any,
+    argtypes: list[Any] | None = None,
+    restype: Any = None,
+) -> Any:
+    """Configura argtypes/restype de funções Win32 sem quebrar mocks em testes."""
+    try:
+        if argtypes is not None:
+            fn.argtypes = argtypes
+        if restype is not None:
+            fn.restype = restype
+    except Exception:
+        pass
+    return fn
 
 
 def find_nvidia_smi() -> str | None:
@@ -38,10 +76,12 @@ def find_nvidia_smi() -> str | None:
             base = os.environ.get(env_var)
             if base:
                 candidates.append(os.path.join(base, "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe"))
-        candidates.extend([
-            r"C:\Windows\System32\nvidia-smi.exe",
-            r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
-        ])
+        candidates.extend(
+            [
+                r"C:\Windows\System32\nvidia-smi.exe",
+                r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
+            ]
+        )
 
         seen = set()
         for cand in candidates:
@@ -204,11 +244,13 @@ def probe_gpu_readiness() -> dict[str, Any]:
     missing = [pkg for pkg in ("ctranslate2", "faster-whisper") if not _is_installed(vmap.get(pkg, ""))]
     torch_v = vmap.get("torch", "")
     torch_installed = _is_installed(torch_v)
-    torch_is_cpu_only = torch_installed and "+cpu" in torch_v.lower()
     torch_has_cuda = torch_installed and "+cu" in torch_v.lower()
+    torch_has_cpu_suffix = torch_installed and "+cpu" in torch_v.lower()
+    torch_missing_cuda_win = torch_installed and os.name == "nt" and not torch_has_cuda
+    torch_is_cpu_only = torch_has_cpu_suffix or torch_missing_cuda_win
     has_nvidia_cudnn = any(name.startswith("nvidia-cudnn") for name, _ in versions)
     has_nvidia_cublas = any(name.startswith("nvidia-cublas") for name, _ in versions)
-    has_cuda_libs = torch_has_cuda or has_nvidia_cudnn or has_nvidia_cublas
+    has_cuda_libs = torch_has_cuda or (has_nvidia_cudnn and has_nvidia_cublas)
 
     if mismatch:
         return {
@@ -235,11 +277,25 @@ def probe_gpu_readiness() -> dict[str, Any]:
         }
 
     if torch_is_cpu_only or not has_cuda_libs:
-        motivo = (
-            f"O PyTorch instalado ({torch_v}) é somente CPU."
-            if torch_is_cpu_only
-            else "Bibliotecas CUDA/cuDNN (nvidia-cudnn ou PyTorch com CUDA) não foram detectadas no ambiente Python."
-        )
+        if torch_has_cpu_suffix:
+            motivo = f"O PyTorch instalado ({torch_v}) é somente CPU."
+            fix = "Reinstale o PyTorch com suporte a CUDA (--index-url https://download.pytorch.org/whl/cu121) ou use o instalador oficial do Banido Studio."
+        elif torch_missing_cuda_win:
+            motivo = f"O PyTorch instalado ({torch_v}) não possui suporte a CUDA (wheel sem sufixo +cu no Windows)."
+            fix = "Reinstale o PyTorch com suporte a CUDA (--index-url https://download.pytorch.org/whl/cu121) ou use o instalador oficial do Banido Studio."
+        elif has_nvidia_cudnn and not has_nvidia_cublas:
+            motivo = (
+                "A pilha CUDA está incompleta no ambiente Python: nvidia-cudnn foi encontrado, mas falta nvidia-cublas."
+            )
+            fix = "Instale nvidia-cublas (junto com nvidia-cudnn) ou a versão com CUDA do PyTorch, ou use o instalador oficial para ativar a transcrição na GPU."
+        elif has_nvidia_cublas and not has_nvidia_cudnn:
+            motivo = (
+                "A pilha CUDA está incompleta no ambiente Python: nvidia-cublas foi encontrado, mas falta nvidia-cudnn."
+            )
+            fix = "Instale nvidia-cudnn (junto com nvidia-cublas) ou a versão com CUDA do PyTorch, ou use o instalador oficial para ativar a transcrição na GPU."
+        else:
+            motivo = "Bibliotecas CUDA/cuDNN (nvidia-cudnn e nvidia-cublas, ou PyTorch com CUDA) não foram detectadas no ambiente Python."
+            fix = "Instale a versão com suporte a CUDA do PyTorch e das bibliotecas cuDNN/cuBLAS, ou use o instalador oficial para ativar a transcrição na GPU."
         return {
             "has_nvidia": True,
             "cuda_ready": False,
@@ -248,7 +304,7 @@ def probe_gpu_readiness() -> dict[str, Any]:
             "cudnn_mismatch": "",
             "missing_packages": [],
             "issue": motivo,
-            "fix": "Instale a versão com suporte a CUDA do PyTorch e das bibliotecas cuDNN, ou use o instalador oficial para ativar a transcrição na GPU.",
+            "fix": fix,
         }
 
     return {
@@ -261,3 +317,84 @@ def probe_gpu_readiness() -> dict[str, Any]:
         "issue": "",
         "fix": "",
     }
+
+
+def enumerate_windows_processes() -> dict[int, str]:
+    """Enumera processos ativos no Windows (pid -> nome em minúsculas) via Toolhelp32."""
+    try:
+        windll: Any = getattr(ctypes, "windll", None)
+        if windll is None:
+            return {}
+        kernel32 = windll.kernel32
+        create_snapshot = _configure_win32_fn(
+            kernel32.CreateToolhelp32Snapshot,
+            argtypes=[ctypes.c_uint32, ctypes.c_uint32],
+            restype=ctypes.c_void_p,
+        )
+        process_first = _configure_win32_fn(
+            kernel32.Process32FirstW,
+            argtypes=[ctypes.c_void_p, ctypes.c_void_p],
+            restype=ctypes.c_int,
+        )
+        process_next = _configure_win32_fn(
+            kernel32.Process32NextW,
+            argtypes=[ctypes.c_void_p, ctypes.c_void_p],
+            restype=ctypes.c_int,
+        )
+        close_handle = _configure_win32_fn(
+            kernel32.CloseHandle,
+            argtypes=[ctypes.c_void_p],
+            restype=ctypes.c_int,
+        )
+
+        snapshot = create_snapshot(TH32CS_SNAPPROCESS, 0)
+        if not snapshot or snapshot in (-1, INVALID_HANDLE_VALUE):
+            return {}
+
+        processes: dict[int, str] = {}
+        try:
+            entry = _PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+            if process_first(snapshot, ctypes.byref(entry)):
+                while True:
+                    exe = (entry.szExeFile or "").strip().lower()
+                    if exe:
+                        processes[int(entry.th32ProcessID)] = exe
+                    if not process_next(snapshot, ctypes.byref(entry)):
+                        break
+        finally:
+            try:
+                close_handle(snapshot)
+            except Exception:
+                pass
+        return processes
+    except Exception:
+        return {}
+
+
+def list_running_process_names() -> set[str]:
+    """Retorna o conjunto de nomes de processos ativos no Windows (em minúsculas) via Toolhelp32."""
+    try:
+        if os.name == "nt":
+            return set(enumerate_windows_processes().values())
+        return set()
+    except Exception:
+        return set()
+
+
+def is_any_process_running(names: Iterable[str]) -> bool:
+    """Retorna True se algum dos executáveis informados estiver em execução no Windows."""
+    targets = [str(n or "").strip().lower() for n in names if str(n or "").strip()]
+    if not targets:
+        return False
+    running = list_running_process_names()
+    if not running:
+        return False
+    for target in targets:
+        if (
+            target in running
+            or (target.endswith(".exe") and len(target) > 4 and target[:-4] in running)
+            or (not target.endswith(".exe") and f"{target}.exe" in running)
+        ):
+            return True
+    return False

@@ -5,10 +5,11 @@ Na primeira abertura do painel, o usuário informa o essencial (pasta das grava�
 apresentador e do canal, chave do Gemini) sem editar o arquivo .env à mão. Este módulo valida as
 respostas e grava os valores no .env (preservando comentários e as demais linhas).
 """
-import ntpath
+
 import os
 import re
 import subprocess  # noqa: F401 - mantido para compatibilidade com monkeypatch em testes
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -16,6 +17,7 @@ from pathlib import Path
 from app.win_subproc import run_silent
 
 from app.config import PROJECT_ROOT
+from app.win_fs import safe_replace_windows, safe_unlink_windows
 
 ENV_PATH = PROJECT_ROOT / ".env"
 SETUP_DONE_KEY = "setup_done"
@@ -106,18 +108,51 @@ def upsert_env(updates: dict[str, str], path: Path | None = None) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write("\n".join(out) + "\n")
-        os.replace(tmp_name, env_path)
+        safe_replace_windows(tmp_name, env_path)
     except Exception:
         try:
-            os.unlink(tmp_name)
+            safe_unlink_windows(tmp_name, missing_ok=True)
         except OSError:
             pass
         raise
 
 
-def _resolve_powershell_exe() -> str:
-    system_root = (os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT") or r"C:\Windows").strip() or r"C:\Windows"
-    return ntpath.join(system_root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+_PT_ACCENTED_CHARS = frozenset("áàâãéêíóôõúüçÁÀÂÃÉÊÍÓÔÕÚÜÇºª")
+
+
+def _score_decoded_text(text: str) -> int:
+    score = 0
+    for ch in text:
+        if ord(ch) < 128:
+            continue
+        if ch in _PT_ACCENTED_CHARS:
+            score += 3
+        elif ch.isalpha():
+            score += 1
+        else:
+            score -= 2
+    return score
+
+
+def _decode_subprocess_stderr(raw: bytes) -> str:
+    """Decodifica stderr tentando UTF-8 estrito antes de cp1252 e cp850, com fallback replace."""
+    if not raw:
+        return ""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+
+    candidates: list[tuple[int, str]] = []
+    for encoding in ("cp1252", "cp850"):
+        try:
+            decoded = raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+        candidates.append((_score_decoded_text(decoded), decoded))
+    if candidates:
+        return max(candidates, key=lambda item: item[0])[1]
+    return raw.decode("utf-8", errors="replace")
 
 
 def pick_folder_windows(title: str = "Escolha a pasta") -> str:
@@ -125,54 +160,38 @@ def pick_folder_windows(title: str = "Escolha a pasta") -> str:
     if os.name != "nt":
         return ""
     if not _FOLDER_PICKER_LOCK.acquire(blocking=False):
-        raise FolderPickerBusyError(
-            "Já existe uma janela de seleção de pasta aberta. Feche ou conclua a janela atual."
-        )
+        raise FolderPickerBusyError("Já existe uma janela de seleção de pasta aberta. Feche ou conclua a janela atual.")
+    out_path = ""
     try:
+        fd, out_path = tempfile.mkstemp(prefix="banido_folder_picker_", suffix=".txt")
+        os.close(fd)
         env = os.environ.copy()
+        env["PYTHONUTF8"] = "1"
         env["BANIDO_DIALOG_TITLE"] = str(title or "Escolha a pasta")
-        script = (
-            "$ErrorActionPreference = 'Stop';"
-            "[Console]::OutputEncoding = [Text.Encoding]::UTF8;"
-            "Add-Type -AssemblyName System.Windows.Forms;"
-            "Add-Type -AssemblyName System.Drawing;"
-            "$owner = New-Object System.Windows.Forms.Form;"
-            "$owner.TopMost = $true;"
-            "$owner.ShowInTaskbar = $false;"
-            "$owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None;"
-            "$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen;"
-            "$owner.Size = New-Object System.Drawing.Size(1, 1);"
-            "$owner.Opacity = 0;"
-            "$d = New-Object System.Windows.Forms.OpenFileDialog;"
-            "$d.Title = $env:BANIDO_DIALOG_TITLE;"
-            "$d.ValidateNames = $false;"
-            "$d.CheckFileExists = $false;"
-            "$d.CheckPathExists = $true;"
-            "$d.FileName = 'Selecionar pasta';"
-            "try {"
-            "  $owner.Show();"
-            "  $owner.Activate();"
-            "  $owner.BringToFront();"
-            "  if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {"
-            "    $chosen = [System.IO.Path]::GetDirectoryName($d.FileName);"
-            "    if ($chosen) { Write-Output $chosen }"
-            "  }"
-            "} finally {"
-            "  $d.Dispose();"
-            "  $owner.Close();"
-            "  $owner.Dispose();"
-            "}"
-        )
+        env["BANIDO_DIALOG_OUT"] = out_path
         res = run_silent(
-            [_resolve_powershell_exe(), "-NoProfile", "-STA", "-Command", script],
+            [sys.executable, "-m", "app.win_folder_picker"],
             env=env,
+            cwd=str(PROJECT_ROOT),
             capture_output=True,
             timeout=600,
         )
         returncode = getattr(res, "returncode", 0)
         if returncode != 0:
-            stderr = (getattr(res, "stderr", None) or b"").decode("utf-8", errors="replace").strip()
-            raise RuntimeError(stderr or f"PowerShell retornou código {returncode}.")
-        return (res.stdout or b"").decode("utf-8", errors="replace").strip()
+            raw_stderr = getattr(res, "stderr", None) or b""
+            stderr = (
+                raw_stderr.strip() if isinstance(raw_stderr, str) else _decode_subprocess_stderr(raw_stderr).strip()
+            )
+            raise RuntimeError(stderr or f"Seletor de pastas retornou código {returncode}.")
+        try:
+            with open(out_path, encoding="utf-8-sig") as fh:
+                return fh.read().strip()
+        except FileNotFoundError:
+            return ""
     finally:
+        if out_path:
+            try:
+                os.unlink(out_path)
+            except OSError:
+                pass
         _FOLDER_PICKER_LOCK.release()

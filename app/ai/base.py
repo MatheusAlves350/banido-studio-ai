@@ -1,4 +1,5 @@
 """Peças comuns aos provedores: acompanhamento de progresso, erros definitivos e interface LLMProvider."""
+
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -24,13 +25,14 @@ def _start_ai_heartbeat(
     state: dict[str, Any],
     stop_event: threading.Event,
     progress_callback: Callable[[str, float], None] | None = None,
-    interval_sec: float = 15.0
+    interval_sec: float = 15.0,
 ) -> threading.Thread:
     """
     Thread leve de acompanhamento: enquanto a API está processando o prompt (thinking / fila)
     ou se ficar mais de 15s entre pacotes, registra o tempo decorrido nos logs e na barra de progresso
     para que o usuário sempre saiba que o processo está vivo e aguardando resposta.
     """
+
     def _loop():
         while not stop_event.wait(interval_sec):
             elapsed = time.time() - t0
@@ -44,7 +46,7 @@ def _start_ai_heartbeat(
                 print(
                     f"[{tag}] ⏳ Aguardando primeiro pacote de '{model_name}'... "
                     f"({elapsed_str} decorridos | API processando transcrição/raciocínio)",
-                    flush=True
+                    flush=True,
                 )
                 if progress_callback:
                     pct = min(0.95, 0.92 + (elapsed / 600.0) * 0.03)
@@ -52,9 +54,8 @@ def _start_ai_heartbeat(
             elif (time.time() - last_chunk_t) >= interval_sec:
                 extra = f" | {think_chars:,} chars raciocínio" if think_chars > 0 else ""
                 print(
-                    f"[{tag}] ⏳ Stream ativo em '{model_name}'... "
-                    f"({elapsed_str} | {json_chars:,} chars JSON{extra})",
-                    flush=True
+                    f"[{tag}] ⏳ Stream ativo em '{model_name}'... ({elapsed_str} | {json_chars:,} chars JSON{extra})",
+                    flush=True,
                 )
                 if progress_callback:
                     progress_callback(
@@ -92,7 +93,11 @@ class _AIStreamSession:
 
         if not self.first_packet_logged:
             self.first_packet_logged = True
-            phase_lbl = "raciocínio interno" if (self.state["think_chars"] > 0 and self.state["json_chars"] == 0) else "resposta JSON"
+            phase_lbl = (
+                "raciocínio interno"
+                if (self.state["think_chars"] > 0 and self.state["json_chars"] == 0)
+                else "resposta JSON"
+            )
             print(
                 f"[{self.tag}] ⚡ Primeiro pacote ({phase_lbl}) recebido de '{self.model_name}' "
                 f"em {ts - self.t0:.1f}s! Recebendo em tempo real...",
@@ -130,10 +135,22 @@ def _ai_heartbeat_session(
     state: dict[str, Any] = {"json_chars": 0, "think_chars": 0, "last_chunk_t": 0.0}
     stop_event = threading.Event()
     hb_thread = _start_ai_heartbeat(
-        tag, model_name, t0, state, stop_event, progress_callback=progress_callback, interval_sec=interval_sec,
+        tag,
+        model_name,
+        t0,
+        state,
+        stop_event,
+        progress_callback=progress_callback,
+        interval_sec=interval_sec,
     )
     session = _AIStreamSession(
-        tag, model_name, t0, state, progress_callback, progress_interval_sec, provider_label or tag,
+        tag,
+        model_name,
+        t0,
+        state,
+        progress_callback,
+        progress_interval_sec,
+        provider_label or tag,
     )
     try:
         yield session
@@ -161,9 +178,16 @@ def _is_non_retryable_ai_error(err: Exception) -> bool:
     if _NON_RETRYABLE_STATUS_RE.search(msg):
         return True
     fatal_tokens = (
-        "api_key_invalid", "invalid api key", "invalid_api_key",
-        "unauthorized", "permission_denied", "permission denied",
-        "authentication", "invalid x-api-key", "account suspended", "billing"
+        "api_key_invalid",
+        "invalid api key",
+        "invalid_api_key",
+        "unauthorized",
+        "permission_denied",
+        "permission denied",
+        "authentication",
+        "invalid x-api-key",
+        "account suspended",
+        "billing",
     )
     return any(tok in msg for tok in fatal_tokens)
 
@@ -182,7 +206,9 @@ def _run_with_model_fallbacks(
     except Exception as e:
         print(f"[{tag}] ❌ Falha no modelo '{primary_model}': {e}", flush=True)
         if _is_non_retryable_ai_error(e):
-            print(f"[{tag}] ⛔ Erro definitivo de autenticação/permissão; fallback cancelado imediatamente.", flush=True)
+            print(
+                f"[{tag}] ⛔ Erro definitivo de autenticação/permissão; fallback cancelado imediatamente.", flush=True
+            )
             raise e
         for fb in fallback_models:
             if fb == primary_model:
@@ -211,5 +237,4 @@ class LLMProvider(Protocol):
         duration_sec: float | None = None,
         progress_callback: Callable[[str, float], None] | None = None,
         extra_mosaic_paths: list | None = None,
-    ) -> dict[str, Any]:
-        ...
+    ) -> dict[str, Any]: ...

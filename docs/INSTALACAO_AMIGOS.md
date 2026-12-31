@@ -12,9 +12,13 @@ Este guia explica como instalar o Banido Studio AI **sem** instalar Python, FFmp
 ## Opção A: instalador (.exe)
 
 1. Abra a página **Releases** do repositório no GitHub e baixe `BanidoStudio-Setup.exe`.
-2. Dê dois cliques. O Windows pode exibir o aviso azul "O Windows protegeu o computador" porque o instalador ainda não é assinado digitalmente: clique em **Mais informações** e depois em **Executar assim mesmo**.
-3. Avance o assistente e aguarde. Uma janela preta mostrará o andamento (pode levar de 10 a 30 minutos).
-4. Ao terminar, use o atalho **Banido Studio AI** na Área de Trabalho. O painel abre no navegador.
+2. *(Opcional, recomendado)* Se quiser confirmar que o instalador foi compilado oficialmente pelo GitHub Actions deste repositório antes de executá-lo, rode no PowerShell com o [GitHub CLI](https://cli.github.com/) instalado:
+   ```powershell
+   gh attestation verify BanidoStudio-Setup.exe --repo MatheusAlves350/banido-studio-ai
+   ```
+3. Dê dois cliques. O Windows pode exibir o aviso azul "O Windows protegeu o computador" porque o instalador ainda não é assinado digitalmente: clique em **Mais informações** e depois em **Executar assim mesmo**.
+4. Avance o assistente e aguarde. Uma janela preta mostrará o andamento (pode levar de 10 a 30 minutos).
+5. Ao terminar, use o atalho **Banido Studio AI** na Área de Trabalho. O painel abre no navegador.
 
 ## Opção B: sem instalador (ZIP do GitHub)
 
@@ -51,5 +55,5 @@ Para instalar uma cópia separada (por exemplo, de teste), escolha **outra pasta
 
 - `installer/Instalar.ps1`: faz toda a instalação (Python embutido 3.11, PyTorch CUDA 12.1 ou CPU, FFmpeg BtbN, MKVToolNix).
 - `installer/banido_studio.iss`: script do Inno Setup que empacota o código no `.exe`.
-- `.github/workflows/release.yml`: ao criar uma tag `v*` (ex.: `v1.1`), o GitHub Actions compila o instalador, gera `BanidoStudio-Setup.exe.sha256` e anexa ambos à release.
+- `.github/workflows/release.yml`: ao criar uma tag `v*` (ex.: `v1.1`), o GitHub Actions compila o instalador, gera `BanidoStudio-Setup.exe.sha256`, publica o atestado de proveniência de build do GitHub e anexa os arquivos à release.
 - Atualizador integrado: instalações feitas via `.exe` usam `app/release_updater.py` (GitHub Releases com verificação de tamanho e SHA-256); instalações feitas via `git clone` usam `app/updater.py` (`git merge --ff-only`).

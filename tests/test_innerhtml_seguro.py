@@ -1,6 +1,7 @@
 """Guarda de segurança da interface: todo valor colocado dentro de um innerHTML
 ou de um helper que monta HTML precisa passar por escapeHtml/esc, virar número,
 ou estar na lista abaixo (trechos de HTML montados pelo próprio programa, já escapados na origem)."""
+
 import re
 from pathlib import Path
 
@@ -13,20 +14,47 @@ NUMERIC_OR_RE = re.compile(r"^Number\([^)]+\)\s*\|\|\s*0$")
 
 # Expressões aceitas sem escape: HTML interno, classes fixas ou valores já escapados.
 ALLOWED = {
-    "vozes", "badgeHtml", "badgeCls", "tsHtml", "tagsHtml", "statusBadge", "statusCls",
-    "audioNormTag", "aviso", "layouts", "rows", "hideAttrs", "ts", "spk", "i",
-    "speakers.length", "formatDuration(j.elapsed_sec)",
-    "_formatCleanupSize(item.total_bytes)", "_formatCleanupSize(item.delete_bytes)",
-    "_formatCleanupSize(current.total_bytes)", "_formatCleanupSize(current.keep_bytes)",
-    "_formatCleanupSize(current.delete_bytes)", "_formatCleanupSize(file.size_bytes)",
+    "vozes",
+    "badgeHtml",
+    "badgeCls",
+    "tsHtml",
+    "tagsHtml",
+    "statusBadge",
+    "statusCls",
+    "audioNormTag",
+    "aviso",
+    "layouts",
+    "rows",
+    "hideAttrs",
+    "ts",
+    "spk",
+    "i",
+    "speakers.length",
+    "formatDuration(j.elapsed_sec)",
+    "_formatCleanupSize(item.total_bytes)",
+    "_formatCleanupSize(item.delete_bytes)",
+    "_formatCleanupSize(current.total_bytes)",
+    "_formatCleanupSize(current.keep_bytes)",
+    "_formatCleanupSize(current.delete_bytes)",
+    "_formatCleanupSize(file.size_bytes)",
     "obsDir",  # já passou por escapeHtml na linha anterior
     "badgeStyle[j.status]",  # HTML fixo do mapa badgeStyle
     "safe",  # já passou por escapeHtml(line) em colorizeLogHtml (utils.js)
     # helpers de env-settings.js (todos constroem HTML escapando com esc())
-    "key", "id", "opts", "ph", "input", "pick", "help", "opt", "inner",
+    "key",
+    "id",
+    "opts",
+    "ph",
+    "input",
+    "pick",
+    "help",
+    "opt",
+    "inner",
     "controlHtml(f, value)",
     # helpers de fila.js (já escapados)
-    "erro", "tirar", "nextHtml",
+    "erro",
+    "tirar",
+    "nextHtml",
     # helper de guide.js
     "STATUS_TEXT[i.status]",
 }
@@ -108,7 +136,7 @@ def _split_top_level_ternary(expr):
                 if nxt not in (".", "?"):
                     q_idx = i
             elif ch == ":" and q_idx is not None:
-                return expr[q_idx + 1:i].strip(), expr[i + 1:].strip()
+                return expr[q_idx + 1 : i].strip(), expr[i + 1 :].strip()
         i += 1
     return None
 
@@ -132,7 +160,7 @@ def _templates(src):
                 key = (pos, end)
                 if key not in seen:
                     seen.add(key)
-                    yield src.count("\n", 0, pos) + 1, src[pos + 1:end]
+                    yield src.count("\n", 0, pos) + 1, src[pos + 1 : end]
                 pos = end + 1
                 continue
             if ch == ";":
@@ -142,7 +170,7 @@ def _templates(src):
     for m in re.finditer(r"\breturn\s*`", src):
         pos = m.end() - 1
         end = _scan_backtick(src, m.end())
-        tpl = src[m.end():end]
+        tpl = src[m.end() : end]
         if re.search(r"<[a-zA-Z/]", tpl) and (pos, end) not in seen:
             seen.add((pos, end))
             yield src.count("\n", 0, pos) + 1, tpl
@@ -150,7 +178,7 @@ def _templates(src):
     for m in re.finditer(r"\.map\([^`]*=>\s*`", src):
         pos = m.end() - 1
         end = _scan_backtick(src, m.end())
-        tpl = src[m.end():end]
+        tpl = src[m.end() : end]
         if re.search(r"<[a-zA-Z/]", tpl) and (pos, end) not in seen:
             seen.add((pos, end))
             yield src.count("\n", 0, pos) + 1, tpl
@@ -172,7 +200,7 @@ def _exprs(tpl):
             else:
                 d += {"{": 1, "}": -1}.get(ch, 0)
             e += 1
-        yield tpl[k + 2:e - 1].strip()
+        yield tpl[k + 2 : e - 1].strip()
         k = e
 
 
@@ -189,7 +217,7 @@ def _nested_templates(expr):
                 i += 2 if expr[i] == "\\" else 1
         elif ch == "`":
             end = _scan_backtick(expr, i + 1)
-            out.append(expr[i + 1:end])
+            out.append(expr[i + 1 : end])
             i = end
         i += 1
     return out
@@ -254,7 +282,7 @@ def test_guarda_pega_brechas_conhecidas():
     # Fallback não escapado após mapa de estilo
     assert _problemas_em_fonte(
         "h.js",
-        'card.innerHTML = `${badgeStyle[j.status] || j.status}`;',
+        "card.innerHTML = `${badgeStyle[j.status] || j.status}`;",
     )
     # Helper que retorna template literal HTML sem escape
     assert _problemas_em_fonte(
@@ -264,5 +292,5 @@ def test_guarda_pega_brechas_conhecidas():
     # Expressão concatenada após esc(...)
     assert _problemas_em_fonte(
         "c.js",
-        'el.innerHTML = `${esc(a) + b}`;',
+        "el.innerHTML = `${esc(a) + b}`;",
     )

@@ -1,4 +1,5 @@
 """Auditoria 09/12: o corte manual ganha as mesmas proteções do corte em lote."""
+
 import uuid
 
 from fastapi.testclient import TestClient
@@ -21,7 +22,7 @@ def _video(tmp_path, criar_arquivo=True):
     conn = get_connection()
     conn.execute(
         "INSERT INTO videos (filename, file_path, status, file_size_bytes, duration_sec) VALUES (?, ?, 'completed', ?, ?)",
-        (nome, str(arq), 10 * 1024 ** 3, 3600.0),
+        (nome, str(arq), 10 * 1024**3, 3600.0),
     )
     conn.commit()
     vid = conn.execute("SELECT id FROM videos WHERE filename=?", (nome,)).fetchone()[0]
@@ -43,8 +44,11 @@ def test_fim_antes_do_inicio_da_400(tmp_path, monkeypatch):
 
 def test_tempo_infinito_e_recusado(tmp_path):
     vid = _video(tmp_path)
-    r = client.post("/api/cut", headers=H, content=f'{{"video_id": {vid}, "start_sec": 0, "end_sec": Infinity, "title": "T"}}',
-                    )
+    r = client.post(
+        "/api/cut",
+        headers=H,
+        content=f'{{"video_id": {vid}, "start_sec": 0, "end_sec": Infinity, "title": "T"}}',
+    )
     assert r.status_code == 422
 
 
@@ -56,7 +60,7 @@ def test_arquivo_sumido_da_404(tmp_path):
 def test_sem_espaco_no_disco_da_409(tmp_path, monkeypatch):
     chamado = []
     monkeypatch.setattr(media, "export_lossless_highlight", lambda *a, **k: chamado.append(1) or {"success": True})
-    monkeypatch.setattr(cut_batch, "free_bytes", lambda d: 100 * 1024 ** 2)  # 100 MB livres
+    monkeypatch.setattr(cut_batch, "free_bytes", lambda d: 100 * 1024**2)  # 100 MB livres
     vid = _video(tmp_path)
     r = _cortar(vid, 0, 1800)  # meia hora de um vídeo de 10 GB/h
     assert r.status_code == 409 and "Espaço insuficiente" in r.json()["detail"]

@@ -1,28 +1,38 @@
 """Pipeline de transcrição: processa cada bloco e junta o resultado."""
-import os
+
 import gc
 import json
 import time
-import numpy as np
-import soundfile as sf
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from collections.abc import Callable
+
+import numpy as np
+import soundfile as sf
+
 from app import config as app_config
-from app.config import (
-    HOST_SPEAKER_NAME, WHISPER_MODEL_SIZE,
-    WHISPER_LANGUAGE, SEPARATE_TRACK_TRANSCRIPTION
-)
 from app.audio_pipeline import (
-    extract_audio_tracks, analyze_audio_dynamics, compute_rms_100ms,
+    SegmentedAudioExtractor,
+    analyze_audio_dynamics,
+    analyze_segmented_hype,
     build_balanced_mix_array,
-    SegmentedAudioExtractor, analyze_segmented_hype
+    compute_rms_100ms,
+    extract_audio_tracks,
 )
+from app.config import HOST_SPEAKER_NAME, SEPARATE_TRACK_TRANSCRIPTION, WHISPER_LANGUAGE, WHISPER_MODEL_SIZE
+from app.timecode import format_seconds_to_hhmmss
 from app.transcription.audio_tracks import (
     _mic_segment_is_real,
     _track_has_speech,
     create_balanced_mix_audio,
     merge_track_segments,
+)
+from app.transcription.checkpoint import (
+    append_whisper_chunk,
+    load_final_transcription_checkpoint,
+    load_whisper_checkpoint,
+    save_final_transcription_checkpoint,
 )
 from app.transcription.chunking import (
     _find_chunk_boundaries,
@@ -37,7 +47,6 @@ from app.transcription.prompt import (
 )
 from app.transcription.runtime import (
     _log_memory_status,
-    format_hhmmss,
     get_whisper_model,
     release_whisper_model,
 )
@@ -64,8 +73,7 @@ def _identify_discord_speakers(
     """
     if not has_eligible_discord_segments(raw_segments, HOST_SPEAKER_NAME):
         print(
-            "[VOZES] Gravação solo / sem falas elegíveis no Discord (>= 0.45s); "
-            "pulando carregamento do SpeechBrain.",
+            "[VOZES] Gravação solo / sem falas elegíveis no Discord (>= 0.45s); pulando carregamento do SpeechBrain.",
             flush=True,
         )
         return raw_segments, {}
@@ -98,6 +106,162 @@ def _identify_discord_speakers(
     )
 
 
+def _transcribe_with_whisper(model: Any, audio: np.ndarray, initial_prompt: str) -> tuple[Any, Any]:
+    """Invoca model.transcribe com os parâmetros padrão de máxima qualidade do projeto."""
+    return model.transcribe(
+        audio,
+        language=WHISPER_LANGUAGE,
+        beam_size=5,
+        best_of=5,
+        vad_filter=True,
+        vad_parameters=dict(min_silence_duration_ms=400, speech_pad_ms=250),
+        word_timestamps=True,
+        condition_on_previous_text=False,
+        no_speech_threshold=0.6,
+        hallucination_silence_threshold=WHISPER_HALLUCINATION_SILENCE_THRESHOLD,
+        initial_prompt=initial_prompt,
+    )
+
+
+@dataclass
+class _SegmentRecorder:
+    """Acumula falas transcritas, formata prévias [FALA #...] e limita callbacks de progresso."""
+
+    raw_segments: list[dict[str, Any]] = field(default_factory=list)
+    host_count: int = 0
+    discord_count: int = 0
+    last_cb_wall: float = 0.0
+
+    def record(
+        self,
+        segments: Sequence[dict[str, Any]],
+        *,
+        emit_log: bool = True,
+        progress_callback: Callable[[str, float], None] | None = None,
+        chunk_index: int = 0,
+        total_chunks: int = 0,
+        total_duration: float = 1.0,
+        total_hhmmss: str = "",
+        progress_base: float = 0.36,
+        progress_span: float = 0.42,
+    ) -> None:
+        for seg_dict in segments:
+            if seg_dict["speaker"] == HOST_SPEAKER_NAME:
+                self.host_count += 1
+            else:
+                self.discord_count += 1
+            self.raw_segments.append(seg_dict)
+
+            if not emit_log and progress_callback is None:
+                continue
+
+            abs_start = seg_dict["start"]
+            abs_end = seg_dict["end"]
+            ts_cur = format_seconds_to_hhmmss(abs_end, mode="truncate")
+
+            if emit_log:
+                text_clean = seg_dict["text"]
+                preview = text_clean if len(text_clean) <= 85 else text_clean[:82] + "..."
+                print(
+                    f"[FALA #{len(self.raw_segments):04d}] "
+                    f"[{format_seconds_to_hhmmss(abs_start, mode='truncate')} -> {ts_cur}] "
+                    f"[{seg_dict['speaker']}]: {preview}",
+                    flush=True,
+                )
+
+            if progress_callback is not None:
+                now_w = time.time()
+                if (now_w - self.last_cb_wall) >= 1.5:
+                    self.last_cb_wall = now_w
+                    current_pct = progress_base + min(progress_span, (abs_end / total_duration) * progress_span)
+                    progress_callback(
+                        f"Transcrevendo bloco {chunk_index}/{total_chunks} [{ts_cur} / {total_hhmmss}] ({len(self.raw_segments)} falas)...",
+                        current_pct,
+                    )
+
+
+def _log_whisper_summary(
+    *,
+    t_trans_start: float,
+    total_duration: float,
+    total_segments: int,
+    host_count: int,
+    discord_count: int,
+) -> None:
+    trans_elapsed = time.time() - t_trans_start
+    speed_factor = total_duration / max(0.1, trans_elapsed)
+    print(
+        f"[WHISPER] Transcrição finalizada em {trans_elapsed:.1f}s ({speed_factor:.1f}x tempo real) | "
+        f"Total: {total_segments} falas ({HOST_SPEAKER_NAME}: {host_count}, Discord: {discord_count})",
+        flush=True,
+    )
+
+
+def _finalize_transcription_result(
+    *,
+    audio_source_path: Path,
+    raw_segments: list[dict[str, Any]],
+    has_isolated_mic: bool,
+    hype_scores: list[dict[str, Any]],
+    total_duration: float,
+    mkv_sig: str,
+    temp_dir: Path,
+    output_srt_path: Path,
+    progress_callback: Callable[[str, float], None] | None = None,
+    chunk_timeline: list[tuple[float, float, Path]] | None = None,
+    include_single_pass_norm_mkv: bool = False,
+    single_pass_norm_mkv: str | None = None,
+) -> dict[str, Any]:
+    """Executa identificação de vozes, exportação SRT, checkpoint final e montagem do retorno."""
+    enriched_segments, speaker_samples = _identify_discord_speakers(
+        audio_source_path,
+        raw_segments,
+        exclude_host=has_isolated_mic,
+        progress_callback=progress_callback,
+        chunk_timeline=chunk_timeline,
+        hype_scores=hype_scores,
+    )
+    print(
+        f"[VOZES] Vozes detectadas no Discord nesta sessão: {list(speaker_samples.keys()) or 'Nenhuma fala longa no Discord'}",
+        flush=True,
+    )
+    print(
+        "[VOZES] Amostras vocais NÃO são salvas automaticamente — revise/ouça os trechos no painel antes de salvar.",
+        flush=True,
+    )
+
+    if progress_callback:
+        progress_callback("Exportando arquivo de legenda .SRT...", 0.88)
+
+    export_srt_file(enriched_segments, output_srt_path)
+
+    try:
+        final_ckpt_path = save_final_transcription_checkpoint(
+            temp_dir,
+            mkv_sig=mkv_sig,
+            duration=total_duration,
+            segments=enriched_segments,
+            hype_scores=hype_scores,
+            speaker_samples=speaker_samples,
+            has_isolated_mic=has_isolated_mic,
+        )
+        print(f"[CHECKPOINT] Checkpoint completo pós-SpeechBrain salvo em {final_ckpt_path.name}.", flush=True)
+    except Exception as fck_save_err:
+        print(f"[CHECKPOINT] Aviso ao salvar transcription_checkpoint: {fck_save_err}", flush=True)
+
+    result: dict[str, Any] = {
+        "duration": total_duration,
+        "segments": enriched_segments,
+        "hype_scores": hype_scores,
+        "speaker_samples": speaker_samples,
+        "has_isolated_mic": has_isolated_mic,
+        "srt_path": str(output_srt_path),
+    }
+    if include_single_pass_norm_mkv:
+        result["single_pass_norm_mkv"] = single_pass_norm_mkv
+    return result
+
+
 def _transcribe_block(
     model: Any,
     mix_chunk: np.ndarray,
@@ -114,48 +278,36 @@ def _transcribe_block(
     uma vez por faixa (Anfitrião e Discord), preservando falas simultâneas; sem mic isolado
     (1 faixa ou 2 faixas duplicadas) mantém o mix único com classificação acústica.
     """
+
     def _run(audio: np.ndarray, forced: str | None) -> list[dict[str, Any]]:
-        gen, _ = model.transcribe(
-            audio,
-            language=WHISPER_LANGUAGE,
-            beam_size=5,
-            best_of=5,
-            vad_filter=True,
-            vad_parameters=dict(min_silence_duration_ms=400, speech_pad_ms=250),
-            word_timestamps=True,
-            condition_on_previous_text=False,
-            no_speech_threshold=0.6,
-            hallucination_silence_threshold=WHISPER_HALLUCINATION_SILENCE_THRESHOLD,
-            initial_prompt=initial_prompt
-        )
+        gen, _ = _transcribe_with_whisper(model, audio, initial_prompt)
         out: list[dict[str, Any]] = []
         for s in gen:
-            out.extend(_refine_whisper_segment(
-                s, eff_offset_sec, block_dynamics, use_local_dynamics=True, forced_speaker=forced
-            ))
+            out.extend(
+                _refine_whisper_segment(
+                    s, eff_offset_sec, block_dynamics, use_local_dynamics=True, forced_speaker=forced
+                )
+            )
         return out
 
     use_separate = SEPARATE_TRACK_TRANSCRIPTION if separate_tracks is None else bool(separate_tracks)
-    separate = (
-        use_separate
-        and bool(block_dynamics.get("has_isolated_mic"))
-        and mic_work is not None
-        and len(mic_work) > 0
-    )
-    if not separate:
+    if not (
+        use_separate and bool(block_dynamics.get("has_isolated_mic")) and mic_work is not None and len(mic_work) > 0
+    ):
         return _run(mix_chunk, None)
 
     m_rms = block_dynamics["mic_rms"]
     d_rms = block_dynamics["discord_rms"]
     host_segs: list[dict[str, Any]] = []
     discord_segs: list[dict[str, Any]] = []
-    ts_block = format_hhmmss(eff_offset_sec)
+    ts_block = format_seconds_to_hhmmss(eff_offset_sec, mode="truncate")
     if _track_has_speech(m_rms):
         print(f"[WHISPER] [{ts_block}] Transcrevendo faixa isolada ({HOST_SPEAKER_NAME})...", flush=True)
         if track_status_cb:
             track_status_cb(f"faixa {HOST_SPEAKER_NAME}")
         host_segs = [
-            seg for seg in _run(mic_work, HOST_SPEAKER_NAME)
+            seg
+            for seg in _run(mic_work, HOST_SPEAKER_NAME)
             if _mic_segment_is_real(m_rms, seg["start"] - eff_offset_sec, seg["end"] - eff_offset_sec)
         ]
     if _track_has_speech(d_rms):
@@ -175,41 +327,40 @@ def run_transcription_pipeline(
     extra_context: str = "",
     norm_output_mkv: Path | None = None,
     separate_tracks: bool | None = None,
+    source_info: dict[str, Any] | None = None,
+    has_original_backup: bool = False,
 ) -> dict[str, Any]:
     temp_dir.mkdir(parents=True, exist_ok=True)
     stat = mkv_path.stat()
     mkv_sig = f"{mkv_path.name}|{stat.st_size}|{int(stat.st_mtime)}"
     extract_meta_path = temp_dir / "extract_meta.json"
-    ckpt_path = temp_dir / "whisper_checkpoint.json"
-    final_ckpt_path = temp_dir / "transcription_checkpoint.json"
 
     # 0. Verificar se transcrição + SpeechBrain já foram 100% concluídos em checkpoint anterior
-    if final_ckpt_path.exists():
-        try:
-            fck = json.loads(final_ckpt_path.read_text(encoding="utf-8"))
-            if fck.get("mkv_sig") == mkv_sig and fck.get("segments"):
-                if not output_srt_path.exists():
-                    export_srt_file(fck["segments"], output_srt_path)
-                print(
-                    f"[CHECKPOINT] Transcrição + SpeechBrain já concluídos no checkpoint "
-                    f"({len(fck['segments'])} falas, {len(fck.get('speaker_samples', {}))} vozes)! "
-                    f"Pulando direto para a análise da IA.",
-                    flush=True
-                )
-                return {
-                    "duration": float(fck.get("duration", 0.0)),
-                    "segments": fck["segments"],
-                    "hype_scores": fck.get("hype_scores", []),
-                    "speaker_samples": fck.get("speaker_samples", {}),
-                    "has_isolated_mic": bool(fck.get("has_isolated_mic", True)),
-                    "srt_path": str(output_srt_path)
-                }
-        except Exception as fck_err:
-            print(f"[CHECKPOINT] Aviso ao ler transcription_checkpoint ({fck_err}); continuando normalmente.", flush=True)
+    try:
+        fck = load_final_transcription_checkpoint(temp_dir, mkv_sig=mkv_sig)
+        if fck is not None:
+            if not output_srt_path.exists():
+                export_srt_file(fck["segments"], output_srt_path)
+            print(
+                f"[CHECKPOINT] Transcrição + SpeechBrain já concluídos no checkpoint "
+                f"({len(fck['segments'])} falas, {len(fck.get('speaker_samples', {}))} vozes)! "
+                f"Pulando direto para a análise da IA.",
+                flush=True,
+            )
+            return {
+                "duration": float(fck.get("duration", 0.0)),
+                "segments": fck["segments"],
+                "hype_scores": fck.get("hype_scores", []),
+                "speaker_samples": fck.get("speaker_samples", {}),
+                "has_isolated_mic": bool(fck.get("has_isolated_mic", True)),
+                "srt_path": str(output_srt_path),
+            }
+    except Exception as fck_err:
+        print(f"[CHECKPOINT] Aviso ao ler transcription_checkpoint ({fck_err}); continuando normalmente.", flush=True)
 
     mic_wav = temp_dir / "track2_mic.wav"
     discord_wav = temp_dir / "track3_discord.wav"
-    soundpad_wav = temp_dir / "track6_soundpad.wav"
+    soundpad_wav: Path | None = temp_dir / "track6_soundpad.wav"
     mix_wav = temp_dir / "balanced_mix.wav"
 
     # Se existir checkpoint no formato antigo (WAV único + balanced_mix.wav), mantém compatibilidade;
@@ -234,6 +385,8 @@ def run_transcription_pipeline(
             extra_context=extra_context,
             norm_output_mkv=norm_output_mkv,
             separate_tracks=separate_tracks,
+            source_info=source_info,
+            has_original_backup=has_original_backup,
         )
 
     # 1. Caminho legado (apenas para retomar checkpoints antigos já extraídos como WAV único)
@@ -258,22 +411,19 @@ def run_transcription_pipeline(
         soundpad_wav = tracks["soundpad"]
         has_isolated_mic = tracks.get("has_isolated_mic", True)
         stream_count = tracks.get("stream_count", 6)
-        extract_meta_path.write_text(json.dumps({
-            "mkv_sig": mkv_sig,
-            "has_isolated_mic": has_isolated_mic,
-            "stream_count": stream_count
-        }), encoding="utf-8")
+        extract_meta_path.write_text(
+            json.dumps({"mkv_sig": mkv_sig, "has_isolated_mic": has_isolated_mic, "stream_count": stream_count}),
+            encoding="utf-8",
+        )
     else:
-        soundpad_wav = soundpad_wav if soundpad_wav.exists() else None
+        soundpad_wav = soundpad_wav if (soundpad_wav is not None and soundpad_wav.exists()) else None
 
     if progress_callback:
         progress_callback("Analisando telemetria de energia, risadas e Soundpad...", 0.26)
 
     # 2. Análise de dinâmica e hype
     dynamics = analyze_audio_dynamics(
-        mic_wav, discord_wav, soundpad_wav,
-        has_isolated_mic=has_isolated_mic,
-        stream_count=stream_count
+        mic_wav, discord_wav, soundpad_wav, has_isolated_mic=has_isolated_mic, stream_count=stream_count
     )
     has_isolated_mic = dynamics.get("has_isolated_mic", has_isolated_mic)
     gc.collect()
@@ -288,7 +438,7 @@ def run_transcription_pipeline(
 
     # 4. Transcrição com Whisper large-v3 Full em blocos de ~5 min (~80 MiB RAM/bloco) + checkpoint automático
     total_duration = max(1.0, dynamics["duration"])
-    total_hhmmss = format_hhmmss(total_duration)
+    total_hhmmss = format_seconds_to_hhmmss(total_duration, mode="truncate")
     chunk_bounds, wav_sr = _find_chunk_boundaries(mix_wav, target_chunk_sec=300.0)
     num_chunks = len(chunk_bounds)
 
@@ -298,30 +448,33 @@ def run_transcription_pipeline(
     discord_count = 0
     start_chunk_idx = 1
 
-    if ckpt_path.exists():
-        try:
-            ck = json.loads(ckpt_path.read_text(encoding="utf-8"))
-            if ck.get("mkv_sig") == mkv_sig and ck.get("chunk_bounds") == [list(b) for b in chunk_bounds]:
-                last_done = int(ck.get("last_completed_chunk", 0))
-                if 0 < last_done <= num_chunks:
-                    raw_segments = ck.get("raw_segments", [])
-                    host_count = int(ck.get("host_count", 0))
-                    discord_count = int(ck.get("discord_count", 0))
-                    start_chunk_idx = last_done + 1
-                    print(
-                        f"[CHECKPOINT] Retomando transcrição do bloco {start_chunk_idx}/{num_chunks} "
-                        f"({len(raw_segments)} falas já preservadas)!",
-                        flush=True
-                    )
-        except Exception as ck_err:
-            print(f"[CHECKPOINT] Aviso ao ler checkpoint ({ck_err}); iniciando do bloco 1.", flush=True)
+    try:
+        ck = load_whisper_checkpoint(
+            temp_dir,
+            mkv_sig=mkv_sig,
+            mode="legacy",
+            chunk_bounds=chunk_bounds,
+            max_chunks=num_chunks,
+        )
+        if ck is not None:
+            raw_segments = ck["raw_segments"]
+            host_count = ck["host_count"]
+            discord_count = ck["discord_count"]
+            start_chunk_idx = ck["last_completed_chunk"] + 1
+            print(
+                f"[CHECKPOINT] Retomando transcrição do bloco {start_chunk_idx}/{num_chunks} "
+                f"({len(raw_segments)} falas já preservadas)!",
+                flush=True,
+            )
+    except Exception as ck_err:
+        print(f"[CHECKPOINT] Aviso ao ler checkpoint ({ck_err}); iniciando do bloco 1.", flush=True)
 
     model = None
     if start_chunk_idx > num_chunks:
         print(
             f"[CHECKPOINT] Todos os {num_chunks} blocos já foram transcritos ({len(raw_segments)} falas)! "
             f"Pulando carregamento do Whisper e indo direto para a identificação de vozes.",
-            flush=True
+            flush=True,
         )
     else:
         if progress_callback:
@@ -336,14 +489,17 @@ def run_transcription_pipeline(
         print(
             f"[WHISPER] Iniciando transcrição Beam=5 (VAD + refinamento por palavra) | Duração: {total_hhmmss} | "
             f"{num_chunks} bloco(s) de ~5 min (~80 MiB RAM/bloco)",
-            flush=True
+            flush=True,
         )
         if progress_callback and start_chunk_idx == 1:
             progress_callback(f"Transcrevendo fala com Whisper large-v3 [00:00:00 / {total_hhmmss}]...", 0.36)
 
         t_trans_start = time.time()
-        last_cb_wall = 0.0
-        seg_counter = len(raw_segments)
+        recorder = _SegmentRecorder(
+            raw_segments=raw_segments,
+            host_count=host_count,
+            discord_count=discord_count,
+        )
 
         for c_idx, (start_frame, end_frame) in enumerate(chunk_bounds, 1):
             if c_idx < start_chunk_idx:
@@ -354,8 +510,8 @@ def run_transcription_pipeline(
             if num_chunks > 1:
                 print(
                     f"[WHISPER] Processando bloco {c_idx}/{num_chunks} "
-                    f"[{format_hhmmss(chunk_offset_sec)} -> {format_hhmmss(chunk_end_sec)}]...",
-                    flush=True
+                    f"[{format_seconds_to_hhmmss(chunk_offset_sec, mode='truncate')} -> {format_seconds_to_hhmmss(chunk_end_sec, mode='truncate')}]...",
+                    flush=True,
                 )
 
             with sf.SoundFile(str(mix_wav)) as f:
@@ -364,47 +520,21 @@ def run_transcription_pipeline(
                 if chunk_audio.ndim > 1:
                     chunk_audio = chunk_audio.mean(axis=1)
 
-            segments_gen, info = model.transcribe(
-                chunk_audio,
-                language=WHISPER_LANGUAGE,
-                beam_size=5,
-                best_of=5,
-                vad_filter=True,
-                vad_parameters=dict(min_silence_duration_ms=400, speech_pad_ms=250),
-                word_timestamps=True,
-                condition_on_previous_text=False,
-                no_speech_threshold=0.6,
-                hallucination_silence_threshold=WHISPER_HALLUCINATION_SILENCE_THRESHOLD,
-                initial_prompt=initial_prompt
-            )
+            segments_gen, info = _transcribe_with_whisper(model, chunk_audio, initial_prompt)
 
+            chunk_seg_start = len(recorder.raw_segments)
             for s in segments_gen:
-                refined_segs = _refine_whisper_segment(
-                    s, chunk_offset_sec, dynamics, use_local_dynamics=False
+                refined_segs = _refine_whisper_segment(s, chunk_offset_sec, dynamics, use_local_dynamics=False)
+                recorder.record(
+                    refined_segs,
+                    progress_callback=progress_callback,
+                    chunk_index=c_idx,
+                    total_chunks=num_chunks,
+                    total_duration=total_duration,
+                    total_hhmmss=total_hhmmss,
+                    progress_base=0.36,
+                    progress_span=0.42,
                 )
-                for seg_dict in refined_segs:
-                    seg_counter += 1
-                    if seg_dict["speaker"] == HOST_SPEAKER_NAME:
-                        host_count += 1
-                    else:
-                        discord_count += 1
-                    raw_segments.append(seg_dict)
-
-                    abs_start = seg_dict["start"]
-                    abs_end = seg_dict["end"]
-                    text_clean = seg_dict["text"]
-                    ts_cur = format_hhmmss(abs_end)
-                    preview = text_clean if len(text_clean) <= 85 else text_clean[:82] + "..."
-                    print(f"[FALA #{seg_counter:04d}] [{format_hhmmss(abs_start)} -> {ts_cur}] [{seg_dict['speaker']}]: {preview}", flush=True)
-
-                    now_w = time.time()
-                    if progress_callback and (now_w - last_cb_wall) >= 1.5:
-                        last_cb_wall = now_w
-                        current_pct = 0.36 + min(0.42, (abs_end / total_duration) * 0.42)
-                        progress_callback(
-                            f"Transcrevendo bloco {c_idx}/{num_chunks} [{ts_cur} / {total_hhmmss}] ({len(raw_segments)} falas)...",
-                            current_pct
-                        )
 
             # Liberar explicitamente gerador, features internas e buffer ANTES do próximo bloco!
             del segments_gen, info, chunk_audio
@@ -412,25 +542,25 @@ def run_transcription_pipeline(
 
             # Salvar checkpoint após cada bloco concluído (protege vídeos de 3–8h contra falhas)
             try:
-                ckpt_tmp = ckpt_path.with_suffix(".tmp")
-                ckpt_tmp.write_text(json.dumps({
-                    "mkv_sig": mkv_sig,
-                    "chunk_bounds": [list(b) for b in chunk_bounds],
-                    "last_completed_chunk": c_idx,
-                    "raw_segments": raw_segments,
-                    "host_count": host_count,
-                    "discord_count": discord_count
-                }, ensure_ascii=False), encoding="utf-8")
-                os.replace(str(ckpt_tmp), str(ckpt_path))
+                append_whisper_chunk(
+                    temp_dir,
+                    mkv_sig=mkv_sig,
+                    mode="legacy",
+                    chunk_index=c_idx,
+                    segments=recorder.raw_segments[chunk_seg_start:],
+                    host_count=recorder.host_count,
+                    discord_count=recorder.discord_count,
+                    chunk_bounds=chunk_bounds,
+                )
             except Exception:
                 pass
 
-        trans_elapsed = time.time() - t_trans_start
-        speed_factor = total_duration / max(0.1, trans_elapsed)
-        print(
-            f"[WHISPER] Transcrição finalizada em {trans_elapsed:.1f}s ({speed_factor:.1f}x tempo real) | "
-            f"Total: {len(raw_segments)} falas ({HOST_SPEAKER_NAME}: {host_count}, Discord: {discord_count})",
-            flush=True
+        _log_whisper_summary(
+            t_trans_start=t_trans_start,
+            total_duration=total_duration,
+            total_segments=len(recorder.raw_segments),
+            host_count=recorder.host_count,
+            discord_count=recorder.discord_count,
         )
 
     # Liberar Whisper da VRAM/RAM ANTES de importar PyTorch para o SpeechBrain
@@ -440,47 +570,18 @@ def run_transcription_pipeline(
     gc.collect()
     _log_memory_status("[MEMÓRIA PÓS-WHISPER]")
 
-    # 5. Agrupamento de vozes dos amigos no Discord (subprocesso isolado por padrão; pula em gravação solo)
-    enriched_segments, speaker_samples = _identify_discord_speakers(
-        discord_wav,
-        raw_segments,
-        exclude_host=has_isolated_mic,
-        progress_callback=progress_callback,
+    # 5-7. Agrupamento de vozes, exportação SRT e checkpoint final pós-SpeechBrain
+    return _finalize_transcription_result(
+        audio_source_path=discord_wav,
+        raw_segments=raw_segments,
+        has_isolated_mic=has_isolated_mic,
         hype_scores=dynamics["hype_scores"],
+        total_duration=total_duration,
+        mkv_sig=mkv_sig,
+        temp_dir=temp_dir,
+        output_srt_path=output_srt_path,
+        progress_callback=progress_callback,
     )
-    print(f"[VOZES] Vozes detectadas no Discord nesta sessão: {list(speaker_samples.keys()) or 'Nenhuma fala longa no Discord'}", flush=True)
-    print("[VOZES] Amostras vocais NÃO são salvas automaticamente — revise/ouça os trechos no painel antes de salvar.", flush=True)
-
-    if progress_callback:
-        progress_callback("Exportando arquivo de legenda .SRT...", 0.88)
-
-    # 6. Exportar arquivo .srt
-    export_srt_file(enriched_segments, output_srt_path)
-
-    # 7. Salvar checkpoint completo pós-SpeechBrain (protege contra falhas na API de IA)
-    try:
-        fck_tmp = final_ckpt_path.with_suffix(".tmp")
-        fck_tmp.write_text(json.dumps({
-            "mkv_sig": mkv_sig,
-            "duration": total_duration,
-            "segments": enriched_segments,
-            "hype_scores": dynamics["hype_scores"],
-            "speaker_samples": speaker_samples,
-            "has_isolated_mic": has_isolated_mic
-        }, ensure_ascii=False), encoding="utf-8")
-        os.replace(str(fck_tmp), str(final_ckpt_path))
-        print(f"[CHECKPOINT] Checkpoint completo pós-SpeechBrain salvo em {final_ckpt_path.name}.", flush=True)
-    except Exception as fck_save_err:
-        print(f"[CHECKPOINT] Aviso ao salvar transcription_checkpoint: {fck_save_err}", flush=True)
-
-    return {
-        "duration": total_duration,
-        "segments": enriched_segments,
-        "hype_scores": dynamics["hype_scores"],
-        "speaker_samples": speaker_samples,
-        "has_isolated_mic": has_isolated_mic,
-        "srt_path": str(output_srt_path)
-    }
 
 
 def _run_parallel_segmented_pipeline(
@@ -495,6 +596,8 @@ def _run_parallel_segmented_pipeline(
     extra_context: str = "",
     norm_output_mkv: Path | None = None,
     separate_tracks: bool | None = None,
+    source_info: dict[str, Any] | None = None,
+    has_original_backup: bool = False,
 ) -> dict[str, Any]:
     """
     Pipeline Paralelo em Diretório Temporário (preferencialmente SSD separado do disco de gravações):
@@ -508,8 +611,6 @@ def _run_parallel_segmented_pipeline(
     """
     seg_dir = temp_dir / "seg"
     seg_meta_path = temp_dir / "extract_meta.json"
-    ckpt_path = temp_dir / "whisper_checkpoint.json"
-    final_ckpt_path = temp_dir / "transcription_checkpoint.json"
 
     reused_seg_extract = False
     single_pass_norm_ready = False
@@ -535,15 +636,11 @@ def _run_parallel_segmented_pipeline(
                     stream_count = int(meta.get("stream_count", 6))
                     total_duration = float(meta.get("duration", 0.0))
                     total_saved_chunks = len(disc_files)
-                    if (
-                        norm_output_mkv
-                        and meta.get("single_pass_norm_completed") is True
-                        and norm_output_mkv.exists()
-                    ):
+                    if norm_output_mkv and meta.get("single_pass_norm_completed") is True and norm_output_mkv.exists():
                         single_pass_norm_ready = True
                     print(
                         f"[CHECKPOINT] Reaproveitando {total_saved_chunks} bloco(s) de áudio já extraídos no SSD!",
-                        flush=True
+                        flush=True,
                     )
         except Exception:
             reused_seg_extract = False
@@ -552,11 +649,24 @@ def _run_parallel_segmented_pipeline(
     model = None
     try:
         if not reused_seg_extract:
+            src_streams = (
+                int(source_info["audio_streams"])
+                if isinstance(source_info, dict) and source_info.get("audio_streams") is not None
+                else None
+            )
+            src_dur = (
+                float(source_info["duration"])
+                if isinstance(source_info, dict) and source_info.get("duration") is not None
+                else None
+            )
             extractor = SegmentedAudioExtractor(
                 mkv_path,
                 seg_dir,
                 segment_sec=segment_sec,
-                norm_output_mkv=norm_output_mkv
+                norm_output_mkv=norm_output_mkv,
+                stream_count=src_streams,
+                total_dur=src_dur,
+                has_original_backup=has_original_backup,
             )
             has_isolated_mic = extractor.has_isolated_mic
             has_soundpad = extractor.has_soundpad
@@ -566,8 +676,10 @@ def _run_parallel_segmented_pipeline(
             extractor.wait_for_prebuffer(min_chunks=prebuffer_chunks, progress_callback=progress_callback)
 
         total_duration = max(1.0, total_duration)
-        total_hhmmss = format_hhmmss(total_duration)
-        est_num_chunks = total_saved_chunks if reused_seg_extract else max(1, int(np.ceil(total_duration / float(segment_sec))))
+        total_hhmmss = format_seconds_to_hhmmss(total_duration, mode="truncate")
+        est_num_chunks = (
+            total_saved_chunks if reused_seg_extract else max(1, int(np.ceil(total_duration / float(segment_sec))))
+        )
 
         # Retomar checkpoint de blocos Whisper já concluídos, se houver
         raw_segments: list[dict[str, Any]] = []
@@ -576,24 +688,25 @@ def _run_parallel_segmented_pipeline(
         completed_chunks = 0
         saved_carryover_sec = 0.0
 
-        if ckpt_path.exists():
-            try:
-                ck = json.loads(ckpt_path.read_text(encoding="utf-8"))
-                if ck.get("mkv_sig") == mkv_sig and ck.get("mode") == "segmented":
-                    last_done = int(ck.get("completed_chunks", 0))
-                    if last_done > 0:
-                        raw_segments = ck.get("raw_segments", [])
-                        host_count = int(ck.get("host_count", 0))
-                        discord_count = int(ck.get("discord_count", 0))
-                        completed_chunks = last_done
-                        saved_carryover_sec = float(ck.get("carryover_sec", 0.0) or 0.0)
-                        print(
-                            f"[CHECKPOINT] Retomando transcrição segmentada a partir do bloco {completed_chunks + 1} "
-                            f"({len(raw_segments)} falas já preservadas)!",
-                            flush=True
-                        )
-            except Exception as ck_err:
-                print(f"[CHECKPOINT] Aviso ao ler checkpoint ({ck_err}); iniciando do bloco 1.", flush=True)
+        try:
+            ck = load_whisper_checkpoint(
+                temp_dir,
+                mkv_sig=mkv_sig,
+                mode="segmented",
+            )
+            if ck is not None:
+                raw_segments = ck["raw_segments"]
+                host_count = ck["host_count"]
+                discord_count = ck["discord_count"]
+                completed_chunks = ck["completed_chunks"]
+                saved_carryover_sec = ck["carryover_sec"]
+                print(
+                    f"[CHECKPOINT] Retomando transcrição segmentada a partir do bloco {completed_chunks + 1} "
+                    f"({len(raw_segments)} falas já preservadas)!",
+                    flush=True,
+                )
+        except Exception as ck_err:
+            print(f"[CHECKPOINT] Aviso ao ler checkpoint ({ck_err}); iniciando do bloco 1.", flush=True)
 
         skip_whisper = reused_seg_extract and completed_chunks >= total_saved_chunks
         initial_prompt = build_whisper_initial_prompt(manual_game=manual_game, extra_context=extra_context)
@@ -601,7 +714,7 @@ def _run_parallel_segmented_pipeline(
             print(
                 f"[CHECKPOINT] Todos os {total_saved_chunks} blocos já estão transcritos ({len(raw_segments)} falas)! "
                 f"Pulando carregamento do Whisper e indo direto para a identificação de vozes.",
-                flush=True
+                flush=True,
             )
         else:
             if progress_callback:
@@ -612,14 +725,19 @@ def _run_parallel_segmented_pipeline(
             print(
                 f"[WHISPER] Pipeline paralelo ativo | Beam=5 (VAD + corte por silêncio + refinamento por palavra) | "
                 f"Duração: {total_hhmmss} | ~{est_num_chunks} bloco(s) de {segment_sec // 60} min no SSD",
-                flush=True
+                flush=True,
             )
             if progress_callback and completed_chunks == 0:
-                progress_callback(f"Transcrevendo em paralelo com Whisper large-v3 [00:00:00 / {total_hhmmss}]...", 0.34)
+                progress_callback(
+                    f"Transcrevendo em paralelo com Whisper large-v3 [00:00:00 / {total_hhmmss}]...", 0.34
+                )
 
         t_trans_start = time.time()
-        last_cb_wall = 0.0
-        seg_counter = len(raw_segments)
+        recorder = _SegmentRecorder(
+            raw_segments=raw_segments,
+            host_count=host_count,
+            discord_count=discord_count,
+        )
         chunk_timeline: list[tuple[float, float, Path]] = []
         chunk_offset_sec = 0.0
         checked_2track_dup = False
@@ -632,9 +750,8 @@ def _run_parallel_segmented_pipeline(
             if reused_seg_extract:
                 if idx >= total_saved_chunks:
                     break
-            else:
-                if not extractor.wait_for_chunk(idx):
-                    break
+            elif extractor is None or not extractor.wait_for_chunk(idx):
+                break
 
             disc_p = seg_dir / f"disc_{idx:04d}.wav"
             mic_p = seg_dir / f"mic_{idx:04d}.wav"
@@ -666,7 +783,9 @@ def _run_parallel_segmented_pipeline(
                                 p_mic, _ = sf.read(str(prev_mic_p), dtype="float32")
                                 if p_mic.ndim > 1:
                                     p_mic = p_mic.mean(axis=1)
-                                carryover_mic = p_mic[-n_carry:] if len(p_mic) >= n_carry else np.zeros(n_carry, dtype=np.float32)
+                                carryover_mic = (
+                                    p_mic[-n_carry:] if len(p_mic) >= n_carry else np.zeros(n_carry, dtype=np.float32)
+                                )
                 except Exception:
                     carryover_disc = None
                     carryover_mic = None
@@ -697,7 +816,11 @@ def _run_parallel_segmented_pipeline(
                 carry_dur = len(carryover_disc) / float(wav_sr)
                 disc_audio = np.concatenate([carryover_disc, disc_audio])
                 if mic_audio is not None:
-                    c_mic = carryover_mic if (carryover_mic is not None and len(carryover_mic) == len(carryover_disc)) else np.zeros(len(carryover_disc), dtype=np.float32)
+                    c_mic = (
+                        carryover_mic
+                        if (carryover_mic is not None and len(carryover_mic) == len(carryover_disc))
+                        else np.zeros(len(carryover_disc), dtype=np.float32)
+                    )
                     mic_audio = np.concatenate([c_mic, mic_audio])
                 carryover_disc = None
                 carryover_mic = None
@@ -721,7 +844,11 @@ def _run_parallel_segmented_pipeline(
                 carryover_disc = disc_audio[split_sample:].copy()
                 disc_work = disc_audio[:split_sample]
                 if mic_audio is not None:
-                    carryover_mic = mic_audio[split_sample:].copy() if split_sample < len(mic_audio) else np.zeros(len(carryover_disc), dtype=np.float32)
+                    carryover_mic = (
+                        mic_audio[split_sample:].copy()
+                        if split_sample < len(mic_audio)
+                        else np.zeros(len(carryover_disc), dtype=np.float32)
+                    )
                     mic_work = mic_audio[:split_sample]
                 else:
                     carryover_mic = None
@@ -738,8 +865,8 @@ def _run_parallel_segmented_pipeline(
             carry_note = f" | corte silêncio (-{next_carry_sec:.1f}s)" if next_carry_sec > 0 else ""
             print(
                 f"[WHISPER] Processando bloco {idx + 1}/{est_num_chunks} "
-                f"[{format_hhmmss(eff_offset_sec)} -> {format_hhmmss(eff_end_sec)}]{carry_note}{extra_buf_txt}...",
-                flush=True
+                f"[{format_seconds_to_hhmmss(eff_offset_sec, mode='truncate')} -> {format_seconds_to_hhmmss(eff_end_sec, mode='truncate')}]{carry_note}{extra_buf_txt}...",
+                flush=True,
             )
 
             d_rms = compute_rms_100ms(disc_work, wav_sr)
@@ -755,87 +882,96 @@ def _run_parallel_segmented_pipeline(
                             print(
                                 f"[TELEMETRIA] Gravação antiga com 2 faixas idênticas (correlação {corr:.2f}); "
                                 f"isolamento físico de microfone desativado.",
-                                flush=True
+                                flush=True,
                             )
                             has_isolated_mic = False
             else:
                 m_rms = np.zeros_like(d_rms)
 
-            block_dynamics = {
-                "has_isolated_mic": has_isolated_mic,
-                "mic_rms": m_rms,
-                "discord_rms": d_rms
-            }
+            block_dynamics = {"has_isolated_mic": has_isolated_mic, "mic_rms": m_rms, "discord_rms": d_rms}
 
             from app.config import AUTO_PAUSE_ON_RECORDING, OBS_RECORDINGS_DIR, PAUSE_PROCESSES
+
             if AUTO_PAUSE_ON_RECORDING:
                 from app.game_guard import wait_while_paused
+
                 base_pause_pct = 0.34 + min(0.44, (eff_offset_sec / total_duration) * 0.44)
+                pause_cb: Callable[[str], None] | None = None
+                if progress_callback is not None:
+
+                    def _make_pause_cb(cb: Callable[[str, float], None], pct: float) -> Callable[[str], None]:
+                        return lambda msg: cb(msg, pct)
+
+                    pause_cb = _make_pause_cb(progress_callback, base_pause_pct)
                 wait_while_paused(
                     obs_dir=OBS_RECORDINGS_DIR,
                     resume_flag_path=temp_dir / "force_resume.flag",
                     exclude_path=mkv_path,
                     watched_processes=PAUSE_PROCESSES,
-                    progress_cb=(lambda m, pct=base_pause_pct: progress_callback(m, pct)) if progress_callback else None,
+                    progress_cb=pause_cb,
                 )
 
             def _track_cb(track_label: str, idx=idx, eff_offset_sec=eff_offset_sec):
                 if progress_callback:
                     base_pct = 0.34 + min(0.44, (eff_offset_sec / total_duration) * 0.44)
                     progress_callback(
-                        f"Transcrevendo bloco {idx + 1}/{est_num_chunks} ({track_label}) [{format_hhmmss(eff_offset_sec)} / {total_hhmmss}]...",
+                        f"Transcrevendo bloco {idx + 1}/{est_num_chunks} ({track_label}) [{format_seconds_to_hhmmss(eff_offset_sec, mode='truncate')} / {total_hhmmss}]...",
                         base_pct,
                     )
 
             block_segs = _transcribe_block(
-                model, mix_chunk, mic_work, disc_work,
-                eff_offset_sec, block_dynamics, initial_prompt,
+                model,
+                mix_chunk,
+                mic_work,
+                disc_work,
+                eff_offset_sec,
+                block_dynamics,
+                initial_prompt,
                 separate_tracks=separate_tracks,
                 track_status_cb=_track_cb,
             )
 
-            for seg_dict in block_segs:
-                seg_counter += 1
-                if seg_dict["speaker"] == HOST_SPEAKER_NAME:
-                    host_count += 1
-                else:
-                    discord_count += 1
-                raw_segments.append(seg_dict)
+            recorder.record(
+                block_segs,
+                progress_callback=progress_callback,
+                chunk_index=idx + 1,
+                total_chunks=est_num_chunks,
+                total_duration=total_duration,
+                total_hhmmss=total_hhmmss,
+                progress_base=0.34,
+                progress_span=0.44,
+            )
 
-                abs_start = seg_dict["start"]
-                abs_end = seg_dict["end"]
-                text_clean = seg_dict["text"]
-                ts_cur = format_hhmmss(abs_end)
-                preview = text_clean if len(text_clean) <= 85 else text_clean[:82] + "..."
-                print(f"[FALA #{seg_counter:04d}] [{format_hhmmss(abs_start)} -> {ts_cur}] [{seg_dict['speaker']}]: {preview}", flush=True)
-
-                now_w = time.time()
-                if progress_callback and (now_w - last_cb_wall) >= 1.5:
-                    last_cb_wall = now_w
-                    current_pct = 0.34 + min(0.44, (abs_end / total_duration) * 0.44)
-                    progress_callback(
-                        f"Transcrevendo bloco {idx + 1}/{est_num_chunks} [{ts_cur} / {total_hhmmss}] ({len(raw_segments)} falas)...",
-                        current_pct
-                    )
-
-            del block_segs, full_mix, mix_chunk, disc_audio, mic_audio, disc_work, mic_work, m_rms, d_rms, block_dynamics
+            chunk_segments = list(block_segs)
+            del (
+                block_segs,
+                full_mix,
+                mix_chunk,
+                disc_audio,
+                mic_audio,
+                disc_work,
+                mic_work,
+                m_rms,
+                d_rms,
+                block_dynamics,
+            )
             gc.collect()
 
             completed_chunks = idx + 1
             try:
-                ckpt_tmp = ckpt_path.with_suffix(".tmp")
-                ckpt_tmp.write_text(json.dumps({
-                    "mkv_sig": mkv_sig,
-                    "mode": "segmented",
-                    "completed_chunks": completed_chunks,
-                    "carryover_sec": round(next_carry_sec, 4),
-                    "raw_segments": raw_segments,
-                    "host_count": host_count,
-                    "discord_count": discord_count
-                }, ensure_ascii=False), encoding="utf-8")
-                os.replace(str(ckpt_tmp), str(ckpt_path))
+                append_whisper_chunk(
+                    temp_dir,
+                    mkv_sig=mkv_sig,
+                    mode="segmented",
+                    chunk_index=completed_chunks,
+                    segments=chunk_segments,
+                    host_count=recorder.host_count,
+                    discord_count=recorder.discord_count,
+                    carryover_sec=next_carry_sec,
+                )
             except Exception:
                 pass
+            del chunk_segments
 
             chunk_offset_sec = chunk_end_sec
             idx += 1
@@ -850,51 +986,52 @@ def _run_parallel_segmented_pipeline(
             block_dynamics = {"has_isolated_mic": has_isolated_mic, "mic_rms": m_rms, "discord_rms": d_rms}
             mix_tail = build_balanced_mix_array(carryover_mic, carryover_disc, has_isolated_mic=has_isolated_mic)
             tail_segs = _transcribe_block(
-                model, mix_tail, carryover_mic, carryover_disc,
-                eff_offset_sec, block_dynamics, initial_prompt,
+                model,
+                mix_tail,
+                carryover_mic,
+                carryover_disc,
+                eff_offset_sec,
+                block_dynamics,
+                initial_prompt,
                 separate_tracks=separate_tracks,
             )
-            for seg_dict in tail_segs:
-                seg_counter += 1
-                if seg_dict["speaker"] == HOST_SPEAKER_NAME:
-                    host_count += 1
-                else:
-                    discord_count += 1
-                raw_segments.append(seg_dict)
+            recorder.record(tail_segs, emit_log=False)
             carryover_disc = None
             carryover_mic = None
 
         # Garantir término limpo do FFmpeg e salvar metadados completos da extração
         if extractor is not None:
             extractor.wait_finished()
-            single_pass_norm_ready = bool(
-                norm_output_mkv
-                and extractor.returncode == 0
-                and norm_output_mkv.exists()
-            )
+            single_pass_norm_ready = bool(norm_output_mkv and extractor.returncode == 0 and norm_output_mkv.exists())
             actual_duration = max(chunk_offset_sec, total_duration)
-            seg_meta_path.write_text(json.dumps({
-                "mkv_sig": mkv_sig,
-                "mode": "segmented",
-                "extract_completed": True,
-                "single_pass_norm_completed": single_pass_norm_ready,
-                "has_isolated_mic": has_isolated_mic,
-                "has_soundpad": has_soundpad,
-                "stream_count": stream_count,
-                "num_chunks": len(chunk_timeline),
-                "duration": actual_duration
-            }, ensure_ascii=False), encoding="utf-8")
+            seg_meta_path.write_text(
+                json.dumps(
+                    {
+                        "mkv_sig": mkv_sig,
+                        "mode": "segmented",
+                        "extract_completed": True,
+                        "single_pass_norm_completed": single_pass_norm_ready,
+                        "has_isolated_mic": has_isolated_mic,
+                        "has_soundpad": has_soundpad,
+                        "stream_count": stream_count,
+                        "num_chunks": len(chunk_timeline),
+                        "duration": actual_duration,
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
             total_duration = actual_duration
         else:
             total_duration = max(chunk_offset_sec, total_duration)
 
         if not skip_whisper:
-            trans_elapsed = time.time() - t_trans_start
-            speed_factor = total_duration / max(0.1, trans_elapsed)
-            print(
-                f"[WHISPER] Transcrição finalizada em {trans_elapsed:.1f}s ({speed_factor:.1f}x tempo real) | "
-                f"Total: {len(raw_segments)} falas ({HOST_SPEAKER_NAME}: {host_count}, Discord: {discord_count})",
-                flush=True
+            _log_whisper_summary(
+                t_trans_start=t_trans_start,
+                total_duration=total_duration,
+                total_segments=len(recorder.raw_segments),
+                host_count=recorder.host_count,
+                discord_count=recorder.discord_count,
             )
     finally:
         if extractor is not None and not extractor.done_event.is_set():
@@ -914,49 +1051,22 @@ def _run_parallel_segmented_pipeline(
         num_chunks=len(chunk_timeline),
         chunk_offsets=[t[0] for t in chunk_timeline],
         has_isolated_mic=has_isolated_mic,
-        has_soundpad=has_soundpad
+        has_soundpad=has_soundpad,
     )
     gc.collect()
 
-    # Identificação de vozes dos amigos lendo bloco a bloco do SSD (subprocesso isolado por padrão; pula em gravação solo)
-    enriched_segments, speaker_samples = _identify_discord_speakers(
-        seg_dir,
-        raw_segments,
-        exclude_host=has_isolated_mic,
+    # Identificação de vozes, exportação SRT e checkpoint final pós-SpeechBrain
+    return _finalize_transcription_result(
+        audio_source_path=seg_dir,
+        raw_segments=raw_segments,
+        has_isolated_mic=has_isolated_mic,
+        hype_scores=hype_scores,
+        total_duration=total_duration,
+        mkv_sig=mkv_sig,
+        temp_dir=temp_dir,
+        output_srt_path=output_srt_path,
         progress_callback=progress_callback,
         chunk_timeline=chunk_timeline,
-        hype_scores=hype_scores,
+        include_single_pass_norm_mkv=True,
+        single_pass_norm_mkv=str(norm_output_mkv) if single_pass_norm_ready else None,
     )
-    print(f"[VOZES] Vozes detectadas no Discord nesta sessão: {list(speaker_samples.keys()) or 'Nenhuma fala longa no Discord'}", flush=True)
-    print("[VOZES] Amostras vocais NÃO são salvas automaticamente — revise/ouça os trechos no painel antes de salvar.", flush=True)
-
-    if progress_callback:
-        progress_callback("Exportando arquivo de legenda .SRT...", 0.88)
-
-    export_srt_file(enriched_segments, output_srt_path)
-
-    # Checkpoint completo pós-SpeechBrain
-    try:
-        fck_tmp = final_ckpt_path.with_suffix(".tmp")
-        fck_tmp.write_text(json.dumps({
-            "mkv_sig": mkv_sig,
-            "duration": total_duration,
-            "segments": enriched_segments,
-            "hype_scores": hype_scores,
-            "speaker_samples": speaker_samples,
-            "has_isolated_mic": has_isolated_mic
-        }, ensure_ascii=False), encoding="utf-8")
-        os.replace(str(fck_tmp), str(final_ckpt_path))
-        print(f"[CHECKPOINT] Checkpoint completo pós-SpeechBrain salvo em {final_ckpt_path.name}.", flush=True)
-    except Exception as fck_save_err:
-        print(f"[CHECKPOINT] Aviso ao salvar transcription_checkpoint: {fck_save_err}", flush=True)
-
-    return {
-        "duration": total_duration,
-        "segments": enriched_segments,
-        "hype_scores": hype_scores,
-        "speaker_samples": speaker_samples,
-        "has_isolated_mic": has_isolated_mic,
-        "srt_path": str(output_srt_path),
-        "single_pass_norm_mkv": str(norm_output_mkv) if single_pass_norm_ready else None
-    }

@@ -5,6 +5,7 @@ Remove automaticamente chaves de API, tokens, senhas, nomes de usuário em camin
 locais, endereços IP e (por padrão) falas transcritas da call antes de exibir ao
 usuário para revisão, download (.txt) ou abertura de Issue pré-preenchida no GitHub.
 """
+
 import platform
 import re
 import shutil
@@ -32,7 +33,10 @@ _SECRET_PATTERNS = [
     (re.compile(r"hf_[0-9A-Za-z]{10,}"), "<HF_TOKEN>"),
     (re.compile(r"sk-[0-9A-Za-z\-_]{16,}"), "<API_KEY>"),
     (re.compile(r"(Bearer\s+)[A-Za-z0-9._\-]{12,}", re.IGNORECASE), r"\1<TOKEN>"),
-    (re.compile(r"https://(?:(?:canary|ptb)\.)?(?:discord|discordapp)\.com/api/webhooks/\d+/[\w-]+", re.IGNORECASE), "<DISCORD_WEBHOOK>"),
+    (
+        re.compile(r"https://(?:(?:canary|ptb)\.)?(?:discord|discordapp)\.com/api/webhooks/\d+/[\w-]+", re.IGNORECASE),
+        "<DISCORD_WEBHOOK>",
+    ),
     (
         re.compile(
             r"((?:GOOGLE_API_KEY|NVIDIA_API_KEY|BANIDO_API_TOKEN|BANIDO_ACCESS_PASSWORD|X-Banido-Token)\s*[:=]\s*['\"]?)([^\s'\",;}{]+)",
@@ -43,13 +47,30 @@ _SECRET_PATTERNS = [
 ]
 
 _WIN_USER_PATH_RE = re.compile(
-    r"((?:[A-Za-z]:(?:\\\\|\\|/)|\\\\|\\)Users(?:\\\\|\\|/))([^\\/\r\n\"'<>|]+)",
+    r"((?:[A-Za-z]:(?:\\\\|\\|/)|\\\\|\\)Users(?:\\\\|\\|/))"
+    r"([^\\/\r\n\"'<>|:*?\s](?:[^\\/\r\n\"'<>|:*?]*[^\\/\r\n\"'<>|:*?\s])?(?=[\\/])|[^\\/\r\n\"'<>|\s]+)",
     re.IGNORECASE,
 )
-_POSIX_USER_PATH_RE = re.compile(
-    r"(/(?:home|Users)/)([^/\r\n\"'<>|]+(?=/)|[^/\r\n\"'<>|\s]+)"
+_POSIX_USER_PATH_RE = re.compile(r"(/(?:home|Users)/)([^/\r\n\"'<>|]+(?=/)|[^/\r\n\"'<>|\s]+)")
+_IPV4_RE = re.compile(r"(?<!\d\.)\b(\d{1,3}(?:\.\d{1,3}){3})\b(?!\.\d)")
+_VERSION_CONTEXT_PREFIX_RE = re.compile(
+    r"(?:"
+    r"\bnvidia-[a-z0-9._-]+"
+    r"|\b(?:cudnn|cublas|cuda|cudart|nccl|curand|cusolver|cusparse|cufft|nvrtc|nvjitlink"
+    r"|torch|torchaudio|torchvision|ctranslate2|faster-whisper|whisper|speechbrain"
+    r"|ffmpeg|ffprobe|mkvpropedit|python|pip|pydantic|fastapi|uvicorn|numpy|scipy"
+    r"|scikit-learn|soundfile|pillow|huggingface-hub|google-genai|openai"
+    r"|onnxruntime|triton|tensorrt)"
+    r"|\b[a-z0-9_.-]+\.(?:dll|so|pyd|whl)"
+    r"|\b(?:vers[aã]o|version|ver\.?|v\.?|build|release|driver|runtime|sdk|abi)"
+    r")(?:\*{0,2})\s*(?:[:=]|==|>=|<=|~=|!=)?\s*(?:\*{0,2})\s*[`(\"']?$"
+    r"|\b[a-z0-9_.-]+\s*(?:==|>=|<=|~=|!=)\s*[`\"']?$",
+    re.IGNORECASE,
 )
-_IPV4_RE = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
+_VERSION_CONTEXT_SUFFIX_RE = re.compile(
+    r"^(?:\+[a-z0-9][a-z0-9._-]*|-(?:alpha|beta|rc|dev|post|pre)[a-z0-9._-]*|\.(?:post|dev|rc|alpha|beta)\d*)",
+    re.IGNORECASE,
+)
 _TRANSCRIPT_LINE_RE = re.compile(r"^(?:\[\d{2}:\d{2}:\d{2}\]\s*)?\[FALA #\d+\].*$")
 _MEDIA_FILENAME_RE = re.compile(r"[^\\/\r\n\"'<>|:*?]+\.(mkv|mp4|srt|wav)\b", re.IGNORECASE)
 
@@ -57,9 +78,28 @@ _MEDIA_FILENAME_RE = re.compile(r"[^\\/\r\n\"'<>|:*?]+\.(mkv|mp4|srt|wav)\b", re
 MIN_LITERAL_SECRET_LEN = 6
 
 
+def _is_valid_ipv4(candidate: str) -> bool:
+    parts = candidate.split(".")
+    if len(parts) != 4:
+        return False
+    return all(0 <= int(part) <= 255 for part in parts)
+
+
+def _is_version_context(line: str, start: int, end: int) -> bool:
+    prefix = line[:start]
+    suffix = line[end:]
+    if _VERSION_CONTEXT_SUFFIX_RE.search(suffix):
+        return True
+    return bool(_VERSION_CONTEXT_PREFIX_RE.search(prefix))
+
+
 def _redact_ip(match: re.Match) -> str:
     ip = match.group(1)
+    if not _is_valid_ipv4(ip):
+        return ip
     if ip in ("127.0.0.1", "0.0.0.0"):
+        return ip
+    if _is_version_context(match.string, match.start(), match.end()):
         return ip
     return "<IP>"
 
@@ -72,6 +112,7 @@ def _runtime_literal_secrets() -> list[str]:
         valores.append(access_password)
     try:
         from app import worker_control
+
         api_token = str(getattr(worker_control, "API_AUTH_TOKEN", "") or "").strip()
         if len(api_token) >= MIN_LITERAL_SECRET_LEN:
             valores.append(api_token)
@@ -143,6 +184,82 @@ def sanitize_log_text(
     return "\n".join(out_lines)
 
 
+def has_sensitive_content(
+    text: str,
+    *,
+    strip_transcript_lines: bool = True,
+    redact_filenames: bool = False,
+    literal_secrets: Iterable[str] | None = None,
+) -> bool:
+    """
+    Verifica se `text` ainda contém informação sensível que `sanitize_log_text`
+    removeria ou mascararia, sem realocar ou reescrever a string inteira.
+    """
+    if not text:
+        return False
+
+    segredos_literais = _normalize_literal_secrets(literal_secrets)
+    for segredo in segredos_literais:
+        if segredo != "<REDACTED>" and segredo in text:
+            return True
+
+    if strip_transcript_lines and "[FALA #" in text:
+        pos = 0
+        while True:
+            idx = text.find("[FALA #", pos)
+            if idx == -1:
+                break
+            line_start = text.rfind("\n", 0, idx) + 1
+            line_end = text.find("\n", idx)
+            if line_end == -1:
+                line_end = len(text)
+            if _TRANSCRIPT_LINE_RE.match(text[line_start:line_end].strip()):
+                return True
+            pos = line_end + 1
+
+    for pat, repl in _SECRET_PATTERNS:
+        for match in pat.finditer(text):
+            matched = match.group(0)
+            if "\n" in matched or "\r" in matched:
+                continue
+            if match.expand(repl) != matched:
+                return True
+
+    if _WIN_USER_PATH_RE.search(text) or _POSIX_USER_PATH_RE.search(text):
+        return True
+
+    text_len = len(text)
+    for match in _IPV4_RE.finditer(text):
+        ip = match.group(1)
+        if not _is_valid_ipv4(ip) or ip in ("127.0.0.1", "0.0.0.0"):
+            continue
+        line_start = text.rfind("\n", 0, match.start()) + 1
+        line_end = text.find("\n", match.end())
+        if line_end == -1:
+            line_end = text_len
+        if line_end > line_start and text[line_end - 1] == "\r":
+            line_end -= 1
+        line = text[line_start:line_end]
+        if not _is_version_context(line, match.start() - line_start, match.end() - line_start):
+            return True
+
+    if redact_filenames:
+        for match in _MEDIA_FILENAME_RE.finditer(text):
+            start = match.start()
+            end = match.end()
+            if (
+                start > 0
+                and end < text_len
+                and text[start - 1] == "<"
+                and text[end] == ">"
+                and match.group(0) == f"ARQUIVO.{match.group(1)}"
+            ):
+                continue
+            return True
+
+    return False
+
+
 def _read_tail_file(path_str: str, max_lines: int) -> str:
     p = security.resolve_contained_path(path_str, config.LOGS_DIR)
     if p is None or not p.is_file():
@@ -178,6 +295,7 @@ def build_diagnostic_report(
     has_ffmpeg = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
     try:
         from app.lossless_media import find_mkvpropedit
+
         has_mkvpropedit = bool(find_mkvpropedit())
     except Exception:
         has_mkvpropedit = bool(shutil.which("mkvpropedit"))
@@ -198,9 +316,7 @@ def build_diagnostic_report(
         ),
     ]
     gpu_versions = gpu_library_versions()
-    env_lines.append(
-        "- **Bibliotecas de GPU:** " + " | ".join(f"{nome} `{ver}`" for nome, ver in gpu_versions)
-    )
+    env_lines.append("- **Bibliotecas de GPU:** " + " | ".join(f"{nome} `{ver}`" for nome, ver in gpu_versions))
     mismatch = cudnn_mismatch_hint(gpu_versions)
     if mismatch:
         env_lines.append(f"- **{mismatch}**")
@@ -263,7 +379,10 @@ def build_diagnostic_report(
     # Limita o body na URL do GitHub para evitar estouro de tamanho de URL (~5500 chars)
     url_body = report_md
     if len(url_body) > 5200:
-        url_body = url_body[:5000] + "\n```\n\n*(Log truncado por limite de URL — se necessário, anexe o arquivo .txt baixado pelo painel.)*"
+        url_body = (
+            url_body[:5000]
+            + "\n```\n\n*(Log truncado por limite de URL — se necessário, anexe o arquivo .txt baixado pelo painel.)*"
+        )
 
     qs = urlencode({"title": issue_title, "labels": "bug", "body": url_body})
     github_issue_url = f"https://github.com/{updater.UPDATE_REPO}/issues/new?{qs}"

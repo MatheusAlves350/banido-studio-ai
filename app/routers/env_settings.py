@@ -1,4 +1,5 @@
 """Rotas da tela "Configurações avançadas" (edição do .env pelo painel, item D2)."""
+
 import os
 from pathlib import Path
 from typing import Any
@@ -9,7 +10,12 @@ from pydantic import BaseModel
 
 from app import env_settings, first_run, security, updater
 from app.config import (
-    OBS_RECORDINGS_DIR, CLIPS_DIR, VOICE_BANK_DIR, MODELS_DIR, TEMP_DIR, SERVER_HOST,
+    OBS_RECORDINGS_DIR,
+    CLIPS_DIR,
+    VOICE_BANK_DIR,
+    MODELS_DIR,
+    TEMP_DIR,
+    SERVER_HOST,
 )
 
 router = APIRouter()
@@ -46,7 +52,9 @@ def get_env_settings():
 def env_settings_pick_folder(title: str = "Escolha a pasta"):
     """Abre a janela de pastas do Windows no computador onde o servidor roda (uso local)."""
     if not _can_pick_folder():
-        raise HTTPException(status_code=400, detail="Escolher pasta por janela só funciona no Windows, no próprio computador.")
+        raise HTTPException(
+            status_code=400, detail="Escolher pasta por janela só funciona no Windows, no próprio computador."
+        )
     try:
         folder = first_run.pick_folder_windows(title[:80])
     except first_run.FolderPickerBusyError as e:

@@ -10,11 +10,21 @@ param(
     [switch]$SemAtalho,
     [switch]$Atualizacao,
     [switch]$IgnorarEspacoPrograma,
-    [switch]$IgnorarEspacoDados
+    [switch]$IgnorarEspacoDados,
+    [int]$ServidorPid = 0
 )
 
 # Uma funcao com este nome tem precedencia sobre o cmdlet; devolve vazio => Instalar.ps1 usa o padrao.
-function Read-Host { param([string]$Prompt) return '' }
+function Read-Host {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+        'PSAvoidOverwritingBuiltInCmdlets',
+        '',
+        Justification = 'Sobrescrita intencional para responder vazio nas perguntas do Instalar.ps1 em modo nao interativo.'
+    )]
+    param([string]$Prompt)
+    $null = $Prompt
+    return ''
+}
 
 $args2 = @{ InstallDir = $InstallDir; FonteDir = $FonteDir }
 if ($DadosDir) { $args2['DadosDir'] = $DadosDir }
@@ -22,6 +32,7 @@ if ($SemAtalho) { $args2['SemAtalho'] = $true }
 if ($Atualizacao) { $args2['Atualizacao'] = $true }
 if ($IgnorarEspacoPrograma) { $args2['IgnorarEspacoPrograma'] = $true }
 if ($IgnorarEspacoDados) { $args2['IgnorarEspacoDados'] = $true }
+if ($ServidorPid -gt 0) { $args2['ServidorPid'] = $ServidorPid }
 
 & (Join-Path $PSScriptRoot 'Instalar.ps1') @args2
 exit $LASTEXITCODE

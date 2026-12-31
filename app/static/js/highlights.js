@@ -1,68 +1,504 @@
-function renderHighlights(videoId, highlights, totalDurationSec = 0) {
+const cutExportState = {
+    orientation: "16_9",
+    container: "mkv",
+    vertical_layout: "center_crop",
+    cam_corner: "top_left",
+    name_pattern: "padrao",
+    group_by_source: false,
+    savedKeepAllTracks: false,
+    savedExactCut: false,
+};
+
+const VALID_CUT_NAME_PATTERNS = new Set(["padrao", "titulo_primeiro", "titulo_tempo"]);
+const WINDOWS_RESERVED_PREVIEW_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+let activePreviewSample = { title: "", startSec: 0 };
+
+function sanitizePreviewSegment(raw, maxLen, fallback) {
+    let clean = Array.from(String(raw || ""))
+        .filter(ch => ch.charCodeAt(0) >= 32)
+        .join("")
+        .replace(/[\\/*?:"<>|]/g, "")
+        .replace(/^\[\s*([^\[\]]+?)\s*\]\s*[-–—:]?\s*/, "$1 - ")
+        .replace(/\[\s*([^\[\]]+?)\s*\]/g, "$1")
+        .replace(/\[|\]/g, "-")
+        .replace(/\s*-\s*-\s*/g, " - ")
+        .replace(/\s+/g, " ")
+        .replace(/^[ -]+/, "")
+        .replace(/[ .-]+$/, "");
+    clean = clean.slice(0, maxLen).replace(/[ .-]+$/, "");
+    if (!clean) return fallback;
+    const head = clean.split(".", 1)[0].trim();
+    if (WINDOWS_RESERVED_PREVIEW_RE.test(head)) {
+        clean = `_${clean}`.slice(0, maxLen).replace(/[ .-]+$/, "") || fallback;
+    }
+    return clean;
+}
+
+function getActiveSourceStemForPreview() {
+    if (typeof allVideos !== "undefined" && Array.isArray(allVideos) && typeof activeVideoId !== "undefined" && activeVideoId) {
+        const video = allVideos.find(v => v.id === activeVideoId);
+        if (video?.filename) {
+            return String(video.filename).replace(/\.[^.]+$/, "");
+        }
+    }
+    return "2026-04-12 20-15-00 - Gravacao";
+}
+
+function updateCutFilenamePreview(sampleTitle, sampleStartSec) {
+    const previewEl = document.getElementById("cut-filename-preview");
+    if (!previewEl) return;
+
+    if (typeof sampleTitle === "string") {
+        activePreviewSample.title = sampleTitle;
+    }
+    if (typeof sampleStartSec === "number" && Number.isFinite(sampleStartSec)) {
+        activePreviewSample.startSec = Math.max(0, sampleStartSec);
+    }
+
+    const opts = getCutExportOptions();
+    const ext = opts.container === "mp4" ? ".mp4" : ".mkv";
+    const sourceStem = getActiveSourceStemForPreview();
+    const dateMatch = sourceStem.match(/^(\d{4}-\d{2}-\d{2}\s+\d{2}-\d{2}-\d{2})/);
+    const sourcePrefix = dateMatch ? dateMatch[1] : sanitizePreviewSegment(sourceStem, 45, "Gravacao");
+
+    const firstCardInput = document.querySelector("#highlights-grid .highlight-title-input");
+    const manualInput = document.getElementById("manual-cut-title");
+    const rawTitle = (activePreviewSample.title || firstCardInput?.value || manualInput?.value || "Melhor momento").trim();
+    const cleanTitle = sanitizePreviewSegment(rawTitle, 80, "Corte");
+
+    let fileStem = `${sourcePrefix} - Corte - ${cleanTitle}`;
+    if (opts.name_pattern === "titulo_primeiro") {
+        fileStem = `${cleanTitle} - ${sourcePrefix}`;
+    } else if (opts.name_pattern === "titulo_tempo") {
+        const startTag = formatSecondsToHHMMSS(activePreviewSample.startSec || 0).replace(/:/g, "-");
+        fileStem = `${cleanTitle} (${startTag})`;
+    }
+
+    const fileName = `${fileStem}${ext}`;
+    let relPath = fileName;
+    if (opts.group_by_source) {
+        const folderName = sanitizePreviewSegment(sourceStem, 60, "Gravacao");
+        relPath = `${folderName}/${fileName}`;
+    }
+    previewEl.textContent = `Prévia do arquivo: ${relPath}`;
+}
+
+function getCutExportOptions() {
+    const keepChk = document.getElementById("chk-keep-all-tracks");
+    const exactChk = document.getElementById("chk-exact-cut");
+    const patternSel = document.getElementById("select-name-pattern");
+    const subfolderChk = document.getElementById("chk-group-subfolder");
+    const isVertical = cutExportState.orientation === "9_16";
+    const isMp4 = cutExportState.container === "mp4";
+    const rawPattern = patternSel?.value || cutExportState.name_pattern;
+    const namePattern = VALID_CUT_NAME_PATTERNS.has(rawPattern) ? rawPattern : "padrao";
+    const groupBySource = subfolderChk ? Boolean(subfolderChk.checked) : Boolean(cutExportState.group_by_source);
+    return {
+        orientation: cutExportState.orientation,
+        container: cutExportState.container,
+        vertical_layout: cutExportState.vertical_layout,
+        cam_corner: cutExportState.cam_corner,
+        keep_all_tracks: isMp4 ? false : Boolean(keepChk?.checked),
+        exact_cut: isVertical ? true : Boolean(exactChk?.checked),
+        name_pattern: namePattern,
+        group_by_source: groupBySource,
+    };
+}
+
+function formatCutButtonLabel() {
+    const orient = cutExportState.orientation === "9_16" ? "9:16" : "16:9";
+    const fmt = cutExportState.container === "mp4" ? "MP4" : "MKV";
+    return `Exportar corte ${orient} ${fmt}`;
+}
+
+function updateHighlightCutButtons() {
+    const label = formatCutButtonLabel();
+    document.querySelectorAll("#highlights-grid .btn-cut").forEach(btn => {
+        if (!btn.disabled) {
+            btn.textContent = label;
+        }
+    });
+}
+
+function syncCutOptionsUI() {
+    const isVertical = cutExportState.orientation === "9_16";
+    const isMp4 = cutExportState.container === "mp4";
+
+    document.querySelectorAll("[data-cut-orientation]").forEach(btn => {
+        const active = btn.dataset.cutOrientation === cutExportState.orientation;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+
+    document.querySelectorAll("[data-cut-container]").forEach(btn => {
+        const active = btn.dataset.cutContainer === cutExportState.container;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+
+    const verticalBox = document.getElementById("vertical-layout-options");
+    if (verticalBox) verticalBox.hidden = !isVertical;
+
+    document.querySelectorAll("[data-vertical-layout]").forEach(btn => {
+        const active = btn.dataset.verticalLayout === cutExportState.vertical_layout;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+
+    const camWrap = document.getElementById("cam-corner-wrap");
+    if (camWrap) camWrap.hidden = !isVertical || cutExportState.vertical_layout !== "split_screen";
+
+    const camSel = document.getElementById("select-cam-corner");
+    if (camSel && camSel.value !== cutExportState.cam_corner) {
+        camSel.value = cutExportState.cam_corner;
+    }
+
+    const keepChk = document.getElementById("chk-keep-all-tracks");
+    const keepLine = document.getElementById("keep-all-tracks-line");
+    const keepNote = document.getElementById("keep-all-tracks-note");
+    if (keepChk) {
+        if (isMp4) {
+            keepChk.checked = false;
+            keepChk.disabled = true;
+        } else {
+            keepChk.disabled = false;
+            keepChk.checked = cutExportState.savedKeepAllTracks;
+        }
+    }
+    if (keepLine) keepLine.classList.toggle("is-disabled", isMp4);
+    if (keepNote) keepNote.textContent = isMp4 ? "(indisponível em MP4)" : "";
+
+    const exactChk = document.getElementById("chk-exact-cut");
+    const exactLine = document.getElementById("exact-cut-line");
+    const exactNote = document.getElementById("exact-cut-note");
+    if (exactChk) {
+        if (isVertical) {
+            exactChk.checked = true;
+            exactChk.disabled = true;
+        } else {
+            exactChk.disabled = false;
+            exactChk.checked = cutExportState.savedExactCut;
+        }
+    }
+    if (exactLine) exactLine.classList.toggle("is-disabled", isVertical);
+    if (exactNote) exactNote.textContent = isVertical ? "(obrigatório em 9:16)" : "";
+
+    const hint = document.getElementById("cut-options-hint");
+    if (hint) {
+        if (!isVertical && !isMp4) {
+            hint.textContent = "Em 16:9 MKV sem corte exato, o vídeo é copiado sem perda de qualidade e pode começar 1 ou 2 segundos antes (no quadro-chave anterior).";
+        } else if (!isVertical && isMp4) {
+            hint.textContent = "Em 16:9 MP4 sem corte exato, o vídeo é remuxado sem recodificar (qualidade original), com áudio AAC estéreo e início rápido para web.";
+        } else if (isVertical && isMp4) {
+            hint.textContent = "Shorts, TikTok e Reels recebem MP4 1080x1920 em alta qualidade (CRF 16) com áudio YouTube Gold estéreo.";
+        } else {
+            hint.textContent = "Em 9:16 MKV, o vídeo sai em 1080x1920 (CRF 16) e você pode manter todas as faixas de áudio separadas para editar depois.";
+        }
+    }
+
+    const patternSel = document.getElementById("select-name-pattern");
+    if (patternSel && patternSel.value !== cutExportState.name_pattern) {
+        patternSel.value = cutExportState.name_pattern;
+    }
+
+    const subfolderChk = document.getElementById("chk-group-subfolder");
+    if (subfolderChk && subfolderChk.checked !== cutExportState.group_by_source) {
+        subfolderChk.checked = cutExportState.group_by_source;
+    }
+
+    updateHighlightCutButtons();
+    updateCutFilenamePreview();
+}
+
+function setupCutOptions() {
+    document.querySelectorAll("[data-cut-orientation]").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const val = btn.dataset.cutOrientation;
+            if (val === "16_9" || val === "9_16") {
+                cutExportState.orientation = val;
+                syncCutOptionsUI();
+            }
+        });
+    });
+
+    document.querySelectorAll("[data-cut-container]").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const val = btn.dataset.cutContainer;
+            if (val === "mkv" || val === "mp4") {
+                cutExportState.container = val;
+                syncCutOptionsUI();
+            }
+        });
+    });
+
+    document.querySelectorAll("[data-vertical-layout]").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const val = btn.dataset.verticalLayout;
+            if (val === "center_crop" || val === "blur_pad" || val === "split_screen") {
+                cutExportState.vertical_layout = val;
+                syncCutOptionsUI();
+            }
+        });
+    });
+
+    document.getElementById("select-cam-corner")?.addEventListener("change", (e) => {
+        cutExportState.cam_corner = e.target.value || "top_left";
+    });
+
+    document.getElementById("chk-keep-all-tracks")?.addEventListener("change", (e) => {
+        if (cutExportState.container === "mkv") {
+            cutExportState.savedKeepAllTracks = Boolean(e.target.checked);
+        }
+    });
+
+    document.getElementById("chk-exact-cut")?.addEventListener("change", (e) => {
+        if (cutExportState.orientation === "16_9") {
+            cutExportState.savedExactCut = Boolean(e.target.checked);
+        }
+    });
+
+    document.getElementById("select-name-pattern")?.addEventListener("change", (e) => {
+        const val = e.target.value;
+        cutExportState.name_pattern = VALID_CUT_NAME_PATTERNS.has(val) ? val : "padrao";
+        updateCutFilenamePreview();
+    });
+
+    document.getElementById("chk-group-subfolder")?.addEventListener("change", (e) => {
+        cutExportState.group_by_source = Boolean(e.target.checked);
+        updateCutFilenamePreview();
+    });
+
+    document.getElementById("manual-cut-title")?.addEventListener("input", (e) => {
+        const startRaw = (document.getElementById("manual-cut-start")?.value || "").trim();
+        const parsedStart = parseTimestampToSeconds(startRaw);
+        updateCutFilenamePreview(e.target.value, Number.isNaN(parsedStart) ? 0 : parsedStart);
+    });
+
+    syncCutOptionsUI();
+}
+
+const CUT_DRAFT_STORAGE_PREFIX = "banido_cut_drafts_v1_";
+const CUT_DRAFT_EPSILON = 0.005;
+
+function _formatHighlightRangeTime(sec) {
+    if (typeof formatSecondsPrecise === "function") return formatSecondsPrecise(sec);
+    return formatSecondsToHHMMSS(sec);
+}
+
+function _highlightDraftStorageKey(videoId) {
+    return `${CUT_DRAFT_STORAGE_PREFIX}${videoId}`;
+}
+
+function _highlightCardDraftKey(index, origStartSec) {
+    const safeStart = Number.isFinite(origStartSec) ? origStartSec : 0;
+    return `${index}_${safeStart.toFixed(2)}`;
+}
+
+function _readHighlightDrafts(videoId) {
+    if (videoId === null || videoId === undefined) return {};
+    try {
+        if (typeof localStorage === "undefined") return {};
+        const raw = localStorage.getItem(_highlightDraftStorageKey(videoId));
+        if (!raw) return {};
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    } catch (_) {
+        return {};
+    }
+}
+
+function _writeHighlightDrafts(videoId, drafts) {
+    if (videoId === null || videoId === undefined) return;
+    try {
+        if (typeof localStorage === "undefined") return;
+        const key = _highlightDraftStorageKey(videoId);
+        const keys = Object.keys(drafts || {});
+        if (keys.length === 0) {
+            localStorage.removeItem(key);
+        } else {
+            localStorage.setItem(key, JSON.stringify(drafts));
+        }
+    } catch (_) { /* armazenamento local indisponível */ }
+}
+
+function _saveHighlightCardDraft(videoId, cardKey, startSec, endSec, inBatch, origStartSec, origEndSec) {
+    const drafts = _readHighlightDrafts(videoId);
+    const timesEdited = (
+        Math.abs(startSec - origStartSec) > CUT_DRAFT_EPSILON ||
+        Math.abs(endSec - origEndSec) > CUT_DRAFT_EPSILON
+    );
+    if (!timesEdited && !inBatch) {
+        delete drafts[cardKey];
+    } else {
+        drafts[cardKey] = {
+            startSec,
+            endSec,
+            inBatch: Boolean(inBatch),
+        };
+    }
+    _writeHighlightDrafts(videoId, drafts);
+}
+
+function _removeHighlightCardDraft(videoId, cardKey) {
+    const drafts = _readHighlightDrafts(videoId);
+    if (Object.hasOwn(drafts, cardKey)) {
+        delete drafts[cardKey];
+        _writeHighlightDrafts(videoId, drafts);
+    }
+}
+
+function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 0) {
     const grid = document.getElementById("highlights-grid");
     grid.replaceChildren();
     resetBatchCards();
 
     if (highlights.length === 0) {
         grid.innerHTML = `<p class="ui-empty-note">Nenhum melhor momento identificado nesta sessão.</p>`;
+        activePreviewSample = { title: "", startSec: 0 };
+        updateCutFilenamePreview();
         return;
     }
 
-    highlights.forEach(h => {
+    let firstSampleSet = false;
+
+    const savedDrafts = _readHighlightDrafts(videoId);
+
+    highlights.forEach((h, idx) => {
         const card = document.createElement("div");
         card.className = "highlight-card";
 
-        let startSec = parseTimestampToSeconds(h.start);
-        if (Number.isNaN(startSec)) startSec = parseTimestampToSeconds(h.start_time);
-        if (Number.isNaN(startSec)) startSec = 0;
+        let origStartSec = parseTimestampToSeconds(h.start);
+        if (Number.isNaN(origStartSec)) origStartSec = parseTimestampToSeconds(h.start_time);
+        if (Number.isNaN(origStartSec)) origStartSec = 0;
 
-        let endSec = parseTimestampToSeconds(h.end);
-        if (Number.isNaN(endSec)) endSec = parseTimestampToSeconds(h.end_time);
-        if (Number.isNaN(endSec) || endSec <= startSec) endSec = startSec + 30;
+        let origEndSec = parseTimestampToSeconds(h.end);
+        if (Number.isNaN(origEndSec)) origEndSec = parseTimestampToSeconds(h.end_time);
+        if (Number.isNaN(origEndSec) || origEndSec <= origStartSec) origEndSec = origStartSec + 30;
 
-        const clipTitle = h.title || "Corte";
+        const draftKey = _highlightCardDraftKey(idx, origStartSec);
+        const draft = savedDrafts[draftKey];
+        let startSec = origStartSec;
+        let endSec = origEndSec;
+        let initialInBatch = false;
+
+        if (draft && typeof draft === "object") {
+            const dStart = Number(draft.startSec);
+            const dEnd = Number(draft.endSec);
+            if (Number.isFinite(dStart) && Number.isFinite(dEnd) && dStart >= 0 && dEnd > dStart) {
+                const maxEnd = totalDurationSec > 0 ? totalDurationSec : dEnd;
+                const clampedEnd = Math.min(maxEnd, dEnd);
+                if (clampedEnd > dStart) {
+                    startSec = dStart;
+                    endSec = clampedEnd;
+                }
+            }
+            initialInBatch = Boolean(draft.inBatch);
+        }
+
+        const clipTitle = String(h.title || "").trim() || "Corte";
 
         card.innerHTML = `
             <div>
                 <div class="highlight-header">
                     <span class="hl-range-label"></span>
-                    <span class="score-badge" title="${h.score_ai !== undefined ? `Nota final = IA (${escapeHtml(String(h.score_ai))}) combinada com risada e caos de vozes (${escapeHtml(String(h.score_hype))})` : "Nota da IA para o quanto o trecho é engraçado ou agitado"}">Nota ${escapeHtml(String(h.score ?? 85))}</span>
+                    <span class="highlight-header-badges">
+                        <span class="hl-edited-badge" hidden>Editado</span>
+                        <span class="score-badge" title="${h.score_ai !== undefined ? `Nota final = IA (${escapeHtml(String(h.score_ai))}) combinada com risada e caos de vozes (${escapeHtml(String(h.score_hype))})` : "Nota da IA para o quanto o trecho é engraçado ou agitado"}">Nota ${escapeHtml(String(h.score ?? 85))}</span>
+                    </span>
                 </div>
                 ${h.score_ai !== undefined ? `<div class="highlight-scores">IA ${escapeHtml(String(h.score_ai))} · Risada e caos ${escapeHtml(String(h.score_hype))}</div>` : ""}
-                <div class="highlight-title">${escapeHtml(clipTitle)}</div>
+                <input type="text" class="highlight-title-input" aria-label="Nome do corte" placeholder="Nome do corte">
                 <div class="highlight-reason">${escapeHtml(h.reason || "")}</div>
                 ${h.adjust_note ? `<div class="highlight-adjust ${h.needs_review ? "needs-review" : ""}">${h.needs_review ? "Revisar: " : "Ajustado à fala: "}${escapeHtml(h.adjust_note)}${h.suggestion ? " Abra a pré-visualização e use a sugestão." : ""}</div>` : ""}
             </div>
         `;
 
+        const titleInput = card.querySelector(".highlight-title-input");
+        const getCurrentTitle = () => (titleInput?.value || "").trim() || clipTitle;
+        if (titleInput) {
+            titleInput.value = clipTitle;
+            titleInput.addEventListener("input", () => {
+                updateCutFilenamePreview(getCurrentTitle(), startSec);
+            });
+            titleInput.addEventListener("focus", () => {
+                updateCutFilenamePreview(getCurrentTitle(), startSec);
+            });
+            titleInput.addEventListener("blur", () => {
+                if (!titleInput.value.trim()) {
+                    titleInput.value = clipTitle;
+                }
+                updateCutFilenamePreview(getCurrentTitle(), startSec);
+            });
+            titleInput.addEventListener("keydown", (e) => {
+                if (e.key === "Enter") {
+                    titleInput.blur();
+                }
+            });
+        }
+
+        if (!firstSampleSet) {
+            activePreviewSample = { title: clipTitle, startSec };
+            firstSampleSet = true;
+        }
+
         const rangeEl = card.querySelector(".hl-range-label");
-        const updateRangeLabel = () => {
-            const durS = Math.max(1, Math.round(endSec - startSec));
-            rangeEl.textContent = `${formatSecondsToHHMMSS(startSec)} até ${formatSecondsToHHMMSS(endSec)} (${durS}s)`;
-        };
-        updateRangeLabel();
+        const editedBadge = card.querySelector(".hl-edited-badge");
 
         // Controles de ajuste fino (-5s / +5s no início e no fim)
         const tweakRow = document.createElement("div");
         tweakRow.className = "highlight-tweak-row";
 
-        const mkBtn = (label, onClick) => {
+        const mkBtn = (label, onClick, extraClass = "") => {
             const b = document.createElement("button");
             b.type = "button";
-            b.className = "btn-tweak";
+            b.className = extraClass ? `btn-tweak ${extraClass}` : "btn-tweak";
             b.textContent = label;
             b.addEventListener("click", onClick);
             return b;
         };
+
+        const batchChk = document.createElement("input");
+        batchChk.type = "checkbox";
+        batchChk.checked = initialInBatch;
+
+        const btnRestore = mkBtn("Restaurar", () => {
+            startSec = origStartSec;
+            endSec = origEndSec;
+            _removeHighlightCardDraft(videoId, draftKey);
+            updateRangeLabel();
+            updateCutFilenamePreview(getCurrentTitle(), startSec);
+        }, "btn-tweak-restore");
+        btnRestore.hidden = true;
+
+        const updateRangeLabel = () => {
+            const durS = Math.max(1, Math.round(endSec - startSec));
+            rangeEl.textContent = `${_formatHighlightRangeTime(startSec)} até ${_formatHighlightRangeTime(endSec)} (${durS}s)`;
+            const isEdited = (
+                Math.abs(startSec - origStartSec) > CUT_DRAFT_EPSILON ||
+                Math.abs(endSec - origEndSec) > CUT_DRAFT_EPSILON
+            );
+            if (editedBadge) editedBadge.hidden = !isEdited;
+            btnRestore.hidden = !isEdited;
+        };
+
+        const persistCardDraft = () => {
+            _saveHighlightCardDraft(videoId, draftKey, startSec, endSec, batchChk.checked, origStartSec, origEndSec);
+        };
+
+        updateRangeLabel();
 
         const startGrp = document.createElement("span");
         startGrp.className = "tweak-group";
         startGrp.append("Início:", mkBtn("-5s", () => {
             startSec = Math.max(0, startSec - 5);
             updateRangeLabel();
+            updateCutFilenamePreview(getCurrentTitle(), startSec);
+            persistCardDraft();
         }), mkBtn("+5s", () => {
             startSec = Math.min(endSec - 3, startSec + 5);
             updateRangeLabel();
+            updateCutFilenamePreview(getCurrentTitle(), startSec);
+            persistCardDraft();
         }));
 
         const endGrp = document.createElement("span");
@@ -70,19 +506,41 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0) {
         endGrp.append("Fim:", mkBtn("-5s", () => {
             endSec = Math.max(startSec + 3, endSec - 5);
             updateRangeLabel();
+            persistCardDraft();
         }), mkBtn("+5s", () => {
             const cap = totalDurationSec > 0 ? totalDurationSec : (endSec + 60);
             endSec = Math.min(cap, endSec + 5);
             updateRangeLabel();
+            persistCardDraft();
         }));
+
+        const tweakActions = document.createElement("span");
+        tweakActions.className = "tweak-actions";
+        tweakActions.append(
+            btnRestore,
+            mkBtn("Pré-visualizar", () => {
+                const cutOpts = getCutExportOptions();
+                openClipPreview({
+                    videoId, title: getCurrentTitle(), startSec, endSec, totalDurationSec,
+                    fps: videoFps || undefined,
+                    suggestion: h.suggestion,
+                    orientation: cutOpts.orientation,
+                    verticalLayout: cutOpts.vertical_layout,
+                    camCorner: cutOpts.cam_corner,
+                    onApply: (s, e) => {
+                        startSec = s;
+                        endSec = e;
+                        updateRangeLabel();
+                        updateCutFilenamePreview(getCurrentTitle(), startSec);
+                        persistCardDraft();
+                    }
+                });
+            })
+        );
 
         tweakRow.appendChild(startGrp);
         tweakRow.appendChild(endGrp);
-        tweakRow.appendChild(mkBtn("Pré-visualizar", () => openClipPreview({
-            videoId, title: clipTitle, startSec, endSec, totalDurationSec,
-            suggestion: h.suggestion,
-            onApply: (s, e) => { startSec = s; endSec = e; updateRangeLabel(); }
-        })));
+        tweakRow.appendChild(tweakActions);
         card.appendChild(tweakRow);
 
         // Prévia de áudio antes de exportar o corte 4K
@@ -103,10 +561,10 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0) {
         audioPrev.style.display = "none";
 
         btnPrev.addEventListener("click", async () => {
-            const key = `${Math.round(startSec)}_${Math.round(endSec)}`;
+            const key = `${startSec.toFixed(1)}_${endSec.toFixed(1)}`;
             if (audioPrev.dataset.loadedKey === key) {
                 audioPrev.currentTime = 0;
-                audioPrev.play().catch(() => {});
+                audioPrev.play().catch(() => { /* autoplay bloqueado pelo navegador */ });
                 return;
             }
             const orig = btnPrev.textContent;
@@ -116,8 +574,7 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0) {
                 const url = `/api/audio/preview/${videoId}?start=${startSec.toFixed(1)}&end=${endSec.toFixed(1)}&t=${Date.now()}`;
                 const res = await fetch(url);
                 if (!res.ok) {
-                    const err = await res.json().catch(() => ({}));
-                    throw new Error(err.detail || `HTTP ${res.status}`);
+                    throw await apiErrorFromResponse(res);
                 }
                 const blob = await res.blob();
                 const objUrl = URL.createObjectURL(blob);
@@ -126,9 +583,9 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0) {
                 audioPrev.dataset.loadedKey = key;
                 audioPrev.style.display = "block";
                 btnPrev.textContent = "Ouvir de novo";
-                await audioPrev.play().catch(() => {});
+                await audioPrev.play().catch(() => { /* autoplay bloqueado pelo navegador */ });
             } catch (e) {
-                showToast("Não foi possível carregar prévia do momento: " + e.message, { kind: "error" });
+                showToast("Não foi possível carregar prévia do momento: " + formatApiError(e), { kind: "error" });
                 btnPrev.textContent = orig;
             } finally {
                 btnPrev.disabled = false;
@@ -141,22 +598,26 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0) {
         // C3: seleção para exportar em lote
         const batchLabel = document.createElement("label");
         batchLabel.className = "check-row";
-        const batchChk = document.createElement("input");
-        batchChk.type = "checkbox";
         const batchTxt = document.createElement("span");
         batchTxt.textContent = "Incluir no lote";
         batchLabel.append(batchChk, batchTxt);
         card.appendChild(batchLabel);
-        registerBatchCard(batchChk, () => ({ startSec, endSec }), clipTitle);
+        batchChk.addEventListener("change", persistCardDraft);
+        registerBatchCard(batchChk, () => ({ startSec, endSec }), getCurrentTitle, persistCardDraft);
 
         const btn = document.createElement("button");
         btn.className = "btn-cut";
-        btn.textContent = "Exportar corte";
-        btn.addEventListener("click", () => cutHighlight(btn, videoId, startSec, endSec, clipTitle));
+        btn.textContent = formatCutButtonLabel();
+        btn.addEventListener("click", () => cutHighlight(btn, videoId, startSec, endSec, getCurrentTitle()));
         card.appendChild(btn);
 
         grid.appendChild(card);
     });
+
+    updateCutFilenamePreview();
+    if (typeof updateBatchButton === "function") {
+        updateBatchButton();
+    }
 }
 
 async function exportManualCut() {
@@ -181,36 +642,33 @@ async function exportManualCut() {
             btn.disabled = true;
             btn.textContent = "Exportando...";
         }
-        const keepAllTracks = Boolean(document.getElementById("chk-keep-all-tracks")?.checked);
-        const exactCut = Boolean(document.getElementById("chk-exact-cut")?.checked);
-        const res = await fetch("/api/cut", {
+        const cutOpts = getCutExportOptions();
+        const data = await apiJson("/api/cut", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
+            body: {
                 video_id: activeVideoId,
                 start_sec: startSec,
                 end_sec: endSec,
                 title: title,
                 boost_discord: true,
-                keep_all_tracks: keepAllTracks,
-                exact_cut: exactCut
-            })
+                keep_all_tracks: cutOpts.keep_all_tracks,
+                exact_cut: cutOpts.exact_cut,
+                orientation: cutOpts.orientation,
+                container: cutOpts.container,
+                vertical_layout: cutOpts.vertical_layout,
+                cam_corner: cutOpts.cam_corner,
+                name_pattern: cutOpts.name_pattern,
+                group_by_source: cutOpts.group_by_source
+            }
         });
-        const data = await res.json().catch(() => ({}));
-        if (data.success) {
-            const clipsDir = studioConfig.clips_dir || "Cortes";
-            const savedTarget = data.clip_path || `${clipsDir}/${data.filename}`;
-            const verif = describeCutVerification(data.verification).replace(/\n+/g, " ").trim();
-            const fullMsg = `Corte exportado: ${savedTarget}${verif ? " — " + verif : ""}`;
-            showInlineFeedback("manual-cut-feedback", fullMsg, "ok");
-            showToast(fullMsg, { kind: "ok", persistent: true });
-        } else {
-            const errMsg = "Erro ao gerar corte manual: " + (data.detail || data.error || "Desconhecido");
-            showInlineFeedback("manual-cut-feedback", errMsg, "error");
-            showToast(errMsg, { kind: "error" });
-        }
+        const clipsDir = studioConfig.clips_dir || "Cortes";
+        const savedTarget = data.clip_path || `${clipsDir}/${data.filename}`;
+        const verif = describeCutVerification(data.verification).replace(/\n+/g, " ").trim();
+        const fullMsg = `Corte exportado: ${savedTarget}${verif ? " — " + verif : ""}`;
+        showInlineFeedback("manual-cut-feedback", fullMsg, "ok");
+        showToast(fullMsg, { kind: "ok", persistent: true });
     } catch (e) {
-        const errMsg = "Erro ao gerar corte manual: " + e;
+        const errMsg = "Erro ao gerar corte manual: " + formatApiError(e);
         showInlineFeedback("manual-cut-feedback", errMsg, "error");
         showToast(errMsg, { kind: "error" });
     } finally {
@@ -226,34 +684,33 @@ async function cutHighlight(btn, videoId, startSec, endSec, title) {
         btn.innerText = "Exportando...";
         btn.disabled = true;
 
-        const keepAllTracks = Boolean(document.getElementById("chk-keep-all-tracks")?.checked);
-        const exactCut = Boolean(document.getElementById("chk-exact-cut")?.checked);
-        const res = await fetch("/api/cut", {
+        const cutOpts = getCutExportOptions();
+        const data = await apiJson("/api/cut", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
+            body: {
                 video_id: videoId,
                 start_sec: startSec,
                 end_sec: endSec,
                 title: title,
                 boost_discord: true,
-                keep_all_tracks: keepAllTracks,
-                exact_cut: exactCut
-            })
+                keep_all_tracks: cutOpts.keep_all_tracks,
+                exact_cut: cutOpts.exact_cut,
+                orientation: cutOpts.orientation,
+                container: cutOpts.container,
+                vertical_layout: cutOpts.vertical_layout,
+                cam_corner: cutOpts.cam_corner,
+                name_pattern: cutOpts.name_pattern,
+                group_by_source: cutOpts.group_by_source
+            }
         });
-        const data = await res.json().catch(() => ({}));
-        if (data.success) {
-            const clipsDir = studioConfig.clips_dir || "Cortes";
-            const savedTarget = data.clip_path || `${clipsDir}/${data.filename}`;
-            const verif = describeCutVerification(data.verification).replace(/\n+/g, " ").trim();
-            showToast(`Corte exportado: ${savedTarget}${verif ? " — " + verif : ""}`, { kind: "ok", persistent: true });
-        } else {
-            showToast("Erro ao gerar corte: " + (data.detail || data.error || "Desconhecido"), { kind: "error" });
-        }
+        const clipsDir = studioConfig.clips_dir || "Cortes";
+        const savedTarget = data.clip_path || `${clipsDir}/${data.filename}`;
+        const verif = describeCutVerification(data.verification).replace(/\n+/g, " ").trim();
+        showToast(`Corte exportado: ${savedTarget}${verif ? " — " + verif : ""}`, { kind: "ok", persistent: true });
     } catch (e) {
-        showToast("Erro ao cortar: " + e, { kind: "error" });
+        showToast("Erro ao gerar corte: " + formatApiError(e), { kind: "error" });
     } finally {
-        btn.innerText = "Exportar corte";
+        btn.textContent = formatCutButtonLabel();
         btn.disabled = false;
     }
 }
@@ -280,14 +737,19 @@ function previewManualCut() {
         return;
     }
     const video = allVideos.find(v => v.id === activeVideoId);
+    const cutOpts = getCutExportOptions();
     openClipPreview({
         videoId: activeVideoId,
         title: (document.getElementById("manual-cut-title")?.value || "").trim() || "Corte manual",
         startSec, endSec,
         totalDurationSec: (video && video.duration_sec) || 0,
+        fps: video?.video_info?.fps || undefined,
+        orientation: cutOpts.orientation,
+        verticalLayout: cutOpts.vertical_layout,
+        camCorner: cutOpts.cam_corner,
         onApply: (s, e) => {
-            if (startInp) startInp.value = formatSecondsToHHMMSS(s);
-            if (endInp) endInp.value = formatSecondsToHHMMSS(e);
+            if (startInp) startInp.value = _formatHighlightRangeTime(s);
+            if (endInp) endInp.value = _formatHighlightRangeTime(e);
         }
     });
 }

@@ -10,6 +10,32 @@ def test_catalogo_nao_expoe_chaves_nem_senha():
     assert "BANIDO_HOST" not in chaves and "BANIDO_PORT" not in chaves
 
 
+def test_catalogo_autocomplete_metadados():
+    campos = {f["key"]: f for f in env_settings.FIELDS}
+    assert campos["BANIDO_HOST_NAME"]["autocomplete"] == "name"
+    for chave, campo in campos.items():
+        if chave == "BANIDO_HOST_NAME":
+            continue
+        assert campo["autocomplete"] == "off", f"{chave} deveria manter autocomplete='off'"
+
+
+def test_api_env_settings_expoe_metadado_autocomplete(tmp_path, monkeypatch):
+    env = tmp_path / ".env"
+    env.write_text("BANIDO_PORT=8765\n", encoding="utf-8")
+    monkeypatch.setattr(first_run, "ENV_PATH", env)
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+
+    resp = client.get("/api/env-settings")
+    assert resp.status_code == 200
+    campos = {f["key"]: f for f in resp.json()["fields"]}
+    assert campos["BANIDO_HOST_NAME"]["autocomplete"] == "name"
+    for chave, campo in campos.items():
+        if chave == "BANIDO_HOST_NAME":
+            continue
+        if campo["kind"] in (env_settings.TEXT, env_settings.FOLDER, env_settings.NUMBER):
+            assert campo["autocomplete"] == "off", f"{chave} deveria retornar autocomplete='off'"
+
+
 def test_valores_atuais_usam_padrao_e_leem_o_env(tmp_path):
     env = tmp_path / ".env"
     env.write_text('BANIDO_WHISPER_MODEL=medium\nBANIDO_SEPARATE_TRACKS=0\nBANIDO_HOST_NAME="Zé"\n', encoding="utf-8")
@@ -23,7 +49,9 @@ def test_valores_atuais_usam_padrao_e_leem_o_env(tmp_path):
 
 
 def test_validar_rejeita_valor_fora_da_lista_e_opcao_desconhecida():
-    _, erros = env_settings.validate({"BANIDO_WHISPER_MODEL": "gigante", "BANIDO_X": "1", "BANIDO_SEPARATE_TRACKS": "talvez"})
+    _, erros = env_settings.validate(
+        {"BANIDO_WHISPER_MODEL": "gigante", "BANIDO_X": "1", "BANIDO_SEPARATE_TRACKS": "talvez"}
+    )
     assert set(erros) == {"BANIDO_WHISPER_MODEL", "BANIDO_X", "BANIDO_SEPARATE_TRACKS"}
 
 
@@ -164,15 +192,17 @@ def test_tags_fixas_pode_ficar_vazio(tmp_path, monkeypatch):
 
 
 def test_numero_fora_da_faixa_ou_com_virgula():
-    limpo, erros = env_settings.validate({
-        "BANIDO_AI_TEMPERATURE": "0,4",
-        "BANIDO_MAX_MOSAICS": "40",
-        "BANIDO_AI_TOKEN_MARGIN_PCT": "12,5",
-        "BANIDO_OLLAMA_CTX_MAX": "abc",
-        "BANIDO_HIGHLIGHT_WEIGHT_AI": "",
-    })
+    limpo, erros = env_settings.validate(
+        {
+            "BANIDO_AI_TEMPERATURE": "0,4",
+            "BANIDO_MAX_MOSAICS": "40",
+            "BANIDO_AI_TOKEN_MARGIN_PCT": "12,5",
+            "BANIDO_OLLAMA_CTX_MAX": "abc",
+            "BANIDO_HIGHLIGHT_WEIGHT_AI": "",
+        }
+    )
     assert limpo["BANIDO_AI_TEMPERATURE"] == "0.4"
-    assert limpo["BANIDO_HIGHLIGHT_WEIGHT_AI"] == "60"   # vazio volta ao padrão
+    assert limpo["BANIDO_HIGHLIGHT_WEIGHT_AI"] == "60"  # vazio volta ao padrão
     assert set(erros) == {"BANIDO_MAX_MOSAICS", "BANIDO_AI_TOKEN_MARGIN_PCT", "BANIDO_OLLAMA_CTX_MAX"}
     assert "1 a 30" in erros["BANIDO_MAX_MOSAICS"] and erros["BANIDO_MAX_MOSAICS"].endswith(".")
 
@@ -251,6 +281,7 @@ def test_api_env_settings_rejeita_ollama_url_ssrf(tmp_path, monkeypatch):
 def test_padroes_do_editor_batem_com_os_do_codigo():
     from app import extra_mosaics
     from app.ai import ollama, ranking, schema, tokens, youtube
+
     padrao = {f["key"]: f["default"] for f in env_settings.FIELDS}
     assert padrao["BANIDO_FIXED_TAGS"] == ", ".join(youtube.DEFAULT_FIXED_TAGS)
     assert float(padrao["BANIDO_AI_TEMPERATURE"]) == schema.TEMPERATURE_STRUCTURE
@@ -286,6 +317,7 @@ FORA_DO_EDITOR = {
     "BANIDO_TOAST_TITLE": "uso interno do aviso do Windows",
     "BANIDO_TOAST_TEXT": "uso interno do aviso do Windows",
     "BANIDO_DIALOG_TITLE": "uso interno da janela de escolher pasta do Windows",
+    "BANIDO_DIALOG_OUT": "uso interno da janela de escolher pasta do Windows",
     "BANIDO_SIMULAR_ESPACO_LIVRE_GB": "só para testes manuais do aviso de disco",
 }
 
@@ -294,6 +326,7 @@ def test_toda_chave_do_codigo_esta_no_editor_ou_na_lista_de_excecoes():
     """Quem criar uma BANIDO_* nova precisa decidir: entra no editor ou vai para FORA_DO_EDITOR com o motivo."""
     import re
     from pathlib import Path
+
     raiz = Path(__file__).resolve().parent.parent / "app"
     achadas = set()
     for arq in raiz.rglob("*.py"):

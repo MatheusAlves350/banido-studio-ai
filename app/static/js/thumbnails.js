@@ -36,29 +36,70 @@ function renderThumbnails(t) {
     });
     (Array.isArray(t.texts) ? t.texts : []).forEach((txt, i) => {
         if (typeof txt !== "string") return;
+        const onCopyClick = async (ev, targetBtn) => {
+            ev.preventDefault();
+            if (typeof copyWithFeedback === "function") {
+                await copyWithFeedback(targetBtn, txt, { okLabel: "Copiado!", failLabel: "Selecione e copie" });
+            } else {
+                try { await navigator.clipboard.writeText(txt); targetBtn.textContent = "Copiado"; } catch (_) { targetBtn.textContent = "Selecione e copie"; }
+                setTimeout(() => { targetBtn.textContent = "Copiar"; }, 1500);
+            }
+        };
+        const copyAriaLabel = `Copiar texto de miniatura: ${txt}`;
+
+        if (typeof createRadioActionRow === "function") {
+            const item = createRadioActionRow({
+                idPrefix: "thumbnail-text",
+                name: "thumbnail-text",
+                value: txt,
+                checked: i === 0,
+                labelText: txt,
+                rowClass: "thumbnail-text-option",
+                actions: [
+                    {
+                        label: "Copiar",
+                        className: "btn-secondary btn-sm",
+                        ariaLabel: copyAriaLabel,
+                        onClick: onCopyClick,
+                    },
+                ],
+            });
+            if (item) {
+                texts.appendChild(item.row);
+            }
+            return;
+        }
+
+        const radioId = `thumbnail-text-${i + 1}`;
+        const row = document.createElement("div");
+        row.className = "radio-action-row thumbnail-text-option";
         const label = document.createElement("label");
-        label.className = "thumbnail-text-option";
+        label.className = "radio-action-label";
+        label.htmlFor = radioId;
         const radio = document.createElement("input");
         radio.type = "radio";
+        radio.id = radioId;
         radio.name = "thumbnail-text";
+        radio.value = txt;
         radio.checked = i === 0;
         const span = document.createElement("span");
         span.textContent = txt;
+        label.append(radio, span);
+
+        const actionsWrap = document.createElement("div");
+        actionsWrap.className = "radio-action-controls";
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "btn-secondary btn-sm";
         btn.textContent = "Copiar";
-        btn.addEventListener("click", async (ev) => {
-            ev.preventDefault();
-            if (typeof copyWithFeedback === "function") {
-                await copyWithFeedback(btn, txt, { okLabel: "Copiado!", failLabel: "Selecione e copie" });
-            } else {
-                try { await navigator.clipboard.writeText(txt); btn.textContent = "Copiado"; } catch (_) { btn.textContent = "Selecione e copie"; }
-                setTimeout(() => { btn.textContent = "Copiar"; }, 1500);
-            }
-        });
-        label.append(radio, span, btn);
-        texts.appendChild(label);
+        if (typeof btn.setAttribute === "function") {
+            btn.setAttribute("aria-label", copyAriaLabel);
+        }
+        btn.addEventListener("click", (ev) => onCopyClick(ev, btn));
+        actionsWrap.appendChild(btn);
+
+        row.append(label, actionsWrap);
+        texts.appendChild(row);
     });
 }
 
@@ -71,20 +112,23 @@ async function suggestThumbnails() {
     status.textContent = "Escolhendo quadros... pode levar alguns segundos.";
     btn.disabled = true;
     try {
-        const res = await fetch(`/api/thumbnails/${activeVideoId}`, {
+        const d = await apiJson(`/api/thumbnails/${activeVideoId}`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ engine: engine === "manual_claude" ? "" : engine, model: modelSel ? modelSel.value : "" })
+            body: { engine: engine === "manual_claude" ? "" : engine, model: modelSel ? modelSel.value : "" }
         });
-        const d = await res.json();
-        if (!res.ok) {
-            status.textContent = d.detail || "Não foi possível gerar as miniaturas.";
-            return;
-        }
         renderThumbnails(d);
-        status.textContent = d.note || "Pronto.";
-    } catch (_) {
-        status.textContent = "Não foi possível gerar as miniaturas agora.";
+        let noteText = typeof d.note === "string" ? d.note.trim() : "";
+        if (!noteText && d.note_error_info && typeof d.note_error_info === "object") {
+            const parts = [d.note_error_info.what, d.note_error_info.todo].filter(p => typeof p === "string" && p.trim());
+            if (parts.length) {
+                noteText = `Quadros prontos, mas a IA não sugeriu textos. ${parts.join(" ")}`;
+            }
+        }
+        status.textContent = noteText || "Pronto.";
+    } catch (e) {
+        const msg = formatApiError(e, "Não foi possível gerar as miniaturas agora.");
+        status.textContent = msg;
+        showToast("Não foi possível gerar as miniaturas: " + msg, { kind: "error" });
     } finally {
         btn.disabled = false;
     }

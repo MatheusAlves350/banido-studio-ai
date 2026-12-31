@@ -1,18 +1,26 @@
 """F4: rotas de backup e restauração do banco de vozes e do banco de dados."""
+
+import os
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from app import backup
+from app import backup, security, updater
+from app.config import SERVER_HOST
+from app.win_fs import safe_replace_windows
 from app.worker_control import (
-    ACTIVE_PROCESSES, AUDIO_NORM_CHECK_CACHE, PROCESS_LOCK, SPEAKER_CONFIRM_LOCK, reconcile_worker_processes,
+    ACTIVE_PROCESSES,
+    AUDIO_NORM_CHECK_CACHE,
+    PROCESS_LOCK,
+    RESTORE_RWLOCK,
+    reconcile_worker_processes,
 )
 
 router = APIRouter()
 
-MAX_IMPORT_BYTES = 2 * 1024 ** 3
+MAX_IMPORT_BYTES = 2 * 1024**3
 
 
 class BackupName(BaseModel):
@@ -30,6 +38,10 @@ def _run(fn, *args):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+def _can_pick_folder() -> bool:
+    return os.name == "nt" and not security.is_network_mode(SERVER_HOST)
+
+
 @router.get("/api/backup/status")
 def backup_status():
     folder = backup.get_backup_dir()
@@ -39,6 +51,8 @@ def backup_status():
         "auto_every_days": backup.AUTO_EVERY.days,
         "auto_keep": backup.AUTO_KEEP,
         "privacy_notice": backup.PRIVACY_NOTICE,
+        "can_pick_folder": _can_pick_folder(),
+        "restart_supported": updater.launched_by_launcher(),
     }
 
 
@@ -81,7 +95,7 @@ async def backup_import(request: Request):
             info = backup.verify_backup(tmp)
         except backup.BackupError as e:
             raise HTTPException(status_code=400, detail=str(e))
-        tmp.replace(final)
+        safe_replace_windows(tmp, final)
     finally:
         tmp.unlink(missing_ok=True)
     info["name"] = final.name
@@ -90,14 +104,17 @@ async def backup_import(request: Request):
 
 @router.post("/api/backup/restore")
 def backup_restore(req: BackupName):
-    with SPEAKER_CONFIRM_LOCK, PROCESS_LOCK:
+    with RESTORE_RWLOCK.write_lock(), PROCESS_LOCK:
         reconcile_worker_processes()
         if ACTIVE_PROCESSES:
-            raise HTTPException(status_code=409, detail="Há um processamento em andamento. Aguarde ou cancele antes de restaurar.")
+            raise HTTPException(
+                status_code=409, detail="Há um processamento em andamento. Aguarde ou cancele antes de restaurar."
+            )
         path = _run(backup.resolve_backup_file, req.name)
         result = _run(backup.restore_backup, path)
         AUDIO_NORM_CHECK_CACHE.clear()
     result["success"] = True
+    result["restart_supported"] = updater.launched_by_launcher()
     return result
 
 

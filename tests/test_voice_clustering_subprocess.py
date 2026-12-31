@@ -1,4 +1,5 @@
 """Testes do subprocesso isolado de reconhecimento de vozes (issue #127)."""
+
 import io
 import json
 import sys
@@ -23,29 +24,36 @@ def _write_fake_voice_bank_package(root: Path, body: str) -> None:
 
 def test_has_eligible_discord_segments_filters_host_and_short_blips():
     assert voice_ipc.has_eligible_discord_segments([], "Host") is False
-    assert voice_ipc.has_eligible_discord_segments(
-        [
-            {"start": 0.0, "end": 5.0, "speaker": "Host", "text": "solo"},
-            {"start": 5.0, "end": 10.0, "speaker": " host ", "text": "case"},
-        ],
-        "Host",
-    ) is False
-    assert voice_ipc.has_eligible_discord_segments(
-        [{"start": 1.0, "end": 1.30, "speaker": "Discord", "text": "uh"}],
-        "Host",
-    ) is False
-    assert voice_ipc.has_eligible_discord_segments(
-        [
-            {"start": 1.0, "end": "invalido", "speaker": "Discord", "text": "x"},
-            {"start": 2.0, "end": 2.6, "speaker": "Discord", "text": "oi gente"},
-        ],
-        "Host",
-    ) is True
+    assert (
+        voice_ipc.has_eligible_discord_segments(
+            [
+                {"start": 0.0, "end": 5.0, "speaker": "Host", "text": "solo"},
+                {"start": 5.0, "end": 10.0, "speaker": " host ", "text": "case"},
+            ],
+            "Host",
+        )
+        is False
+    )
+    assert (
+        voice_ipc.has_eligible_discord_segments(
+            [{"start": 1.0, "end": 1.30, "speaker": "Discord", "text": "uh"}],
+            "Host",
+        )
+        is False
+    )
+    assert (
+        voice_ipc.has_eligible_discord_segments(
+            [
+                {"start": 1.0, "end": "invalido", "speaker": "Discord", "text": "x"},
+                {"start": 2.0, "end": 2.6, "speaker": "Discord", "text": "oi gente"},
+            ],
+            "Host",
+        )
+        is True
+    )
 
 
-def test_subprocess_roundtrip_single_and_segmented_streams_progress_and_cleans_ipc(
-    tmp_path, monkeypatch, capsys
-):
+def test_subprocess_roundtrip_single_and_segmented_streams_progress_and_cleans_ipc(tmp_path, monkeypatch, capsys):
     fake_root = tmp_path / "fake_proj"
     captured_input = tmp_path / "captured_input.json"
     fake_ipc_parent = tmp_path / "ipc_parent"
@@ -143,9 +151,7 @@ os.replace(str(tmp_p), str(out_p))
     assert list(fake_ipc_parent.glob("banido_cluster_ipc_*")) == []
 
 
-def test_subprocess_crash_0xc0000409_preserves_raw_segments_and_cleans_ipc(
-    tmp_path, monkeypatch, capsys
-):
+def test_subprocess_crash_0xc0000409_preserves_raw_segments_and_cleans_ipc(tmp_path, monkeypatch, capsys):
     fake_ipc_parent = tmp_path / "ipc_crash"
     fake_ipc_parent.mkdir()
     monkeypatch.setattr(voice_ipc.tempfile, "tempdir", str(fake_ipc_parent))
@@ -279,9 +285,7 @@ def test_pipeline_solo_skips_subprocess_and_flag_zero_runs_in_process(tmp_path, 
     assert calls == ["load:True", "cluster:['Joao']"]
 
 
-def test_voice_bank_cli_cluster_mode_converts_timeline_and_writes_atomically(
-    tmp_path, monkeypatch, capsys
-):
+def test_voice_bank_cli_cluster_mode_converts_timeline_and_writes_atomically(tmp_path, monkeypatch, capsys):
     in_json = tmp_path / "input.json"
     out_json = tmp_path / "nested" / "output.json"
     chunk_p = tmp_path / "seg" / "disc_0000.wav"
@@ -367,6 +371,7 @@ def test_pipeline_both_paths_delegate_to_identify_discord_speakers(tmp_path, mon
     def _fake_whisper_model():
         class _DummyModel:
             pass
+
         return _DummyModel()
 
     monkeypatch.setattr(pipeline, "release_whisper_model", lambda: None)
@@ -406,13 +411,17 @@ def test_pipeline_both_paths_delegate_to_identify_discord_speakers(tmp_path, mon
 
     seen_calls: list[dict[str, Any]] = []
 
-    def _spy_identify(audio_path, raw_segments, exclude_host, progress_callback=None, chunk_timeline=None, hype_scores=None):
-        seen_calls.append({
-            "audio_path": audio_path,
-            "exclude_host": exclude_host,
-            "chunk_timeline": chunk_timeline,
-            "hype_scores": hype_scores,
-        })
+    def _spy_identify(
+        audio_path, raw_segments, exclude_host, progress_callback=None, chunk_timeline=None, hype_scores=None
+    ):
+        seen_calls.append(
+            {
+                "audio_path": audio_path,
+                "exclude_host": exclude_host,
+                "chunk_timeline": chunk_timeline,
+                "hype_scores": hype_scores,
+            }
+        )
         return raw_segments, {"Amigo": {"known": False}}
 
     monkeypatch.setattr(pipeline, "_identify_discord_speakers", _spy_identify)
@@ -616,4 +625,3 @@ def test_register_cuda_dll_dirs_evita_duplicacao_de_handles_no_windows(tmp_path,
 
     assert added_dirs == [str(torch_lib), str(nvidia_bin)]
     assert len(rt._DLL_DIR_HANDLES) == 2
-

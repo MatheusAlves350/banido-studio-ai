@@ -1,4 +1,5 @@
 """Regressão: foco exclusivo em Windows e retornos neutros seguros fora de Windows."""
+
 import os
 from pathlib import Path
 

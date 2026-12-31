@@ -1,4 +1,5 @@
 """C4: verificação automática dos cortes."""
+
 import shutil
 import subprocess
 
@@ -58,8 +59,25 @@ def test_manter_todas_as_faixas_depende_de_audio_esperado():
 def test_verificacao_real_com_ffmpeg(tmp_path):
     clip = tmp_path / "clip.mkv"
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=10:duration=4",
-         "-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-c:v", "libx264", "-c:a", "aac", str(clip)],
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=160x90:rate=10:duration=4",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=4",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            str(clip),
+        ],
         check=True,
     )
     assert verify_clip(clip, 4.0, 1)["status"] == "ok"
@@ -87,9 +105,37 @@ def test_exportacao_real_devolve_verificacao(tmp_path, monkeypatch):
     monkeypatch.setattr(lossless_media, "CLIPS_DIR", tmp_path / "Cortes")
     src = tmp_path / "2026-01-01 10-00-00.mkv"
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=10:duration=20",
-         "-f", "lavfi", "-i", "sine=frequency=440:duration=20", "-f", "lavfi", "-i", "sine=frequency=880:duration=20",
-         "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "libx264", "-g", "10", "-c:a", "aac", str(src)],
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=160x90:rate=10:duration=20",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=20",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=880:duration=20",
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-map",
+            "2:a",
+            "-c:v",
+            "libx264",
+            "-g",
+            "10",
+            "-c:a",
+            "aac",
+            str(src),
+        ],
         check=True,
     )
     res = lossless_media.export_lossless_highlight(src, 5.0, 12.0, "Teste", boost_discord=False, keep_all_tracks=True)

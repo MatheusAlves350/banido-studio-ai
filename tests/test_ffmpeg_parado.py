@@ -1,4 +1,5 @@
 """FFmpeg travado não pode deixar o vídeo "processando" para sempre (issue #130)."""
+
 import threading
 
 import pytest

@@ -1,7 +1,7 @@
 """Invariantes mecânicas do projeto que substituem instruções em prosa do AGENTS.md.
 
 Cobre:
-1. Substituição atômica segura de vídeos .mkv exclusivamente via ``replace_mkv_safely``
+1. Substituição atômica segura de vídeos .mkv exclusivamente via ``_validate_and_replace_mkv``
    (validando tamanho, contagem de streams e duração) + descarte de temporários truncados.
 2. Ausência de ``alert()`` e ``confirm()`` bloqueantes na interface web e validação de sintaxe JS (``node --check``).
 3. ``encoding=`` explícito em leituras/escritas de texto em ``app/`` (evita ``cp1252`` no Windows).
@@ -38,24 +38,30 @@ APP_DIR = RAIZ / "app"
 STATIC_DIR = APP_DIR / "static"
 TESTS_DIR = RAIZ / "tests"
 
-# Chamadas os.replace / os.rename / shutil.move / Path.replace / Path.rename permitidas
-# fora de replace_mkv_safely (não sobrescrevem gravações .mkv originais do usuário).
+# Trocas de arquivo permitidas fora de _validate_and_replace_mkv (não sobrescrevem
+# gravações .mkv originais do usuário). app/win_fs.py é a própria implementação.
 SUBSTITUICOES_ATOMICAS_NAO_MKV: set[tuple[str, str | None]] = {
     ("app/backup.py", "create_backup"),
     ("app/backup.py", "restore_backup"),
     ("app/clip_preview.py", "build_preview_proxy"),
+    ("app/crash_capture.py", "_atomic_write_text"),
     ("app/first_run.py", "upsert_env"),
     ("app/lossless_media.py", "rename_mkv_and_srt"),
     ("app/model_catalog.py", "_write_disk_cache"),
     ("app/obs_fixer.py", "atomic_write_bytes"),
     ("app/release_updater.py", "download_installer"),
     ("app/routers/backup.py", "backup_import"),
-    ("app/transcription/edits.py", "save_edits"),
+    ("app/transcription/checkpoint.py", "_write_atomic_jsonl"),
+    ("app/transcription/checkpoint.py", "save_final_transcription_checkpoint"),
+    ("app/transcription/edits.py", "save_edits_state"),
     ("app/transcription/glossary.py", "save_glossary"),
-    ("app/transcription/pipeline.py", "run_transcription_pipeline"),
-    ("app/transcription/pipeline.py", "_run_parallel_segmented_pipeline"),
+    ("app/transcription/srt.py", "export_srt_file"),
     ("app/voice_bank.py", "_cli_main"),
+    ("app/voice_bank.py", "rename_voice_profile"),
+    ("app/voice_bank.py", "merge_voice_profiles"),
 }
+
+FUNCOES_WIN_FS = ("safe_replace_windows", "safe_rename_windows")
 
 # Testes que contêm propositalmente chaves/caminhos fictícios para validar sanitização.
 FIXTURES_TESTE_MASCARAMENTO: set[str] = {
@@ -127,7 +133,10 @@ def _scan_file_replacements(caminho: Path) -> list[tuple[int, str | None, str]]:
         def visit_Call(self, node: ast.Call) -> None:
             atual = self._pilha[-1] if self._pilha else None
             fn = node.func
-            if isinstance(fn, ast.Name) and fn.id in direct_funcs:
+            nome = fn.id if isinstance(fn, ast.Name) else getattr(fn, "attr", None)
+            if nome in FUNCOES_WIN_FS:
+                achados.append((node.lineno, atual, nome))
+            elif isinstance(fn, ast.Name) and fn.id in direct_funcs:
                 achados.append((node.lineno, atual, direct_funcs[fn.id]))
             elif isinstance(fn, ast.Attribute):
                 if isinstance(fn.value, ast.Name):
@@ -145,23 +154,25 @@ def _scan_file_replacements(caminho: Path) -> list[tuple[int, str | None, str]]:
     return achados
 
 
-def test_ast_substituicoes_atomicas_passam_por_replace_mkv_safely() -> None:
+def test_ast_substituicoes_atomicas_passam_por_validate_and_replace_mkv() -> None:
     violacoes: list[str] = []
-    vistas_em_lossless = 0
+    vistas_no_validador = 0
 
     for arq in sorted(APP_DIR.rglob("*.py")):
         rel = arq.relative_to(RAIZ).as_posix()
+        if rel == "app/win_fs.py":
+            continue
         for linha, func, kind in _scan_file_replacements(arq):
-            if (rel, func) == ("app/lossless_media.py", "replace_mkv_safely"):
-                vistas_em_lossless += 1
+            if (rel, func) == ("app/lossless_media.py", "_validate_and_replace_mkv"):
+                vistas_no_validador += 1
                 continue
             if (rel, func) in SUBSTITUICOES_ATOMICAS_NAO_MKV:
                 continue
             violacoes.append(f"{rel}:{linha} ({func or '<módulo>'}): {kind}")
 
-    assert vistas_em_lossless == 1, "replace_mkv_safely deve concentrar o único os.replace de lossless_media.py"
+    assert vistas_no_validador == 1, "_validate_and_replace_mkv deve concentrar a única troca de vídeo"
     assert not violacoes, (
-        "Substituição de arquivo fora de replace_mkv_safely (ou sem cadastro explícito não-MKV):\n"
+        "Substituição de arquivo fora de _validate_and_replace_mkv (ou sem cadastro explícito não-MKV):\n"
         + "\n".join(violacoes)
     )
 
@@ -174,12 +185,13 @@ def test_embed_chapters_descarta_temporario_truncado_por_tamanho_ou_duracao(
     mkv.write_bytes(conteudo_original)
 
     monkeypatch.setattr(lossless_media, "find_mkvpropedit", lambda: None)
+    monkeypatch.setattr(lossless_media, "get_audio_stream_count_and_duration", lambda _p: (2, 120.0))
 
     def _info(audio: int, video: int, dur: float) -> dict[str, object]:
         return {"audio_streams": audio, "video_streams": video, "duration": dur}
 
     # Caso 1: tamanho ok (98%), mas duração truncada (30s em vez de 120s)
-    probes_dur = iter([_info(2, 1, 120.0), _info(2, 1, 30.0)])
+    probes_dur = iter([_info(2, 1, 30.0)])
     monkeypatch.setattr(lossless_media, "inspect_mkv_audio_norm", lambda _p: next(probes_dur))
 
     def fake_ffmpeg_ok(cmd: list[str], **_kw: object) -> SimpleNamespace:
@@ -196,7 +208,7 @@ def test_embed_chapters_descarta_temporario_truncado_por_tamanho_ou_duracao(
     assert not list(tmp_path.glob(".*chapters_tmp.mkv"))
 
     # Caso 2: tamanho truncado (40%), mesmo que ffprobe retornasse duração igual
-    probes_sz = iter([_info(2, 1, 120.0), _info(2, 1, 120.0)])
+    probes_sz = iter([_info(2, 1, 120.0)])
     monkeypatch.setattr(lossless_media, "inspect_mkv_audio_norm", lambda _p: next(probes_sz))
     monkeypatch.setattr(
         lossless_media,
@@ -207,12 +219,12 @@ def test_embed_chapters_descarta_temporario_truncado_por_tamanho_ou_duracao(
         mkv, [{"timestamp": "00:00:00", "title": "Início"}], [], mode="chapters"
     )
     assert res_sz["success"] is False
-    assert "menor que 90%" in res_sz["error"]
+    assert "menor que o esperado" in res_sz["error"]
     assert mkv.read_bytes() == conteudo_original
     assert not list(tmp_path.glob(".*chapters_tmp.mkv"))
 
     # Caso 3: stream de vídeo perdido no temporário
-    probes_vid = iter([_info(2, 1, 120.0), _info(2, 0, 120.0)])
+    probes_vid = iter([_info(2, 0, 120.0)])
     monkeypatch.setattr(lossless_media, "inspect_mkv_audio_norm", lambda _p: next(probes_vid))
     monkeypatch.setattr(lossless_media, "run_silent", fake_ffmpeg_ok)
     res_vid = lossless_media.embed_chapters_into_mkv(
@@ -224,12 +236,7 @@ def test_embed_chapters_descarta_temporario_truncado_por_tamanho_ou_duracao(
     assert not list(tmp_path.glob(".*chapters_tmp.mkv"))
 
     # Caso 4: ffprobe falha ao validar temp_mkv -> erro retornado e temporário removido
-    calls = {"n": 0}
-
     def probe_fail_second(_p: Path) -> dict[str, object]:
-        calls["n"] += 1
-        if calls["n"] == 1:
-            return _info(2, 1, 120.0)
         raise RuntimeError("ffprobe falhou ao ler temporário")
 
     monkeypatch.setattr(lossless_media, "inspect_mkv_audio_norm", probe_fail_second)
@@ -290,10 +297,18 @@ def test_remove_original_mix_backup_descarta_temporario_truncado_por_tamanho_ou_
     }
 
     # Caso 1: tamanho ok, mas duração truncada no meio do remux
-    seq_dur = iter([
-        info_antes,
-        {"audio_streams": 3, "video_streams": 1, "duration": 18.0, "is_normalized": True, "has_original_backup": False},
-    ])
+    seq_dur = iter(
+        [
+            info_antes,
+            {
+                "audio_streams": 3,
+                "video_streams": 1,
+                "duration": 18.0,
+                "is_normalized": True,
+                "has_original_backup": False,
+            },
+        ]
+    )
     monkeypatch.setattr(lossless_media, "inspect_mkv_audio_norm", lambda _p: next(seq_dur))
     monkeypatch.setattr(
         lossless_media,
@@ -306,7 +321,7 @@ def test_remove_original_mix_backup_descarta_temporario_truncado_por_tamanho_ou_
     assert mkv.read_bytes() == conteudo_original
     assert not list(tmp_path.glob(".*strip_backup_tmp.mkv"))
 
-    # Caso 2: tamanho colapsado (< 50% do original)
+    # Caso 2: tamanho colapsado (< 70% do original)
     monkeypatch.setattr(lossless_media, "inspect_mkv_audio_norm", lambda _p: info_antes)
     monkeypatch.setattr(
         lossless_media,
@@ -315,7 +330,7 @@ def test_remove_original_mix_backup_descarta_temporario_truncado_por_tamanho_ou_
     )
     res_sz = lossless_media.remove_original_mix_backup(mkv)
     assert res_sz["success"] is False
-    assert "menor que 50%" in res_sz["error"]
+    assert "menor que 70%" in res_sz["error"]
     assert mkv.read_bytes() == conteudo_original
     assert not list(tmp_path.glob(".*strip_backup_tmp.mkv"))
 
@@ -416,7 +431,9 @@ def test_interface_nao_usa_alert_nem_confirm_bloqueantes() -> None:
             for match in padrao.finditer(limpo):
                 violacoes.append(f"app/static/index.html (inline script): {match.group(0).strip()}")
 
-    assert not violacoes, "Substitua alert()/confirm()/prompt() por showToast()/confirmDialog():\n" + "\n".join(violacoes)
+    assert not violacoes, "Substitua alert()/confirm()/prompt() por showToast()/confirmDialog():\n" + "\n".join(
+        violacoes
+    )
 
     # Garante que o scanner detecta interpolação em template literal e ignora texto comum
     amostra = _strip_js_comments_and_strings('const a = "alert(1)"; const b = `oi ${prompt("x")}`;')
@@ -484,16 +501,16 @@ def test_leitura_e_escrita_de_texto_em_app_especificam_encoding(tmp_path: Path) 
         rel = arq.relative_to(RAIZ).as_posix()
         for linha, desc in _find_unspecified_text_encodings(arq):
             violacoes.append(f"{rel}:{linha}: {desc}")
-    assert not violacoes, (
-        "No Windows o encoding padrão é cp1252. Passe encoding='utf-8' explicitamente:\n" + "\n".join(violacoes)
+    assert not violacoes, "No Windows o encoding padrão é cp1252. Passe encoding='utf-8' explicitamente:\n" + "\n".join(
+        violacoes
     )
 
     # Garante que o detector pega regressões reais (inclusive Path.open) e aceita modo binário
     amostra = tmp_path / "amostra.py"
     amostra.write_text(
-        'from pathlib import Path\n'
+        "from pathlib import Path\n"
         'p = Path("a.txt")\n'
-        'p.read_text()\n'
+        "p.read_text()\n"
         'p.write_text("oi")\n'
         'p.open("r")\n'
         'open("a.txt", "w")\n'
@@ -573,12 +590,13 @@ def test_isolate_voice_subprocess_ativo_por_padrao(tmp_path: Path) -> None:
 def test_pipeline_libera_vram_do_whisper_antes_de_identificar_vozes() -> None:
     caminho = APP_DIR / "transcription" / "pipeline.py"
     arvore = ast.parse(caminho.read_text(encoding="utf-8"), filename=str(caminho))
-    funcoes = {
-        no.name: no
-        for no in arvore.body
-        if isinstance(no, ast.FunctionDef)
-        and no.name in ("run_transcription_pipeline", "_run_parallel_segmented_pipeline")
-    }
+    todas = {no.name: no for no in arvore.body if isinstance(no, ast.FunctionDef)}
+    # A identificação de vozes mora na finalização comum aos dois pipelines.
+    assert any(
+        isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name) and sub.func.id == "_identify_discord_speakers"
+        for sub in ast.walk(todas["_finalize_transcription_result"])
+    )
+    funcoes = {n: todas[n] for n in ("run_transcription_pipeline", "_run_parallel_segmented_pipeline")}
     assert len(funcoes) == 2
 
     for nome, fn in funcoes.items():
@@ -588,9 +606,11 @@ def test_pipeline_libera_vram_do_whisper_antes_de_identificar_vozes() -> None:
             if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name):
                 if sub.func.id == "release_whisper_model":
                     linhas_release.append(sub.lineno)
-                elif sub.func.id == "_identify_discord_speakers":
+                elif sub.func.id == "_finalize_transcription_result":
                     linhas_vozes.append(sub.lineno)
-        assert linhas_release and linhas_vozes, f"{nome} precisa chamar release_whisper_model e _identify_discord_speakers"
+        assert linhas_release and linhas_vozes, (
+            f"{nome} precisa chamar release_whisper_model e _finalize_transcription_result"
+        )
         assert max(linhas_release) < min(linhas_vozes), (
             f"{nome} deve liberar a VRAM do Whisper antes de iniciar a identificação de vozes"
         )
@@ -697,7 +717,7 @@ def test_arquivos_rastreados_sem_segredos_midia_ou_eol_faltante() -> None:
         r"(AIzaSy[0-9A-Za-z_-]{33}|nvapi-[0-9A-Za-z_-]{24,}|ghp_[0-9A-Za-z]{30,}|sk-[0-9A-Za-z_-]{20,})"
     )
     padrao_caminho_pessoal = re.compile(
-        r"([A-Za-z]:\\Users\\(?!\.\.\.)[^\\/:*?\"<>|\s]+|/home/(?!\.\.\.)[A-Za-z0-9._-]+)"
+        r"([A-Za-z]:\\Users\\(?!\.\.\.)[^\\/:*?\"<>|\s`]+|/home/(?!\.\.\.)[A-Za-z0-9._-]+)"
     )
     vazamentos: list[str] = []
     for rel in arquivos:

@@ -1,4 +1,5 @@
 """B8: mosaicos adicionais por hora e em mudanças de cena."""
+
 from pathlib import Path
 
 from PIL import Image
@@ -62,7 +63,9 @@ def test_ensure_gera_por_hora_respeita_limite_e_reaproveita(tmp_path, monkeypatc
 
 
 def test_cena_sem_saltos_suficientes_nao_gera_mosaico(tmp_path, monkeypatch):
-    monkeypatch.setattr(em, "generate_video_mosaic", lambda *a, **k: (_ for _ in ()).throw(AssertionError("não deveria gerar")))
+    monkeypatch.setattr(
+        em, "generate_video_mosaic", lambda *a, **k: (_ for _ in ()).throw(AssertionError("não deveria gerar"))
+    )
     monkeypatch.setattr(em, "detect_scene_changes", lambda *a, **k: [(300, 0.5), (600, 0.1)])
     assert em.ensure_extra_mosaics(Path("v.mkv"), tmp_path, 1, duration=1800) == []
 
@@ -77,8 +80,8 @@ def test_diferenca_entre_quadros(tmp_path):
     Image.new("RGB", (64, 36), (0, 0, 0)).save(a)
     Image.new("RGB", (64, 36), (255, 255, 255)).save(b)
     Image.new("RGB", (64, 36), (0, 0, 0)).save(c)
-    assert em._frame_difference(a, b) > 0.9
-    assert em._frame_difference(a, c) < 0.01
+    assert em._grayscale_difference(em._load_grayscale(a), em._load_grayscale(b)) > 0.9
+    assert em._grayscale_difference(em._load_grayscale(a), em._load_grayscale(c)) < 0.01
 
 
 def test_get_mosaic_workers_respeita_env_e_valida_faixa(monkeypatch):
@@ -111,7 +114,7 @@ def test_detect_scene_changes_decodifica_cada_quadro_uma_unica_vez_e_mantem_pont
         frame_paths.append(p)
 
     expected = [
-        (times[k], em._frame_difference(frame_paths[k - 1], frame_paths[k]))
+        (times[k], em._grayscale_difference(em._load_grayscale(frame_paths[k - 1]), em._load_grayscale(frame_paths[k])))
         for k in range(1, len(times))
     ]
 
@@ -120,7 +123,7 @@ def test_detect_scene_changes_decodifica_cada_quadro_uma_unica_vez_e_mantem_pont
     def fake_extract(video_path, batch_ts, batch_dir, width, height):
         start = cursor["idx"]
         cursor["idx"] += len(batch_ts)
-        return frame_paths[start:start + len(batch_ts)], True
+        return frame_paths[start : start + len(batch_ts)], True
 
     open_calls = []
     orig_open = em.Image.open
@@ -153,12 +156,12 @@ def test_detect_scene_changes_com_quadro_ausente_no_meio_mantem_pontuacao_exata(
 
     times = [em.SCENE_SAMPLE_STEP * (i + 1) for i in range(7)]
     expected = [
-        (times[k], em._frame_difference(raw_frames[k - 1], raw_frames[k]))
+        (times[k], em._grayscale_difference(em._load_grayscale(raw_frames[k - 1]), em._load_grayscale(raw_frames[k])))
         for k in range(1, len(times))
         if raw_frames[k] is not None and raw_frames[k - 1] is not None
     ]
 
-    monkeypatch.setattr(em, "extract_frames", lambda vp, ts, bd, w, h: (raw_frames[:len(ts)], True))
+    monkeypatch.setattr(em, "extract_frames", lambda vp, ts, bd, w, h: (raw_frames[: len(ts)], True))
     open_calls = []
     orig_open = em.Image.open
 

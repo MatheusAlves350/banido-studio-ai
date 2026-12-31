@@ -3,6 +3,7 @@
 Analogia: um cardápio com cinco pratos da mesma receita não dá escolha. Aqui os cinco títulos
 têm sabores diferentes, e dá para pedir "mais curto" ou "outro tom" para um prato só.
 """
+
 import re
 from typing import Any
 from collections.abc import Callable
@@ -27,17 +28,18 @@ TITLE_SYSTEM = (
 def build_title_request(ai_data: dict[str, Any], current_title: str, mode: str, style: str = "") -> str:
     game = str(ai_data.get("main_game") or "Jogo").strip()
     summary = str(ai_data.get("session_summary") or "").strip()
-    chapters = ", ".join(
-        str(c.get("title", "")) for c in (ai_data.get("chapters") or [])[:10] if isinstance(c, dict)
-    )
+    chapters = ", ".join(str(c.get("title", "")) for c in (ai_data.get("chapters") or [])[:10] if isinstance(c, dict))
     base = (
         f"Jogo principal: {game}\nResumo da sessão: {summary}\nCapítulos: {chapters}\n"
         f"Título atual: {current_title}\n"
-        f"Regra: começar com \"{game} - \" (nome do jogo e hífen), sem colchetes, no máximo {YT_TITLE_MAX} caracteres.\n"
+        f'Regra: começar com "{game} - " (nome do jogo e hífen), sem colchetes, no máximo {YT_TITLE_MAX} caracteres.\n'
     )
     if mode == "shorter":
-        return base + f"Pedido: reescreva o título atual mais curto (até {SHORT_TARGET} caracteres), mantendo a graça e a ideia."
-    tone = f" O tom atual é \"{style}\"; escolha um tom diferente." if style else ""
+        return (
+            base
+            + f"Pedido: reescreva o título atual mais curto (até {SHORT_TARGET} caracteres), mantendo a graça e a ideia."
+        )
+    tone = f' O tom atual é "{style}"; escolha um tom diferente.' if style else ""
     return base + "Pedido: escreva um título novo, com outro tom e outra ideia do mesmo vídeo." + tone
 
 
@@ -83,8 +85,10 @@ def make_generator(engine: str, api_key: str, model: str) -> Callable[[str, str,
     """Gerador de texto do provedor escolhido (None para Claude Web, que é manual)."""
     if engine == "gemini":
         from app.ai.gemini import generate_text_gemini
+
         return lambda system, user, temp: generate_text_gemini(api_key, model, system, user, temp)
     if engine == "nvidia":
         from app.ai.nvidia import generate_text_nvidia
+
         return lambda system, user, temp: generate_text_nvidia(api_key, model, system, user, temp)
     return None

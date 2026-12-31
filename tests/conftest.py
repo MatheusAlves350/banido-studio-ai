@@ -1,4 +1,5 @@
 """Configuração global da suíte pytest."""
+
 import atexit
 import os
 import shutil

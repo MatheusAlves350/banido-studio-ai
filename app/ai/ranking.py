@@ -3,12 +3,13 @@
 Analogia: escolher o melhor lance juntando a opinião do narrador (a IA) com o barulho da torcida
 (risada, caos de vozes, Soundpad). Um dos dois sozinho engana.
 """
+
 import os
 from typing import Any
 
 DEFAULT_WEIGHT_AI = 60
 DEFAULT_WEIGHT_TELEMETRY = 40
-NO_PEAK_PENALTY = 5     # penalidade leve (em pontos) quando não há pico de hype no trecho
+NO_PEAK_PENALTY = 5  # penalidade leve (em pontos) quando não há pico de hype no trecho
 HYPE_PEAK = 75
 ENV_WEIGHT_AI = "BANIDO_HIGHLIGHT_WEIGHT_AI"
 ENV_WEIGHT_TEL = "BANIDO_HIGHLIGHT_WEIGHT_TELEMETRY"
@@ -65,5 +66,7 @@ def rank_highlights(ai_data: dict[str, Any]) -> list[str]:
         h["score_ai"] = ai_score
         h["score_hype"] = tel
         h["score"] = final
-        log.append(f"[DESTAQUES] \"{h.get('title', 'Melhor momento')}\": nota {final} (IA {ai_score}, risada/caos {tel}).")
+        log.append(
+            f'[DESTAQUES] "{h.get("title", "Melhor momento")}": nota {final} (IA {ai_score}, risada/caos {tel}).'
+        )
     return log

@@ -5,6 +5,7 @@ classificador, extração de embeddings) são lidos sempre por `vb.`.
 As etapas de agrupamento de desconhecidos, sobreposição, resgate de falas curtas e seleção
 de amostras ficam em `app/voice_bank_refinement.py`.
 """
+
 import gc
 import time
 from pathlib import Path
@@ -124,7 +125,10 @@ def _extract_discord_embeddings(
         return parts[0] if len(parts) == 1 else np.concatenate(parts)
 
     total_discord = len(discord_indices)
-    print(f"[VOZES] Analisando timbres vocais em {total_discord} falas do Discord (GPU mini-batch, janela ótima 8s)...", flush=True)
+    print(
+        f"[VOZES] Analisando timbres vocais em {total_discord} falas do Discord (GPU mini-batch, janela ótima 8s)...",
+        flush=True,
+    )
 
     extracted_embs: dict[int, np.ndarray] = {}
     sub_embs_raw: dict[int, np.ndarray] = {}
@@ -154,10 +158,15 @@ def _extract_discord_embeddings(
         if force_log or (now_t - last_log_t) >= 2.5:
             last_log_t = now_t
             pct = processed_count / max(1, total_discord)
-            print(f"[VOZES] Processando timbres do Discord: {processed_count}/{total_discord} ({pct*100:.0f}%) | {len(extracted_embs)} embeddings...", flush=True)
+            print(
+                f"[VOZES] Processando timbres do Discord: {processed_count}/{total_discord} ({pct * 100:.0f}%) | {len(extracted_embs)} embeddings...",
+                flush=True,
+            )
             if progress_callback:
                 current_pct = 0.80 + (pct * 0.06)
-                progress_callback(f"Identificando timbres dos amigos no Discord [{processed_count}/{total_discord}]...", current_pct)
+                progress_callback(
+                    f"Identificando timbres dos amigos no Discord [{processed_count}/{total_discord}]...", current_pct
+                )
 
     min_rec_samples = int(sr * MIN_RECOGNITION_SEC)
     for idx in discord_indices:
@@ -351,49 +360,88 @@ def cluster_and_identify_speakers(
     known_bank = _build_known_bank(known_profiles, classifier)
 
     host_low = HOST_SPEAKER_NAME.strip().lower()
-    discord_indices = [
-        idx for idx, s in enumerate(segments)
-        if str(s.get("speaker") or "").strip().lower() != host_low
-    ]
+    discord_indices = [idx for idx, s in enumerate(segments) if str(s.get("speaker") or "").strip().lower() != host_low]
 
     extracted_embs, seg_sub_embs, min_sub_sim = _extract_discord_embeddings(
-        discord_wav_path, segments, discord_indices, classifier,
-        progress_callback=progress_callback, chunk_timeline=chunk_timeline,
+        discord_wav_path,
+        segments,
+        discord_indices,
+        classifier,
+        progress_callback=progress_callback,
+        chunk_timeline=chunk_timeline,
     )
     noisy_windows = _build_noisy_windows(hype_scores)
 
     # 1. Calibração de sessão + classificação contra o Banco de Vozes
     session_profiles = _calibrate_session_profiles(
-        segments, discord_indices, extracted_embs, min_sub_sim, noisy_windows, known_bank,
+        segments,
+        discord_indices,
+        extracted_embs,
+        min_sub_sim,
+        noisy_windows,
+        known_bank,
     )
     multi_speaker_indices = _detect_known_multi_speaker(seg_sub_embs, known_bank, session_profiles)
     unmatched_indices, matched_by_name, max_sim_by_friend = _classify_against_known_bank(
-        segments, discord_indices, extracted_embs, multi_speaker_indices, noisy_windows, known_bank, session_profiles,
+        segments,
+        discord_indices,
+        extracted_embs,
+        multi_speaker_indices,
+        noisy_windows,
+        known_bank,
+        session_profiles,
     )
 
     # 2. Agrupamento por timbre das falas ainda não identificadas
     centroid_tags, cluster_to_known = _cluster_unmatched_segments(
-        segments, unmatched_indices, multi_speaker_indices, extracted_embs, min_sub_sim,
-        noisy_windows, known_bank, session_profiles, matched_by_name,
+        segments,
+        unmatched_indices,
+        multi_speaker_indices,
+        extracted_embs,
+        min_sub_sim,
+        noisy_windows,
+        known_bank,
+        session_profiles,
+        matched_by_name,
     )
 
     # 3. Detecção real de múltiplas vozes falando juntas ("Vários")
     _detect_and_mark_overlaps(
-        segments, discord_indices, extracted_embs, seg_sub_embs, min_sub_sim,
-        noisy_windows, known_bank, session_profiles, matched_by_name,
-        centroid_tags, cluster_to_known, multi_speaker_indices,
+        segments,
+        discord_indices,
+        extracted_embs,
+        seg_sub_embs,
+        min_sub_sim,
+        noisy_windows,
+        known_bank,
+        session_profiles,
+        matched_by_name,
+        centroid_tags,
+        cluster_to_known,
+        multi_speaker_indices,
     )
 
     # 4. Resgate de continuidade para interjeições curtas (< 0.90s)
     generic_skip = {host_low, "discord", MULTI_SPEAKER_LABEL.lower(), "vários", "varios"}
     _rescue_short_interjections(
-        segments, discord_indices, extracted_embs, noisy_windows,
-        known_bank, session_profiles, centroid_tags, generic_skip,
+        segments,
+        discord_indices,
+        extracted_embs,
+        noisy_windows,
+        known_bank,
+        session_profiles,
+        centroid_tags,
+        generic_skip,
     )
 
     # 5. Melhor amostra limpa de cada locutor para o painel "Quem é quem" + resumo
     speaker_samples = _collect_speaker_samples(
-        segments, discord_indices, min_sub_sim, noisy_windows,
-        known_bank, max_sim_by_friend, generic_skip,
+        segments,
+        discord_indices,
+        min_sub_sim,
+        noisy_windows,
+        known_bank,
+        max_sim_by_friend,
+        generic_skip,
     )
     return segments, speaker_samples

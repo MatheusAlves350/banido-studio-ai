@@ -11,7 +11,7 @@ Abra **Configurações do Windows > Aplicativos > Aplicativos instalados**, proc
 Dê dois cliques em `Desinstalar_Banido_Studio.bat`. Ele está dentro da pasta extraída do ZIP e também na pasta `codigo\` da instalação (por padrão `%LOCALAPPDATA%\BanidoStudio\codigo\`, ou na pasta/disco escolhido na instalação). Ele pergunta:
 
 1. Se deseja remover o programa (S/N). Seus dados são mantidos.
-2. Se deseja apagar **também** os dados. Para isso é preciso digitar a palavra `APAGAR`. Apenas apertar Enter mantém tudo.
+2. Se deseja apagar **também** os dados. Para isso é preciso digitar a palavra `APAGAR`. Apenas apertar Enter mantém tudo. Só são apagadas as pastas que o programa cria (`database`, `obs_recordings`, `models`, `vozes_amigos`, `Cortes`, `temp`, `backups`, `obs_backups`). Se a pasta de dados tiver outros arquivos, ela e esses arquivos ficam.
 
 ## O que nunca é apagado
 
