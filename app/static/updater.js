@@ -4,8 +4,25 @@
 (function () {
     "use strict";
 
-    const state = { info: null, pollTimer: null, reconnectWarnTimer: null, dismissedSha: null };
+    const state = {
+        info: null,
+        pollTimer: null,
+        polling: false,
+        pollInFlight: false,
+        pollErrors: 0,
+        pollToken: 0,
+        reconnectWarnTimer: null,
+        reconnecting: false,
+        reconnectWarnShown: false,
+        loading: false,
+        refreshPromise: null,
+        applying: false,
+        dismissedSha: null,
+    };
     const RECONNECT_WARN_MS = 2 * 60 * 1000;
+    const POLL_INTERVAL_MS = 1500;
+    const MAX_POLL_ERRORS = 5;
+    const PERIODIC_REFRESH_MS = 6 * 60 * 60 * 1000;
 
     function fmtDate(iso) {
         if (!iso) return "";
@@ -29,8 +46,8 @@
     }
 
     function buildDom() {
-        const versionHost = document.getElementById("sidebar-footer-version") || document.querySelector(".sidebar-footer");
-        if (versionHost && !document.getElementById("upd-version-btn")) {
+        const footer = document.querySelector(".sidebar-footer");
+        if (footer && !document.getElementById("upd-version-btn")) {
             const btn = document.createElement("button");
             btn.id = "upd-version-btn";
             btn.className = "upd-version-btn";
@@ -38,7 +55,7 @@
             btn.title = "Ver versão instalada e atualizações";
             btn.innerHTML = `<span class="upd-version-label">Versão</span><span id="upd-version-sha">...</span><span id="upd-version-dot" class="upd-dot" hidden></span>`;
             btn.addEventListener("click", openModal);
-            versionHost.appendChild(btn);
+            footer.appendChild(btn);
         }
 
         const main = document.querySelector(".main-content");
@@ -137,12 +154,51 @@
     }
 
     // ---------- Render ----------
+    function renderLoadingModal() {
+        const localEl = document.getElementById("upd-local");
+        if (localEl) localEl.textContent = "Verificando...";
+        const link = document.getElementById("upd-repo-link");
+        if (link) {
+            link.removeAttribute("href");
+            link.textContent = "Carregando...";
+        }
+        const checkedEl = document.getElementById("upd-checked");
+        if (checkedEl) checkedEl.textContent = "Verificando agora...";
+        const summary = document.getElementById("upd-summary");
+        if (summary) {
+            summary.className = "upd-summary";
+            summary.textContent = "Verificando atualizações disponíveis...";
+        }
+        const commitsWrap = document.getElementById("upd-commits-wrap");
+        if (commitsWrap) commitsWrap.hidden = true;
+        const progWrap = document.getElementById("upd-progress-wrap");
+        if (progWrap) progWrap.hidden = true;
+        const applyBtn = document.getElementById("upd-apply");
+        if (applyBtn) {
+            applyBtn.hidden = true;
+            applyBtn.disabled = true;
+        }
+        const restartBtn = document.getElementById("upd-restart");
+        if (restartBtn) restartBtn.hidden = true;
+        const checkBtn = document.getElementById("upd-check");
+        if (checkBtn) {
+            checkBtn.disabled = true;
+            checkBtn.textContent = "Verificando...";
+        }
+    }
+
     function render() {
         const info = state.info;
-        if (!info) return;
+        const modal = document.getElementById("upd-modal");
+        if (!info) {
+            if (modal?.open) renderLoadingModal();
+            return;
+        }
         const local = info.local || {};
         const apply = info.apply || {};
         const installed = local.mode === "installed";
+        const depsRestart = apply.state === "done" && Boolean(apply.deps_pending_restart) && !apply.installer_started;
+        const reconnecting = Boolean(state.reconnecting) || depsRestart || (apply.state === "done" && Boolean(apply.installer_started));
 
         const shaEl = document.getElementById("upd-version-sha");
         if (shaEl) shaEl.textContent = installed ? `v${local.version}` : (local.mode === "zip" ? "Manual" : (local.sha || "?"));
@@ -155,8 +211,8 @@
             const newest = dismissKey(info);
             let dismissed = state.dismissedSha;
             try { dismissed = dismissed || localStorage.getItem("banido-upd-dismissed"); } catch (_) { /* armazenamento local indisponível */ }
-            const show = info.update_available && apply.state !== "done" && newest !== dismissed;
-            const shouldHide = !show && apply.state !== "done";
+            const show = info.update_available && apply.state !== "done" && !reconnecting && newest !== dismissed;
+            const shouldHide = !show && apply.state !== "done" && !reconnecting;
             if (shouldHide) {
                 if (typeof removeOrHideWithFocus === "function") {
                     removeOrHideWithFocus(banner, {
@@ -172,19 +228,21 @@
                 banner.hidden = false;
             }
             const detail = document.getElementById("upd-banner-detail");
-            if (apply.state === "done" && apply.installer_started) {
+            if (reconnecting) {
                 banner.hidden = false;
-                banner.querySelector("strong").textContent = "Atualizando...";
-                detail.textContent = "O instalador foi aberto. Este painel vai reabrir sozinho quando terminar; não feche a janela do instalador.";
-            } else if (apply.state === "done" && apply.deps_pending_restart) {
-                banner.hidden = false;
-                banner.querySelector("strong").textContent = "Atualizando dependências...";
-                detail.textContent = "O servidor vai fechar para instalar os novos componentes e reabrir este painel sozinho em alguns minutos.";
+                const titleEl = banner.querySelector("strong");
+                if (titleEl) titleEl.textContent = depsRestart ? "Atualizando dependências..." : "Atualizando...";
+                if (detail && !state.reconnectWarnShown) {
+                    detail.textContent = depsRestart
+                        ? "O servidor vai fechar para instalar os novos componentes e reabrir este painel sozinho em alguns minutos."
+                        : "O instalador foi aberto. Este painel vai reabrir sozinho quando terminar; não feche a janela do instalador.";
+                }
             } else if (apply.state === "done") {
                 banner.hidden = false;
-                banner.querySelector("strong").textContent = "Atualização baixada.";
-                detail.textContent = "Reinicie o Banido Studio para começar a usar a nova versão.";
-            } else if (show) {
+                const titleEl = banner.querySelector("strong");
+                if (titleEl) titleEl.textContent = "Atualização baixada.";
+                if (detail) detail.textContent = "Reinicie o Banido Studio para começar a usar a nova versão.";
+            } else if (show && detail) {
                 detail.textContent = installed
                     ? `Versão ${info.latest_version || ""} pronta para instalar.`
                     : `${plural(info.behind, "melhoria", "melhorias")} desde a sua versão.`;
@@ -192,7 +250,6 @@
         }
 
         // Modal
-        const modal = document.getElementById("upd-modal");
         if (!modal || !modal.open) return;
         document.getElementById("upd-local").textContent = installed
             ? `Versão ${local.version} (instalada pelo instalador)`
@@ -248,28 +305,96 @@
         logEl.textContent = (apply.log || []).join("\n");
         logEl.scrollTop = logEl.scrollHeight;
 
-        const busy = apply.state === "running" || Boolean(state.applying);
-        document.getElementById("upd-apply").hidden = !(info.update_available && info.can_apply) || apply.state === "done";
-        document.getElementById("upd-apply").disabled = busy;
-        document.getElementById("upd-apply").textContent = busy ? "Atualizando..." : "Atualizar agora";
-        document.getElementById("upd-restart").hidden =
-            apply.state !== "done" || !!apply.installer_started || !!apply.deps_pending_restart;
-        document.getElementById("upd-check").disabled = busy;
+        const busy = apply.state === "running" || Boolean(state.applying) || reconnecting;
+        const applyBtn = document.getElementById("upd-apply");
+        applyBtn.hidden = !(info.update_available && info.can_apply) || apply.state === "done" || reconnecting;
+        applyBtn.disabled = busy;
+        applyBtn.textContent = busy ? "Atualizando..." : "Atualizar agora";
+        document.getElementById("upd-restart").hidden = apply.state !== "done" || reconnecting;
+        const checkBtn = document.getElementById("upd-check");
+        checkBtn.disabled = busy || Boolean(state.loading);
+        checkBtn.textContent = state.loading ? "Verificando..." : "Verificar agora";
     }
 
     // ---------- Ações ----------
-    async function refresh(force) {
-        const btn = document.getElementById("upd-check");
-        if (force && btn) { btn.disabled = true; btn.textContent = "Verificando..."; }
-        try {
-            state.info = force ? await apiJson("/api/update/check", "POST") : await apiJson("/api/update/status");
-            if (state.info.apply && state.info.apply.state === "running" && !state.pollTimer) pollProgress();
-        } catch (e) {
-            state.info = { ...(state.info || {}), error: `Não foi possível verificar: ${formatApiError(e)}` };
-        } finally {
-            if (force && btn) { btn.disabled = false; btn.textContent = "Verificar agora"; }
+    function isNetworkError(err) {
+        if (!err) return false;
+        if (err.isNetworkError === true) return true;
+        if (typeof err.status === "number" && err.status > 0) return false;
+        if (err.status === 0) return true;
+        const msg = typeof err.message === "string" ? err.message : "";
+        return err.name === "TypeError" || /failed to fetch|networkerror|load failed|fetch failed|network request failed/i.test(msg);
+    }
+
+    function stopPollProgress() {
+        state.polling = false;
+        state.pollToken += 1;
+        if (state.pollTimer !== null) {
+            clearTimeout(state.pollTimer);
+            state.pollTimer = null;
         }
+    }
+
+    function startInstallerReconnect(feedbackMsg = "", isDepsRestart = false) {
+        if (state.reconnecting) return;
+        state.reconnecting = true;
+        state.reconnectWarnShown = false;
+        stopPollProgress();
         render();
+        if (feedbackMsg) {
+            setUpdFeedback(feedbackMsg, "info");
+        }
+        clearTimeout(state.reconnectWarnTimer);
+        state.reconnectWarnTimer = setTimeout(() => {
+            state.reconnectWarnShown = true;
+            const warnMsg = isDepsRestart
+                ? "A instalação das dependências está demorando mais que o normal. Confira a janela do programa ou o arquivo pip_update.log na pasta de logs se o servidor não voltar."
+                : "A atualização está demorando mais que o normal. Se o instalador tiver fechado ou exibido erro, consulte instalacao.log na pasta do Banido Studio (geralmente %LOCALAPPDATA%\\BanidoStudio\\instalacao.log) e reabra o programa pelo atalho da Área de Trabalho.";
+            const detail = document.getElementById("upd-banner-detail");
+            if (detail) detail.textContent = warnMsg;
+            setUpdFeedback(warnMsg, "warn");
+        }, RECONNECT_WARN_MS);
+        // O servidor vai fechar; o instalador reabre o painel. Espera até 15 min (downloads grandes).
+        waitForServerAndReload(15 * 60 * 1000, () => {
+            clearTimeout(state.reconnectWarnTimer);
+            state.reconnectWarnTimer = null;
+            state.reconnecting = false;
+            state.reconnectWarnShown = false;
+            setUpdFeedback(
+                isDepsRestart
+                    ? "O servidor não voltou a tempo após atualizar as dependências. Verifique a janela do programa ou pip_update.log na pasta de logs e abra o Banido Studio novamente."
+                    : "O servidor não voltou a tempo. Consulte instalacao.log na pasta do Banido Studio e abra o programa de novo pelo atalho da Área de Trabalho.",
+                "error",
+            );
+            render();
+        });
+    }
+
+    async function refresh(force) {
+        if (state.reconnecting) return;
+        if (state.refreshPromise) return state.refreshPromise;
+        state.loading = true;
+        render();
+        const run = (async () => {
+            try {
+                state.info = force ? await apiJson("/api/update/check", "POST") : await apiJson("/api/update/status");
+                if (state.info.apply && state.info.apply.state === "done" && state.info.apply.installer_started) {
+                    startInstallerReconnect();
+                } else if (state.info.apply && state.info.apply.state === "done" && state.info.apply.deps_pending_restart) {
+                    startInstallerReconnect("", true);
+                } else if (state.info.apply && state.info.apply.state === "running" && !state.polling) {
+                    pollProgress();
+                }
+            } catch (e) {
+                state.info = { ...(state.info || {}), error: `Não foi possível verificar: ${formatApiError(e)}` };
+            } finally {
+                state.loading = false;
+                state.refreshPromise = null;
+                render();
+            }
+        })();
+        state.refreshPromise = run;
+        return run;
     }
 
     function setUpdFeedback(msg, kind = "error") {
@@ -277,12 +402,13 @@
             showInlineFeedback("upd-feedback", msg, kind);
         }
         if (msg && !document.getElementById("upd-modal")?.open && typeof showToast === "function") {
-            showToast(msg, { kind: kind === "warn" ? "warn" : "error", persistent: true });
+            const toastKind = kind === "warn" || kind === "info" || kind === "ok" ? kind : "error";
+            showToast(msg, { kind: toastKind, persistent: true });
         }
     }
 
     async function applyUpdate() {
-        if (state.applying) return;
+        if (state.applying || state.reconnecting) return;
         setUpdFeedback("");
         const installed = state.info && state.info.local && state.info.local.mode === "installed";
         const msg = installed
@@ -309,65 +435,75 @@
         }
     }
 
-    function pollProgress() {
-        clearInterval(state.pollTimer);
-        let errors = 0;
-        let inFlight = false;
-        const MAX_ERRORS = 5;
-        state.pollTimer = setInterval(async () => {
-            if (inFlight) return;
-            inFlight = true;
-            try {
-                const apply = await apiJson("/api/update/progress");
-                errors = 0;
-                state.info.apply = apply;
-                if (apply.state !== "running") {
-                    clearInterval(state.pollTimer);
-                    state.pollTimer = null;
-                    if (apply.state === "done" && (apply.installer_started || apply.deps_pending_restart)) {
-                        // O servidor vai fechar e voltar sozinho (instalador ou atualização de dependências pelo inicializador).
-                        const isDepsRestart = Boolean(apply.deps_pending_restart && !apply.installer_started);
-                        render();
-                        clearTimeout(state.reconnectWarnTimer);
-                        state.reconnectWarnTimer = setTimeout(() => {
-                            const warnMsg = isDepsRestart
-                                ? "A instalação das dependências está demorando mais que o normal. Confira a janela do programa ou o arquivo pip_update.log na pasta de logs se o servidor não voltar."
-                                : "A atualização está demorando mais que o normal. Se o instalador tiver fechado ou exibido erro, consulte instalacao.log na pasta do Banido Studio (geralmente %LOCALAPPDATA%\\BanidoStudio\\instalacao.log) e reabra o programa pelo atalho da Área de Trabalho.";
-                            const detail = document.getElementById("upd-banner-detail");
-                            if (detail) detail.textContent = warnMsg;
-                            setUpdFeedback(warnMsg, "warn");
-                        }, RECONNECT_WARN_MS);
-                        waitForServerAndReload(15 * 60 * 1000, () => {
-                            clearTimeout(state.reconnectWarnTimer);
-                            state.reconnectWarnTimer = null;
-                            setUpdFeedback(
-                                isDepsRestart
-                                    ? "O servidor não voltou a tempo após atualizar as dependências. Verifique a janela do programa ou pip_update.log na pasta de logs e abra o Banido Studio novamente."
-                                    : "O servidor não voltou a tempo. Consulte instalacao.log na pasta do Banido Studio e abra o programa de novo pelo atalho da Área de Trabalho.",
-                                "error",
-                            );
-                        });
-                        return;
-                    }
-                    await refresh(false);
-                    if (apply.state === "error") setUpdFeedback(`A atualização falhou: ${apply.error || "veja o andamento"}`, "error");
+    function schedulePollProgress(delayMs = POLL_INTERVAL_MS) {
+        if (!state.polling || state.reconnecting) return;
+        if (state.pollTimer !== null) {
+            clearTimeout(state.pollTimer);
+            state.pollTimer = null;
+        }
+        const token = state.pollToken;
+        state.pollTimer = setTimeout(() => {
+            state.pollTimer = null;
+            runPollProgressTick(token);
+        }, delayMs);
+    }
+
+    async function runPollProgressTick(token) {
+        if (!state.polling || state.reconnecting || state.pollInFlight || token !== state.pollToken) return;
+        state.pollInFlight = true;
+        try {
+            const apply = await apiJson("/api/update/progress");
+            if (!state.polling || token !== state.pollToken) return;
+            state.pollErrors = 0;
+            state.info = { ...(state.info || {}), apply };
+            if (apply.state !== "running") {
+                stopPollProgress();
+                if (apply.state === "done" && (apply.installer_started || apply.deps_pending_restart)) {
+                    // O servidor vai fechar e voltar sozinho (instalador ou dependências pelo inicializador).
+                    startInstallerReconnect("", Boolean(apply.deps_pending_restart && !apply.installer_started));
+                    return;
                 }
-                render();
-            } catch (e) {
-                errors += 1;
-                if (errors >= MAX_ERRORS) {
-                    clearInterval(state.pollTimer);
-                    state.pollTimer = null;
-                    setUpdFeedback(`Não foi possível acompanhar o andamento: ${formatApiError(e)}`, "error");
-                    const applyBtn = document.getElementById("upd-apply");
-                    if (applyBtn) { applyBtn.disabled = false; applyBtn.textContent = "Atualizar agora"; }
-                    const checkBtn = document.getElementById("upd-check");
-                    if (checkBtn) checkBtn.disabled = false;
-                }
-            } finally {
-                inFlight = false;
+                await refresh(false);
+                if (apply.state === "error") setUpdFeedback(`A atualização falhou: ${apply.error || "veja o andamento"}`, "error");
+                return;
             }
-        }, 1500);
+            render();
+            schedulePollProgress(POLL_INTERVAL_MS);
+        } catch (e) {
+            if (!state.polling || token !== state.pollToken) return;
+            state.pollErrors += 1;
+            if (state.pollErrors >= MAX_POLL_ERRORS) {
+                stopPollProgress();
+                const installed = state.info?.local?.mode === "installed";
+                if (installed && isNetworkError(e)) {
+                    startInstallerReconnect("O servidor foi fechado para concluir a atualização. Aguardando o instalador reabrir o Banido Studio...");
+                    return;
+                }
+                setUpdFeedback(`Não foi possível acompanhar o andamento: ${formatApiError(e)}`, "error");
+                const applyBtn = document.getElementById("upd-apply");
+                if (applyBtn) { applyBtn.disabled = false; applyBtn.textContent = "Atualizar agora"; }
+                const checkBtn = document.getElementById("upd-check");
+                if (checkBtn) checkBtn.disabled = false;
+                return;
+            }
+            schedulePollProgress(POLL_INTERVAL_MS);
+        } finally {
+            state.pollInFlight = false;
+        }
+    }
+
+    function pollProgress() {
+        if (state.reconnecting) return;
+        stopPollProgress();
+        state.polling = true;
+        state.pollErrors = 0;
+        schedulePollProgress(POLL_INTERVAL_MS);
+    }
+
+    function schedulePeriodicRefresh() {
+        setTimeout(() => {
+            refresh(false).finally(schedulePeriodicRefresh);
+        }, PERIODIC_REFRESH_MS);
     }
 
     async function restartServer() {
@@ -389,11 +525,23 @@
         }
     }
 
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && state.polling && !state.reconnecting && !state.pollInFlight) {
+            if (state.pollTimer !== null) {
+                clearTimeout(state.pollTimer);
+                state.pollTimer = null;
+            }
+            runPollProgressTick(state.pollToken);
+        }
+    });
+
     document.addEventListener("DOMContentLoaded", () => {
         buildDom();
         // Primeira verificação um pouco depois do carregamento, para não competir com a lista de vídeos
-        setTimeout(() => refresh(false), 2500);
+        setTimeout(() => {
+            if (!state.info && !state.loading) refresh(false);
+        }, 2500);
         // Revalida a cada 6 h com a página aberta (o servidor ainda mantém cache de 10 min)
-        setInterval(() => refresh(false), 6 * 60 * 60 * 1000);
+        schedulePeriodicRefresh();
     });
 })();

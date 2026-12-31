@@ -43,6 +43,7 @@ CHECK_CACHE_SEC = 600  # evita ir à rede a cada recarga da página
 RESTART_EXIT_CODE = 3  # os launchers reiniciam o servidor quando recebem este código
 UPDATE_EXIT_CODE = 4  # o launcher fecha a janela sem pause para o instalador concluir a atualização
 UPDATE_DEPS_EXIT_CODE = 5  # o launcher instala requirements.txt com o servidor fechado e reinicia
+INSTALLER_EXIT_DELAY_SEC = 6.0  # margem para o polling do navegador ler installer_started antes da saída
 
 _FIELD_SEP = "\x1f"
 _state_lock = threading.Lock()
@@ -464,7 +465,7 @@ def _run_apply_installer(root: Path | None = None):
         # O servidor precisa fechar para liberar os arquivos; o instalador reabre o painel ao terminar.
         return (
             {"needs_restart": False, "installer_started": True},
-            lambda: schedule_restart(delay_sec=2.5, code=UPDATE_EXIT_CODE),
+            lambda: schedule_restart(delay_sec=INSTALLER_EXIT_DELAY_SEC, code=UPDATE_EXIT_CODE),
         )
 
     _run_apply_lifecycle(root, _step)
