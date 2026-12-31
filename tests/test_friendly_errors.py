@@ -31,7 +31,10 @@ EXEMPLOS = {
     "resposta_ia_invalida": "Resposta vazia recebida da IA.",
     "erro_obs": "Não consegui ler a configuração do OBS: JSONDecodeError",
     "erro_banco_vozes": "Erro ao recalcular banco de vozes: subprocess exited with code 1",
+    "falha_mkvpropedit": "mkvpropedit falhou: Error: The file could not be opened",
     "falha_ffmpeg": "FFmpeg falhou ao extrair faixas (código 1): Invalid data",
+    "seletor_pastas": "Seletor de pastas retornou código 1.",
+    "falha_gravacao_arquivo": "Não foi possível salvar o glossário: Read-only file system",
     "worker_caiu": "Processo worker encerrou abruptamente (código 3221226505). Verifique o log.",
     "interrompido": "Processamento anterior interrompido (checkpoint em disco preservado). Clique em Processar para retomar.",
     "cancelado": "Cancelado pelo usuário",
@@ -281,8 +284,24 @@ def test_explain_cobre_ffprobe_ausente_e_falha() -> None:
         "ffprobe falhou (código 1): Invalid data found",
         "Falha ao inspecionar MKV com ffprobe: timeout",
         "ffprobe exited with code 1",
+        "[matroska,webm @ 0x7f] Invalid data found when processing input",
+        "Conversion failed!",
     ):
         info = explain(msg)
         assert info["code"] == "falha_ffmpeg", msg
         assert info["known"] is True
         assert info["what"] and info["todo"]
+
+
+def test_explain_cobre_seletor_pastas_mkvpropedit_e_gravacao() -> None:
+    info_picker = explain("Seletor de pastas retornou código 1: COMError")
+    assert info_picker["code"] == "seletor_pastas"
+    assert info_picker["known"] is True
+
+    info_mkv = explain("mkvpropedit falhou: Error: The file could not be opened")
+    assert info_mkv["code"] == "falha_mkvpropedit"
+    assert info_mkv["known"] is True
+
+    info_ro = explain("OSError: [Errno 30] Read-only file system")
+    assert info_ro["code"] == "falha_gravacao_arquivo"
+    assert info_ro["known"] is True

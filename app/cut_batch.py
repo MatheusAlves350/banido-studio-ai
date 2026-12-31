@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from app import friendly_errors
 from app.config import CLIPS_DIR
 from app.disk_space import free_bytes
 from app.lossless_media import export_lossless_highlight, inspect_mkv_audio_norm
@@ -180,12 +181,35 @@ def _run(job: dict[str, Any], mkv_path: Path, options: dict[str, Any], busy_chec
                     source_info=source_info,
                 )
             except Exception as e:
-                res = {"success": False, "error": str(e)}
+                detail, info = friendly_errors.format_friendly_error(e, fallback_code="falha_ffmpeg")
+                print(f"[CUT_BATCH] Erro ao exportar corte: {info['technical']}", flush=True)
+                res = {"success": False, "error": detail, "error_info": info}
             if res.get("success"):
                 item["status"] = "done"
                 item["result"] = {k: res.get(k) for k in ("filename", "clip_path", "duration", "verification")}
             else:
-                item["status"], item["error"] = "error", str(res.get("error") or "Erro ao exportar corte")
+                raw_err = str(res.get("error") or "Erro ao exportar corte")
+                res_info = res.get("error_info")
+                if isinstance(res_info, dict):
+                    item["status"] = "error"
+                    item["error"] = raw_err
+                    item["error_info"] = res_info
+                else:
+                    explained = friendly_errors.explain(raw_err)
+                    if explained["known"] or friendly_errors.RAW_EXCEPTION_DETAIL_RE.search(raw_err):
+                        item["status"] = "error"
+                        item["error"] = f"{explained['what']} {explained['todo']}".strip()
+                        item["error_info"] = explained
+                        print(f"[CUT_BATCH] Erro ao exportar corte: {explained['technical']}", flush=True)
+                    else:
+                        item["status"] = "error"
+                        item["error"] = raw_err
+                        item["error_info"] = {
+                            **explained,
+                            "what": raw_err,
+                            "todo": "Tente novamente.",
+                            "report": False,
+                        }
     finally:
         with _LOCK:
             job["state"] = "cancelled" if job["cancel"] else "done"

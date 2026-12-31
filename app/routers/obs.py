@@ -3,7 +3,7 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from app import obs_panel
+from app import api_errors, obs_panel
 
 router = APIRouter()
 
@@ -28,7 +28,12 @@ def obs_state():
     try:
         return obs_panel.read_state()
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Não consegui ler a configuração do OBS: {e}")
+        raise api_errors.api_error(
+            500,
+            e,
+            fallback_code="erro_obs",
+            log_label="obs_state",
+        )
 
 
 @router.post("/api/obs/preview")
