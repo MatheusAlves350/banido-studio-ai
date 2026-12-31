@@ -519,3 +519,361 @@ console.log(JSON.stringify({
     assert fallback["startFocusCalls"] == 1
     assert fallback["activeId"] == "manual-cut-start"
     assert fallback["toastStillPresent"] is False
+
+
+def test_modulos_frontend_usam_helpers_centralizados_de_blob_e_download():
+    modulos = [
+        "js/transcript.js",
+        "js/highlights.js",
+        "js/speakers.js",
+        "diagnostics.js",
+        "backup.js",
+    ]
+    proibidos = [
+        (r"\.blob\s*\(", "chamada direta a .blob()"),
+        (r"URL\.createObjectURL\s*\(", "chamada direta a URL.createObjectURL()"),
+        (r"URL\.revokeObjectURL\s*\(", "chamada direta a URL.revokeObjectURL()"),
+        (r'document\.createElement\(\s*["\']a["\']\s*\)', "criação manual de âncora <a>"),
+        (r"\bfunction\s+_parseDownloadFilename\b", "cópia local de _parseDownloadFilename"),
+    ]
+    ocorrencias = []
+    for rel in modulos:
+        texto = (ESTATICOS / rel).read_text(encoding="utf-8")
+        for padrao, descricao in proibidos:
+            for match in re.finditer(padrao, texto):
+                linha = texto.count("\n", 0, match.start()) + 1
+                ocorrencias.append(f"{rel}:{linha} contém {descricao}")
+    assert not ocorrencias, "Duplicação de Blob/download encontrada:\n" + "\n".join(ocorrencias)
+
+
+def test_blob_e_download_helpers_centralizados_em_node():
+    api_js = (ESTATICOS / "js" / "api.js").read_text(encoding="utf-8")
+    state_js = (ESTATICOS / "js" / "state.js").read_text(encoding="utf-8")
+    utils_js = (ESTATICOS / "js" / "utils.js").read_text(encoding="utf-8")
+    transcript_js = (ESTATICOS / "js" / "transcript.js").read_text(encoding="utf-8")
+    speakers_js = (ESTATICOS / "js" / "speakers.js").read_text(encoding="utf-8")
+    diagnostics_js = (ESTATICOS / "diagnostics.js").read_text(encoding="utf-8")
+
+    harness = r"""
+const scheduledTimers = [];
+let nextTimerId = 1;
+global.setTimeout = (fn, ms) => {
+    const id = nextTimerId++;
+    scheduledTimers.push({ id, fn, ms });
+    return id;
+};
+global.clearTimeout = () => {};
+global.setInterval = () => 1;
+global.clearInterval = () => {};
+
+const createdUrls = [];
+const revokedUrls = [];
+let nextBlobUrlId = 1;
+global.URL = {
+    createObjectURL: (blob) => {
+        const u = `blob:mock-${nextBlobUrlId++}`;
+        createdUrls.push({ url: u, blob });
+        return u;
+    },
+    revokeObjectURL: (url) => {
+        revokedUrls.push(url);
+    },
+};
+
+class MockBlob {
+    constructor(parts = [], opts = {}) {
+        this.parts = parts;
+        this.type = opts.type || "";
+    }
+}
+global.Blob = MockBlob;
+global.Headers = class MockHeaders {
+    constructor(init = {}) {
+        this._map = new Map();
+        for (const [k, v] of Object.entries(init || {})) {
+            this._map.set(k.toLowerCase(), String(v));
+        }
+    }
+    has(k) { return this._map.has(String(k).toLowerCase()); }
+    set(k, v) { this._map.set(String(k).toLowerCase(), String(v)); }
+    get(k) { return this._map.get(String(k).toLowerCase()) ?? null; }
+    forEach(cb) { this._map.forEach((v, k) => cb(v, k)); }
+};
+global.Audio = class MockAudio {
+    constructor() {
+        this.src = "";
+        this.paused = true;
+        this.currentTime = 0;
+        this.onended = null;
+    }
+    pause() { this.paused = true; }
+    async play() { this.paused = false; }
+};
+
+const byId = new Map();
+const createdAnchors = [];
+
+class MockEl {
+    constructor(tag, id = "") {
+        this.tagName = String(tag || "div").toUpperCase();
+        this.id = id;
+        this.className = "";
+        this._classes = new Set();
+        this.textContent = "";
+        this.innerHTML = "";
+        this.value = "";
+        this.href = "";
+        this.download = "";
+        this.disabled = false;
+        this.hidden = false;
+        this.checked = false;
+        this.src = "";
+        this.currentTime = 0;
+        this.paused = true;
+        this.style = {};
+        this.dataset = {};
+        this.attributes = {};
+        this.children = [];
+        this.parentElement = null;
+        this.listeners = {};
+        this.clicked = 0;
+        this.removed = false;
+        this.classList = {
+            add: (...cls) => { cls.forEach(c => this._classes.add(c)); this.className = Array.from(this._classes).join(" "); },
+            remove: (...cls) => { cls.forEach(c => this._classes.delete(c)); this.className = Array.from(this._classes).join(" "); },
+            contains: (c) => this._classes.has(c),
+            toggle: (c, force) => {
+                const on = force === undefined ? !this._classes.has(c) : Boolean(force);
+                if (on) this._classes.add(c); else this._classes.delete(c);
+                this.className = Array.from(this._classes).join(" ");
+            },
+        };
+        if (id) byId.set(id, this);
+    }
+    appendChild(child) {
+        child.parentElement = this;
+        this.children.push(child);
+        if (child.id) byId.set(child.id, child);
+        return child;
+    }
+    remove() {
+        this.removed = true;
+        if (this.parentElement) {
+            this.parentElement.children = this.parentElement.children.filter(c => c !== this);
+            this.parentElement = null;
+        }
+    }
+    addEventListener(type, fn) {
+        if (!this.listeners[type]) this.listeners[type] = [];
+        this.listeners[type].push(fn);
+    }
+    async click() {
+        this.clicked++;
+        for (const fn of this.listeners["click"] || []) {
+            await fn({ type: "click", target: this, preventDefault() {} });
+        }
+    }
+    setAttribute(k, v) { this.attributes[k] = String(v); }
+    getAttribute(k) { return Object.hasOwn(this.attributes, k) ? this.attributes[k] : null; }
+    pause() { this.paused = true; }
+    async play() { this.paused = false; }
+}
+
+const body = new MockEl("body");
+const docListeners = {};
+let diagModalCreated = false;
+const preboundDiagIds = [
+    "diag-close",
+    "diag-strip-transcripts",
+    "diag-redact-filenames",
+    "diag-copy-btn",
+    "diag-download-btn",
+    "diag-zip-btn",
+    "diag-github-btn",
+    "diag-report-text",
+    "diag-feedback",
+];
+for (const id of preboundDiagIds) new MockEl("button", id);
+byId.get("diag-zip-btn").textContent = "Gerar relatório de problema (.zip)";
+
+new MockEl("div", "voice-cleanup-feedback");
+new MockEl("button", "btn-download-srt").textContent = "Baixar .srt";
+new MockEl("button", "btn-download-txt").textContent = "Baixar .txt";
+new MockEl("div", "transcript-audio-bar");
+new MockEl("audio", "transcript-audio-el");
+new MockEl("span", "transcript-audio-label");
+
+global.document = {
+    body,
+    hidden: false,
+    getElementById: (id) => {
+        if (id === "diag-modal" && !diagModalCreated) return null;
+        return byId.get(id) || null;
+    },
+    createElement: (tag) => {
+        const el = new MockEl(tag);
+        if (String(tag).toLowerCase() === "dialog") {
+            diagModalCreated = true;
+        }
+        if (String(tag).toLowerCase() === "a") {
+            createdAnchors.push(el);
+        }
+        return el;
+    },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: (type, fn) => {
+        if (!docListeners[type]) docListeners[type] = [];
+        docListeners[type].push(fn);
+    },
+};
+
+let nextFetchHandler = async () => ({
+    ok: true,
+    status: 200,
+    headers: new Headers(),
+    blob: async () => new MockBlob(["ok"]),
+    json: async () => ({}),
+});
+
+global.window = {
+    fetch: (input, init) => nextFetchHandler(input, init),
+    matchMedia: () => ({ matches: false }),
+};
+global.fetch = (input, init) => global.window.fetch(input, init);
+
+const toasts = [];
+global.showToast = (message, opts) => {
+    toasts.push({ message, opts });
+};
+"""
+
+    runner = r"""
+(async () => {
+    // Dispara apenas o listener do diagnostics.js (último registrado em DOMContentLoaded)
+    const domListeners = docListeners["DOMContentLoaded"] || [];
+    domListeners[domListeners.length - 1]();
+
+    // 1) playVoiceBankSample: erro HTTP estruturado com error_info (sem detail) via apiErrorFromResponse
+    nextFetchHandler = async () => ({
+        ok: false,
+        status: 503,
+        headers: new Headers(),
+        json: async () => ({
+            error_info: {
+                what: "Banco de vozes ocupado.",
+                todo: "Aguarde e tente novamente.",
+            },
+        }),
+    });
+    const sampleBtn = new MockEl("button");
+    sampleBtn.textContent = "Ouvir";
+    await playVoiceBankSample("Amigo", "amostra.wav", sampleBtn);
+    const voiceBankError = {
+        feedback: byId.get("voice-cleanup-feedback").textContent,
+        btnText: sampleBtn.textContent,
+        btnDisabled: sampleBtn.disabled,
+    };
+
+    // 2) downloadTranscriptFile: erro HTTP estruturado com error_info (sem detail) via apiErrorFromResponse
+    activeVideoId = "vid-1";
+    nextFetchHandler = async () => ({
+        ok: false,
+        status: 409,
+        headers: new Headers(),
+        json: async () => ({
+            error_info: {
+                what: "Legenda ainda em processamento.",
+                todo: "Espere concluir antes de baixar.",
+            },
+        }),
+    });
+    await downloadTranscriptFile("srt");
+    const transcriptErrorToast = toasts[toasts.length - 1]?.message || "";
+
+    // 3) downloadZip: Content-Disposition UTF-8 + download via âncora + revogação agendada
+    nextFetchHandler = async () => ({
+        ok: true,
+        status: 200,
+        headers: new Headers({
+            "Content-Disposition": "attachment; filename=\"fallback.zip\"; filename*=UTF-8''relat%C3%B3rio%20a%C3%A7%C3%A3o.zip",
+        }),
+        blob: async () => new MockBlob(["zip-bytes"], { type: "application/zip" }),
+    });
+    await byId.get("diag-zip-btn").click();
+    const zipAnchor = createdAnchors[createdAnchors.length - 1];
+    const zipRevokeTimer = scheduledTimers[scheduledTimers.length - 1];
+    zipRevokeTimer.fn();
+    const downloadZipResult = {
+        filename: zipAnchor?.download || "",
+        clicked: zipAnchor?.clicked || 0,
+        removed: Boolean(zipAnchor?.removed),
+        revokeDelayMs: zipRevokeTimer?.ms || 0,
+        revoked: revokedUrls.includes(zipAnchor?.href),
+    };
+
+    // 4) playTranscriptSegment: guarda de concorrência impede criar/registrar ObjectURL ao trocar de vídeo
+    const urlsBeforeStale = createdUrls.length;
+    const previewCountBeforeStale = activePreviewUrls.length;
+    activeVideoId = "vid-1";
+    activeSegments = [{ start: 10, end: 14, speaker: "Host", text: "Teste" }];
+    let resolvePendingFetch;
+    nextFetchHandler = () => new Promise((resolve) => {
+        resolvePendingFetch = resolve;
+    });
+    const pendingPlay = playTranscriptSegment(0);
+    activeVideoId = "vid-2";
+    resolvePendingFetch({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        blob: async () => new MockBlob(["audio-stale"]),
+    });
+    await pendingPlay;
+    const staleGuard = {
+        createdUrlDelta: createdUrls.length - urlsBeforeStale,
+        activePreviewDelta: activePreviewUrls.length - previewCountBeforeStale,
+    };
+
+    console.log(JSON.stringify({
+        voiceBankError,
+        transcriptErrorToast,
+        downloadZipResult,
+        staleGuard,
+    }));
+})().catch((err) => {
+    console.error(err);
+    process.exit(1);
+});
+"""
+
+    res = subprocess.run(
+        ["node"],
+        input="\n".join([harness, api_js, state_js, utils_js, transcript_js, speakers_js, diagnostics_js, runner]),
+        encoding="utf-8",
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, f"Node falhou (exit {res.returncode}):\n{res.stderr}"
+    data = json.loads(res.stdout)
+
+    assert data["voiceBankError"] == {
+        "feedback": "Não foi possível reproduzir a amostra: Banco de vozes ocupado. Aguarde e tente novamente.",
+        "btnText": "Ouvir",
+        "btnDisabled": False,
+    }
+    assert (
+        data["transcriptErrorToast"]
+        == "Não foi possível baixar a legenda: Legenda ainda em processamento. Espere concluir antes de baixar."
+    )
+    assert data["downloadZipResult"] == {
+        "filename": "relatório ação.zip",
+        "clicked": 1,
+        "removed": True,
+        "revokeDelayMs": 1000,
+        "revoked": True,
+    }
+    assert data["staleGuard"] == {
+        "createdUrlDelta": 0,
+        "activePreviewDelta": 0,
+    }
