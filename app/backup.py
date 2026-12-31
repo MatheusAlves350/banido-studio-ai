@@ -139,7 +139,11 @@ def _voice_files() -> list[Path]:
     root = config.VOICE_BANK_DIR
     if not root.exists():
         return []
-    return sorted(p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in ALLOWED_VOICE_SUFFIXES)
+    return sorted(
+        p
+        for p in root.rglob("*")
+        if p.is_file() and _safe_member(VOICES_PREFIX + p.relative_to(root).as_posix()) is not None
+    )
 
 
 def create_backup(prefix: str = MANUAL_PREFIX, folder: Path | None = None) -> Path:
