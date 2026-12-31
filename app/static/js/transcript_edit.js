@@ -5,6 +5,10 @@
 let transcriptEdits = {};
 let lastTranscriptBatchId = null;
 let isTranscriptBatchBusy = false;
+let transcriptBatchRequestSeq = 0;
+
+const TRANSCRIPT_REPLACE_ALL_LABEL = "Substituir tudo";
+const TRANSCRIPT_UNDO_BATCH_LABEL = "Desfazer último lote";
 
 function syncTranscriptFeedbackStrip() {
     const strip = document.getElementById("transcript-feedback-strip");
@@ -24,8 +28,18 @@ function syncTranscriptFeedbackStrip() {
 }
 
 function resetTranscriptReplaceState() {
+    transcriptBatchRequestSeq++;
     lastTranscriptBatchId = null;
     isTranscriptBatchBusy = false;
+    const replaceBtn = document.getElementById("btn-transcript-replace-all");
+    if (replaceBtn) {
+        replaceBtn.textContent = TRANSCRIPT_REPLACE_ALL_LABEL;
+    }
+    const undoBtn = document.getElementById("btn-transcript-undo-batch");
+    if (undoBtn) {
+        undoBtn.disabled = false;
+        undoBtn.textContent = TRANSCRIPT_UNDO_BATCH_LABEL;
+    }
     syncTranscriptFeedbackStrip();
 }
 
@@ -106,7 +120,7 @@ async function executeTranscriptReplaceAll() {
     }
 
     const btn = document.getElementById("btn-transcript-replace-all");
-    const origLabel = btn ? btn.textContent : "Substituir tudo";
+    const reqSeq = ++transcriptBatchRequestSeq;
     isTranscriptBatchBusy = true;
     if (btn) {
         btn.disabled = true;
@@ -125,7 +139,7 @@ async function executeTranscriptReplaceAll() {
                 overlap_only: overlapOnly,
             },
         });
-        if (reqVideoId !== activeVideoId) return;
+        if (reqSeq !== transcriptBatchRequestSeq || reqVideoId !== activeVideoId) return;
 
         const segCount = Number(data.replaced_segments) || 0;
         const occCount = Number(data.replaced_occurrences) || 0;
@@ -153,16 +167,18 @@ async function executeTranscriptReplaceAll() {
             });
         }
     } catch (err) {
-        if (reqVideoId === activeVideoId && typeof showToast === "function") {
+        if (reqSeq === transcriptBatchRequestSeq && reqVideoId === activeVideoId && typeof showToast === "function") {
             showToast("Não foi possível substituir na legenda: " + formatApiError(err), { kind: "error" });
         }
     } finally {
-        isTranscriptBatchBusy = false;
-        if (btn) {
-            btn.textContent = origLabel;
-        }
-        if (typeof renderTranscriptResults === "function") {
-            renderTranscriptResults();
+        if (reqSeq === transcriptBatchRequestSeq) {
+            isTranscriptBatchBusy = false;
+            if (btn) {
+                btn.textContent = TRANSCRIPT_REPLACE_ALL_LABEL;
+            }
+            if (typeof renderTranscriptResults === "function") {
+                renderTranscriptResults();
+            }
         }
     }
 }
@@ -174,7 +190,7 @@ async function undoLastTranscriptBatch(toastEl = null) {
 
     const batchId = lastTranscriptBatchId;
     const undoBtn = document.getElementById("btn-transcript-undo-batch");
-    const origLabel = undoBtn ? undoBtn.textContent : "Desfazer último lote";
+    const reqSeq = ++transcriptBatchRequestSeq;
     isTranscriptBatchBusy = true;
     if (undoBtn) {
         undoBtn.disabled = true;
@@ -186,7 +202,7 @@ async function undoLastTranscriptBatch(toastEl = null) {
             method: "POST",
             body: { batch_id: batchId },
         });
-        if (reqVideoId !== activeVideoId) return;
+        if (reqSeq !== transcriptBatchRequestSeq || reqVideoId !== activeVideoId) return;
 
         lastTranscriptBatchId = null;
         _applyTranscriptBatchResponse(reqVideoId, data);
@@ -203,16 +219,18 @@ async function undoLastTranscriptBatch(toastEl = null) {
             showToast(`Lote desfeito: ${restored} ${segLabel}.`, { kind: "ok" });
         }
     } catch (err) {
-        if (reqVideoId === activeVideoId && typeof showToast === "function") {
+        if (reqSeq === transcriptBatchRequestSeq && reqVideoId === activeVideoId && typeof showToast === "function") {
             showToast("Não foi possível desfazer o lote: " + formatApiError(err), { kind: "error" });
         }
     } finally {
-        isTranscriptBatchBusy = false;
-        if (undoBtn) {
-            undoBtn.disabled = false;
-            undoBtn.textContent = origLabel;
+        if (reqSeq === transcriptBatchRequestSeq) {
+            isTranscriptBatchBusy = false;
+            if (undoBtn) {
+                undoBtn.disabled = false;
+                undoBtn.textContent = TRANSCRIPT_UNDO_BATCH_LABEL;
+            }
+            syncTranscriptFeedbackStrip();
         }
-        syncTranscriptFeedbackStrip();
     }
 }
 
