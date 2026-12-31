@@ -16,6 +16,7 @@ from app.ai.youtube import build_chapters_text
 from app.lossless_media import rename_mkv_and_srt, export_lossless_highlight, embed_chapters_into_mkv
 from app.clip_preview import build_preview_proxy, clamp_window
 from app.voice_bank import extract_highlight_preview_wav
+from app.win_fs import WINDOWS_MAX_PATH_LEN, safe_write_text_windows
 from app.worker_control import (
     _ensure_not_busy,
 )
@@ -365,8 +366,20 @@ def export_chapters_txt(video_id: int):
     mkv_path = security.resolve_contained_path(video.get("file_path"), config.OBS_RECORDINGS_DIR)
     if mkv_path is None:
         raise HTTPException(status_code=400, detail="Caminho do vídeo fora da pasta de gravações permitida.")
+    chapters_suffix = " - capitulos.txt"
+    parent_len = len(str(mkv_path.parent).rstrip("\\/"))
+    max_stem_len = WINDOWS_MAX_PATH_LEN - parent_len - 1 - len(chapters_suffix)
+    if max_stem_len < 1:
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                f"Caminho da pasta muito longo ({parent_len} caracteres; limite do Windows: {WINDOWS_MAX_PATH_LEN}). "
+                "Mova a gravação para uma pasta com nome mais curto e tente novamente."
+            ),
+        )
+    safe_stem = mkv_path.stem[:max_stem_len].rstrip(" .-") or mkv_path.stem[:max_stem_len] or "capitulos"[:max_stem_len]
     out_path = security.resolve_contained_path(
-        mkv_path.with_name(f"{mkv_path.stem} - capitulos.txt"),
+        mkv_path.with_name(f"{safe_stem}{chapters_suffix}"),
         config.OBS_RECORDINGS_DIR,
     )
     if out_path is None:
@@ -374,7 +387,7 @@ def export_chapters_txt(video_id: int):
             status_code=400, detail="Caminho do arquivo de capítulos fora da pasta de gravações permitida."
         )
     try:
-        out_path.write_text(text + "\n", encoding="utf-8")
+        safe_write_text_windows(out_path, text + "\n", encoding="utf-8")
     except OSError as e:
         raise HTTPException(status_code=500, detail=f"Não foi possível salvar o arquivo de capítulos: {e}")
     return {"success": True, "path": str(out_path), "filename": out_path.name, "count": count, "warning": warning}

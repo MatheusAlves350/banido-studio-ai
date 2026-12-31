@@ -23,6 +23,8 @@ from app.audio_pipeline import (
 )
 from app.timecode import format_seconds_to_hhmmss, parse_timestamp_to_seconds
 from app.win_fs import (
+    WINDOWS_MAX_PATH_LEN,
+    build_short_temp_path,
     is_windows_lock_error,
     safe_rename_windows,
     safe_replace_windows,
@@ -32,7 +34,6 @@ from app.win_subproc import run_silent
 
 # Limite seguro de caminho no Windows (< 260 caracteres) com margem para sufixos temporários
 # (ex.: ".<stem>.strip_backup_tmp.mkv", ".<stem>.audio_norm_tmp.mkv") e colisão " (99)".
-WINDOWS_MAX_PATH_LEN = 259
 _MAX_TEMP_SUFFIX_RESERVE = len(".") + len(".strip_backup_tmp.mkv") + len(" (99)")
 
 
@@ -534,7 +535,7 @@ def export_lossless_highlight(
         }
     except subprocess.TimeoutExpired:
         try:
-            output_clip_path.unlink(missing_ok=True)
+            safe_unlink_windows(output_clip_path, missing_ok=True)
         except Exception:
             pass
         return {"success": False, "error": f"FFmpeg excedeu o tempo limite ({export_timeout}s) ao exportar o corte."}
@@ -754,7 +755,10 @@ def embed_chapters_into_mkv(
         meta_path = tmp_dir / "chapters.ffmeta"
         meta_path.write_text("\n".join(meta_lines) + "\n", encoding="utf-8")
 
-        temp_mkv = mkv_path.with_name(f".{mkv_path.stem}.chapters_tmp.mkv")
+        try:
+            temp_mkv = build_short_temp_path(mkv_path, "chapters", "_tmp.mkv")
+        except OSError as e:
+            return {"success": False, "error": str(e)}
         cmd = [
             "ffmpeg",
             "-y",
@@ -776,7 +780,7 @@ def embed_chapters_into_mkv(
         try:
             ff_res = run_silent(cmd, capture_output=True, timeout=embed_timeout)
         except subprocess.TimeoutExpired:
-            temp_mkv.unlink(missing_ok=True)
+            safe_unlink_windows(temp_mkv, missing_ok=True)
             return {
                 "success": False,
                 "error": f"FFmpeg excedeu o tempo limite ({embed_timeout}s) ao embutir capítulos. Original preservado.",
@@ -878,7 +882,10 @@ def prepare_single_pass_norm(mkv_path: Path) -> dict[str, Any]:
             ),
         }
 
-    temp_mkv = mkv_path.with_name(f".{mkv_path.stem}.audio_norm_tmp.mkv")
+    try:
+        temp_mkv = build_short_temp_path(mkv_path, "audio_norm", "_tmp.mkv")
+    except OSError as e:
+        return {"should_run": False, "already_normalized": False, "error": str(e)}
     return {
         "should_run": True,
         "already_normalized": False,
@@ -1115,8 +1122,11 @@ def normalize_mkv_audio_lossless(
             "message": f"Áudio já normalizado ({info['norm_tag']}).",
         }
 
-    temp_mkv = mkv_path.with_name(f".{mkv_path.stem}.audio_norm_tmp.mkv")
-    stderr_log = mkv_path.with_name(f".{mkv_path.stem}.audio_norm_err.log")
+    try:
+        temp_mkv = build_short_temp_path(mkv_path, "audio_norm", "_tmp.mkv")
+        stderr_log = build_short_temp_path(mkv_path, "audio_norm_err", ".log")
+    except OSError as e:
+        return {"success": False, "error": str(e)}
 
     # Retomada sem reexecutar FFmpeg: se já existir temp_mkv validado de tentativa anterior bloqueada
     if temp_mkv.exists() and not force:
@@ -1343,7 +1353,10 @@ def remove_original_mix_backup(mkv_path: Path) -> dict[str, Any]:
     if orig_audio <= 1:
         return {"success": False, "error": "Não é possível remover a única faixa de áudio do vídeo."}
 
-    temp_mkv = mkv_path.with_name(f".{mkv_path.stem}.strip_backup_tmp.mkv")
+    try:
+        temp_mkv = build_short_temp_path(mkv_path, "strip_backup", "_tmp.mkv")
+    except OSError as e:
+        return {"success": False, "error": str(e)}
 
     # Retomada sem reexecutar FFmpeg: se já existir temp_mkv validado de tentativa anterior bloqueada
     if temp_mkv.exists():
