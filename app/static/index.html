@@ -574,6 +574,7 @@
                                         <h3>Procurar na legenda</h3>
                                         <div class="transcript-badge-group">
                                             <span class="tag-badge" id="transcript-count-badge">0 falas</span>
+                                            <span class="tag-badge is-warn" id="transcript-issues-badge" hidden></span>
                                             <span class="tag-badge tag-overlap" id="transcript-overlap-badge" hidden></span>
                                         </div>
                                     </div>
@@ -595,6 +596,23 @@
                                             <input type="checkbox" id="transcript-overlap-only">
                                             <span>Só sobrepostas</span>
                                         </label>
+                                        <label class="check-row transcript-issues-filter" for="transcript-issues-only">
+                                            <input type="checkbox" id="transcript-issues-only">
+                                            <span>Só com problemas</span>
+                                        </label>
+                                        <label class="sr-only" for="transcript-issue-category">Filtrar por tipo de aviso</label>
+                                        <select id="transcript-issue-category" aria-label="Filtrar por tipo de aviso">
+                                            <option value="">Todos os avisos</option>
+                                            <option value="cps_high">Leitura rápida (&gt;20 car/s)</option>
+                                            <option value="line_too_long">Linha longa (&gt;42 car)</option>
+                                            <option value="too_short">Duração curta (&lt;0,8 s)</option>
+                                            <option value="too_long">Duração longa (&gt;7,0 s)</option>
+                                            <option value="time_overlap">Tempo sobreposto</option>
+                                        </select>
+                                        <div class="transcript-issue-nav" role="group" aria-label="Navegar entre avisos">
+                                            <button type="button" id="btn-transcript-prev-issue" class="btn-secondary btn-sm" title="Ir para o aviso anterior (Shift+F8)" disabled>Anterior</button>
+                                            <button type="button" id="btn-transcript-next-issue" class="btn-secondary btn-sm" title="Ir para o próximo aviso (F8)" disabled>Próximo <kbd class="transcript-kbd">F8</kbd></button>
+                                        </div>
                                         <button type="button" id="btn-toggle-transcript-replace" class="btn-secondary btn-sm" aria-pressed="false" aria-expanded="false" aria-controls="transcript-replace-row">Substituir</button>
                                         <span id="transcript-match-count" class="field-hint transcript-match-count" role="status" aria-atomic="true"></span>
                                     </div>
@@ -896,6 +914,7 @@
     <script src="/static/js/events.js?v=20261228"></script>
     <script src="/static/js/status.js?v=20261228"></script>
     <script src="/static/js/videos.js?v=20261228"></script>
+    <script src="/static/js/transcript_checks.js?v=20261228"></script>
     <script src="/static/js/transcript.js?v=20261228"></script>
     <script src="/static/js/transcript_edit.js?v=20261228"></script>
     <script src="/static/js/speakers.js?v=20261228"></script>

@@ -267,14 +267,26 @@ function startTranscriptEdit(row, seg, idx) {
         <div class="transcript-edit-top">
             <span class="chapter-ts">${ts}</span>
             <select class="transcript-edit-speaker" aria-label="Locutor da fala"></select>
+            <span class="tag-badge transcript-edit-index" data-role="edit-index"></span>
         </div>
         <textarea aria-label="Texto da fala"></textarea>
-        <div class="transcript-edit-actions">
-            <button type="button" class="btn-primary btn-sm" data-act="save">Salvar</button>
-            <button type="button" class="btn-secondary btn-sm" data-act="cancel">Cancelar</button>
-            ${edit ? '<button type="button" class="btn-secondary btn-sm" data-act="undo">Voltar ao original</button>' : ""}
+        <div class="transcript-edit-footer">
+            <div class="transcript-edit-metrics" data-role="live-metrics">
+                <span class="transcript-metric-text" data-role="metric-summary"></span>
+                <span class="tag-badge transcript-metric-cps" data-role="metric-cps"></span>
+                <span class="transcript-metric-extra" data-role="metric-extra"></span>
+            </div>
+            <div class="transcript-edit-actions">
+                <button type="button" class="btn-primary btn-sm" data-act="save">Salvar</button>
+                <button type="button" class="btn-secondary btn-sm" data-act="cancel">Cancelar</button>
+                ${edit ? '<button type="button" class="btn-secondary btn-sm" data-act="undo">Voltar ao original</button>' : ""}
+            </div>
         </div>
         <small class="field-hint" data-role="msg"></small>`;
+    const editIdxEl = box.querySelector("[data-role=edit-index]");
+    if (editIdxEl) {
+        editIdxEl.textContent = `Editando fala #${idx + 1}`;
+    }
     const speakerSelect = box.querySelector(".transcript-edit-speaker");
     if (speakerSelect) {
         const speakerOptions = getTranscriptSpeakerOptions(currentSpeaker);
@@ -289,6 +301,69 @@ function startTranscriptEdit(row, seg, idx) {
     const area = box.querySelector("textarea");
     area.value = seg.text || "";
     const msg = box.querySelector("[data-role=msg]");
+    const metricSummaryEl = box.querySelector("[data-role=metric-summary]");
+    const metricCpsEl = box.querySelector("[data-role=metric-cps]");
+    const metricExtraEl = box.querySelector("[data-role=metric-extra]");
+
+    const updateLiveMetrics = () => {
+        if (!metricSummaryEl || !metricCpsEl) return;
+        const draftSpeaker = speakerSelect && speakerSelect.value ? speakerSelect.value : currentSpeaker;
+        const draftSeg = Object.assign({}, seg, {
+            text: area.value,
+            speaker: draftSpeaker,
+        });
+        if (draftSpeaker.toLowerCase() !== "vários" && draftSpeaker.toLowerCase() !== "varios") {
+            draftSeg.multi_speaker = false;
+        }
+        const nextSeg = typeof activeSegments !== "undefined" && Array.isArray(activeSegments) && idx + 1 < activeSegments.length
+            ? activeSegments[idx + 1]
+            : null;
+        let metrics;
+        if (typeof evaluateTranscriptSegmentIssues === "function") {
+            metrics = evaluateTranscriptSegmentIssues(draftSeg, nextSeg);
+        } else {
+            const startNum = Number(draftSeg.start) || 0;
+            const endNum = Number(draftSeg.end) || startNum;
+            const dur = Math.max(0, endNum - startNum);
+            const chars = `[${draftSpeaker}]: ${String(area.value || "").trim()}`.length;
+            const cps = dur > 0 ? Math.round((chars / dur) * 10) / 10 : null;
+            metrics = { issues: cps !== null && cps > 20 ? ["cps_high"] : [], duration: Math.round(dur * 1000) / 1000, chars, maxLineChars: chars, cps };
+        }
+
+        const durStr = Number(metrics.duration || 0).toFixed(1).replace(".", ",");
+        const charWord = metrics.chars === 1 ? "caractere" : "caracteres";
+        metricSummaryEl.textContent = `Duração ${durStr} s • ${metrics.chars} ${charWord}`;
+
+        const cpsHigh = metrics.issues.includes("cps_high");
+        if (typeof metrics.cps === "number" && Number.isFinite(metrics.cps)) {
+            const cpsStr = metrics.cps.toFixed(1).replace(".", ",");
+            metricCpsEl.textContent = cpsHigh ? `${cpsStr} car/s (acima do ideal)` : `${cpsStr} car/s (ideal)`;
+        } else {
+            metricCpsEl.textContent = cpsHigh ? "duração 0 s (acima do ideal)" : "0,0 car/s (ideal)";
+        }
+        metricCpsEl.className = `tag-badge transcript-metric-cps${cpsHigh ? " is-warn" : ""}`;
+
+        if (metricExtraEl) {
+            metricExtraEl.replaceChildren();
+            const otherIssues = metrics.issues.filter(code => code !== "cps_high");
+            for (let i = 0; i < otherIssues.length; i++) {
+                const code = otherIssues[i];
+                const pill = document.createElement("span");
+                const severityCls = code === "time_overlap" ? "is-error" : "is-warn";
+                pill.className = `tag-badge ${severityCls} transcript-issue-badge`;
+                pill.textContent = typeof formatTranscriptIssueBadgeText === "function"
+                    ? formatTranscriptIssueBadgeText(code, metrics)
+                    : code;
+                metricExtraEl.appendChild(pill);
+            }
+        }
+    };
+
+    area.addEventListener("input", updateLiveMetrics);
+    if (speakerSelect) {
+        speakerSelect.addEventListener("change", updateLiveMetrics);
+    }
+    updateLiveMetrics();
 
     textBox.style.display = "none";
     actions.style.display = "none";
