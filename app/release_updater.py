@@ -253,14 +253,30 @@ def download_installer(
     return dest
 
 
-def launch_installer(exe: Path, server_pid: int | None = None) -> None:
+def resolve_install_dir(root: Path | None = None) -> Path | None:
+    """Devolve a pasta raiz da instalação (<InstallDir>) quando o código roda em <InstallDir>/codigo."""
+    code_root = (root or PROJECT_ROOT).resolve()
+    if code_root.name.lower() != "codigo":
+        return None
+    parent = code_root.parent
+    if parent == parent.parent:
+        return None
+    return parent
+
+
+def launch_installer(exe: Path, server_pid: int | None = None, install_dir: Path | None = None) -> None:
     """Abre o instalador em modo silencioso (mostra só o progresso); /ATUALIZACAO=1 reabre o painel ao final."""
     pid = os.getpid() if server_pid is None else int(server_pid)
     flags = 0
     if os.name == "nt":
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    args = [str(exe), "/SILENT", "/NORESTART", "/ATUALIZACAO=1", f"/SERVERPID={pid}"]
+    if install_dir is not None:
+        dir_str = str(install_dir).rstrip("\\/")
+        if dir_str:
+            args.append(f"/DIR={dir_str}")
     subprocess.Popen(
-        [str(exe), "/SILENT", "/NORESTART", "/ATUALIZACAO=1", f"/SERVERPID={pid}"],
+        args,
         creationflags=flags,
         close_fds=True,
     )

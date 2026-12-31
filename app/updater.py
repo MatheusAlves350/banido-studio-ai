@@ -458,7 +458,8 @@ def _run_apply_installer(root: Path | None = None):
                 "Abrindo o instalador de atualização. Este painel vai fechar e reabrir sozinho quando terminar (alguns minutos).",
                 log_fh,
             )
-            release_updater.launch_installer(exe)
+            install_dir = release_updater.resolve_install_dir(root)
+            release_updater.launch_installer(exe, install_dir=install_dir)
 
         # O servidor precisa fechar para liberar os arquivos; o instalador reabre o painel ao terminar.
         return (
