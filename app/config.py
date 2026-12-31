@@ -123,6 +123,48 @@ WHISPER_LANGUAGE: str | None = None if _raw_lang.lower() in ("auto", "none", "")
 # Diretórios principais (portáveis por padrão, configuráveis via .env ou variáveis de ambiente)
 BASE_DIR = _resolve_env_path("BANIDO_BASE_DIR", PROJECT_ROOT / "data")
 OBS_RECORDINGS_DIR = _resolve_env_path("BANIDO_OBS_DIR", BASE_DIR / "obs_recordings")
+SUPPORTED_VIDEO_EXTENSIONS: tuple[str, ...] = (".mkv", ".mp4", ".mov", ".ts")
+_TEMP_VIDEO_SUFFIX_STEMS: tuple[str, ...] = (".audio_norm_tmp", ".chapters_tmp", ".strip_backup_tmp")
+
+
+def is_temp_video_filename(filename: str) -> bool:
+    """Identifica arquivos de vídeo ocultos ou temporários gerados por remux, capítulos ou normalização."""
+    name = filename.lower()
+    suffix = Path(name).suffix
+    if suffix not in SUPPORTED_VIDEO_EXTENSIONS:
+        return False
+    stem = name[: -len(suffix)]
+    if name.startswith(".") and stem.endswith("_tmp"):
+        return True
+    return stem.endswith(_TEMP_VIDEO_SUFFIX_STEMS)
+
+
+def iter_supported_video_files(root_dir: Path) -> list[Path]:
+    """Varre recursivamente root_dir por vídeos suportados, ignorando arquivos/pastas ocultas e temporários."""
+    if not root_dir.exists():
+        return []
+    found: list[Path] = []
+    try:
+        candidates = root_dir.rglob("*")
+    except OSError:
+        return []
+    for path in candidates:
+        try:
+            if not path.is_file():
+                continue
+            rel = path.relative_to(root_dir)
+        except (OSError, ValueError):
+            continue
+        if any(part.startswith(".") for part in rel.parts):
+            continue
+        if path.suffix.lower() not in SUPPORTED_VIDEO_EXTENSIONS:
+            continue
+        if is_temp_video_filename(path.name):
+            continue
+        found.append(path)
+    return found
+
+
 MODELS_DIR = _resolve_env_path("BANIDO_MODELS_DIR", BASE_DIR / "models")
 VOICE_BANK_DIR = _resolve_env_path("BANIDO_VOICE_BANK_DIR", BASE_DIR / "vozes_amigos")
 CLIPS_DIR = _resolve_env_path("BANIDO_CLIPS_DIR", BASE_DIR / "Cortes")

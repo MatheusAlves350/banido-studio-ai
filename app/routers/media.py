@@ -50,9 +50,15 @@ def rename_video(video_id: int, req: RenameRequest):
     if not res["success"]:
         raise HTTPException(status_code=500, detail=res["error"])
 
+    new_path_obj = Path(res["new_path"])
+    try:
+        new_rel_filename = new_path_obj.resolve().relative_to(config.OBS_RECORDINGS_DIR.resolve()).as_posix()
+    except ValueError:
+        new_rel_filename = res["new_name"]
+
     update_video_paths_after_rename(
         video_id=video_id,
-        new_filename=res["new_name"],
+        new_filename=new_rel_filename,
         new_file_path=res["new_path"],
         new_srt_path=res.get("srt_path"),
         chosen_title=req.title,
