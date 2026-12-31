@@ -686,3 +686,267 @@ def test_backup_rejeita_indice_adulterado_com_nome_da_allowlist(ambiente, tmp_pa
         bk.verify_backup(mal_zip)
     with pytest.raises(bk.BackupError, match="índice inesperado"):
         bk.restore_backup(mal_zip)
+
+
+def test_restore_nao_chama_unlink_nos_arquivos_do_sqlite_ativo(ambiente, monkeypatch):
+    from pathlib import Path
+
+    z = bk.create_backup()
+    active_db = ambiente["db"].resolve()
+    protected = {
+        active_db,
+        Path(f"{active_db}-wal"),
+        Path(f"{active_db}-shm"),
+    }
+    unlinked: list[Path] = []
+    orig_unlink = Path.unlink
+
+    def spy_unlink(self, missing_ok=False):
+        unlinked.append(self.resolve())
+        return orig_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", spy_unlink)
+
+    bk.restore_backup(z)
+    assert not (protected & set(unlinked))
+
+    # Mesmo em falha com rollback, não pode chamar unlink() sobre os arquivos do banco ativo
+    unlinked.clear()
+    monkeypatch.setattr(
+        bk, "_migrate_restored_db", lambda: (_ for _ in ()).throw(sqlite3.OperationalError("disk full"))
+    )
+    with pytest.raises(bk.BackupError, match="continuam como estavam"):
+        bk.restore_backup(z)
+    assert not (protected & set(unlinked))
+
+
+def test_restore_conclui_com_leitura_concorrente_em_modo_wal_aberta(ambiente):
+    import threading
+
+    z = bk.create_backup()
+
+    # Altera o banco após o backup para distinguir o estado antigo do restaurado
+    conn = db.get_connection()
+    try:
+        conn.execute("INSERT INTO videos (filename, file_path, size_gb) VALUES ('pos_backup.mkv', 'y', 2.0)")
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Mantém uma conexão leitora em modo WAL com transação aberta durante toda a restauração
+    wal_reader = db.get_connection()
+    try:
+        wal_reader.execute("BEGIN")
+        antes = {r["filename"] for r in wal_reader.execute("SELECT filename FROM videos").fetchall()}
+        assert antes == {"a.mkv", "pos_backup.mkv"}
+
+        # Também simula polling HTTP concorrente lendo o banco continuamente
+        stop_poll = threading.Event()
+        poll_errors: list[Exception] = []
+        poll_counts: list[int] = []
+
+        def poll_loop():
+            while not stop_poll.is_set():
+                try:
+                    vids = db.get_all_videos()
+                    poll_counts.append(len(vids))
+                except Exception as exc:
+                    poll_errors.append(exc)
+                    return
+
+        t = threading.Thread(target=poll_loop, daemon=True)
+        t.start()
+        try:
+            res = bk.restore_backup(z)
+        finally:
+            stop_poll.set()
+            t.join(timeout=5)
+
+        assert res["backup_de_seguranca"].startswith(bk.PRE_RESTORE_PREFIX)
+        assert poll_errors == [], f"Leitura concorrente falhou durante restore_backup: {poll_errors}"
+        assert all(c >= 1 for c in poll_counts), f"Janela de banco vazio detectada no polling: {poll_counts}"
+
+        # Transação aberta ainda vê snapshot consistente; ao iniciar nova transação vê dados restaurados
+        durante_tx = {r["filename"] for r in wal_reader.execute("SELECT filename FROM videos").fetchall()}
+        assert durante_tx == {"a.mkv", "pos_backup.mkv"}
+        wal_reader.commit()
+        depois = {r["filename"] for r in wal_reader.execute("SELECT filename FROM videos").fetchall()}
+        assert depois == {"a.mkv"}
+    finally:
+        wal_reader.close()
+
+
+def test_restore_pausa_banido_fila_durante_operacao_e_retoma_no_finally(ambiente, monkeypatch):
+    import threading
+    import app.queue_manager as qm
+    from app.win_power import WakeHoldController
+
+    z = bk.create_backup()
+    entered_copy = threading.Event()
+    allow_copy_finish = threading.Event()
+    orig_copy = bk._copy_db_online
+
+    def slow_copy(src_path, dst_path):
+        if dst_path == bk.config.DB_PATH:
+            entered_copy.set()
+            assert allow_copy_finish.wait(timeout=5)
+        return orig_copy(src_path, dst_path)
+
+    monkeypatch.setattr(bk, "_copy_db_online", slow_copy)
+
+    restore_result: dict[str, object] = {}
+
+    def run_restore():
+        restore_result["res"] = bk.restore_backup(z)
+
+    t = threading.Thread(target=run_restore)
+    t.start()
+    assert entered_copy.wait(timeout=5)
+
+    try:
+        assert qm.is_scheduler_paused_for_maintenance() is True
+        tick_calls = 0
+
+        def fake_tick():
+            nonlocal tick_calls
+            tick_calls += 1
+            return "idle"
+
+        wake = WakeHoldController()
+        assert qm._scheduler_step(wake, tick_fn=fake_tick) is None
+        assert tick_calls == 0
+        assert qm.tick(active_video_ids=set) == "busy"
+    finally:
+        allow_copy_finish.set()
+        t.join(timeout=5)
+
+    assert "res" in restore_result
+    assert qm.is_scheduler_paused_for_maintenance() is False
+
+    # Após o término da restauração, o agendador volta a executar tick normalmente
+    after_calls = 0
+
+    def fake_tick_after():
+        nonlocal after_calls
+        after_calls += 1
+        return "idle"
+
+    assert qm._scheduler_step(WakeHoldController(), tick_fn=fake_tick_after) == "idle"
+    assert after_calls == 1
+
+    # Mesmo se a restauração falhar, a fila deve retomar no finally
+    monkeypatch.setattr(bk, "_copy_db_online", lambda *_a, **_kw: (_ for _ in ()).throw(PermissionError("WinError 32")))
+    with pytest.raises(bk.BackupError):
+        bk.restore_backup(z)
+    assert qm.is_scheduler_paused_for_maintenance() is False
+
+
+def test_restore_traduz_permission_error_e_operational_error_em_http_tratado(ambiente, monkeypatch):
+    from fastapi.testclient import TestClient
+    import app.main as m
+    import app.routers.backup as rb
+
+    z = bk.create_backup()
+    client = TestClient(m.app)
+    token = re.search(r'<meta name="banido-token" content="([^"]+)">', client.get("/").text).group(1)
+    h = {"X-Banido-Token": token}
+
+    # 1. PermissionError durante a cópia online vira BackupError -> HTTP 400 amigável (não 500)
+    def raise_perm_on_active(src_path, dst_path):
+        if dst_path == bk.config.DB_PATH:
+            raise PermissionError(13, "Arquivo em uso", str(dst_path))
+        return orig_copy(src_path, dst_path)
+
+    orig_copy = bk._copy_db_online
+    monkeypatch.setattr(bk, "_copy_db_online", raise_perm_on_active)
+    resp_perm_inner = client.post("/api/backup/restore", json={"name": z.name}, headers=h)
+    assert resp_perm_inner.status_code in (400, 409)
+    assert "bloqueado" in resp_perm_inner.json()["detail"].lower()
+
+    # 2. PermissionError escapando diretamente de restore_backup vira HTTP 409 tratado em _run
+    monkeypatch.setattr(rb.backup, "restore_backup", lambda _p: (_ for _ in ()).throw(PermissionError("WinError 32")))
+    resp_perm_outer = client.post("/api/backup/restore", json={"name": z.name}, headers=h)
+    assert resp_perm_outer.status_code == 409
+    assert "permissão" in resp_perm_outer.json()["detail"].lower() or "uso" in resp_perm_outer.json()["detail"].lower()
+
+    # 3. sqlite3.OperationalError escapando diretamente vira HTTP 409 tratado em _run
+    monkeypatch.setattr(
+        rb.backup, "restore_backup", lambda _p: (_ for _ in ()).throw(sqlite3.OperationalError("database is locked"))
+    )
+    resp_op = client.post("/api/backup/restore", json={"name": z.name}, headers=h)
+    assert resp_op.status_code == 409
+    assert "bloqueado" in resp_op.json()["detail"].lower() or "ocupado" in resp_op.json()["detail"].lower()
+
+
+def test_auditoria_database_e_queue_manager_fecham_conexoes_mesmo_em_excecao(ambiente, monkeypatch):
+    import ast
+    from pathlib import Path
+    import app.queue_manager as qm
+
+    # Auditoria estática: toda função em app/database.py e app/queue_manager.py que chama get_connection()
+    # deve fechar a conexão em try...finally ou usar managed_connection().
+    for rel_path in ("app/database.py", "app/queue_manager.py"):
+        src = Path(rel_path).read_text(encoding="utf-8")
+        tree = ast.parse(src, filename=rel_path)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.FunctionDef):
+                continue
+            if node.name in ("get_connection", "managed_connection"):
+                continue
+            calls_get_conn = any(
+                isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name) and sub.func.id == "get_connection"
+                for sub in ast.walk(node)
+            )
+            if not calls_get_conn:
+                continue
+            has_finally_close = any(
+                isinstance(sub, ast.Try)
+                and sub.finalbody
+                and any(
+                    isinstance(fnode, ast.Call) and isinstance(fnode.func, ast.Attribute) and fnode.func.attr == "close"
+                    for fnode in ast.walk(ast.Module(body=sub.finalbody, type_ignores=[]))
+                )
+                for sub in ast.walk(node)
+            )
+            assert has_finally_close, f"{rel_path}:{node.name} chama get_connection() sem try...finally close()"
+
+    # Auditoria comportamental: conexão é fechada mesmo quando ocorre exceção na consulta
+    closed_count = 0
+    opened_count = 0
+
+    class FailingConnProxy:
+        def __init__(self, real):
+            self._real = real
+
+        def cursor(self):
+            raise sqlite3.OperationalError("falha simulada")
+
+        def execute(self, *args, **kwargs):
+            raise sqlite3.OperationalError("falha simulada")
+
+        def close(self):
+            nonlocal closed_count
+            closed_count += 1
+            return self._real.close()
+
+    real_get_conn = db.get_connection
+
+    def tracked_get_conn():
+        nonlocal opened_count
+        opened_count += 1
+        return FailingConnProxy(real_get_conn())
+
+    monkeypatch.setattr(db, "get_connection", tracked_get_conn)
+    monkeypatch.setattr(qm, "get_connection", tracked_get_conn)
+
+    for fn in (
+        lambda: db.get_all_videos(),
+        lambda: db.has_video_data(1),
+        lambda: db.get_job_count(),
+        lambda: qm.remove_item(1),
+    ):
+        with pytest.raises(sqlite3.OperationalError):
+            fn()
+
+    assert opened_count == 4
+    assert closed_count == 4
