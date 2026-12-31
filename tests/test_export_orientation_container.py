@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 import app.lossless_media as lm
 import app.routers.media as media
 from app import clip_preview, clip_verify, cut_batch
-from app.audio_pipeline import YOUTUBE_GOLD_FILTER_MULTI
+from app.audio_pipeline import YOUTUBE_GOLD_FILTER_MULTI, YOUTUBE_GOLD_FILTER_SINGLE
 from app.database import get_connection
 from app.main import API_AUTH_TOKEN, app
 
@@ -238,6 +238,150 @@ def test_cmd_9_16_combina_filtro_video_com_youtube_gold_e_crf16(tmp_path, monkey
     assert "0:a:1" in cmd and "0:a:2" in cmd  # MKV preserva todas as faixas mesmo em 9:16
     assert "-movflags" not in cmd
     assert verify_calls == [(3, (1080, 1920))]
+
+
+@pytest.mark.parametrize(
+    (
+        "already_normalized",
+        "boost_discord",
+        "stream_count",
+        "primary_audio_codec",
+        "primary_audio_channels",
+        "keep_all_tracks",
+        "exact_cut",
+        "orientation",
+        "container",
+    ),
+    [
+        # Normalizado, 16:9, MKV, copy puro com todas as faixas
+        (True, True, 3, "aac", 2, True, False, "16_9", "mkv"),
+        # Normalizado, 16:9, MKV, exact_cut=True -> recodifica vídeo (-crf 16) e faixas extras com 192k
+        (True, True, 3, "aac", 2, True, True, "16_9", "mkv"),
+        # Normalizado, 16:9, MP4, áudio AAC estéreo -> copy puro e faixa única com faststart
+        (True, True, 3, "aac", 2, True, False, "16_9", "mp4"),
+        # Normalizado, 16:9, MP4, áudio multicanal -> transcodifica Faixa 1 para AAC estéreo e mantém -c:v copy
+        (True, True, 2, "aac", 6, False, False, "16_9", "mp4"),
+        # Normalizado, 9:16, MKV, keep_all_tracks=True -> vídeo vertical + faixas extras 192k
+        (True, True, 3, "aac", 2, True, False, "9_16", "mkv"),
+        # Não normalizado, boost_discord=False, 16:9, MKV -> sem filtro YouTube Gold, stream copy
+        (False, False, 3, "aac", 2, False, False, "16_9", "mkv"),
+        # Não normalizado, 16:9, MKV, 3 faixas, keep_all_tracks=True -> YOUTUBE_GOLD_FILTER_MULTI + copy extras
+        (False, True, 3, "aac", 2, True, False, "16_9", "mkv"),
+        # Não normalizado, 16:9, MKV, 2 faixas, exact_cut=True, keep_all_tracks=True -> SINGLE + aac extras
+        (False, True, 2, "aac", 2, True, True, "16_9", "mkv"),
+        # Não normalizado, 16:9, MP4, 3 faixas, keep_all_tracks=True -> MULTI + força faixa única + faststart
+        (False, True, 3, "aac", 2, True, False, "16_9", "mp4"),
+        # Não normalizado, 9:16, MKV, 3 faixas, keep_all_tracks=True -> vídeo;MULTI + aac extras + crf 16
+        (False, True, 3, "aac", 2, True, False, "9_16", "mkv"),
+        # Não normalizado, 9:16, MP4, 1 faixa -> vídeo;SINGLE + faststart + crf 16
+        (False, True, 1, "aac", 2, False, False, "9_16", "mp4"),
+    ],
+)
+def test_build_highlight_ffmpeg_cmd_combinacoes_fluxo_unificado(
+    tmp_path,
+    already_normalized,
+    boost_discord,
+    stream_count,
+    primary_audio_codec,
+    primary_audio_channels,
+    keep_all_tracks,
+    exact_cut,
+    orientation,
+    container,
+):
+    src = tmp_path / "2026-01-01 10-00-00.mkv"
+    out = tmp_path / f"corte.{container}"
+
+    cmd = lm._build_highlight_ffmpeg_cmd(
+        mkv_path=src,
+        output_clip_path=out,
+        start_sec=10.0,
+        dur=15.0,
+        stream_count=stream_count,
+        already_normalized=already_normalized,
+        boost_discord=boost_discord,
+        primary_audio_codec=primary_audio_codec,
+        primary_audio_channels=primary_audio_channels,
+        keep_all_tracks=keep_all_tracks,
+        exact_cut=exact_cut,
+        orientation=orientation,
+        container=container,
+    )
+
+    reencode = orientation == "9_16" or exact_cut
+    effective_keep_all = keep_all_tracks and container == "mkv"
+    apply_norm = not already_normalized and boost_discord
+
+    # Cabeçalho, seek e rodapé unificados
+    assert cmd[:2] == ["ffmpeg", "-y"]
+    if reencode:
+        assert cmd[2:8] == ["-ss", "6.00", "-i", str(src), "-ss", "4.00"]
+        assert cmd[cmd.index("-c:v") : cmd.index("-c:v") + 8] == [
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-crf",
+            "16",
+            "-pix_fmt",
+            "yuv420p",
+        ]
+    else:
+        assert cmd[2:6] == ["-ss", "10.00", "-i", str(src)]
+        assert cmd[cmd.index("-c:v") : cmd.index("-c:v") + 2] == ["-c:v", "copy"]
+
+    assert cmd[cmd.index("-t") + 1] == "15.00"
+    assert cmd[-1] == str(out)
+    assert "-avoid_negative_ts" in cmd and cmd[cmd.index("-avoid_negative_ts") + 1] == "make_zero"
+    if container == "mp4":
+        assert cmd[-3:-1] == ["-movflags", "+faststart"]
+    else:
+        assert "-movflags" not in cmd
+
+    # Filtros combinados (vídeo 9:16 e/ou normalização YouTube Gold)
+    expected_audio_filter = None
+    if apply_norm:
+        expected_audio_filter = YOUTUBE_GOLD_FILTER_MULTI if stream_count >= 3 else YOUTUBE_GOLD_FILTER_SINGLE
+    if orientation == "9_16" or expected_audio_filter:
+        fc = cmd[cmd.index("-filter_complex") + 1]
+        if orientation == "9_16":
+            assert "[vout]" in fc
+            assert cmd[cmd.index("-map") + 1] == "[vout]"
+        else:
+            assert cmd[cmd.index("-map") + 1] == "0:v:0"
+        if expected_audio_filter:
+            assert expected_audio_filter in fc
+    else:
+        assert "-filter_complex" not in cmd
+        assert cmd[cmd.index("-map") + 1] == "0:v:0"
+
+    # Áudio principal e faixas extras
+    if apply_norm:
+        assert "[aout]" in cmd
+        assert cmd[cmd.index("-c:a:0") : cmd.index("-c:a:0") + 8] == list(lm._PRIMARY_AAC_ARGS)
+        if effective_keep_all and stream_count > 1:
+            expected_extra_codec = "aac" if reencode else "copy"
+            for idx in range(1, stream_count):
+                assert f"0:a:{idx}" in cmd
+                pos = cmd.index(f"-c:a:{idx}")
+                assert cmd[pos : pos + 2] == [f"-c:a:{idx}", expected_extra_codec]
+        else:
+            assert "0:a:1" not in cmd
+    else:
+        assert "[aout]" not in cmd
+        expected_audio_map = "0:a" if effective_keep_all else "0:a:0"
+        assert expected_audio_map in cmd
+        mp4_needs_transcode = container == "mp4" and (primary_audio_codec != "aac" or primary_audio_channels > 2)
+        if reencode or mp4_needs_transcode:
+            assert cmd[cmd.index("-c:a:0") : cmd.index("-c:a:0") + 8] == list(lm._PRIMARY_AAC_ARGS)
+        else:
+            assert cmd[cmd.index("-c:a") : cmd.index("-c:a") + 2] == ["-c:a", "copy"]
+        if reencode and effective_keep_all and stream_count > 1:
+            for idx in range(1, stream_count):
+                pos = cmd.index(f"-c:a:{idx}")
+                assert cmd[pos : pos + 4] == [f"-c:a:{idx}", "aac", f"-b:a:{idx}", "192k"]
+        else:
+            assert "-c:a:1" not in cmd
 
 
 def test_clip_verify_valida_dimensoes_9_16():
