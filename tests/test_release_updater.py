@@ -1,5 +1,6 @@
 import hashlib
 import io
+import os
 from pathlib import Path
 
 import pytest
@@ -242,7 +243,7 @@ def test_launch_installer_nao_suprime_caixas_de_alerta(monkeypatch, tmp_path: Pa
 
     assert len(chamadas) == 1
     args, kwargs = chamadas[0]
-    assert args == [str(exe), "/SILENT", "/NORESTART", "/ATUALIZACAO=1"]
+    assert args == [str(exe), "/SILENT", "/NORESTART", "/ATUALIZACAO=1", f"/SERVERPID={os.getpid()}"]
     assert "/SUPPRESSMSGBOXES" not in args
     assert kwargs["close_fds"] is True
 

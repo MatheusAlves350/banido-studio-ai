@@ -12,14 +12,11 @@ import os
 from contextlib import contextmanager
 from collections.abc import Callable
 
-ES_CONTINUOUS = 0x80000000
-ES_SYSTEM_REQUIRED = 0x00000001
+from app.win_power import ES_CONTINUOUS, ES_SYSTEM_REQUIRED, set_thread_execution_state
 
 
 def _windows_set_state(flags: int) -> int:
-    import ctypes
-
-    return int(ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(flags)))
+    return set_thread_execution_state(flags)
 
 
 def _default_setter() -> Callable[[int], int] | None:

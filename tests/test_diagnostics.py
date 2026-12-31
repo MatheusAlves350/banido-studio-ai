@@ -215,3 +215,69 @@ def test_sanitize_log_text_preserva_versoes_quatro_numeros_e_mascara_ips_reais()
     assert "- host: <IP>" in clean
     # Idempotência para scan_for_leaks
     assert sanitize_log_text(clean) == clean
+
+
+def test_has_sensitive_content_equivale_a_sanitize_log_text_em_casos_limpos_e_sensiveis(monkeypatch):
+    import app.config as cfg
+    from app.diagnostics import has_sensitive_content, sanitize_log_text
+
+    monkeypatch.setattr(cfg, "ACCESS_PASSWORD", "SenhaPainelTeste_999")
+
+    casos_limpos = [
+        "",
+        "Processamento concluído sem erros.",
+        "- nvidia-cudnn-cu12: 9.1.0.70\n- nvidia-cublas-cu12: 12.1.3.1",
+        "nvidia-cudnn-cu12 `9.1.0.70` | driver 551.86.0.1 | octeto 256.1.2.3",
+        "Servidor local em 127.0.0.1 e 0.0.0.0",
+        "GOOGLE_API_KEY=<REDACTED>\nNVIDIA_API_KEY=<REDACTED>\nAuthorization: Bearer <TOKEN>",
+        r"C:\Users\<USER>\Videos\<ARQUIVO.mkv> e /home/<USER>/logs/<ARQUIVO.wav>",
+        "[... 2 fala(s) transcrita(s) omitida(s) por privacidade ...]",
+    ]
+    for texto in casos_limpos:
+        assert not has_sensitive_content(
+            texto,
+            strip_transcript_lines=True,
+            redact_filenames=True,
+            literal_secrets=["SegredoExtraLiteral_123"],
+        ), f"Falso positivo para: {texto!r}"
+
+    casos_sensiveis = [
+        "AIzaSyDummyKey1234567890abcdefghijk",
+        "nvapi-1234567890abcdef",
+        "GOOGLE_API_KEY=valor_real_nao_redigido",
+        "Authorization: Bearer super_secret_token_99999",
+        "https://discord.com/api/webhooks/123456789/abcdef-token",
+        "segredo runtime SenhaPainelTeste_999 no log",
+        "segredo extra SegredoExtraLiteral_123 no log",
+        r"Erro em C:\Users\Nome Sobrenome\Videos\saida.txt",
+        "Erro em /home/fulano/banido/log.txt",
+        "Falha de rede em 203.0.113.7",
+        "[FALA #0001] [00:00:05 -> 00:00:08] [Host]: fala privada",
+        "[15:24:49] [FALA #0002] [00:00:09 -> 00:00:12] [Discord]: outra fala",
+        "Abrindo sessao_privada.mkv",
+        "Arquivo sem marcadores ARQUIVO.mkv",
+    ]
+    for texto in casos_sensiveis:
+        assert has_sensitive_content(
+            texto,
+            strip_transcript_lines=True,
+            redact_filenames=True,
+            literal_secrets=["SegredoExtraLiteral_123"],
+        ), f"Falso negativo para: {texto!r}"
+        sanitizado = sanitize_log_text(
+            texto,
+            strip_transcript_lines=True,
+            redact_filenames=True,
+            literal_secrets=["SegredoExtraLiteral_123"],
+        )
+        assert not has_sensitive_content(
+            sanitizado,
+            strip_transcript_lines=True,
+            redact_filenames=True,
+            literal_secrets=["SegredoExtraLiteral_123"],
+        ), f"Conteúdo sanitizado ainda sinalizado: {sanitizado!r}"
+
+    # Respeita flags strip_transcript_lines e redact_filenames
+    assert not has_sensitive_content("[FALA #0001] texto", strip_transcript_lines=False, redact_filenames=False)
+    assert not has_sensitive_content("gravacao.mkv", strip_transcript_lines=True, redact_filenames=False)
+    assert has_sensitive_content("gravacao.mkv", strip_transcript_lines=True, redact_filenames=True)

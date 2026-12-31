@@ -605,3 +605,84 @@ def test_restauracao_que_falha_no_meio_mantem_biblioteca_e_chaves(ambiente, monk
     assert nomes == {"a.mkv", "depois-do-backup.mkv"}
     assert db.get_setting("google_api_key") == CHAVE
     assert not list(ambiente["db"].parent.glob("*.antes-de-restaurar"))
+
+
+def test_backup_aceita_indice_esperado_de_job_history_e_recria_em_backup_antigo(ambiente, tmp_path):
+    # Backup gerado com o esquema atual já contém idx_job_history_video_id_id
+    z_atual = bk.create_backup()
+    src_db = tmp_path / "atual.db"
+    with zipfile.ZipFile(z_atual) as zf:
+        src_db.write_bytes(zf.read(bk.DB_NAME_IN_ZIP))
+    conn = sqlite3.connect(str(src_db))
+    idx_no_backup = conn.execute(
+        "SELECT tbl_name, sql FROM sqlite_master WHERE type='index' AND name='idx_job_history_video_id_id'"
+    ).fetchone()
+    conn.close()
+    assert idx_no_backup == (
+        "job_history",
+        "CREATE INDEX idx_job_history_video_id_id ON job_history (video_id, id DESC)",
+    )
+
+    info = bk.verify_backup(z_atual)
+    assert info["banco_sera_substituido"] is True
+    bk.restore_backup(z_atual)
+
+    conn = sqlite3.connect(str(ambiente["db"]))
+    idx_restaurado = conn.execute(
+        "SELECT tbl_name, sql FROM sqlite_master WHERE type='index' AND name='idx_job_history_video_id_id'"
+    ).fetchone()
+    conn.close()
+    assert idx_restaurado == (
+        "job_history",
+        "CREATE INDEX idx_job_history_video_id_id ON job_history (video_id, id DESC)",
+    )
+
+    # Backup antigo sem idx_job_history_video_id_id também é aceito e o índice é recriado na restauração
+    sem_indice_db = tmp_path / "sem_indice.db"
+    sem_indice_db.write_bytes(src_db.read_bytes())
+    conn = sqlite3.connect(str(sem_indice_db))
+    conn.execute("DROP INDEX idx_job_history_video_id_id")
+    conn.commit()
+    conn.close()
+
+    z_antigo = _substituir_db_no_zip(z_atual, sem_indice_db, tmp_path / "banido-backup-sem-indice.zip")
+    bk.verify_backup(z_antigo)
+    bk.restore_backup(z_antigo)
+
+    conn = sqlite3.connect(str(ambiente["db"]))
+    idx_recriado = conn.execute(
+        "SELECT tbl_name, sql FROM sqlite_master WHERE type='index' AND name='idx_job_history_video_id_id'"
+    ).fetchone()
+    conn.close()
+    assert idx_recriado == (
+        "job_history",
+        "CREATE INDEX idx_job_history_video_id_id ON job_history (video_id, id DESC)",
+    )
+
+
+@pytest.mark.parametrize(
+    "tampered_ddl",
+    [
+        "CREATE INDEX idx_job_history_video_id_id ON job_history (lower(filename))",
+        "CREATE INDEX idx_job_history_video_id_id ON job_history (video_id, id DESC) WHERE status = 'running'",
+        "CREATE UNIQUE INDEX idx_job_history_video_id_id ON job_history (video_id, id DESC)",
+        "CREATE INDEX idx_job_history_video_id_id ON job_history (video_id, id ASC)",
+        "CREATE INDEX idx_job_history_video_id_id ON videos (filename)",
+    ],
+)
+def test_backup_rejeita_indice_adulterado_com_nome_da_allowlist(ambiente, tmp_path, tampered_ddl):
+    z = bk.create_backup()
+    mal_db = tmp_path / "mal_idx.db"
+    with zipfile.ZipFile(z) as zf:
+        mal_db.write_bytes(zf.read(bk.DB_NAME_IN_ZIP))
+    conn = sqlite3.connect(str(mal_db))
+    conn.execute("DROP INDEX idx_job_history_video_id_id")
+    conn.execute(tampered_ddl)
+    conn.commit()
+    conn.close()
+
+    mal_zip = _substituir_db_no_zip(z, mal_db, tmp_path / "banido-backup-idx-adulterado.zip")
+    with pytest.raises(bk.BackupError, match="índice inesperado"):
+        bk.verify_backup(mal_zip)
+    with pytest.raises(bk.BackupError, match="índice inesperado"):
+        bk.restore_backup(mal_zip)

@@ -9,6 +9,7 @@ let transcriptVisiblePages = 1;
 let lastTranscriptFilterKey = "";
 let lastMatchedEntries = [];
 let lastRenderedMatchCount = 0;
+let lastTranscriptPreviewSpec = null;
 
 let transcriptAudioUrlCache = new Map();
 let transcriptAudioRequestSeq = 0;
@@ -441,6 +442,9 @@ function setupTranscriptExplorer(segments) {
     lastRenderedMatchCount = 0;
     if (videoChanged) {
         resetTranscriptAudioPlayer();
+        if (typeof resetTranscriptReplaceState === "function") {
+            resetTranscriptReplaceState();
+        }
     }
 
     const overlapChk = document.getElementById("transcript-overlap-only");
@@ -479,7 +483,77 @@ function setupTranscriptExplorer(segments) {
     }
 }
 
-function _buildTranscriptRowElement(entry) {
+function isTranscriptReplaceOpen() {
+    const row = document.getElementById("transcript-replace-row");
+    return Boolean(row && !row.hidden);
+}
+
+function buildTranscriptFindRegex(findText, wholeWord, caseSensitive) {
+    if (!findText) return null;
+    const escaped = findText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const source = wholeWord ? `(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])` : escaped;
+    return new RegExp(source, caseSensitive ? "gu" : "giu");
+}
+
+function _countTranscriptMatches(text, regex) {
+    if (!regex || !text) return 0;
+    regex.lastIndex = 0;
+    let count = 0;
+    while (regex.exec(text) !== null) {
+        count++;
+        if (regex.lastIndex === 0) break;
+    }
+    return count;
+}
+
+function _appendTranscriptTextWithPreview(targetEl, text, previewSpec) {
+    const raw = String(text || "");
+    if (!previewSpec || !previewSpec.regex || !raw) {
+        targetEl.textContent = raw;
+        return;
+    }
+    const regex = previewSpec.regex;
+    const replaceText = previewSpec.replaceText;
+    regex.lastIndex = 0;
+    let lastIndex = 0;
+    let match = regex.exec(raw);
+    if (!match) {
+        targetEl.textContent = raw;
+        return;
+    }
+    const frag = document.createDocumentFragment();
+    while (match !== null) {
+        const start = match.index;
+        const found = match[0];
+        if (start > lastIndex) {
+            frag.appendChild(document.createTextNode(raw.slice(lastIndex, start)));
+        }
+        if (replaceText !== "") {
+            const delEl = document.createElement("del");
+            delEl.className = "transcript-preview-old";
+            delEl.textContent = found;
+            const insEl = document.createElement("ins");
+            insEl.className = "transcript-preview-new";
+            insEl.textContent = replaceText;
+            frag.appendChild(delEl);
+            frag.appendChild(insEl);
+        } else {
+            const markEl = document.createElement("mark");
+            markEl.className = "transcript-preview-match";
+            markEl.textContent = found;
+            frag.appendChild(markEl);
+        }
+        lastIndex = start + found.length;
+        if (found.length === 0) break;
+        match = regex.exec(raw);
+    }
+    if (lastIndex < raw.length) {
+        frag.appendChild(document.createTextNode(raw.slice(lastIndex)));
+    }
+    targetEl.replaceChildren(frag);
+}
+
+function _buildTranscriptRowElement(entry, previewSpec = null) {
     const { seg, idx, speaker, isOverlap } = entry;
     const safeSeg = seg || {};
     const tsStart = formatSecondsToHHMMSS(safeSeg.start);
@@ -491,9 +565,13 @@ function _buildTranscriptRowElement(entry) {
         <div class="transcript-row-text">
             <span class="chapter-ts">${escapeHtml(tsStart)}</span>
             <span class="transcript-row-speaker">[${escapeHtml(speaker)}]</span>
-            <span>${escapeHtml(safeSeg.text || "")}</span>
+            <span class="transcript-row-body"></span>
         </div>
     `;
+    const bodySpan = row.querySelector(".transcript-row-body");
+    if (bodySpan) {
+        _appendTranscriptTextWithPreview(bodySpan, safeSeg.text || "", previewSpec);
+    }
 
     const actions = document.createElement("div");
     actions.className = "transcript-row-actions";
@@ -590,12 +668,29 @@ function _buildTranscriptRowElement(entry) {
     return row;
 }
 
-function _updateTranscriptCountAndPagination(shownCount, totalMatched) {
+function _updateTranscriptCountAndPagination(shownCount, totalMatched, occurrenceInfo = null) {
     const countEl = document.getElementById("transcript-match-count");
     if (countEl) {
-        countEl.textContent = totalMatched > shownCount
-            ? `Mostrando ${shownCount} de ${totalMatched} falas`
-            : `${totalMatched} fala(s) encontrada(s)`;
+        if (occurrenceInfo && occurrenceInfo.active) {
+            const occ = occurrenceInfo.occurrences;
+            if (occ === 0) {
+                countEl.textContent = "0 ocorrências";
+            } else {
+                const occLabel = occ === 1 ? "ocorrência" : "ocorrências";
+                const segLabel = totalMatched === 1 ? "fala" : "falas";
+                countEl.textContent = `${occ.toLocaleString("pt-BR")} ${occLabel} em ${totalMatched.toLocaleString("pt-BR")} ${segLabel}`;
+            }
+        } else {
+            countEl.textContent = totalMatched > shownCount
+                ? `Mostrando ${shownCount} de ${totalMatched} falas`
+                : `${totalMatched} fala(s) encontrada(s)`;
+        }
+    }
+    const replaceBtn = document.getElementById("btn-transcript-replace-all");
+    if (replaceBtn) {
+        const busy = typeof isTranscriptBatchBusy !== "undefined" && Boolean(isTranscriptBatchBusy);
+        const canReplace = Boolean(occurrenceInfo && occurrenceInfo.active && occurrenceInfo.occurrences > 0 && !busy);
+        replaceBtn.disabled = !canReplace;
     }
     const pagination = document.getElementById("transcript-pagination");
     const loadMoreBtn = document.getElementById("btn-transcript-load-more");
@@ -612,18 +707,18 @@ function loadMoreTranscriptResults() {
     const list = document.getElementById("transcript-results-list");
     if (!list) return;
     if (lastRenderedMatchCount >= lastMatchedEntries.length) {
-        _updateTranscriptCountAndPagination(lastRenderedMatchCount, lastMatchedEntries.length);
+        _updateTranscriptCountAndPagination(lastRenderedMatchCount, lastMatchedEntries.length, lastTranscriptPreviewSpec?.occurrenceInfo || null);
         return;
     }
     transcriptVisiblePages++;
     const nextLimit = Math.min(lastMatchedEntries.length, transcriptVisiblePages * TRANSCRIPT_PAGE_SIZE);
     const fragment = document.createDocumentFragment();
     for (let i = lastRenderedMatchCount; i < nextLimit; i++) {
-        fragment.appendChild(_buildTranscriptRowElement(lastMatchedEntries[i]));
+        fragment.appendChild(_buildTranscriptRowElement(lastMatchedEntries[i], lastTranscriptPreviewSpec));
     }
     list.appendChild(fragment);
     lastRenderedMatchCount = nextLimit;
-    _updateTranscriptCountAndPagination(lastRenderedMatchCount, lastMatchedEntries.length);
+    _updateTranscriptCountAndPagination(lastRenderedMatchCount, lastMatchedEntries.length, lastTranscriptPreviewSpec?.occurrenceInfo || null);
 }
 
 function renderTranscriptResults() {
@@ -631,11 +726,16 @@ function renderTranscriptResults() {
     const list = document.getElementById("transcript-results-list");
     if (!list) return;
 
-    const q = (document.getElementById("transcript-search-input")?.value || "").trim().toLowerCase();
+    const rawQuery = (document.getElementById("transcript-search-input")?.value || "").trim();
+    const q = rawQuery.toLowerCase();
     const spkFilter = document.getElementById("transcript-speaker-filter")?.value || "";
     const overlapOnly = Boolean(document.getElementById("transcript-overlap-only")?.checked);
+    const replaceOpen = isTranscriptReplaceOpen();
+    const replaceText = replaceOpen ? (document.getElementById("transcript-replace-input")?.value || "") : "";
+    const wholeWord = replaceOpen && Boolean(document.getElementById("transcript-replace-whole-word")?.checked);
+    const caseSensitive = replaceOpen && Boolean(document.getElementById("transcript-replace-case")?.checked);
     const currentVideoId = typeof activeVideoId !== "undefined" ? activeVideoId : null;
-    const filterKey = `${currentVideoId ?? ""}::${q}::${spkFilter}::${overlapOnly ? "1" : "0"}`;
+    const filterKey = `${currentVideoId ?? ""}::${rawQuery}::${spkFilter}::${overlapOnly ? "1" : "0"}::${replaceOpen ? "1" : "0"}::${wholeWord ? "1" : "0"}::${caseSensitive ? "1" : "0"}`;
     if (filterKey !== lastTranscriptFilterKey) {
         transcriptVisiblePages = 1;
         lastTranscriptFilterKey = filterKey;
@@ -644,21 +744,36 @@ function renderTranscriptResults() {
     const entries = ensureTranscriptIndex();
     const maxRender = transcriptVisiblePages * TRANSCRIPT_PAGE_SIZE;
     const matched = [];
+    const findRegex = replaceOpen && rawQuery ? buildTranscriptFindRegex(rawQuery, wholeWord, caseSensitive) : null;
+    let totalOccurrences = 0;
 
     for (let i = 0; i < entries.length; i++) {
         const entry = entries[i];
         if (spkFilter && entry.speaker !== spkFilter) continue;
         if (overlapOnly && !entry.isOverlap) continue;
-        if (q && !entry.textLower.includes(q) && !entry.speakerLower.includes(q)) continue;
+        if (findRegex) {
+            const occ = _countTranscriptMatches(String(entry.seg?.text || ""), findRegex);
+            if (occ <= 0) continue;
+            totalOccurrences += occ;
+        } else if (q && !entry.textLower.includes(q) && !entry.speakerLower.includes(q)) {
+            continue;
+        }
         matched.push(entry);
     }
+
+    const occurrenceInfo = replaceOpen && rawQuery
+        ? { active: true, occurrences: totalOccurrences }
+        : { active: false, occurrences: 0 };
+    lastTranscriptPreviewSpec = findRegex
+        ? { regex: findRegex, replaceText, occurrenceInfo }
+        : { regex: null, replaceText: "", occurrenceInfo };
 
     lastMatchedEntries = matched;
     const totalMatched = matched.length;
     const shownCount = Math.min(totalMatched, maxRender);
     lastRenderedMatchCount = shownCount;
 
-    _updateTranscriptCountAndPagination(shownCount, totalMatched);
+    _updateTranscriptCountAndPagination(shownCount, totalMatched, occurrenceInfo);
 
     if (shownCount === 0) {
         list.replaceChildren();
@@ -668,7 +783,7 @@ function renderTranscriptResults() {
 
     const fragment = document.createDocumentFragment();
     for (let i = 0; i < shownCount; i++) {
-        fragment.appendChild(_buildTranscriptRowElement(matched[i]));
+        fragment.appendChild(_buildTranscriptRowElement(matched[i], lastTranscriptPreviewSpec));
     }
     list.replaceChildren(fragment);
 }

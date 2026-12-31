@@ -190,7 +190,7 @@ REGRAS: list[tuple[str, list[str], str, str, bool]] = [
         "erro_resposta_claude",
         [r"Erro ao interpretar resposta do Claude", r"resposta do Claude", r"parse_claude_web_response"],
         "Não foi possível ler a resposta colada do Claude.",
-        "Copie a resposta completa do Claude (incluindo o bloco JSON inteiro) e cole novamente.",
+        "Copie a resposta completa do Claude e cole novamente.",
         False,
     ),
     (

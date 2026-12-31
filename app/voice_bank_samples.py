@@ -172,33 +172,15 @@ def _build_sample_wav_path(friend_dir: Path, batch_ts: int, ts_tag: int, video_i
     return friend_dir / f"{prefix}{batch_ts}_{ts_tag}s_{idx}.wav"
 
 
-def harvest_friend_voice_samples_from_mkv(
+def _extract_friend_samples_with_context(
     mkv_path: Path,
-    segments: list[dict],
-    speaker_tag: str,
-    friend_name: str,
-    max_samples: int = 3,
+    selected: list[dict[str, Any]],
+    friend_dir: Path,
+    clean_name: str,
+    map_spec: str,
+    classifier: Any,
     video_id: int | None = None,
 ) -> dict[str, Any]:
-    """
-    Versão ultrarrápida para confirmação manual na interface web:
-    faz seek direto com FFmpeg apenas nos 3 trechos escolhidos (~0.5s total),
-    em vez de extrair horas de áudio de um MKV de 100+ GB.
-    """
-    clean_name = resolve_canonical_friend_name(friend_name)
-    if not clean_name:
-        return {"friend": "", "samples_saved": [], "profile_path": ""}
-    friend_dir = vb.VOICE_BANK_DIR / clean_name
-    friend_dir.mkdir(parents=True, exist_ok=True)
-
-    selected = _select_candidate_segments(segments, speaker_tag, friend_name, max_samples=max_samples)
-    if not selected:
-        return {"friend": clean_name, "samples_saved": [], "profile_path": str(friend_dir / "embedding.npy")}
-
-    stream_count, _ = get_audio_stream_count_and_duration(mkv_path)
-    map_spec = "0:a:2" if stream_count >= 3 else "0:a:0"
-
-    classifier = vb.get_classifier()
     saved_files = []
     collected_embs = []
     batch_ts = int(time.time())
@@ -257,6 +239,132 @@ def harvest_friend_voice_samples_from_mkv(
     _save_embeddings_to_bank(friend_dir, clean_name, collected_embs, saved_files)
 
     return {"friend": clean_name, "samples_saved": saved_files, "profile_path": str(friend_dir / "embedding.npy")}
+
+
+def harvest_friend_voice_samples_from_mkv(
+    mkv_path: Path,
+    segments: list[dict],
+    speaker_tag: str,
+    friend_name: str,
+    max_samples: int = 3,
+    video_id: int | None = None,
+) -> dict[str, Any]:
+    """
+    Versão ultrarrápida para confirmação manual na interface web:
+    faz seek direto com FFmpeg apenas nos 3 trechos escolhidos (~0.5s total),
+    em vez de extrair horas de áudio de um MKV de 100+ GB.
+    """
+    clean_name = resolve_canonical_friend_name(friend_name)
+    if not clean_name:
+        return {"friend": "", "samples_saved": [], "profile_path": ""}
+    friend_dir = vb.VOICE_BANK_DIR / clean_name
+    friend_dir.mkdir(parents=True, exist_ok=True)
+
+    selected = _select_candidate_segments(segments, speaker_tag, friend_name, max_samples=max_samples)
+    if not selected:
+        return {"friend": clean_name, "samples_saved": [], "profile_path": str(friend_dir / "embedding.npy")}
+
+    stream_count, _ = get_audio_stream_count_and_duration(mkv_path)
+    map_spec = "0:a:2" if stream_count >= 3 else "0:a:0"
+
+    classifier = vb.get_classifier()
+    return _extract_friend_samples_with_context(
+        mkv_path=mkv_path,
+        selected=selected,
+        friend_dir=friend_dir,
+        clean_name=clean_name,
+        map_spec=map_spec,
+        classifier=classifier,
+        video_id=video_id,
+    )
+
+
+def harvest_friends_batch_from_mkv(
+    mkv_path: Path,
+    segments: list[dict[str, Any]],
+    assignments: list[tuple[str, str]],
+    max_samples: int = 3,
+    video_id: int | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Coleta amostras de múltiplos amigos em uma única passagem:
+    inspeciona o MKV uma vez, carrega vb.get_classifier() uma vez e isola exceções por item.
+    """
+    results: list[dict[str, Any]] = []
+    if not assignments:
+        return results
+
+    map_spec: str | None = None
+    classifier: Any = None
+    mkv_probe_err: Exception | None = None
+    classifier_err: Exception | None = None
+
+    for speaker_tag, friend_name in assignments:
+        clean_name = ""
+        try:
+            clean_name = resolve_canonical_friend_name(friend_name)
+            if not clean_name:
+                res: dict[str, Any] = {"friend": "", "samples_saved": [], "profile_path": ""}
+            else:
+                friend_dir = vb.VOICE_BANK_DIR / clean_name
+                friend_dir.mkdir(parents=True, exist_ok=True)
+                selected = _select_candidate_segments(segments, speaker_tag, friend_name, max_samples=max_samples)
+                if not selected:
+                    res = {
+                        "friend": clean_name,
+                        "samples_saved": [],
+                        "profile_path": str(friend_dir / "embedding.npy"),
+                    }
+                else:
+                    if map_spec is None:
+                        if mkv_probe_err is not None:
+                            raise mkv_probe_err
+                        try:
+                            stream_count, _ = get_audio_stream_count_and_duration(mkv_path)
+                            map_spec = "0:a:2" if stream_count >= 3 else "0:a:0"
+                        except Exception as probe_exc:
+                            mkv_probe_err = probe_exc
+                            raise
+                    if classifier is None:
+                        if classifier_err is not None:
+                            raise classifier_err
+                        try:
+                            classifier = vb.get_classifier()
+                        except Exception as clf_exc:
+                            classifier_err = clf_exc
+                            raise
+                    res = _extract_friend_samples_with_context(
+                        mkv_path=mkv_path,
+                        selected=selected,
+                        friend_dir=friend_dir,
+                        clean_name=clean_name,
+                        map_spec=map_spec,
+                        classifier=classifier,
+                        video_id=video_id,
+                    )
+            results.append(
+                {
+                    "speaker_tag": speaker_tag,
+                    "friend_name": res.get("friend") or clean_name,
+                    "ok": True,
+                    "result": res,
+                    "error": None,
+                }
+            )
+        except Exception as e:
+            raw_err = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+            print(f"[VOZES] Erro ao coletar amostras de '{clean_name or friend_name}': {raw_err}", flush=True)
+            results.append(
+                {
+                    "speaker_tag": speaker_tag,
+                    "friend_name": clean_name or friend_name,
+                    "ok": False,
+                    "result": {},
+                    "error": raw_err,
+                }
+            )
+
+    return results
 
 
 def harvest_host_voice_samples_from_mkv(
@@ -338,7 +446,10 @@ def harvest_host_voice_samples_from_mkv(
     return {"friend": clean_name, "samples_saved": saved_files, "profile_path": str(friend_dir / "embedding.npy")}
 
 
-def rebuild_voice_bank_from_folders(friend_name: str | None = None) -> dict[str, Any]:
+def rebuild_voice_bank_from_folders(
+    friend_name: str | None = None,
+    friend_names: list[str] | None = None,
+) -> dict[str, Any]:
     """
     Recalcula embedding.npy, embeddings_bank.npy e profile_meta.json a partir de TODOS
     os arquivos .wav válidos encontrados nas pastas de vozes_amigos/.
@@ -349,11 +460,23 @@ def rebuild_voice_bank_from_folders(friend_name: str | None = None) -> dict[str,
     if not vb.VOICE_BANK_DIR.exists():
         return {"rebuilt_friends": [], "skipped_friends": [], "details": []}
 
-    target_key = _normalize_name_key(friend_name) if friend_name else ""
+    target_keys: set[str] = set()
+    if friend_name:
+        key = _normalize_name_key(friend_name)
+        if key:
+            target_keys.add(key)
+    if friend_names is not None:
+        for fn in friend_names:
+            key = _normalize_name_key(fn)
+            if key:
+                target_keys.add(key)
+        if not target_keys:
+            return {"rebuilt_friends": [], "skipped_friends": [], "details": []}
+
     friend_dirs = [
         d
         for d in sorted(vb.VOICE_BANK_DIR.iterdir(), key=lambda p: p.name.lower())
-        if d.is_dir() and (not target_key or _normalize_name_key(d.name) == target_key)
+        if d.is_dir() and (not target_keys or _normalize_name_key(d.name) in target_keys)
     ]
 
     rebuilt_friends: list[str] = []

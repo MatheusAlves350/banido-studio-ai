@@ -3,7 +3,7 @@
 // =========================================================================
 
 let _glossaryBaseline = "";
-let _glossaryStatusHint = "Ajuda o Whisper a escrever esses nomes certo na próxima transcrição.";
+let _glossaryStatusHint = "Ajuda o programa a escrever esses nomes certo na próxima transcrição.";
 
 function clearGlossaryError() {
     const box = document.getElementById("input-glossary");
