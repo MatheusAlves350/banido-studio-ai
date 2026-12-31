@@ -19,7 +19,8 @@ import os as os
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,7 @@ from app.database import (
     get_setting,
     get_settings,
     get_video_by_id,
+    managed_connection,
     now_str,
     save_setting,
 )
@@ -68,6 +70,32 @@ TRANSIENT_SETTING_KEYS = (
 _lock = threading.Lock()
 _schema_lock = threading.Lock()
 _initialized_db_paths: set[str] = set()
+_maintenance_cond = threading.Condition(threading.Lock())
+_maintenance_pause_count = 0
+_active_ticks = 0
+
+
+def is_scheduler_paused_for_maintenance() -> bool:
+    """Informa se a thread banido-fila está pausada para manutenção (ex.: restauração de backup)."""
+    with _maintenance_cond:
+        return _maintenance_pause_count > 0
+
+
+@contextmanager
+def pause_scheduler_for_maintenance() -> Iterator[None]:
+    """Pausa cooperativamente novos ciclos de tick() e aguarda qualquer tick ativo concluir."""
+    global _maintenance_pause_count
+    with _maintenance_cond:
+        _maintenance_pause_count += 1
+        while _active_ticks > 0:
+            _maintenance_cond.wait()
+    try:
+        yield
+    finally:
+        with _maintenance_cond:
+            _maintenance_pause_count = max(0, _maintenance_pause_count - 1)
+            _maintenance_cond.notify_all()
+
 
 _SNAPSHOT_SETTING_KEYS = (
     K_START_AT,
@@ -88,10 +116,10 @@ def forget_db_state() -> None:
         _initialized_db_paths.clear()
 
 
-def ensure_table(conn: sqlite3.Connection | None = None) -> None:
+def ensure_table(conn: sqlite3.Connection | None = None, *, force: bool = False) -> None:
     db_key = str(Path(database.DB_PATH).resolve())
     with _schema_lock:
-        if db_key in _initialized_db_paths:
+        if not force and db_key in _initialized_db_paths:
             return
         owns_conn = conn is None
         active_conn = get_connection() if owns_conn else conn
@@ -114,7 +142,8 @@ def ensure_table(conn: sqlite3.Connection | None = None) -> None:
                 )
             """)
             active_conn.commit()
-            _initialized_db_paths.add(db_key)
+            if not force:
+                _initialized_db_paths.add(db_key)
         finally:
             if owns_conn:
                 active_conn.close()
@@ -240,8 +269,7 @@ def add_to_queue(
         else:
             parsed_start_at = ""
 
-    with _lock:
-        conn = get_connection()
+    with _lock, managed_connection() as conn:
         ja_na_fila = {
             r["video_id"]
             for r in conn.execute(
@@ -277,7 +305,6 @@ def add_to_queue(
                 ja_na_fila.add(vid)
                 added.append(vid)
         conn.commit()
-        conn.close()
 
     effective_start_at = ""
     if added:
@@ -319,12 +346,11 @@ def has_future_start_at(start_at: str, now: datetime | None = None) -> bool:
 
 def remove_item(item_id: int) -> bool:
     ensure_table()
-    with _lock:
-        conn = get_connection()
+    with _lock, managed_connection() as conn:
         cur = conn.execute("DELETE FROM process_queue WHERE id = ? AND status = ?", (item_id, WAITING))
         conn.commit()
-        conn.close()
-    return cur.rowcount > 0
+        removed = cur.rowcount > 0
+    return removed
 
 
 def move_item(item_id: int, direction: str) -> bool:
@@ -378,26 +404,24 @@ def resume_queue() -> None:
 
 def clear_finished() -> int:
     ensure_table()
-    with _lock:
-        conn = get_connection()
+    with _lock, managed_connection() as conn:
         cur = conn.execute("DELETE FROM process_queue WHERE status IN (?, ?)", (DONE, FAILED))
         conn.commit()
-        conn.close()
-    return cur.rowcount
+        deleted = cur.rowcount
+    return deleted
 
 
 def cancel_waiting() -> int:
     """Esvazia o que ainda não começou e desliga o início agendado, a pausa e a ação final."""
     ensure_table()
-    with _lock:
-        conn = get_connection()
+    with _lock, managed_connection() as conn:
         cur = conn.execute("DELETE FROM process_queue WHERE status = ?", (WAITING,))
         conn.commit()
-        conn.close()
+        deleted = cur.rowcount
     save_setting(K_START_AT, "")
     save_setting(K_PAUSED, "")
     cancel_power()
-    return cur.rowcount
+    return deleted
 
 
 def start_now() -> None:
@@ -413,25 +437,36 @@ def cancel_power() -> bool:
     return had
 
 
-def recover_on_start() -> int:
+def recover_on_start(conn: sqlite3.Connection | None = None) -> int:
     """Ao abrir o programa: o que estava rodando volta para a fila e retoma dos checkpoints."""
-    ensure_table()
-    conn = get_connection()
-    cur = conn.execute("UPDATE process_queue SET status = ?, job_id = NULL WHERE status = ?", (WAITING, RUNNING))
-    conn.commit()
-    conn.close()
-    return cur.rowcount
+    owns_conn = conn is None
+    if owns_conn:
+        ensure_table()
+    active_conn = get_connection() if owns_conn else conn
+    assert active_conn is not None
+    try:
+        cur = active_conn.execute(
+            "UPDATE process_queue SET status = ?, job_id = NULL WHERE status = ?", (WAITING, RUNNING)
+        )
+        active_conn.commit()
+        return cur.rowcount
+    finally:
+        if owns_conn:
+            active_conn.close()
 
 
-def clear_transient_state() -> None:
+def clear_transient_state(conn: sqlite3.Connection | None = None) -> None:
     """Remove chaves transitórias e de energia da fila na tabela settings."""
     placeholders = ", ".join("?" for _ in TRANSIENT_SETTING_KEYS)
-    conn = get_connection()
+    owns_conn = conn is None
+    active_conn = get_connection() if owns_conn else conn
+    assert active_conn is not None
     try:
-        conn.execute(f"DELETE FROM settings WHERE key IN ({placeholders})", TRANSIENT_SETTING_KEYS)
-        conn.commit()
+        active_conn.execute(f"DELETE FROM settings WHERE key IN ({placeholders})", TRANSIENT_SETTING_KEYS)
+        active_conn.commit()
     finally:
-        conn.close()
+        if owns_conn:
+            active_conn.close()
 
 
 # ---------------------------------------------------------------- ações do Windows
@@ -638,57 +673,69 @@ def tick(
     before_power: Callable[[], Any] | None = None,
 ) -> str:
     """Um passo do agendador. Devolve o que fez (útil nos testes): idle, paused, waiting_time, busy, started, finished, waiting_power, power."""
+    global _active_ticks
     from app import updater, worker_control
 
-    if updater.is_update_in_progress():
-        return "busy"
+    with _maintenance_cond:
+        if _maintenance_pause_count > 0:
+            return "busy"
+        _active_ticks += 1
 
-    now = now or datetime.now()
-    launcher = launcher or worker_control.launch_worker_subprocess
-    worker_control.reconcile_worker_processes()
-    if active_video_ids:
-        ativos = set(active_video_ids())
-    else:
-        with worker_control.PROCESS_LOCK:
-            ativos = set(worker_control.ACTIVE_PROCESSES.keys())
+    try:
+        if updater.is_update_in_progress():
+            return "busy"
 
-    with _lock:
-        conn = get_connection()
-        try:
-            ensure_table(conn=conn)
-            _finish_running_items(ativos, conn=conn)
+        now = now or datetime.now()
+        launcher = launcher or worker_control.launch_worker_subprocess
+        worker_control.reconcile_worker_processes()
+        if active_video_ids:
+            ativos = set(active_video_ids())
+        else:
+            with worker_control.PROCESS_LOCK:
+                ativos = set(worker_control.ACTIVE_PROCESSES.keys())
 
-            cfg = get_settings(_TICK_SETTING_KEYS, defaults={K_AFTER: "none"}, conn=conn)
-            itens = _list_items(conn)
+        with _lock:
+            conn = get_connection()
+            try:
+                ensure_table(conn=conn)
+                _finish_running_items(ativos, conn=conn)
 
-            if cfg[K_POWER_ACTION]:
-                return _handle_pending_power(
-                    cfg=cfg,
-                    ativos=ativos,
-                    itens=itens,
-                    power=power,
-                    notifier=notifier,
-                    before_power=before_power,
-                )
+                cfg = get_settings(_TICK_SETTING_KEYS, defaults={K_AFTER: "none"}, conn=conn)
+                itens = _list_items(conn)
 
-            if ativos:
-                return "busy"
+                if cfg[K_POWER_ACTION]:
+                    return _handle_pending_power(
+                        cfg=cfg,
+                        ativos=ativos,
+                        itens=itens,
+                        power=power,
+                        notifier=notifier,
+                        before_power=before_power,
+                    )
 
-            aguardando = [i for i in itens if i["status"] == WAITING]
-            if aguardando:
-                if cfg[K_PAUSED] == "1":
-                    return "paused"
-                return _dispatch_next_item(
-                    conn=conn,
-                    item=aguardando[0],
-                    cfg=cfg,
-                    now=now,
-                    launcher=launcher,
-                )
+                if ativos:
+                    return "busy"
 
-            return _finalize_batch(itens=itens, cfg=cfg, notifier=notifier)
-        finally:
-            conn.close()
+                aguardando = [i for i in itens if i["status"] == WAITING]
+                if aguardando:
+                    if cfg[K_PAUSED] == "1":
+                        return "paused"
+                    return _dispatch_next_item(
+                        conn=conn,
+                        item=aguardando[0],
+                        cfg=cfg,
+                        now=now,
+                        launcher=launcher,
+                    )
+
+                return _finalize_batch(itens=itens, cfg=cfg, notifier=notifier)
+            finally:
+                conn.close()
+    finally:
+        with _maintenance_cond:
+            _active_ticks -= 1
+            if _active_ticks == 0:
+                _maintenance_cond.notify_all()
 
 
 _scheduler_started = False
@@ -698,6 +745,8 @@ def _scheduler_step(
     wake_hold: WakeHoldController,
     tick_fn: Callable[..., str] | None = None,
 ) -> str | None:
+    if is_scheduler_paused_for_maintenance():
+        return None
     try:
         if tick_fn is None:
             state = tick(before_power=wake_hold.release)

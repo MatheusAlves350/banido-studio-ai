@@ -417,12 +417,6 @@ def _extract_allowed_rows(src: sqlite3.Connection) -> dict[str, tuple[list[str],
     return extracted
 
 
-def _remove_db_files(db_path: Path) -> None:
-    """Remove o arquivo principal do SQLite e eventuais sidecars WAL/SHM antes de recriar o esquema limpo."""
-    for candidate in (db_path, Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):
-        candidate.unlink(missing_ok=True)
-
-
 class _DecompressionBudget:
     """Rastreia o total de bytes descomprimidos ao longo de um arquivo .zip."""
 
@@ -612,18 +606,24 @@ def verify_backup(zip_path: Path) -> dict[str, Any]:
 # ------------------------------------------------------------------ restaurar
 
 
-def _snapshot_db(dest: Path) -> None:
-    """Cópia fiel do banco atual (inclui o que ainda está no WAL)."""
-    dest.unlink(missing_ok=True)
-    src = sqlite3.connect(str(config.DB_PATH), timeout=30.0)
+def _copy_db_online(src_path: Path, dst_path: Path) -> None:
+    """Copia um banco SQLite para outro via API online backup() sem apagar arquivos em uso."""
+    src = sqlite3.connect(str(src_path), timeout=30.0)
     try:
-        dst = sqlite3.connect(str(dest))
+        dst = sqlite3.connect(str(dst_path), timeout=30.0)
         try:
+            dst.execute("PRAGMA busy_timeout=30000;")
             src.backup(dst)
         finally:
             dst.close()
     finally:
         src.close()
+
+
+def _snapshot_db(dest: Path) -> None:
+    """Cópia fiel do banco atual (inclui o que ainda está no WAL)."""
+    dest.unlink(missing_ok=True)
+    _copy_db_online(config.DB_PATH, dest)
 
 
 def _current_preserved_settings() -> dict[str, str]:
@@ -642,6 +642,64 @@ def _rewrite_settings_json() -> None:
     finally:
         conn.close()
     config.SETTINGS_JSON_PATH.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
+
+
+def _prepare_staging_db(
+    staging_path: Path,
+    extracted: dict[str, tuple[list[str], list[tuple[Any, ...]]]],
+    preserved: dict[str, str],
+) -> None:
+    """Monta o banco restaurado em um arquivo temporário limpo com esquema oficial e estado pronto."""
+    from app import database, queue_manager
+
+    staging_conn = sqlite3.connect(str(staging_path), timeout=30.0)
+    staging_conn.row_factory = sqlite3.Row
+    try:
+        database.init_db(conn=staging_conn)
+        queue_manager.ensure_table(conn=staging_conn, force=True)
+
+        for table in ALLOWED_TABLE_COLUMNS:
+            if table not in extracted:
+                continue
+            cols, rows = extracted[table]
+            if not rows:
+                continue
+            col_sql = ", ".join(f'"{c}"' for c in cols)
+            placeholders = ", ".join("?" for _ in cols)
+            staging_conn.executemany(
+                f'INSERT OR REPLACE INTO "{table}" ({col_sql}) VALUES ({placeholders})',
+                rows,
+            )
+        for k, v in preserved.items():
+            staging_conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, v))
+        staging_conn.commit()
+
+        database.reset_interrupted_tasks(conn=staging_conn)
+        queue_manager.recover_on_start(conn=staging_conn)
+        queue_manager.clear_transient_state(conn=staging_conn)
+    finally:
+        staging_conn.close()
+
+
+def _friendly_restore_error(exc: Exception, *, data_preserved: bool) -> str:
+    prefix = "Não consegui restaurar o backup."
+    preserved_note = " Seus dados continuam como estavam." if data_preserved else ""
+    if isinstance(exc, PermissionError):
+        return (
+            f"{prefix} Um arquivo do banco ou das vozes está bloqueado por outro programa ou sem permissão de escrita."
+            f"{preserved_note} Feche outros programas que estejam usando a pasta e tente novamente."
+        )
+    if isinstance(exc, sqlite3.OperationalError):
+        return (
+            f"{prefix} O banco de dados está ocupado, bloqueado ou o disco não permitiu a escrita."
+            f"{preserved_note} Aguarde alguns instantes e tente novamente."
+        )
+    if isinstance(exc, OSError):
+        return (
+            f"{prefix} Não foi possível ler ou gravar os arquivos no disco."
+            f"{preserved_note} Verifique o espaço livre e as permissões da pasta e tente novamente."
+        )
+    return f"{prefix}{preserved_note} Detalhe: {exc}"
 
 
 def _migrate_restored_db() -> None:
@@ -666,89 +724,92 @@ def restore_backup(zip_path: Path) -> dict[str, Any]:
     from app import database, queue_manager
 
     info = verify_backup(zip_path)
-    safety = create_backup(prefix=PRE_RESTORE_PREFIX)
-    preserved = _current_preserved_settings()
+    try:
+        safety = create_backup(prefix=PRE_RESTORE_PREFIX)
+        preserved = _current_preserved_settings()
+    except BackupError:
+        raise
+    except (PermissionError, sqlite3.OperationalError, OSError) as e:
+        raise BackupError(_friendly_restore_error(e, data_preserved=True)) from e
+
     copied = 0
-    with zipfile.ZipFile(zip_path) as zf, tempfile.TemporaryDirectory() as td:
-        infos = _validate_zip_infolist(zf)
-        budget = _DecompressionBudget()
-        db_tmp = Path(td) / DB_NAME_IN_ZIP
-        _extract_db_checked(zf, db_tmp, budget=budget)
-        src = _open_untrusted_db_readonly(db_tmp)
+    with queue_manager.pause_scheduler_for_maintenance():
         try:
-            _validate_sqlite_schema(src)
-            extracted = _extract_allowed_rows(src)
-        except sqlite3.DatabaseError:
-            raise BackupError("O banco de dados dentro do backup não pôde ser lido.")
-        finally:
-            src.close()
+            zf_ctx = zipfile.ZipFile(zip_path)
+        except (PermissionError, OSError) as e:
+            raise BackupError(_friendly_restore_error(e, data_preserved=True)) from e
 
-        # Guarda o banco atual: se a importação falhar (disco cheio, linha inválida), ele volta como estava.
-        anterior = config.DB_PATH.with_name(config.DB_PATH.name + ".antes-de-restaurar")
-        _snapshot_db(anterior)
-        try:
-            # Recria o banco do zero com o esquema limpo da aplicação antes de importar apenas os dados permitidos
-            _remove_db_files(config.DB_PATH)
-            database.forget_db_state()
-            queue_manager.forget_db_state()
-            database.init_db()
-            queue_manager.ensure_table()
-
-            dst = sqlite3.connect(str(config.DB_PATH), timeout=30.0)
+        with zf_ctx as zf, tempfile.TemporaryDirectory() as td:
+            infos = _validate_zip_infolist(zf)
+            budget = _DecompressionBudget()
+            db_tmp = Path(td) / DB_NAME_IN_ZIP
+            _extract_db_checked(zf, db_tmp, budget=budget)
+            src = _open_untrusted_db_readonly(db_tmp)
             try:
-                for table in ALLOWED_TABLE_COLUMNS:
-                    if table not in extracted:
-                        continue
-                    cols, rows = extracted[table]
-                    if not rows:
-                        continue
-                    col_sql = ", ".join(f'"{c}"' for c in cols)
-                    placeholders = ", ".join("?" for _ in cols)
-                    dst.executemany(
-                        f'INSERT OR REPLACE INTO "{table}" ({col_sql}) VALUES ({placeholders})',
-                        rows,
-                    )
-                for k, v in preserved.items():
-                    dst.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, v))
-                dst.commit()
+                _validate_sqlite_schema(src)
+                extracted = _extract_allowed_rows(src)
+            except sqlite3.DatabaseError:
+                raise BackupError("O banco de dados dentro do backup não pôde ser lido.")
             finally:
-                dst.close()
-            _migrate_restored_db()
-            _rewrite_settings_json()
-        except Exception as e:
-            _remove_db_files(config.DB_PATH)
-            safe_replace_windows(anterior, config.DB_PATH)
-            database.forget_db_state()
-            queue_manager.forget_db_state()
-            raise BackupError(
-                f"Não consegui restaurar o backup. Seus dados continuam como estavam. Detalhe: {e}"
-            ) from e
-        finally:
-            anterior.unlink(missing_ok=True)
-        for member in infos:
-            name = member.filename
-            if (
-                not name.startswith(VOICES_PREFIX)
-                or member.is_dir()
-                or name.endswith("/")
-                or _safe_member(name) is None
-            ):
-                continue
-            target = security.resolve_contained_path(
-                config.VOICE_BANK_DIR / name[len(VOICES_PREFIX) :],
-                config.VOICE_BANK_DIR,
-            )
-            if target is None:
-                continue  # proteção extra contra caminhos fora da pasta de vozes
-            target.parent.mkdir(parents=True, exist_ok=True)
-            tmp_target = target.with_name(f".{target.name}.parcial")
+                src.close()
+
+            # Prepara o banco restaurado em staging limpo antes de tocar no banco ativo
+            staging_db = Path(td) / "banido_studio_staging.db"
+            anterior = Path(td) / "banido_studio.antes-de-restaurar.db"
             try:
-                _stream_member_checked(zf, member, MAX_VOICE_FILE_BYTES, budget, dest=tmp_target)
-                safe_replace_windows(tmp_target, target)
-            except BaseException:
-                tmp_target.unlink(missing_ok=True)
+                _prepare_staging_db(staging_db, extracted, preserved)
+                _snapshot_db(anterior)
+            except BackupError:
                 raise
-            copied += 1
+            except (PermissionError, sqlite3.OperationalError, OSError) as e:
+                raise BackupError(_friendly_restore_error(e, data_preserved=True)) from e
+
+            try:
+                # Substitui o banco ativo de forma online e transacional sem apagar arquivos em uso
+                _copy_db_online(staging_db, config.DB_PATH)
+                _migrate_restored_db()
+                _rewrite_settings_json()
+            except Exception as e:
+                try:
+                    _copy_db_online(anterior, config.DB_PATH)
+                except Exception:
+                    pass
+                database.forget_db_state()
+                queue_manager.forget_db_state()
+                if isinstance(e, BackupError):
+                    raise
+                raise BackupError(_friendly_restore_error(e, data_preserved=True)) from e
+
+            for member in infos:
+                name = member.filename
+                if (
+                    not name.startswith(VOICES_PREFIX)
+                    or member.is_dir()
+                    or name.endswith("/")
+                    or _safe_member(name) is None
+                ):
+                    continue
+                target = security.resolve_contained_path(
+                    config.VOICE_BANK_DIR / name[len(VOICES_PREFIX) :],
+                    config.VOICE_BANK_DIR,
+                )
+                if target is None:
+                    continue  # proteção extra contra caminhos fora da pasta de vozes
+                tmp_target = target.with_name(f".{target.name}.parcial")
+                try:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    _stream_member_checked(zf, member, MAX_VOICE_FILE_BYTES, budget, dest=tmp_target)
+                    safe_replace_windows(tmp_target, target)
+                except BackupError:
+                    tmp_target.unlink(missing_ok=True)
+                    raise
+                except (PermissionError, sqlite3.OperationalError, OSError) as e:
+                    tmp_target.unlink(missing_ok=True)
+                    raise BackupError(_friendly_restore_error(e, data_preserved=False)) from e
+                except BaseException:
+                    tmp_target.unlink(missing_ok=True)
+                    raise
+                copied += 1
     info["arquivos_de_voz_restaurados"] = copied
     info["backup_de_seguranca"] = safety.name
     info["reiniciar_recomendado"] = True
