@@ -104,11 +104,12 @@ def server_status():
 @router.get("/api/videos")
 def list_videos(sync: bool = True):
     reconcile_worker_processes()
+    stabilizing: list[dict[str, Any]] = []
     if sync:
         AUDIO_NORM_CHECK_CACHE.clear()
-        sync_obs_videos(OBS_RECORDINGS_DIR)
+        stabilizing = sync_obs_videos(OBS_RECORDINGS_DIR) or []
     videos = get_all_videos()
-    return {"videos": videos}
+    return {"videos": videos, "stabilizing": stabilizing}
 
 
 @router.get("/api/games")

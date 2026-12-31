@@ -209,6 +209,115 @@ function updateSidebarVideoCount(matchedCount, totalCount) {
 let _videosLoadFailed = false;
 let _videoDetailsLoadFailed = false;
 let _videoLogsLoadFailed = false;
+let stabilizingVideos = [];
+let _stabilizingTimer = null;
+let _stabilizingRefreshPending = false;
+
+function _openSetupFolderModal() {
+    if (typeof window !== "undefined" && window.BanidoSetup && typeof window.BanidoSetup.open === "function") {
+        window.BanidoSetup.open();
+        return;
+    }
+    if (typeof window !== "undefined" && window.BanidoSettings && typeof window.BanidoSettings.open === "function") {
+        window.BanidoSettings.open("env");
+        return;
+    }
+    const settingsBtn = document.getElementById("btn-open-settings");
+    if (settingsBtn && typeof settingsBtn.click === "function") {
+        settingsBtn.click();
+    }
+}
+
+function _stopStabilizingTimer() {
+    if (_stabilizingTimer !== null) {
+        if (typeof clearInterval === "function") clearInterval(_stabilizingTimer);
+        _stabilizingTimer = null;
+    }
+}
+
+function _updateStabilizingBannerCountdowns() {
+    if (!stabilizingVideos.length) {
+        _stopStabilizingTimer();
+        return;
+    }
+    const now = Date.now();
+    let anyReady = false;
+    const list = document.getElementById("video-list");
+    const etaNodes = list && typeof list.querySelectorAll === "function"
+        ? list.querySelectorAll(".video-stabilizing-eta[data-ready-at]")
+        : [];
+    for (let i = 0; i < stabilizingVideos.length; i++) {
+        const entry = stabilizingVideos[i];
+        const rem = Math.max(0, Math.ceil((entry.readyAt - now) / 1000));
+        entry.remaining_sec = rem;
+        if (rem <= 0) anyReady = true;
+        if (etaNodes[i]) {
+            etaNodes[i].textContent = rem > 0 ? `Pronto em ${rem}s` : "Verificando...";
+        }
+    }
+    if (anyReady && !_stabilizingRefreshPending) {
+        _stabilizingRefreshPending = true;
+        _stopStabilizingTimer();
+        loadVideos(true);
+    }
+}
+
+function _syncStabilizingState(rawItems) {
+    const now = Date.now();
+    const list = Array.isArray(rawItems) ? rawItems : [];
+    stabilizingVideos = list
+        .filter((item) => item && typeof item.filename === "string" && item.filename.trim() !== "")
+        .map((item) => {
+            const rem = Math.max(1, Math.ceil(Number(item.remaining_sec) || 1));
+            return {
+                filename: item.filename,
+                size_gb: Number(item.size_gb) || 0,
+                remaining_sec: rem,
+                readyAt: now + rem * 1000,
+            };
+        });
+    _stopStabilizingTimer();
+    if (stabilizingVideos.length > 0 && typeof setInterval === "function") {
+        _stabilizingTimer = setInterval(_updateStabilizingBannerCountdowns, 1000);
+    }
+}
+
+function _buildStabilizingBanner(items) {
+    const box = document.createElement("div");
+    box.className = "video-stabilizing-banner";
+    box.setAttribute("role", "status");
+    box.setAttribute("aria-live", "polite");
+    box.dataset.stabilizingBanner = "1";
+
+    const heading = document.createElement("p");
+    heading.className = "video-stabilizing-title";
+    heading.textContent = items.length === 1
+        ? "Aguardando gravação finalizar (1)"
+        : `Aguardando gravações finalizarem (${items.length})`;
+    box.appendChild(heading);
+
+    const now = Date.now();
+    items.forEach((entry) => {
+        const row = document.createElement("div");
+        row.className = "video-stabilizing-item";
+
+        const nameEl = document.createElement("span");
+        nameEl.className = "video-stabilizing-name";
+        nameEl.title = entry.filename;
+        nameEl.textContent = entry.filename;
+        row.appendChild(nameEl);
+
+        const rem = Math.max(0, Math.ceil((entry.readyAt - now) / 1000));
+        const etaEl = document.createElement("span");
+        etaEl.className = "video-stabilizing-eta";
+        etaEl.dataset.readyAt = String(entry.readyAt);
+        etaEl.textContent = rem > 0 ? `Pronto em ${rem}s` : "Verificando...";
+        row.appendChild(etaEl);
+
+        box.appendChild(row);
+    });
+    return box;
+}
 
 async function loadVideos(sync = true) {
     try {
@@ -218,12 +327,17 @@ async function loadVideos(sync = true) {
             if (typeof dismissToast === "function") dismissToast("load-error-videos");
         }
         allVideos = data.videos || [];
+        if (sync || Array.isArray(data.stabilizing)) {
+            _syncStabilizingState(data.stabilizing || []);
+        }
         populateGameFilterOptions();
         filterVideos();
     } catch (e) {
         _videosLoadFailed = true;
         console.error("Erro ao carregar vídeos:", e);
         reportLoadError("videos", "a lista de gravações", () => loadVideos(true));
+    } finally {
+        _stabilizingRefreshPending = false;
     }
 }
 
@@ -510,6 +624,13 @@ function ensureVideoListClickDelegation(list) {
             resetSidebarFilters();
             return;
         }
+        const changeFolderBtn = e.target && typeof e.target.closest === "function"
+            ? e.target.closest("#btn-empty-change-folder")
+            : null;
+        if (changeFolderBtn) {
+            _openSetupFolderModal();
+            return;
+        }
         const item = e.target && typeof e.target.closest === "function"
             ? e.target.closest(".video-item[data-video-id]")
             : null;
@@ -520,6 +641,16 @@ function ensureVideoListClickDelegation(list) {
             selectVideo(matched.id);
         }
     });
+}
+
+function _parseVideoPathMeta(filename) {
+    const normalized = String(filename || "").replace(/\\/g, "/");
+    const lastSlash = normalized.lastIndexOf("/");
+    const folder = lastSlash >= 0 ? normalized.slice(0, lastSlash) : "";
+    const base = lastSlash >= 0 ? normalized.slice(lastSlash + 1) : normalized;
+    const extMatch = base.match(/\.([a-z0-9]+)$/i);
+    const ext = extMatch ? extMatch[1].toUpperCase() : "";
+    return { folder, ext };
 }
 
 function _createVideoListItem(v) {
@@ -540,8 +671,11 @@ function _createVideoListItem(v) {
     }
 
     const rec = describeRecording(v.filename);
+    const pathMeta = _parseVideoPathMeta(v.filename);
     const gameName = String(v.game_name || "").trim();
     const durSec = Number(v.duration_sec) || 0;
+    const formatExt = pathMeta.ext;
+    const folderLabel = pathMeta.folder;
     const audioNormTag = v.audio_normalized ? `<span class="meta-flag" title="Volume ajustado para o YouTube">volume ok</span>` : "";
 
     item.innerHTML = `
@@ -550,7 +684,7 @@ function _createVideoListItem(v) {
             <span>${escapeHtml(rec.when || v.filename)}</span>
             ${statusBadge}
         </span>
-        <span class="video-item-sub">${gameName ? `<span class="video-item-game" title="${escapeHtml(gameName)}">${escapeHtml(gameName)}</span>` : ""}${durSec > 0 ? `<span class="video-item-duration">${escapeHtml(formatDuration(durSec))}</span>` : ""}<span>${Number(v.size_gb) || 0} GB</span>${audioNormTag}</span>
+        <span class="video-item-sub">${gameName ? `<span class="video-item-game" title="${escapeHtml(gameName)}">${escapeHtml(gameName)}</span>` : ""}${durSec > 0 ? `<span class="video-item-duration">${escapeHtml(formatDuration(durSec))}</span>` : ""}<span>${Number(v.size_gb) || 0} GB</span>${formatExt ? `<span class="video-item-format">${escapeHtml(formatExt)}</span>` : ""}${folderLabel ? `<span class="video-item-folder" title="${escapeHtml(folderLabel)}">${escapeHtml(folderLabel)}</span>` : ""}${audioNormTag}</span>
     `;
     return item;
 }
@@ -564,6 +698,8 @@ function _findVideoItemSizeEl(subEl) {
             child.classList &&
             !child.classList.contains("video-item-game") &&
             !child.classList.contains("video-item-duration") &&
+            !child.classList.contains("video-item-format") &&
+            !child.classList.contains("video-item-folder") &&
             !child.classList.contains("meta-flag")
         ) {
             return child;
@@ -718,6 +854,7 @@ function renderVideoList(videos) {
     ensureVideoListClickDelegation(list);
     const matchedCount = Array.isArray(videos) ? videos.length : 0;
     updateSidebarVideoCount(matchedCount, allVideos.length);
+    const hasStabilizing = stabilizingVideos.length > 0;
 
     if (!videos || videos.length === 0) {
         list.replaceChildren();
@@ -729,21 +866,30 @@ function renderVideoList(videos) {
                     <button type="button" id="btn-clear-sidebar-filters" class="btn-secondary btn-sm">Limpar filtros</button>
                 </div>
             `;
+            if (hasStabilizing && typeof list.insertBefore === "function") {
+                list.insertBefore(_buildStabilizingBanner(stabilizingVideos), list.firstElementChild);
+            }
             return;
         }
-        const obsDir = escapeHtml(studioConfig.obs_dir || "./data/obs_recordings");
+        const rawObsDir = (studioConfig && studioConfig.obs_dir) ? studioConfig.obs_dir : "./data/obs_recordings";
+        const obsDir = escapeHtml(rawObsDir);
         list.innerHTML = `
             <div class="video-list-empty">
-                <strong>Nenhuma gravação encontrada</strong>
-                <p>Coloque os arquivos .mkv do OBS nesta pasta e clique em Atualizar lista:</p>
+                <strong>Nenhuma gravação pronta ainda</strong>
+                <p>Coloque arquivos .mkv, .mp4, .mov ou .ts (inclusive em subpastas) nesta pasta:</p>
                 <code>${obsDir}</code>
+                <button type="button" id="btn-empty-change-folder" class="btn-secondary btn-sm">Escolher outra pasta</button>
             </div>
         `;
+        if (hasStabilizing && typeof list.insertBefore === "function") {
+            list.insertBefore(_buildStabilizingBanner(stabilizingVideos), list.firstElementChild);
+        }
         return;
     }
 
     const existingItems = list.children;
     if (
+        !hasStabilizing &&
         existingItems.length === videos.length &&
         videos.every((v, idx) => {
             const el = existingItems[idx];
@@ -758,6 +904,9 @@ function renderVideoList(videos) {
 
     const prevScroll = list.scrollTop;
     const fragment = document.createDocumentFragment();
+    if (hasStabilizing) {
+        fragment.appendChild(_buildStabilizingBanner(stabilizingVideos));
+    }
     videos.forEach(v => {
         fragment.appendChild(_createVideoListItem(v));
     });

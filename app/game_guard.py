@@ -18,10 +18,11 @@ from pathlib import Path
 from typing import Any
 from collections.abc import Callable, Iterable
 
+from app.config import SUPPORTED_VIDEO_EXTENSIONS
 from app.windows_probe import INVALID_HANDLE_VALUE, enumerate_windows_processes
 
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
-OBS_RECORDING_EXTENSIONS = frozenset({".mkv", ".mp4", ".ts", ".mov", ".flv"})
+OBS_RECORDING_EXTENSIONS = frozenset(SUPPORTED_VIDEO_EXTENSIONS) | {".flv"}
 OBS_SCAN_MAX_DEPTH = 3
 
 MONITOR_DEFAULTTONEAREST = 2

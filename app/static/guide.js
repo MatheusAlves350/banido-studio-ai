@@ -37,6 +37,7 @@
         const defaultLabels = {
             "open-settings": "Abrir configurações",
             "open-env-settings": "Abrir Pastas e Transcrição",
+            "open-setup-folder": "Escolher pasta",
             "open-installer": "Baixar instalador oficial",
         };
         const label = item.action_label || defaultLabels[item.action] || "Abrir configurações";
@@ -51,6 +52,23 @@
             a.rel = "noopener";
             a.textContent = label;
             return a;
+        }
+        if (item.action === "open-setup-folder") {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn-secondary btn-sm setup-action";
+            btn.dataset.action = item.action;
+            btn.textContent = label;
+            btn.addEventListener("click", () => {
+                if (typeof window.BanidoSetup?.open === "function") {
+                    window.BanidoSetup.open();
+                } else if (typeof window.BanidoSettings?.open === "function") {
+                    window.BanidoSettings.open("env");
+                } else {
+                    $("btn-open-settings")?.click();
+                }
+            });
+            return btn;
         }
         if (item.action === "open-settings" || item.action === "open-env-settings") {
             const btn = document.createElement("button");

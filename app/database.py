@@ -460,32 +460,45 @@ def reset_video_status(video_id: int, msg: str = "", restore_completed: bool = F
 
 
 def _is_temp_mkv_file(filename: str) -> bool:
-    """Identifica arquivos MKV temporários (.*_tmp.mkv) gerados por remux ou normalização."""
-    name = filename.lower()
-    return (name.startswith(".") and name.endswith("_tmp.mkv")) or name.endswith(
-        (".audio_norm_tmp.mkv", ".chapters_tmp.mkv", ".strip_backup_tmp.mkv")
-    )
+    """Identifica arquivos de vídeo temporários (.*_tmp.<ext>) gerados por remux ou normalização."""
+    from app.config import is_temp_video_filename
+
+    return is_temp_video_filename(filename)
 
 
-def sync_obs_videos(obs_dir: Path, min_stable_age_sec: float = 60.0):
+def sync_obs_videos(obs_dir: Path, min_stable_age_sec: float = 60.0) -> list[dict[str, Any]]:
     """
     Sincroniza a pasta de gravações OBS configurada sem NUNCA resetar vídeos em processamento:
+    - Varre recursivamente subpastas em busca de arquivos suportados (SUPPORTED_VIDEO_EXTENSIONS).
+    - Armazena caminhos POSIX relativos normalizados em `filename` (compatível com linhas na raiz).
     - Marca arquivos ausentes como is_missing=1 (remoção suave, preservando análises/transcrições).
     - Reassocia arquivos renomeados fora do app pelo par (tamanho + mtime).
-    - Ignora arquivos recém-modificados (< min_stable_age_sec) para evitar processar gravações ativas do OBS.
-    - Ignora arquivos temporários .*_tmp.mkv gerados por normalização/remux.
+    - Ignora arquivos recém-modificados (< min_stable_age_sec) para evitar processar gravações ativas do OBS,
+      retornando-os na lista `stabilizing` com os segundos restantes até estabilizar.
+    - Ignora arquivos/pastas ocultas e temporários gerados por normalização/remux.
     - Atualiza size_gb, file_size_bytes e mtime de arquivos já cadastrados.
     """
     if not obs_dir.exists():
         print(f"[AVISO] Diretório OBS indisponível ({obs_dir}); sincronização ignorada para proteger o banco.")
-        return
+        return []
+
+    import math
+    from app.config import iter_supported_video_files
 
     with managed_connection() as conn:
         c = conn.cursor()
 
-        current_files = [f for f in obs_dir.glob("*.mkv") if not _is_temp_mkv_file(f.name)]
-        current_filenames = {f.name: f for f in current_files}
+        current_files = iter_supported_video_files(obs_dir)
+        current_filenames: dict[str, Path] = {}
+        for f in current_files:
+            try:
+                rel_key = f.relative_to(obs_dir).as_posix()
+            except ValueError:
+                continue
+            current_filenames[rel_key] = f
+
         now_epoch = time.time()
+        stabilizing: list[dict[str, Any]] = []
 
         # 1. Remoção suave: marca como ausente sem apagar análises/transcrições salvas
         c.execute("SELECT id, filename, status, COALESCE(is_missing, 0) AS is_missing FROM videos")
@@ -529,6 +542,16 @@ def sync_obs_videos(obs_dir: Path, min_stable_age_sec: float = 60.0):
 
             # Ignorar arquivos modificados recentemente (ex.: OBS ainda gravando ou cópia em andamento)
             if min_stable_age_sec > 0 and (now_epoch - mtime) < min_stable_age_sec:
+                age_sec = max(0.0, now_epoch - mtime)
+                remaining_sec = max(1, int(math.ceil(min_stable_age_sec - age_sec)))
+                stabilizing.append(
+                    {
+                        "filename": name,
+                        "size_gb": size_gb,
+                        "remaining_sec": remaining_sec,
+                        "mtime": mtime,
+                    }
+                )
                 continue
 
             # Tentar reassociar com um registro marcado como ausente (arquivo renomeado externamente)
@@ -578,6 +601,9 @@ def sync_obs_videos(obs_dir: Path, min_stable_age_sec: float = 60.0):
                 )
 
         conn.commit()
+
+    stabilizing.sort(key=lambda item: (item["remaining_sec"], item["filename"]))
+    return stabilizing
 
 
 def record_game_history(game_name: str, default_context: str | None = None, increment: bool = True):
