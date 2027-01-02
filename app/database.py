@@ -496,19 +496,51 @@ def sync_obs_videos(obs_dir: Path, min_stable_age_sec: float = 60.0) -> list[dic
             except ValueError:
                 continue
             current_filenames[rel_key] = f
-
         now_epoch = time.time()
         stabilizing: list[dict[str, Any]] = []
 
-        # 1. Remoção suave: marca como ausente sem apagar análises/transcrições salvas
-        c.execute("SELECT id, filename, status, COALESCE(is_missing, 0) AS is_missing FROM videos")
+        # 1. Carga única das colunas necessárias para diff e reassociação em memória
+        c.execute("""
+        SELECT id,
+               filename,
+               file_path,
+               size_gb,
+               COALESCE(file_size_bytes, 0) AS file_size_bytes,
+               mtime,
+               status,
+               COALESCE(srt_path, '') AS srt_path,
+               COALESCE(is_missing, 0) AS is_missing
+        FROM videos
+        ORDER BY id ASC
+        """)
         existing_rows = c.fetchall()
-        for row in existing_rows:
-            if row["filename"] not in current_filenames and row["status"] != "processing":
-                if not row["is_missing"]:
-                    c.execute("UPDATE videos SET is_missing = 1 WHERE id = ?", (row["id"],))
 
-        # 2. Atualizar existentes, reassociar renomeados fora do app ou inserir novos arquivos estáveis
+        by_filename: dict[str, sqlite3.Row] = {}
+        newly_missing_ids: set[int] = set()
+        missing_by_bytes: dict[int, list[sqlite3.Row]] = {}
+        missing_legacy: list[sqlite3.Row] = []
+
+        for row in existing_rows:
+            filename = row["filename"]
+            by_filename[filename] = row
+            if filename not in current_filenames:
+                is_missing = int(row["is_missing"] or 0)
+                is_processing = row["status"] == "processing"
+                if not is_processing and not is_missing:
+                    newly_missing_ids.add(int(row["id"]))
+                if is_missing or not is_processing:
+                    cand_bytes = int(row["file_size_bytes"] or 0)
+                    if cand_bytes > 0:
+                        missing_by_bytes.setdefault(cand_bytes, []).append(row)
+                    else:
+                        missing_legacy.append(row)
+
+        updates_existing: list[tuple[str, float, int, float, str, int]] = []
+        updates_renamed: list[tuple[str, str, float, int, float, str, str, int]] = []
+        renamed_logs: list[tuple[int, str]] = []
+        inserts_new: list[tuple[str, str, float, int, float, str]] = []
+
+        # 2. Comparar existentes, reassociar renomeados em memória ou enfileirar novos arquivos estáveis
         for name, fpath in current_filenames.items():
             try:
                 stat = fpath.stat()
@@ -518,26 +550,23 @@ def sync_obs_videos(obs_dir: Path, min_stable_age_sec: float = 60.0) -> list[dic
             except OSError:
                 continue
 
+            fpath_str = str(fpath)
             srt_candidate = fpath.with_suffix(".srt")
             srt_str = str(srt_candidate) if srt_candidate.exists() else ""
 
-            c.execute("SELECT id, status, srt_path FROM videos WHERE filename = ?", (name,))
-            exists = c.fetchone()
-            if exists:
-                eff_srt = exists["srt_path"] or srt_str
-                c.execute(
-                    """
-            UPDATE videos
-            SET file_path = ?,
-                size_gb = ?,
-                file_size_bytes = ?,
-                mtime = ?,
-                is_missing = 0,
-                srt_path = ?
-            WHERE id = ?
-            """,
-                    (str(fpath), size_gb, size_bytes, mtime, eff_srt, exists["id"]),
-                )
+            exists = by_filename.get(name)
+            if exists is not None:
+                existing_srt = str(exists["srt_path"] or "")
+                eff_srt = existing_srt or srt_str
+                if (
+                    exists["file_path"] != fpath_str
+                    or exists["size_gb"] != size_gb
+                    or int(exists["file_size_bytes"] or 0) != size_bytes
+                    or exists["mtime"] != mtime
+                    or int(exists["is_missing"] or 0) != 0
+                    or existing_srt != eff_srt
+                ):
+                    updates_existing.append((fpath_str, size_gb, size_bytes, mtime, eff_srt, int(exists["id"])))
                 continue
 
             # Ignorar arquivos modificados recentemente (ex.: OBS ainda gravando ou cópia em andamento)
@@ -545,60 +574,95 @@ def sync_obs_videos(obs_dir: Path, min_stable_age_sec: float = 60.0) -> list[dic
                 age_sec = max(0.0, now_epoch - mtime)
                 remaining_sec = max(1, int(math.ceil(min_stable_age_sec - age_sec)))
                 stabilizing.append(
-                    {
-                        "filename": name,
-                        "size_gb": size_gb,
-                        "remaining_sec": remaining_sec,
-                        "mtime": mtime,
-                    }
+                    {"filename": name, "size_gb": size_gb, "remaining_sec": remaining_sec, "mtime": mtime}
                 )
                 continue
 
-            # Tentar reassociar com um registro marcado como ausente (arquivo renomeado externamente)
-            c.execute("""
-        SELECT id, size_gb, COALESCE(file_size_bytes, 0) AS file_size_bytes, mtime, srt_path
-        FROM videos
-        WHERE COALESCE(is_missing, 0) = 1
-        """)
-            missing_candidates = c.fetchall()
-            matched_id = None
-            for cand in missing_candidates:
-                cand_mtime = float(cand["mtime"] or 0.0)
-                if abs(cand_mtime - mtime) > 2.0:
-                    continue
-                cand_bytes = int(cand["file_size_bytes"] or 0)
-                if cand_bytes > 0:
-                    if cand_bytes == size_bytes:
-                        matched_id = cand["id"]
+            # Tentar reassociar com um candidato ausente em memória (menor id vence em caso de empate)
+            exact_pool = missing_by_bytes.get(size_bytes) if size_bytes > 0 else None
+            exact_match: tuple[int, int] | None = None
+            if exact_pool:
+                for idx, cand in enumerate(exact_pool):
+                    cand_mtime = float(cand["mtime"] or 0.0)
+                    if abs(cand_mtime - mtime) <= 2.0:
+                        exact_match = (int(cand["id"]), idx)
                         break
-                elif abs(float(cand["size_gb"] or 0.0) - size_gb) <= 0.01:
-                    matched_id = cand["id"]
+
+            legacy_match: tuple[int, int] | None = None
+            for idx, cand in enumerate(missing_legacy):
+                cand_mtime = float(cand["mtime"] or 0.0)
+                if abs(cand_mtime - mtime) <= 2.0 and abs(float(cand["size_gb"] or 0.0) - size_gb) <= 0.01:
+                    legacy_match = (int(cand["id"]), idx)
                     break
 
+            matched_id: int | None = None
+            if exact_match is not None and (legacy_match is None or exact_match[0] < legacy_match[0]):
+                matched_id, exact_idx = exact_match
+                assert exact_pool is not None
+                exact_pool.pop(exact_idx)
+                if not exact_pool:
+                    del missing_by_bytes[size_bytes]
+            elif legacy_match is not None:
+                matched_id, legacy_idx = legacy_match
+                missing_legacy.pop(legacy_idx)
+
             if matched_id is not None:
-                c.execute(
-                    """
-            UPDATE videos
-            SET filename = ?,
-                file_path = ?,
-                size_gb = ?,
-                file_size_bytes = ?,
-                mtime = ?,
-                is_missing = 0,
-                srt_path = CASE WHEN ? != '' THEN ? ELSE srt_path END
-            WHERE id = ?
-            """,
-                    (name, str(fpath), size_gb, size_bytes, mtime, srt_str, srt_str, matched_id),
-                )
-                print(f"[SYNC] Arquivo renomeado externamente reassociado ao Vídeo #{matched_id}: {name}")
+                newly_missing_ids.discard(matched_id)
+                updates_renamed.append((name, fpath_str, size_gb, size_bytes, mtime, srt_str, srt_str, matched_id))
+                renamed_logs.append((matched_id, name))
             else:
-                c.execute(
-                    """
-            INSERT INTO videos (filename, file_path, size_gb, file_size_bytes, duration_sec, mtime, status, srt_path, is_missing)
-            VALUES (?, ?, ?, ?, 0.0, ?, 'unprocessed', ?, 0)
-            """,
-                    (name, str(fpath), size_gb, size_bytes, mtime, srt_str),
-                )
+                inserts_new.append((name, fpath_str, size_gb, size_bytes, mtime, srt_str))
+
+        # 3. Executar gravações em lote na transação única
+        if newly_missing_ids:
+            missing_id_list = sorted(newly_missing_ids)
+            chunk_size = 500
+            for start in range(0, len(missing_id_list), chunk_size):
+                chunk = missing_id_list[start : start + chunk_size]
+                placeholders = ",".join("?" for _ in chunk)
+                c.execute(f"UPDATE videos SET is_missing = 1 WHERE id IN ({placeholders})", chunk)
+
+        if updates_existing:
+            c.executemany(
+                """
+                UPDATE videos
+                SET file_path = ?,
+                    size_gb = ?,
+                    file_size_bytes = ?,
+                    mtime = ?,
+                    is_missing = 0,
+                    srt_path = ?
+                WHERE id = ?
+                """,
+                updates_existing,
+            )
+
+        if updates_renamed:
+            c.executemany(
+                """
+                UPDATE videos
+                SET filename = ?,
+                    file_path = ?,
+                    size_gb = ?,
+                    file_size_bytes = ?,
+                    mtime = ?,
+                    is_missing = 0,
+                    srt_path = CASE WHEN ? != '' THEN ? ELSE srt_path END
+                WHERE id = ?
+                """,
+                updates_renamed,
+            )
+            for matched_id, renamed_name in renamed_logs:
+                print(f"[SYNC] Arquivo renomeado externamente reassociado ao Vídeo #{matched_id}: {renamed_name}")
+
+        if inserts_new:
+            c.executemany(
+                """
+                INSERT INTO videos (filename, file_path, size_gb, file_size_bytes, duration_sec, mtime, status, srt_path, is_missing)
+                VALUES (?, ?, ?, ?, 0.0, ?, 'unprocessed', ?, 0)
+                """,
+                inserts_new,
+            )
 
         conn.commit()
 
