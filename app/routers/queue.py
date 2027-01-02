@@ -24,6 +24,12 @@ class QueueMoveRequest(BaseModel):
     direction: str
 
 
+class QueueSettingsRequest(BaseModel):
+    start_time: str | None = None  # "23:00"; "" = começar agora; omitido/None = manter atual
+    after: str | None = None  # none | sleep | shutdown; omitido/None = manter atual
+    confirm_power: bool = False
+
+
 @router.get("/api/queue")
 def get_queue():
     return queue_manager.snapshot()
@@ -100,4 +106,17 @@ def start_queue_now():
 @router.post("/api/queue/cancel-power")
 def cancel_queue_power():
     queue_manager.cancel_power()
+    return queue_manager.snapshot()
+
+
+@router.post("/api/queue/settings")
+def update_queue_settings(req: QueueSettingsRequest):
+    cleaned_start = None if req.start_time is None else req.start_time.strip()
+    queue_manager.update_schedule(
+        start_time=cleaned_start,
+        after=req.after,
+        confirm_power=req.confirm_power,
+    )
+    if cleaned_start == "" and get_setting(queue_manager.K_PAUSED, "") != "1":
+        queue_manager.tick()
     return queue_manager.snapshot()

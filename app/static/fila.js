@@ -9,6 +9,7 @@
     let refreshInFlight = null;
     let scheduleDirty = false;
     let afterDirty = false;
+    let saveScheduleInFlight = false;
     const STATE_LABEL = { waiting: "Aguardando", running: "Em andamento", done: "Concluído", failed: "Falhou" };
 
     function $(id) { return document.getElementById(id); }
@@ -26,17 +27,31 @@
     function updateSyncIndicator() {
         const indicator = $("fila-sync-indicator");
         const textEl = $("fila-sync-text");
+        const active = hasActiveQueue();
+        const isDirty = scheduleDirty || afterDirty;
+
+        const saveBtn = $("fila-save-schedule");
+        if (saveBtn) {
+            saveBtn.hidden = !active;
+            saveBtn.disabled = !active || !isDirty || saveScheduleInFlight;
+        }
+
         if (!indicator || !textEl) return;
         const s = snap?.settings || {};
         const hasScheduledStart = Boolean(extractStartTimeHHMM(s.start_at));
-        const hasActivePower = hasActiveQueue() && (s.after === "sleep" || s.after === "shutdown");
-        const isDirty = scheduleDirty || afterDirty;
-        if ((hasScheduledStart || hasActivePower) && !isDirty) {
+        const hasActivePower = active && (s.after === "sleep" || s.after === "shutdown");
+        if (active && isDirty) {
+            textEl.textContent = "Alterações no agendamento ainda não salvas";
+            indicator.classList.toggle("is-dirty", true);
+            indicator.hidden = false;
+        } else if ((hasScheduledStart || hasActivePower) && !isDirty) {
             textEl.textContent = hasScheduledStart
                 ? "Agendamento ativo sincronizado do servidor"
                 : "Configuração ativa da fila sincronizada do servidor";
+            indicator.classList.toggle("is-dirty", false);
             indicator.hidden = false;
         } else {
+            indicator.classList.toggle("is-dirty", false);
             indicator.hidden = true;
         }
     }
@@ -159,7 +174,8 @@
                     <button type="button" id="fila-cancel" class="btn-secondary btn-sm">Tirar da fila o que não começou</button>
                 </div>
             </div>
-            <div class="modal-footer">
+            <div class="modal-footer fila-modal-footer">
+                <button type="button" id="fila-save-schedule" class="btn-secondary" hidden disabled>Salvar agendamento</button>
                 <button type="button" id="fila-add" class="btn-primary">Adicionar à fila</button>
             </div>`;
         document.body.appendChild(modal);
@@ -200,6 +216,8 @@
         modal.querySelector("#fila-after-slot").replaceWith(afterField.wrapper);
 
         $("fila-close").addEventListener("click", close);
+        const saveScheduleBtn = $("fila-save-schedule");
+        if (saveScheduleBtn) saveScheduleBtn.addEventListener("click", saveSchedule);
         $("fila-add").addEventListener("click", addToQueue);
         $("fila-clear").addEventListener("click", () => act("/api/queue/clear"));
         $("fila-cancel").addEventListener("click", async () => {
@@ -517,6 +535,47 @@
         }
         if (typeof announceStatus === "function") {
             announceStatus(direction === "up" ? "Vídeo movido para cima na fila." : "Vídeo movido para baixo na fila.");
+        }
+    }
+
+    async function saveSchedule() {
+        if (!hasActiveQueue() || !(scheduleDirty || afterDirty) || saveScheduleInFlight) return;
+        const at = document.querySelector('input[name="fila-start"]:checked')?.value === "at";
+        const after = $("fila-after").value;
+        let confirmPower = Boolean(snap?.settings?.power_confirmed);
+        if (afterDirty && after !== "none" && !confirmPower) {
+            const nome = after === "shutdown" ? "DESLIGAR" : "SUSPENDER";
+            confirmPower = await confirmDialog({
+                title: "Confirmar ação ao terminar a fila",
+                message: `Quando a fila terminar, o programa vai ${nome} o PC, com aviso de 1 minuto para cancelar.\n\nSalve o que estiver aberto em outros programas. Confirmar?`,
+                confirmLabel: "Confirmar",
+                danger: true,
+            });
+            if (!confirmPower) return;
+        }
+        const body = { confirm_power: confirmPower };
+        if (scheduleDirty) {
+            body.start_time = at ? ($("fila-time").value || "23:00") : "";
+        }
+        if (afterDirty) {
+            body.after = after;
+        }
+        saveScheduleInFlight = true;
+        updateSyncIndicator();
+        try {
+            snap = await apiJson("/api/queue/settings", "POST", body);
+            scheduleDirty = false;
+            afterDirty = false;
+            showInlineFeedback("fila-feedback", "Agendamento atualizado.", "ok");
+            if (typeof announceStatus === "function") {
+                announceStatus("Agendamento atualizado.");
+            }
+            render();
+        } catch (e) {
+            showInlineFeedback("fila-feedback", formatApiError(e), "error");
+        } finally {
+            saveScheduleInFlight = false;
+            updateSyncIndicator();
         }
     }
 
