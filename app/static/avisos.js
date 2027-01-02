@@ -111,18 +111,37 @@
         await withButtonBusy($("btn-test-notify"), async () => {
             const fb = $("notify-test-feedback");
             if (!fb) return;
+            const input = $("input-discord-webhook");
+            const url = input ? input.value.trim() : "";
+            clearWebhookError();
             fb.textContent = "Enviando...";
             try {
-                const r = await apiJson("/api/notify/test", "POST");
+                const r = await apiJson("/api/notify/test", "POST", url ? { url } : undefined);
                 const partes = [formatWindowsTestStatus(r)];
-                if (r.discord_configured) partes.push(r.discord ? "Discord enviado" : "o Discord não recebeu (confira o link)");
+                if (r.discord_configured) {
+                    if (r.discord) {
+                        const unsaved = r.discord_unsaved === true || (r.discord_unsaved === undefined && Boolean(url));
+                        partes.push(
+                            unsaved
+                                ? "Discord enviado (clique em Salvar alterações para guardar o link)"
+                                : "Discord enviado"
+                        );
+                    } else {
+                        partes.push("o Discord não recebeu (confira o link)");
+                    }
+                }
                 const msg = `${partes.join("; ")}.`;
-                if (r.windows_status === "error") {
+                const hasError = r.windows_status === "error" || (r.discord_configured && !r.discord);
+                if (hasError) {
                     fb.innerHTML = `<span class="text-error">${escapeHtml(msg)}</span>`;
                 } else {
                     fb.textContent = msg;
                 }
             } catch (e) {
+                if (input && url && e && e.status === 400) {
+                    input.classList.add("is-invalid");
+                    input.setAttribute("aria-invalid", "true");
+                }
                 fb.innerHTML = `<span class="text-error">${escapeHtml(formatApiError(e))}</span>`;
             }
         }, { label: "Enviando..." });
