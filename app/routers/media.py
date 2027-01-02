@@ -305,11 +305,19 @@ class CutBatchRequest(BaseModel):
     silence_noise_db: float = Field(default=-35.0, ge=-80.0, le=-5.0, allow_inf_nan=False)
     silence_min_duration: float = Field(default=1.0, ge=0.2, le=30.0, allow_inf_nan=False)
     silence_margin_sec: float = Field(default=0.2, ge=0.0, le=2.0, allow_inf_nan=False)
+    merge: bool = False
+    compilation_title: str | None = None
 
 
 @router.post("/api/cut/batch")
 def start_cut_batch(req: CutBatchRequest):
     """C3: exporta vários cortes em fila (um por vez, em ordem cronológica)."""
+    if req.merge and req.remove_silence:
+        # Trechos sem pausas são recodificados e os demais copiados: juntar os dois sem recodificar corrompe o vídeo.
+        raise HTTPException(
+            status_code=400,
+            detail="Unir em um vídeo só ainda não funciona junto com Remover pausas de silêncio. Desligue uma das duas opções.",
+        )
     _ensure_not_busy(req.video_id, "exportar cortes deste vídeo")
     video = get_video_by_id(req.video_id, include_data=False)
     if not video:
@@ -336,6 +344,8 @@ def start_cut_batch(req: CutBatchRequest):
                 "silence_noise_db": req.silence_noise_db,
                 "silence_min_duration": req.silence_min_duration,
                 "silence_margin_sec": req.silence_margin_sec,
+                "merge": req.merge,
+                "compilation_title": req.compilation_title,
             },
             busy_check=lambda: _ensure_not_busy(req.video_id, "exportar cortes deste vídeo"),
             source_bytes=int(video.get("file_size_bytes") or 0),

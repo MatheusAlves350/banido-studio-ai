@@ -260,6 +260,7 @@ function syncCutOptionsUI() {
 
     updateHighlightCutButtons();
     updateCutFilenamePreview();
+    if (typeof updateBatchButton === "function") updateBatchButton();
 }
 
 function setupCutOptions() {

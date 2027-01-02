@@ -674,6 +674,7 @@ def export_lossless_highlight(
     silence_noise_db: float = -35.0,
     silence_min_duration: float = 1.0,
     silence_margin_sec: float = 0.2,
+    clips_dir: Path | None = None,
 ) -> dict[str, Any]:
     if remove_silence:
         from app.silence_trim import export_highlight_with_silence_trim
@@ -715,6 +716,7 @@ def export_lossless_highlight(
         container=container,
         name_pattern=name_pattern,
         group_by_source=bool(group_by_source),
+        clips_dir=clips_dir,
     )
 
     (
@@ -782,6 +784,84 @@ def export_lossless_highlight(
         return {"success": False, "error": detail, "error_info": info}
     except FileNotFoundError:
         return {"success": False, "error": "FFmpeg não encontrado. Abra o Diagnóstico para conferir a instalação."}
+
+
+def _escape_concat_path(path: Path) -> str:
+    """Escapa caminho para a diretiva ``file '...'`` do demuxer concat do FFmpeg (inclusive Windows)."""
+    normalized = str(path.resolve()).replace("\\", "/")
+    return normalized.replace("'", "'\\''")
+
+
+def concat_lossless_clips(
+    segment_paths: list[Path],
+    output_path: Path,
+    *,
+    container: str = "mkv",
+    timeout: int = 600,
+) -> dict[str, Any]:
+    """Concatena segmentos em um único arquivo via demuxer ``concat`` do FFmpeg com ``-c copy``."""
+    paths = [Path(p) for p in segment_paths]
+    if not paths:
+        return {"success": False, "error": "Nenhum segmento informado para unir."}
+    for p in paths:
+        if not p.exists():
+            return {"success": False, "error": f"Segmento temporário não encontrado: {p.name}"}
+
+    safe_container = container if container in VALID_CONTAINERS else "mkv"
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    concat_list_path = out.parent / f".concat_{out.stem}.txt"
+
+    lines = [f"file '{_escape_concat_path(p)}'\n" for p in paths]
+    try:
+        concat_list_path.write_text("".join(lines), encoding="utf-8", newline="\n")
+    except OSError as e:
+        return {"success": False, "error": f"Não foi possível preparar a lista de concatenação: {e}"}
+
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        str(concat_list_path),
+        "-map",
+        "0",
+        "-c",
+        "copy",
+    ]
+    if safe_container == "mp4":
+        cmd.extend(["-movflags", "+faststart"])
+    cmd.append(str(out))
+
+    try:
+        run_silent(cmd, capture_output=True, check=True, timeout=max(60, int(timeout)))
+        if not out.exists() or out.stat().st_size <= 0:
+            safe_unlink_windows(out, missing_ok=True)
+            return {"success": False, "error": "FFmpeg não gerou um arquivo de compilação válido."}
+        return {"success": True, "output_path": str(out)}
+    except subprocess.TimeoutExpired:
+        safe_unlink_windows(out, missing_ok=True)
+        return {"success": False, "error": f"FFmpeg excedeu o tempo limite ({timeout}s) ao unir os cortes."}
+    except subprocess.CalledProcessError as e:
+        safe_unlink_windows(out, missing_ok=True)
+        stderr_raw = e.stderr or b""
+        err_text = (
+            stderr_raw.decode("utf-8", errors="ignore")
+            if isinstance(stderr_raw, (bytes, bytearray))
+            else str(stderr_raw)
+        )
+        return {"success": False, "error": err_text[-500:] or "Falha ao unir os cortes com FFmpeg."}
+    except FileNotFoundError:
+        safe_unlink_windows(out, missing_ok=True)
+        return {"success": False, "error": "FFmpeg não encontrado. Abra o Diagnóstico para conferir a instalação."}
+    finally:
+        try:
+            safe_unlink_windows(concat_list_path, missing_ok=True)
+        except OSError:
+            pass
 
 
 def _ms_to_mkv_time(ms: int) -> str:

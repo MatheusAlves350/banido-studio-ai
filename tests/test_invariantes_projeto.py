@@ -46,6 +46,7 @@ SUBSTITUICOES_ATOMICAS_NAO_MKV: set[tuple[str, str | None]] = {
     ("app/clip_preview.py", "_write_waveform_json"),
     ("app/clip_preview.py", "build_preview_proxy"),
     ("app/crash_capture.py", "_atomic_write_text"),
+    ("app/cut_batch.py", "_finalize_merged_compilation"),
     ("app/first_run.py", "upsert_env"),
     ("app/lossless_media.py", "rename_mkv_and_srt"),
     ("app/model_catalog.py", "_write_disk_cache"),
