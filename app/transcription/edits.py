@@ -7,11 +7,13 @@ vídeo for processado de novo.
 
 import difflib
 import json
+import math
 import re
 import uuid
+from bisect import bisect_left, bisect_right
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
-from collections.abc import Iterable
 
 from app.config import DATABASE_DIR
 from app.win_fs import safe_replace_windows
@@ -120,22 +122,55 @@ def reapply_edits(
     preservadas sob chaves `unmatched_*` para não colidirem com índices numéricos.
     """
     applied = 0
-    used_indices = set()
+    used_indices: set[int] = set()
     updated: dict[str, dict[str, Any]] = {}
+
+    parsed: list[tuple[float, int]] = []
+    prev_start: float | None = None
+    is_sorted = True
+    for idx, seg in enumerate(segments):
+        try:
+            start_val = float(seg.get("start", 0.0))
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(start_val):
+            continue
+        if prev_start is not None and start_val < prev_start:
+            is_sorted = False
+        prev_start = start_val
+        parsed.append((start_val, idx))
+
+    if not is_sorted:
+        parsed.sort()
+    starts = [item[0] for item in parsed]
 
     for raw_key, edit in edits.items():
         if not isinstance(edit, dict):
             continue
-        target_start = edit.get("start", -1)
-        best_idx = None
-        best_diff = None
-        for idx, seg in enumerate(segments):
-            if idx in used_indices or not segment_matches(seg, target_start):
-                continue
-            diff = abs(float(seg.get("start", 0.0)) - float(target_start))
-            if best_diff is None or diff < best_diff:
-                best_idx = idx
-                best_diff = diff
+        best_idx: int | None = None
+        try:
+            target_start = float(edit.get("start", -1))
+        except (TypeError, ValueError):
+            target_start = math.nan
+
+        if math.isfinite(target_start) and starts:
+            lo = bisect_left(starts, math.nextafter(target_start - START_TOLERANCE_SEC, -math.inf))
+            hi = bisect_right(starts, math.nextafter(target_start + START_TOLERANCE_SEC, math.inf))
+            best_diff: float | None = None
+            for pos in range(lo, hi):
+                seg_start, idx = parsed[pos]
+                if idx in used_indices:
+                    continue
+                diff = abs(seg_start - target_start)
+                if diff > START_TOLERANCE_SEC:
+                    continue
+                if (
+                    best_diff is None
+                    or diff < best_diff
+                    or (diff == best_diff and best_idx is not None and idx < best_idx)
+                ):
+                    best_idx = idx
+                    best_diff = diff
 
         if best_idx is not None:
             seg = segments[best_idx]
