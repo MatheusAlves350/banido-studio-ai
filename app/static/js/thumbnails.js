@@ -19,18 +19,26 @@ function renderThumbnails(t) {
         if (!f || typeof f !== "object" || !isSafeThumbnailUrl(f.url)) return;
         const timeLabel = typeof f.time_label === "string" ? f.time_label : "";
         const name = typeof f.name === "string" ? f.name : "";
+        const isManual = f.source === "manual";
         const fig = document.createElement("figure");
-        fig.className = "thumbnail-item";
+        fig.className = isManual ? "thumbnail-item thumbnail-item-manual" : "thumbnail-item";
         const img = document.createElement("img");
         img.src = `${f.url}?t=${Date.now()}`;
-        img.alt = `Quadro de ${timeLabel}`;
+        img.alt = isManual ? `Quadro manual de ${timeLabel}` : `Quadro de ${timeLabel}`;
         img.loading = "lazy";
         const cap = document.createElement("figcaption");
         const a = document.createElement("a");
         a.href = f.url;
         a.download = name;
         a.textContent = "Baixar";
-        cap.append(`${timeLabel} · `, a);
+        if (isManual) {
+            const badge = document.createElement("span");
+            badge.className = "thumbnail-source-badge";
+            badge.textContent = "Manual";
+            cap.append(`${timeLabel} · `, badge, " · ", a);
+        } else {
+            cap.append(`${timeLabel} · `, a);
+        }
         fig.append(img, cap);
         grid.appendChild(fig);
     });

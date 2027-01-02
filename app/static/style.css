@@ -2238,7 +2238,9 @@ dialog.modal-card[open] {
 .clip-preview-speech-readout,
 .clip-preview-status,
 .clip-preview-notice { margin: 0; }
-.clip-preview-footer { gap: 8px; }
+.clip-preview-status.is-success { color: var(--ok); }
+.clip-preview-status.is-error { color: var(--err); }
+.clip-preview-footer { gap: 8px; flex-wrap: wrap; }
 
 /* Estimativa de tokens (B10): cores semânticas, sem decoração */
 .token-estimate { display: block; margin-top: 6px; }
@@ -2266,8 +2268,19 @@ dialog.modal-card[open] {
 /* Sugestão de miniatura (B6) */
 .thumbnail-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 12px; margin-top: 12px; }
 .thumbnail-item { margin: 0; }
-.thumbnail-item img { width: 100%; border-radius: 6px; display: block; }
-.thumbnail-item figcaption { font-size: 0.78125rem; color: var(--faint); margin-top: 4px; }
+.thumbnail-item img { width: 100%; border-radius: 6px; display: block; border: 1px solid var(--line-soft); }
+.thumbnail-item-manual img { border-color: var(--accent); }
+.thumbnail-item figcaption { font-size: 0.78125rem; color: var(--faint); margin-top: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.thumbnail-source-badge {
+    display: inline-block;
+    padding: 0 5px;
+    border-radius: var(--r-tag);
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    color: var(--text);
+    font-size: 0.72rem;
+    font-weight: 600;
+}
 .thumbnail-texts { display: grid; gap: 6px; margin-top: 10px; }
 .thumbnail-text-option { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-size: 0.875rem; }
 .thumbnail-text-option .radio-action-label { align-items: center; }
