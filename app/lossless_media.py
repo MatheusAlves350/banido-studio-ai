@@ -94,6 +94,136 @@ def inspect_mkv_audio_norm(mkv_path: Path) -> dict[str, Any]:
     }
 
 
+def _parse_ffprobe_rate(raw_rate: Any) -> tuple[float, int, int] | None:
+    """Converte string racional do ffprobe (ex.: '60000/1001', '60/1', '30') em (fps, num, den)."""
+    text = str(raw_rate or "").strip()
+    if not text or text in ("0/0", "0/1", "N/A"):
+        return None
+    if "/" in text:
+        num_s, _, den_s = text.partition("/")
+        try:
+            num = int(num_s)
+            den = int(den_s)
+        except ValueError:
+            return None
+        if num <= 0 or den <= 0:
+            return None
+        fps = num / den
+        if fps <= 0.0 or fps > 1000.0:
+            return None
+        return (fps, num, den)
+    try:
+        fps = float(text)
+    except ValueError:
+        return None
+    if fps <= 0.0 or fps > 1000.0:
+        return None
+    rounded = int(round(fps))
+    if abs(fps - rounded) < 1e-3 and rounded > 0:
+        return (float(rounded), rounded, 1)
+    return (fps, int(round(fps * 1000)), 1000)
+
+
+def probe_media_for_nle(mkv_path: Path, fallback_duration: float = 0.0) -> dict[str, Any]:
+    """Sonda taxa de quadros, resolução, duração e áudio via ffprobe para exportação NLE.
+
+    Retorna um fallback seguro de 30 fps (1920x1080) caso o ffprobe falhe ou os
+    metadados estejam ausentes.
+    """
+    safe_duration = max(0.0, float(fallback_duration or 0.0))
+    defaults: dict[str, Any] = {
+        "fps": 30.0,
+        "fps_num": 30,
+        "fps_den": 1,
+        "width": 1920,
+        "height": 1080,
+        "duration": safe_duration,
+        "audio_tracks": 1,
+        "audio_sample_rate": 48000,
+        "audio_channels": 2,
+    }
+    try:
+        cmd = [
+            "ffprobe",
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+            str(mkv_path),
+        ]
+        res = run_silent(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=True,
+            timeout=30,
+        )
+        data = json.loads(res.stdout or "{}")
+    except Exception:
+        return defaults
+
+    streams = data.get("streams") or []
+    fmt = data.get("format") or {}
+    video_streams = [s for s in streams if isinstance(s, dict) and s.get("codec_type") == "video"]
+    audio_streams = [s for s in streams if isinstance(s, dict) and s.get("codec_type") == "audio"]
+
+    result = dict(defaults)
+    try:
+        fmt_dur = float(fmt.get("duration") or 0.0)
+        if fmt_dur > 0.0:
+            result["duration"] = fmt_dur
+    except (TypeError, ValueError):
+        pass
+
+    if video_streams:
+        v0 = video_streams[0]
+        parsed_rate = _parse_ffprobe_rate(v0.get("avg_frame_rate")) or _parse_ffprobe_rate(v0.get("r_frame_rate"))
+        if parsed_rate is not None:
+            fps, num, den = parsed_rate
+            result["fps"] = round(fps, 3)
+            result["fps_num"] = num
+            result["fps_den"] = den
+        try:
+            width = int(v0.get("width") or 0)
+            height = int(v0.get("height") or 0)
+            if width > 0 and height > 0:
+                result["width"] = width
+                result["height"] = height
+        except (TypeError, ValueError):
+            pass
+        if result["duration"] <= 0.0:
+            try:
+                v_dur = float(v0.get("duration") or 0.0)
+                if v_dur > 0.0:
+                    result["duration"] = v_dur
+            except (TypeError, ValueError):
+                pass
+
+    if audio_streams:
+        result["audio_tracks"] = len(audio_streams)
+        a0 = audio_streams[0]
+        try:
+            sr = int(a0.get("sample_rate") or 0)
+            if sr > 0:
+                result["audio_sample_rate"] = sr
+        except (TypeError, ValueError):
+            pass
+        try:
+            ch = int(a0.get("channels") or 0)
+            if ch > 0:
+                result["audio_channels"] = ch
+        except (TypeError, ValueError):
+            pass
+    else:
+        result["audio_tracks"] = 0
+
+    return result
+
+
 _WINDOWS_RESERVED_NAMES = frozenset(
     {"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {f"LPT{i}" for i in range(1, 10)}
 )
