@@ -1,3 +1,6 @@
+import math
+import random
+
 """Editor de transcrição (A6): arquivo de edições, sugestões para o glossário e rotas."""
 
 import json
@@ -1385,3 +1388,210 @@ def test_transcript_batch_troca_de_video_restaura_rotulos_e_descarta_resposta_at
     assert res["finalReplaceLabel"] == "Substituir tudo"
     assert res["finalUndoLabel"] == "Desfazer último lote"
     assert res["renderCalls"] > 0
+
+
+def _reapply_edits_linear_ref(segments, edits):
+    """Implementação linear O(E * S) de referência para validar equivalência e benchmark."""
+    applied = 0
+    used_indices = set()
+    updated = {}
+
+    for raw_key, edit in edits.items():
+        if not isinstance(edit, dict):
+            continue
+        target_start = edit.get("start", -1)
+        best_idx = None
+        best_diff = None
+        for idx, seg in enumerate(segments):
+            if idx in used_indices or not ed.segment_matches(seg, target_start):
+                continue
+            diff = abs(float(seg.get("start", 0.0)) - float(target_start))
+            if best_diff is None or diff < best_diff:
+                best_idx = idx
+                best_diff = diff
+
+        if best_idx is not None:
+            seg = segments[best_idx]
+            seg["text"] = edit.get("text", seg.get("text", ""))
+            edited_speaker = ed.clean_speaker(edit.get("speaker")) if edit.get("speaker") is not None else ""
+            if edited_speaker:
+                seg["speaker"] = edited_speaker
+                if "multi_speaker" in edit:
+                    seg["multi_speaker"] = bool(edit["multi_speaker"])
+                elif edited_speaker.lower() not in ("vários", "varios") and seg.get("multi_speaker"):
+                    seg["multi_speaker"] = False
+            used_indices.add(best_idx)
+            new_entry = dict(edit)
+            new_entry["start"] = seg.get("start", edit.get("start", 0.0))
+            updated[str(best_idx)] = new_entry
+            applied += 1
+        else:
+            unmatched_key = raw_key if str(raw_key).startswith("unmatched_") else f"unmatched_{raw_key}"
+            while unmatched_key in updated:
+                unmatched_key += "_"
+            updated[unmatched_key] = dict(edit)
+
+    return applied, updated
+
+
+def test_reapply_edits_casos_de_borda_desempate_desordenado_e_invalidos():
+    # Empate exato de diff com segmentos fora de ordem: deve vencer o menor idx original (0),
+    # mesmo que parsed ordene (9.8, 1) antes de (10.2, 0).
+    segs_tie = [
+        {"start": 10.2, "text": "primeiro"},
+        {"start": 9.8, "text": "segundo"},
+    ]
+    applied_tie, updated_tie = ed.reapply_edits(segs_tie, {"0": {"start": 10.0, "text": "empatado"}})
+    assert applied_tie == 1
+    assert segs_tie[0]["text"] == "empatado"
+    assert segs_tie[1]["text"] == "segundo"
+    assert "0" in updated_tie and updated_tie["0"]["start"] == 10.2
+
+    # Borda exata de 0,5 s (inclusiva) e logo fora da borda (exclusiva)
+    segs_edge = [
+        {"start": 9.5, "text": "borda-esq"},
+        {"start": 10.5, "text": "borda-dir"},
+        {"start": 20.5001, "text": "fora"},
+    ]
+    edits_edge = {
+        "a": {"start": 10.0, "text": "casou-esq"},
+        "b": {"start": 10.0, "text": "casou-dir"},
+        "c": {"start": 20.0, "text": "nao-casa"},
+    }
+    applied_edge, updated_edge = ed.reapply_edits(segs_edge, edits_edge)
+    assert applied_edge == 2
+    assert segs_edge[0]["text"] == "casou-esq"
+    assert segs_edge[1]["text"] == "casou-dir"
+    assert segs_edge[2]["text"] == "fora"
+    assert "0" in updated_edge and "1" in updated_edge and "unmatched_c" in updated_edge
+
+    # Valores start inválidos, ausentes, NaN e inf em segmentos e edições, mais colisão de unmatched_*
+    segs_bad = [
+        {"start": "invalido", "text": "ruim1"},
+        {"start": None, "text": "ruim2"},
+        {"start": float("nan"), "text": "nan"},
+        {"start": float("inf"), "text": "inf"},
+        {"start": float("-inf"), "text": "-inf"},
+        {"text": "sem-start-default-zero"},
+        {"start": 5.0, "text": "valido"},
+    ]
+    edits_bad = {
+        "not_dict": "ignorar",
+        "bad_str": {"start": "nao-numero", "text": "x"},
+        "bad_nan": {"start": float("nan"), "text": "x"},
+        "bad_inf": {"start": float("inf"), "text": "x"},
+        "zero": {"start": 0.2, "text": "casou-default-zero"},
+        "unmatched_9": {"start": 99.0, "text": "primeiro-unmatched"},
+        "9": {"start": 98.0, "text": "colisao-unmatched"},
+        "ok1": {"start": 5.0, "text": "disputa-vencedor"},
+        "ok2": {"start": 5.1, "text": "disputa-perdedor"},
+    }
+    segs_ref = [dict(s) for s in segs_bad]
+    applied_opt, updated_opt = ed.reapply_edits(segs_bad, edits_bad)
+    applied_ref, updated_ref = _reapply_edits_linear_ref(segs_ref, edits_bad)
+    assert applied_opt == applied_ref == 2
+    assert segs_bad == segs_ref
+    assert updated_opt == updated_ref
+    assert "unmatched_9" in updated_opt and "unmatched_9_" in updated_opt
+    assert "unmatched_ok2" in updated_opt
+    assert "not_dict" not in updated_opt
+
+
+def test_reapply_edits_equivalencia_com_referencia_linear_em_cenario_misto():
+    rng = random.Random(42)
+    # Segmentos desordenados com tempos duplicados, empates, lacunas e alguns valores inválidos
+    base_segs = [{"start": round(rng.uniform(0.0, 200.0), 2), "text": f"seg-{i}"} for i in range(300)]
+    base_segs.extend(
+        [
+            {"start": 50.0, "text": "dup-a"},
+            {"start": 50.0, "text": "dup-b"},
+            {"start": 49.7, "text": "tie-left"},
+            {"start": 50.3, "text": "tie-right"},
+            {"start": "bad", "text": "invalid"},
+            {"start": float("nan"), "text": "nan"},
+        ]
+    )
+    rng.shuffle(base_segs)
+
+    edits = {}
+    for i in range(180):
+        t = round(rng.uniform(-1.0, 205.0), 2)
+        edits[str(i)] = {
+            "start": t,
+            "original": f"orig-{i}",
+            "text": f"edit-{i}",
+            "speaker": "Lucas" if i % 3 == 0 else None,
+        }
+    edits["tie"] = {"start": 50.0, "text": "tie-winner"}
+    edits["unmatched_5"] = {"start": 999.0, "text": "pre-unmatched"}
+    edits["5"] = {"start": 998.0, "text": "collide-unmatched"}
+
+    segs_opt = [dict(s) for s in base_segs]
+    segs_ref = [dict(s) for s in base_segs]
+    applied_opt, updated_opt = ed.reapply_edits(segs_opt, edits)
+    applied_ref, updated_ref = _reapply_edits_linear_ref(segs_ref, edits)
+
+    assert applied_opt == applied_ref
+    assert segs_opt == segs_ref
+    assert updated_opt == updated_ref
+
+
+def test_reapply_edits_regressao_complexidade_nao_varre_segmentos_por_edicao():
+    """Garante de forma determinística que reapply_edits lê 'start' em O(S + E), não O(E * S)."""
+
+    class CountingSeg(dict):
+        start_reads = 0
+
+        def get(self, key, default=None):
+            if key == "start":
+                CountingSeg.start_reads += 1
+            return super().get(key, default)
+
+        def __getitem__(self, key):
+            if key == "start":
+                CountingSeg.start_reads += 1
+            return super().__getitem__(key)
+
+    n_segs = 2000
+    n_edits = 400
+    segs = [CountingSeg(start=float(i * 2), text=f"fala {i}") for i in range(n_segs)]
+    edits = {str(i): {"start": float(i * 10 + 0.1), "text": f"corrigida {i}"} for i in range(n_edits)}
+
+    CountingSeg.start_reads = 0
+    applied, updated = ed.reapply_edits(segs, edits)
+
+    assert applied == n_edits
+    assert len(updated) == n_edits
+    # 1 leitura por segmento na indexação + 1 leitura por edição casada ao gravar new_entry["start"].
+    # Uma implementação O(E * S) faria >= n_segs * n_edits = 800.000 leituras.
+    assert CountingSeg.start_reads <= n_segs + n_edits
+
+
+@pytest.mark.benchmark
+def test_benchmark_reapply_edits_12k_segmentos_e_1500_edicoes():
+    """Microbenchmark sob demanda comparando varredura linear O(E * S) vs busca com bisect."""
+    n_segs = 12_000
+    n_edits = 1_500
+    base_segs = [{"start": float(i * 1.5), "text": f"fala {i}", "speaker": "Ana"} for i in range(n_segs)]
+    edits = {
+        str(i): {"start": float((i * 8) * 1.5 + 0.15), "original": f"fala {i * 8}", "text": f"ajustada {i}"}
+        for i in range(n_edits)
+    }
+
+    segs_before = [dict(s) for s in base_segs]
+    t0_before = time.perf_counter()
+    applied_before, updated_before = _reapply_edits_linear_ref(segs_before, edits)
+    elapsed_before_ms = (time.perf_counter() - t0_before) * 1000.0
+
+    segs_after = [dict(s) for s in base_segs]
+    t0_after = time.perf_counter()
+    applied_after, updated_after = ed.reapply_edits(segs_after, edits)
+    elapsed_after_ms = (time.perf_counter() - t0_after) * 1000.0
+
+    assert applied_after == applied_before == n_edits
+    assert segs_after == segs_before
+    assert updated_after == updated_before
+    assert math.isfinite(elapsed_after_ms)
+    assert elapsed_after_ms < elapsed_before_ms / 10.0, (
+        f"Esperado ganho >10x: antes={elapsed_before_ms:.2f}ms, depois={elapsed_after_ms:.2f}ms"
+    )
