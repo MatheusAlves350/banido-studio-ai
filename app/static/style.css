@@ -1337,6 +1337,28 @@ progress.progress-bar::-moz-progress-bar {
 .manual-cut-bar input { width: 150px; }
 .manual-cut-bar input.grow { flex: 1; min-width: 180px; }
 .cut-sep { color: var(--faint); font-size: 0.78125rem; }
+.nle-export-bar {
+    border-style: solid;
+    margin-bottom: 6px;
+}
+.nle-export-bar select {
+    width: auto;
+    min-width: 170px;
+    max-width: 100%;
+}
+.nle-export-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+}
+#nle-export-feedback {
+    margin-top: 0;
+    margin-bottom: 10px;
+    font-family: var(--mono);
+    font-size: 0.78125rem;
+}
 .cut-options {
     display: flex;
     flex-direction: column;

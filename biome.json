@@ -242,6 +242,7 @@
       "setupBatchCutBar",
       "setupDialogLightDismiss",
       "setupEventListeners",
+      "setupNleExportBars",
       "setupTranscriptExplorer",
       "showFriendlyError",
       "showGlossarySuggestions",
