@@ -146,10 +146,96 @@ def test_api_do_webhook_mascara_valida_e_remove():
 
 def test_aviso_de_teste(monkeypatch):
     monkeypatch.setattr(notifications, "send_windows_toast_result", lambda t, x: {"status": "unsupported", "error": ""})
+    save_setting(notifications.WEBHOOK_SETTING, "")
     client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
     r = client.post("/api/notify/test").json()
-    assert r["success"] is True and r["discord_configured"] is False
+    assert r["success"] is True and r["discord_configured"] is False and r["discord_unsaved"] is False
     assert r["windows"] is False and r["windows_status"] == "unsupported" and r["windows_error"] == ""
+
+
+def test_aviso_de_teste_usa_url_digitada_sem_salvar_no_banco(monkeypatch):
+    enviados = []
+    monkeypatch.setattr(notifications, "send_windows_toast_result", lambda t, x: {"status": "sent", "error": ""})
+    monkeypatch.setattr(notifications, "send_discord", lambda url, txt: enviados.append((url, txt)) or True)
+    save_setting(notifications.WEBHOOK_SETTING, "")
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+    try:
+        resp = client.post("/api/notify/test", json={"url": f"  {WEBHOOK}  "})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["success"] is True
+        assert data["discord"] is True
+        assert data["discord_configured"] is True
+        assert data["discord_unsaved"] is True
+        assert len(enviados) == 1 and enviados[0][0] == WEBHOOK
+        assert get_setting(notifications.WEBHOOK_SETTING, "") == ""
+    finally:
+        save_setting(notifications.WEBHOOK_SETTING, "")
+
+
+def test_aviso_de_teste_url_digitada_sobrescreve_salvo_sem_alterar_banco(monkeypatch):
+    old_hook = "https://discord.com/api/webhooks/111111111/Antigo_Hook"
+    new_hook = "https://discord.com/api/webhooks/999999999/Novo_Hook"
+    enviados = []
+    monkeypatch.setattr(notifications, "send_windows_toast_result", lambda t, x: {"status": "sent", "error": ""})
+    monkeypatch.setattr(notifications, "send_discord", lambda url, txt: enviados.append(url) or True)
+    save_setting(notifications.WEBHOOK_SETTING, old_hook)
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+    try:
+        resp = client.post("/api/notify/test", json={"url": new_hook})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["discord"] is True
+        assert data["discord_configured"] is True
+        assert data["discord_unsaved"] is True
+        assert enviados == [new_hook]
+        assert get_setting(notifications.WEBHOOK_SETTING, "") == old_hook
+
+        enviados.clear()
+        resp_vazio = client.post("/api/notify/test", json={"url": "   "})
+        assert resp_vazio.status_code == 200
+        data_vazio = resp_vazio.json()
+        assert data_vazio["discord"] is True
+        assert data_vazio["discord_configured"] is True
+        assert data_vazio["discord_unsaved"] is False
+        assert enviados == [old_hook]
+
+        enviados.clear()
+        resp_sem_corpo = client.post("/api/notify/test")
+        assert resp_sem_corpo.status_code == 200
+        data_sem_corpo = resp_sem_corpo.json()
+        assert data_sem_corpo["discord"] is True
+        assert data_sem_corpo["discord_configured"] is True
+        assert data_sem_corpo["discord_unsaved"] is False
+        assert enviados == [old_hook]
+    finally:
+        save_setting(notifications.WEBHOOK_SETTING, "")
+
+
+def test_aviso_de_teste_url_invalida_retorna_400_sem_acionar_salvo(monkeypatch):
+    old_hook = "https://discord.com/api/webhooks/111111111/Antigo_Hook"
+    bad_url = "https://exemplo.com/api/webhooks/999/segredo-invalido"
+    discord_calls = []
+    win_calls = []
+    monkeypatch.setattr(
+        notifications,
+        "send_windows_toast_result",
+        lambda t, x: win_calls.append((t, x)) or {"status": "sent", "error": ""},
+    )
+    monkeypatch.setattr(notifications, "send_discord", lambda url, txt: discord_calls.append(url) or True)
+    save_setting(notifications.WEBHOOK_SETTING, old_hook)
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+    try:
+        resp = client.post("/api/notify/test", json={"url": bad_url})
+        assert resp.status_code == 400
+        detail = resp.json()["detail"]
+        assert "https://discord.com/api/webhooks/" in detail
+        assert bad_url not in detail
+        assert discord_calls == []
+        assert win_calls == []
+        assert get_setting(notifications.WEBHOOK_SETTING, "") == old_hook
+    finally:
+        save_setting(notifications.WEBHOOK_SETTING, "")
 
 
 def test_resolve_powershell_exe_usa_system_root_e_fallback(monkeypatch):
@@ -307,12 +393,27 @@ const fs = require("fs");
 const vm = require("vm");
 const code = fs.readFileSync(0, "utf8");
 const fb = { textContent: "", innerHTML: "" };
+const classes = new Set();
+const attrs = {};
+const input = {
+  value: "",
+  classList: {
+    add: (c) => classes.add(c),
+    remove: (c) => classes.delete(c),
+    contains: (c) => classes.has(c),
+  },
+  setAttribute: (k, v) => { attrs[k] = v; },
+  removeAttribute: (k) => { delete attrs[k]; },
+  addEventListener: () => {},
+};
 const listeners = {};
+const apiCalls = [];
 const ctx = {
   window: { addEventListener: () => {} },
   document: {
     getElementById: (id) => {
       if (id === "notify-test-feedback") return fb;
+      if (id === "input-discord-webhook") return input;
       if (id === "btn-test-notify") {
         return { addEventListener: (ev, fn) => { listeners[ev] = fn; } };
       }
@@ -322,26 +423,77 @@ const ctx = {
   },
   escapeHtml: (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
   formatApiError: (e) => String(e && e.message || e),
-  apiJson: async () => ctx.__resp,
+  apiJson: async (path, method, body) => {
+    apiCalls.push({ path, method, body });
+    if (ctx.__err) {
+      const err = ctx.__err;
+      ctx.__err = null;
+      throw err;
+    }
+    return ctx.__resp;
+  },
   withButtonBusy: async (_target, fn) => fn(),
   __resp: null,
+  __err: null,
 };
 vm.runInNewContext(code, ctx);
 (async () => {
   const out = {};
-  ctx.__resp = { success: true, windows: true, windows_status: "sent", windows_error: "", discord: false, discord_configured: false };
+  input.value = "";
+  ctx.__resp = { success: true, windows: true, windows_status: "sent", windows_error: "", discord: false, discord_configured: false, discord_unsaved: false };
   await listeners.click();
-  out.sent = { text: fb.textContent, html: fb.innerHTML };
+  out.sent = { text: fb.textContent, html: fb.innerHTML, call: apiCalls[apiCalls.length - 1] };
 
   fb.textContent = ""; fb.innerHTML = "";
-  ctx.__resp = { success: true, windows: false, windows_status: "unsupported", windows_error: "", discord: false, discord_configured: false };
+  input.value = "   ";
+  ctx.__resp = { success: true, windows: false, windows_status: "unsupported", windows_error: "", discord: false, discord_configured: false, discord_unsaved: false };
   await listeners.click();
-  out.unsupported = { text: fb.textContent, html: fb.innerHTML };
+  out.unsupported = { text: fb.textContent, html: fb.innerHTML, call: apiCalls[apiCalls.length - 1] };
 
   fb.textContent = ""; fb.innerHTML = "";
-  ctx.__resp = { success: true, windows: false, windows_status: "error", windows_error: "<script>alert(1)</script> bloqueado.", discord: true, discord_configured: true };
+  input.value = "";
+  ctx.__resp = { success: true, windows: false, windows_status: "error", windows_error: "<script>alert(1)</script> bloqueado.", discord: true, discord_configured: true, discord_unsaved: false };
   await listeners.click();
   out.error = { text: fb.textContent, html: fb.innerHTML };
+
+  fb.textContent = ""; fb.innerHTML = "";
+  input.value = "  https://discord.com/api/webhooks/123456789/AbC-dEf_123  ";
+  ctx.__resp = { success: true, windows: true, windows_status: "sent", windows_error: "", discord: true, discord_configured: true, discord_unsaved: true };
+  await listeners.click();
+  out.typedUnsaved = {
+    text: fb.textContent,
+    html: fb.innerHTML,
+    call: apiCalls[apiCalls.length - 1],
+    invalid: classes.has("is-invalid"),
+    ariaInvalid: attrs["aria-invalid"] || null,
+  };
+
+  fb.textContent = ""; fb.innerHTML = "";
+  input.value = "https://discord.com/api/webhooks/123456789/Falha_123";
+  ctx.__resp = { success: true, windows: true, windows_status: "sent", windows_error: "", discord: false, discord_configured: true, discord_unsaved: true };
+  await listeners.click();
+  out.discordFail = { text: fb.textContent, html: fb.innerHTML };
+
+  fb.textContent = ""; fb.innerHTML = "";
+  input.value = "https://exemplo.com/invalido";
+  ctx.__err = { status: 400, message: "<b>Esse link</b> não parece um webhook do Discord." };
+  await listeners.click();
+  out.http400 = {
+    text: fb.textContent,
+    html: fb.innerHTML,
+    call: apiCalls[apiCalls.length - 1],
+    invalid: classes.has("is-invalid"),
+    ariaInvalid: attrs["aria-invalid"] || null,
+  };
+
+  fb.textContent = ""; fb.innerHTML = "";
+  input.value = "";
+  ctx.__resp = { success: true, windows: true, windows_status: "sent", windows_error: "", discord: false, discord_configured: false, discord_unsaved: false };
+  await listeners.click();
+  out.clearedAfter400 = {
+    invalid: classes.has("is-invalid"),
+    ariaInvalid: attrs["aria-invalid"] || null,
+  };
 
   process.stdout.write(JSON.stringify(out));
 })();
@@ -357,8 +509,39 @@ vm.runInNewContext(code, ctx);
     )
     out = json.loads(res.stdout)
     assert out["sent"]["text"] == "aviso do Windows enviado."
+    assert "body" not in out["sent"]["call"] or out["sent"]["call"]["body"] is None
     assert out["unsupported"]["text"] == "o aviso do Windows só funciona no Windows."
+    assert "body" not in out["unsupported"]["call"] or out["unsupported"]["call"]["body"] is None
     assert "<script>" not in out["error"]["html"]
     assert "&lt;script&gt;alert(1)&lt;/script&gt; bloqueado" in out["error"]["html"]
     assert "Discord enviado" in out["error"]["html"]
+    assert "clique em Salvar alterações" not in out["error"]["html"]
     assert 'class="text-error"' in out["error"]["html"]
+
+    assert out["typedUnsaved"]["call"] == {
+        "path": "/api/notify/test",
+        "method": "POST",
+        "body": {"url": WEBHOOK},
+    }
+    assert out["typedUnsaved"]["text"] == (
+        "aviso do Windows enviado; Discord enviado (clique em Salvar alterações para guardar o link)."
+    )
+    assert out["typedUnsaved"]["invalid"] is False
+    assert out["typedUnsaved"]["ariaInvalid"] is None
+
+    assert 'class="text-error"' in out["discordFail"]["html"]
+    assert "o Discord não recebeu (confira o link)" in out["discordFail"]["html"]
+
+    assert out["http400"]["call"] == {
+        "path": "/api/notify/test",
+        "method": "POST",
+        "body": {"url": "https://exemplo.com/invalido"},
+    }
+    assert out["http400"]["invalid"] is True
+    assert out["http400"]["ariaInvalid"] == "true"
+    assert 'class="text-error"' in out["http400"]["html"]
+    assert "<b>" not in out["http400"]["html"]
+    assert "&lt;b&gt;Esse link&lt;/b&gt; não parece um webhook do Discord." in out["http400"]["html"]
+
+    assert out["clearedAfter400"]["invalid"] is False
+    assert out["clearedAfter400"]["ariaInvalid"] is None
