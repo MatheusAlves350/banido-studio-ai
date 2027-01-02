@@ -6,6 +6,10 @@ melhores momentos e separa as capas mais nítidas, sem tela de carregamento, men
 
 import re
 import shutil
+import subprocess
+import tempfile
+import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +17,8 @@ from PIL import Image, ImageFilter, ImageStat
 
 from app.mosaic_generator import extract_frames
 from app.timecode import format_seconds_to_hhmmss
+from app.win_fs import safe_replace_windows
+from app.win_subproc import run_silent
 
 THUMB_W, THUMB_H = 1280, 720
 CANDIDATES = 10
@@ -24,7 +30,8 @@ MIN_CONTRAST = 22.0  # desvio padrão da luminosidade; tela lisa (carregamento/m
 MIN_SHARPNESS = 8.0  # variância das bordas; abaixo disso o quadro está borrado
 
 MAX_WORDS_TEXT = 4
-THUMBNAIL_URL_RE = re.compile(r"^/mosaics/\d+_thumb_\d+\.jpg$")
+THUMBNAIL_URL_RE = re.compile(r"^/mosaics/\d+_thumb_(?:\d+|manual_[A-Za-z0-9_-]+)\.jpg$")
+MIN_THUMBNAIL_BYTES = 1000
 
 
 def is_safe_thumbnail_url(url: Any) -> bool:
@@ -142,7 +149,8 @@ def generate_thumbnails(
     """Extrai candidatos em 1280x720, descarta os ruins e salva os melhores como {id}_thumb_N.jpg."""
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in out_dir.glob(f"{video_id}_thumb_*.jpg"):
-        old.unlink(missing_ok=True)
+        if "_thumb_manual_" not in old.name:
+            old.unlink(missing_ok=True)
 
     times = candidate_times(ai_data, duration)
     if not times:
@@ -177,3 +185,77 @@ def generate_thumbnails(
         return results
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def _extract_thumbnail_ffmpeg(video_path: Path, ts_str: str, temp_frame: Path, use_cuda: bool = True) -> bool:
+    cmd = ["ffmpeg", "-y"]
+    if use_cuda:
+        cmd.extend(["-hwaccel", "cuda"])
+    cmd.extend(
+        [
+            "-an",
+            "-sn",
+            "-dn",
+            "-ss",
+            ts_str,
+            "-i",
+            str(video_path),
+            "-frames:v",
+            "1",
+            "-vf",
+            f"scale={THUMB_W}:{THUMB_H}",
+            "-q:v",
+            "2",
+            str(temp_frame),
+        ]
+    )
+    try:
+        res = run_silent(cmd, capture_output=True, check=False, timeout=30)
+    except subprocess.TimeoutExpired:
+        temp_frame.unlink(missing_ok=True)
+        return False
+    return res.returncode == 0 and temp_frame.exists() and temp_frame.stat().st_size > MIN_THUMBNAIL_BYTES
+
+
+def capture_thumbnail_frame(video_path: Path, out_dir: Path, video_id: int, time_sec: float) -> dict[str, Any]:
+    """Extrai um único quadro em 1280x720 no instante pedido e salva como {video_id}_thumb_manual_{stamp}.jpg."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    safe_time = max(0.0, float(time_sec))
+    ts_str = f"{safe_time:.3f}"
+
+    with tempfile.NamedTemporaryFile(
+        dir=out_dir,
+        prefix=f".{video_id}_thumb_manual_",
+        suffix=".tmp.jpg",
+        delete=False,
+    ) as tf:
+        tmp_path = Path(tf.name)
+
+    try:
+        extracted = _extract_thumbnail_ffmpeg(video_path, ts_str, tmp_path, use_cuda=True)
+        if not extracted:
+            tmp_path.unlink(missing_ok=True)
+            extracted = _extract_thumbnail_ffmpeg(video_path, ts_str, tmp_path, use_cuda=False)
+        if not extracted or not tmp_path.exists() or tmp_path.stat().st_size <= MIN_THUMBNAIL_BYTES:
+            raise RuntimeError("Não foi possível extrair um quadro válido deste instante do vídeo.")
+
+        try:
+            with Image.open(tmp_path) as im:
+                im.load()
+                quality = frame_quality(im)
+        except Exception as exc:
+            raise RuntimeError("O quadro capturado ficou corrompido ou incompleto.") from exc
+
+        stamp = f"{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
+        dest = out_dir / f"{video_id}_thumb_manual_{stamp}.jpg"
+        safe_replace_windows(tmp_path, dest)
+        return {
+            "name": dest.name,
+            "url": f"/mosaics/{dest.name}",
+            "time": round(safe_time, 2),
+            "time_label": format_seconds_to_hhmmss(safe_time, mode="round"),
+            "sharpness": round(quality["sharpness"], 1),
+            "source": "manual",
+        }
+    finally:
+        tmp_path.unlink(missing_ok=True)

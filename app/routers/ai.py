@@ -254,7 +254,10 @@ def suggest_thumbnails(video_id: int, req: ThumbnailRequest):
         else:
             note = "Quadros prontos. Configure a chave da IA para receber sugestões de texto."
 
-    ai_data["thumbnails"] = {"frames": frames, "texts": texts}
+    existing = sanitize_thumbnails(ai_data.get("thumbnails"))
+    manual_frames = [f for f in existing["frames"] if f.get("source") == "manual"]
+    combined_frames = [*frames, *manual_frames]
+    ai_data["thumbnails"] = {"frames": combined_frames, "texts": texts}
     save_video_result(
         video_id=video_id,
         game_name=ai_data.get("main_game", video.get("game_name", "")),
@@ -263,7 +266,55 @@ def suggest_thumbnails(video_id: int, req: ThumbnailRequest):
         srt_path=video.get("srt_path", ""),
         ai_data=ai_data,
     )
-    return {"frames": frames, "texts": texts, "note": note, "note_error_info": note_error_info}
+    return {"frames": combined_frames, "texts": texts, "note": note, "note_error_info": note_error_info}
+
+
+class CaptureThumbnailRequest(BaseModel):
+    time_sec: float
+
+
+@router.post("/api/thumbnails/{video_id}/capture")
+def capture_thumbnail(video_id: int, req: CaptureThumbnailRequest):
+    """Captura o quadro exato pedido pelo usuário em 1280x720 sem apagar miniaturas existentes."""
+    import math
+    from pathlib import Path
+    from app.config import DATABASE_DIR
+    from app.thumbnails import capture_thumbnail_frame
+
+    _ensure_not_busy(video_id, "capturar quadro deste vídeo")
+    video = get_video_by_id(video_id)
+    if not video or not video.get("data"):
+        raise HTTPException(status_code=404, detail="Dados de transcrição não encontrados")
+    if not video.get("file_path") or not Path(video["file_path"]).exists():
+        raise HTTPException(status_code=404, detail="O arquivo de vídeo não foi encontrado no disco.")
+
+    duration = float(video.get("duration_sec") or 0.0)
+    if not math.isfinite(req.time_sec) or req.time_sec < 0 or (duration > 0 and req.time_sec > duration):
+        raise HTTPException(status_code=400, detail="O instante informado está fora da duração do vídeo.")
+
+    try:
+        frame = capture_thumbnail_frame(Path(video["file_path"]), DATABASE_DIR / "mosaics", video_id, req.time_sec)
+    except Exception as e:
+        info = friendly_errors.explain(str(e))
+        msg = f"{info['what']} {info['todo']}".strip()
+        raise HTTPException(status_code=500, detail=msg)
+
+    ai_data = video["data"]
+    existing = sanitize_thumbnails(ai_data.get("thumbnails"))
+    ai_data["thumbnails"] = {
+        "frames": [*existing["frames"], frame],
+        "texts": list(existing["texts"]),
+    }
+    save_video_result(
+        video_id=video_id,
+        game_name=ai_data.get("main_game", video.get("game_name", "")),
+        duration=duration,
+        mosaic_path=video.get("mosaic_path", ""),
+        srt_path=video.get("srt_path", ""),
+        ai_data=ai_data,
+    )
+    sanitized = sanitize_thumbnails(ai_data["thumbnails"])
+    return {"frame": frame, "thumbnails": sanitized}
 
 
 @router.get("/api/ollama/status")

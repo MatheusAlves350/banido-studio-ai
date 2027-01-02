@@ -328,7 +328,7 @@ def test_clip_preview_loadseq_descarta_resposta_antiga_e_libera_video():
 
             // Fecha o dialog: deve soltar o vídeo e remover o dialog
             const footer = dlg.children[2];
-            const btnApply = footer.children[0];
+            const btnApply = footer.children.find(el => el.textContent === "Usar estes tempos");
             btnApply.dispatch("click");
 
             console.log(JSON.stringify({
