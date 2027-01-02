@@ -614,3 +614,20 @@ assert.ok(els["batch-merge-preview"].textContent.includes("Compilação cronoló
     proc = subprocess.run(["node"], input=script, text=True, encoding="utf-8", capture_output=True, check=False)
     assert proc.returncode == 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
     assert json.loads(proc.stdout.strip().splitlines()[-1]) == {"ok": True}
+
+
+def test_unir_em_um_video_recusa_junto_com_remover_pausas():
+    from fastapi import HTTPException
+
+    from app.routers.media import CutBatchRequest, start_cut_batch
+
+    req = CutBatchRequest(
+        video_id=1,
+        items=[{"start_sec": 0, "end_sec": 20, "title": "A"}],
+        merge=True,
+        remove_silence=True,
+    )
+    with pytest.raises(HTTPException) as erro:
+        start_cut_batch(req)
+    assert erro.value.status_code == 400
+    assert "Remover pausas" in erro.value.detail
