@@ -221,6 +221,8 @@ class CutBatchRequest(BaseModel):
     cam_corner: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_left"
     name_pattern: Literal["padrao", "titulo_primeiro", "titulo_tempo"] = "padrao"
     group_by_source: bool = False
+    merge: bool = False
+    compilation_title: str | None = None
 
 
 @router.post("/api/cut/batch")
@@ -248,6 +250,8 @@ def start_cut_batch(req: CutBatchRequest):
                 "cam_corner": req.cam_corner,
                 "name_pattern": req.name_pattern,
                 "group_by_source": req.group_by_source,
+                "merge": req.merge,
+                "compilation_title": req.compilation_title,
             },
             busy_check=lambda: _ensure_not_busy(req.video_id, "exportar cortes deste vídeo"),
             source_bytes=int(video.get("file_size_bytes") or 0),

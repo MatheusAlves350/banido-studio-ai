@@ -469,9 +469,18 @@
                                 <div class="manual-cut-bar batch-cut-bar">
                                     <span class="manual-cut-label">Lote</span>
                                     <button type="button" id="btn-batch-select-all" class="btn-secondary btn-sm">Selecionar todos</button>
-                                    <button type="button" id="btn-batch-export" class="btn-secondary btn-sm" disabled>Exportar selecionados (0)</button>
+                                    <div class="check-line batch-merge-control">
+                                        <label class="check-row" for="chk-batch-merge">
+                                            <input type="checkbox" id="chk-batch-merge">
+                                            <span>Unir em um vídeo só</span>
+                                        </label>
+                                        <button type="button" class="help" popovertarget="help-batch-merge" popovertargetaction="toggle" interestfor="help-batch-merge" aria-label="Mais sobre unir em um vídeo só" aria-expanded="false">?</button>
+                                        <div id="help-batch-merge" class="help-popover" popover="hint" role="tooltip">Junta os cortes selecionados em ordem cronológica em um único arquivo na pasta de cortes. Em 16:9 sem corte exato, mantém a qualidade original sem recodificar o vídeo.</div>
+                                    </div>
+                                    <button type="button" id="btn-batch-export" class="btn-secondary btn-sm batch-export-btn" disabled>Exportar selecionados (0)</button>
                                     <button type="button" id="btn-batch-cancel" class="btn-secondary btn-sm" hidden>Cancelar fila</button>
                                 </div>
+                                <p class="batch-merge-preview" id="batch-merge-preview" aria-live="polite" hidden></p>
                                 <div class="batch-active-notice" id="batch-active-notice" role="status" hidden>
                                     <span class="batch-active-notice-text" id="batch-active-notice-text"></span>
                                     <button type="button" id="btn-batch-goto-video" class="btn-secondary btn-sm">Ver gravação</button>
