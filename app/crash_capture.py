@@ -191,8 +191,9 @@ def _monitor_loop(path: Path, stop: threading.Event, samples: deque[str]) -> Non
     while not stop.is_set():
         try:
             samples.append(_format_sample(_state["stage"]))
-            # Reescreve o arquivo inteiro (poucas linhas): sobrevive a uma queda sem aviso.
-            path.write_text("\n".join(samples) + "\n", encoding="utf-8")
+            # Reescreve o arquivo inteiro (poucas linhas) por troca atômica: uma queda no meio
+            # da gravação mantém as amostras anteriores em vez de deixar o arquivo vazio.
+            _atomic_write_text(path, "\n".join(samples) + "\n")
         except Exception:
             pass
         stop.wait(SAMPLE_INTERVAL_SEC)

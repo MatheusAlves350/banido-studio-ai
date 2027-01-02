@@ -1,5 +1,6 @@
 """F1: captura da causa de queda do worker. Sem GPU, sem modelos e sem rede."""
 
+from collections import deque
 import time
 from pathlib import Path
 
@@ -254,3 +255,28 @@ def test_gpu_memory_e_build_header_sem_nvidia_smi_nao_disparam_subprocesso(monke
     assert "nenhuma GPU NVIDIA detectada" in header
     assert len(chamadas) == 1
     assert chamadas[0][0] == "ffmpeg"
+
+
+def test_monitor_mantem_amostras_anteriores_se_a_gravacao_falhar(tmp_path, monkeypatch):
+    arquivo = tmp_path / "job_23_resources.log"
+    arquivo.write_text("amostra anterior\n", encoding="utf-8")
+
+    class UmaVolta:
+        voltas = 0
+
+        def is_set(self):
+            return self.voltas > 0
+
+        def wait(self, _segundos):
+            self.voltas += 1
+
+    def falha(*_args, **_kwargs):
+        raise OSError("queda no meio da gravação")
+
+    monkeypatch.setattr(cc, "_format_sample", lambda _etapa: "amostra nova")
+    monkeypatch.setattr(cc, "safe_replace_windows", falha)
+
+    cc._monitor_loop(arquivo, UmaVolta(), deque())
+
+    assert arquivo.read_text(encoding="utf-8") == "amostra anterior\n"
+    assert not list(tmp_path.glob(".*.tmp"))
