@@ -1017,11 +1017,12 @@ global.apiJson = async (url, method = "GET", body = null) => {
     elementsById.get("fila-add").dispatchEvent({ type: "click" });
     for (let i = 0; i < 6; i++) await Promise.resolve();
 
-    // Edita horário para 01:00 -> marca dirty, esconde indicador e poll de 3s não sobrescreve
+    // Edita horário para 01:00 -> marca dirty, exibe aviso de alterações não salvas e poll de 3s não sobrescreve
     const timeEl = elementsById.get("fila-time");
     timeEl.value = "01:00";
     timeEl.dispatchEvent({ type: "input" });
     const syncHiddenWhenDirty = elementsById.get("fila-sync-indicator").hidden;
+    const syncTextWhenDirty = elementsById.get("fila-sync-text").textContent;
 
     // Simula poll de 3 segundos
     const pendingTimer = timers.shift();
@@ -1051,6 +1052,7 @@ global.apiJson = async (url, method = "GET", body = null) => {
     console.log(JSON.stringify({
         afterOpen,
         syncHiddenWhenDirty,
+        syncTextWhenDirty,
         timeAfterPollWhileDirty,
         postedBodies,
         bannerAfter30s,
@@ -1079,7 +1081,8 @@ global.apiJson = async (url, method = "GET", body = null) => {
         "Começa em 16/12/2026 às 23:00 (hora do PC). Quando terminar, o PC vai desligar."
     )
 
-    assert out["syncHiddenWhenDirty"] is True
+    assert out["syncHiddenWhenDirty"] is False
+    assert out["syncTextWhenDirty"] == "Alterações no agendamento ainda não salvas"
     assert out["timeAfterPollWhileDirty"] == "01:00"
 
     assert len(out["postedBodies"]) == 3
@@ -1091,3 +1094,392 @@ global.apiJson = async (url, method = "GET", body = null) => {
     assert "after" not in out["postedBodies"][2]
 
     assert out["bannerAfter30s"] == "Quando terminar, o PC vai desligar."
+
+
+def test_api_update_schedule_edita_fila_ativa_e_rejeita_sem_fila(tmp_path, monkeypatch):
+    from app.database import get_setting
+
+    client = TestClient(app, headers={"X-Banido-Token": API_AUTH_TOKEN})
+    tick_calls = []
+    monkeypatch.setattr(qm, "tick", lambda *a, **k: tick_calls.append(1) or "idle")
+
+    # Sem fila ativa -> 400 em português
+    sem_fila = client.post("/api/queue/settings", json={"start_time": "01:00", "after": "none"})
+    assert sem_fila.status_code == 400
+    assert "fila ativa" in sem_fila.json()["detail"].lower()
+
+    v1, v2 = _novo_video(tmp_path), _novo_video(tmp_path)
+    add_resp = client.post(
+        "/api/queue/add",
+        json={"video_ids": [v1, v2], "start_time": "23:00", "after": "shutdown", "confirm_power": True},
+    )
+    assert add_resp.status_code == 200
+    assert tick_calls == []
+
+    # Simula contagem regressiva e erro de energia pendentes antes de voltar para "none"
+    save_setting(qm.K_POWER_ACTION, "shutdown")
+    save_setting(qm.K_POWER_DEADLINE, str(time.time() + 60))
+    save_setting(qm.K_POWER_ERROR, "falha anterior")
+
+    # Atualiza horário e cancela desligamento sem enviar video_ids
+    upd = client.post("/api/queue/settings", json={"start_time": "01:00", "after": "none"})
+    assert upd.status_code == 200
+    data = upd.json()
+    assert data["settings"]["start_at"].endswith("01:00")
+    assert data["settings"]["after"] == "none"
+    assert data["pending_power"] is None
+    assert data["power_error"] == ""
+    assert [it["video_id"] for it in data["items"] if it["status"] == "waiting"] == [v1, v2]
+    assert tick_calls == []
+
+    # Validações de formato e ação inválida
+    assert client.post("/api/queue/settings", json={"start_time": "99:99"}).status_code == 400
+    assert client.post("/api/queue/settings", json={"after": "reboot"}).status_code == 400
+
+    # Primeira ativação de shutdown exige confirm_power
+    save_setting(qm.K_POWER_OK, "")
+    no_confirm = client.post("/api/queue/settings", json={"after": "shutdown", "confirm_power": False})
+    assert no_confirm.status_code == 400
+    with_confirm = client.post("/api/queue/settings", json={"after": "shutdown", "confirm_power": True})
+    assert with_confirm.status_code == 200
+    assert with_confirm.json()["settings"]["after"] == "shutdown"
+    assert with_confirm.json()["settings"]["power_confirmed"] is True
+
+    # start_time="" com fila pausada não chama tick()
+    assert client.post("/api/queue/pause").status_code == 200
+    now_paused = client.post("/api/queue/settings", json={"start_time": ""})
+    assert now_paused.status_code == 200
+    assert now_paused.json()["settings"]["start_at"] == ""
+    assert tick_calls == []
+
+    # start_time="" com fila ativa e não pausada chama tick() imediatamente
+    save_setting(qm.K_PAUSED, "")
+    assert client.post("/api/queue/settings", json={"start_time": "23:30"}).status_code == 200
+    assert tick_calls == []
+    now_active = client.post("/api/queue/settings", json={"start_time": ""})
+    assert now_active.status_code == 200
+    assert now_active.json()["settings"]["start_at"] == ""
+    assert get_setting(qm.K_START_AT, "") == ""
+    assert len(tick_calls) == 1
+
+
+def test_frontend_salvar_agendamento_sem_adicionar_videos():
+    import json
+    import subprocess
+    from pathlib import Path
+
+    fila_js = (Path(__file__).resolve().parent.parent / "app" / "static" / "fila.js").read_text(encoding="utf-8")
+
+    script = (
+        r"""
+function makeEl(tag, id = "") {
+    const listeners = {};
+    const classes = new Set();
+    const el = {
+        tagName: tag.toUpperCase(),
+        id,
+        className: "",
+        value: "",
+        checked: false,
+        hidden: false,
+        disabled: false,
+        open: false,
+        textContent: "",
+        children: [],
+        dataset: {},
+        style: {},
+        parentNode: null,
+        setAttribute() {},
+        classList: {
+            add(c) { classes.add(c); },
+            remove(c) { classes.delete(c); },
+            toggle(c, force) {
+                if (force === undefined) {
+                    if (classes.has(c)) classes.delete(c);
+                    else classes.add(c);
+                    return classes.has(c);
+                }
+                if (force) classes.add(c);
+                else classes.delete(c);
+                return Boolean(force);
+            },
+            contains(c) { return classes.has(c); },
+        },
+        appendChild(child) {
+            child.parentNode = el;
+            el.children.push(child);
+            if (child.id) elementsById.set(child.id, child);
+            return child;
+        },
+        replaceWith(node) {
+            if (node.id) elementsById.set(node.id, node);
+            return node;
+        },
+        insertBefore(node) {
+            if (node.id) elementsById.set(node.id, node);
+            return node;
+        },
+        addEventListener(type, fn) {
+            if (!listeners[type]) listeners[type] = [];
+            listeners[type].push(fn);
+        },
+        dispatchEvent(ev) {
+            for (const fn of listeners[ev.type] || []) fn(ev);
+        },
+        close() {
+            el.open = false;
+            el.dispatchEvent({ type: "close" });
+        },
+        querySelector(sel) {
+            return el.querySelectorAll(sel)[0] || null;
+        },
+        querySelectorAll(sel) {
+            if (sel === 'input[name="fila-start"]') return [radioNow, radioAt];
+            if (sel === 'input[name="fila-start"][value="now"]') return [radioNow];
+            if (sel === 'input[name="fila-start"][value="at"]') return [radioAt];
+            if (sel === 'input[name="fila-start"]:checked') {
+                return [radioNow, radioAt].filter(r => r.checked);
+            }
+            if (sel === "#fila-time-slot") return [timeSlot];
+            if (sel === "#fila-after-slot") return [afterSlot];
+            if (sel === "#fila-videos input:checked" || sel === "input:checked") return [];
+            if (sel === "#fila-videos input[type=checkbox]") return [];
+            return [];
+        },
+    };
+    if (id) elementsById.set(id, el);
+    return el;
+}
+
+const elementsById = new Map();
+const radioNow = makeEl("input");
+radioNow.value = "now";
+radioNow.checked = true;
+const radioAt = makeEl("input");
+radioAt.value = "at";
+radioAt.checked = false;
+const timeSlot = makeEl("div", "fila-time-slot");
+const afterSlot = makeEl("div", "fila-after-slot");
+
+const prebuiltIds = [
+    "fila-close", "fila-save-schedule", "fila-add", "fila-clear", "fila-cancel", "fila-start-now",
+    "fila-toggle-pause", "fila-pick-pending", "fila-pick-none", "fila-items", "fila-power-banner",
+    "fila-videos", "fila-start-info", "fila-feedback", "fila-sync-indicator",
+    "fila-sync-text", "btn-open-history",
+];
+for (const id of prebuiltIds) makeEl("div", id);
+elementsById.get("fila-sync-indicator").hidden = true;
+elementsById.get("fila-start-info").hidden = true;
+elementsById.get("fila-start-now").hidden = true;
+elementsById.get("fila-save-schedule").hidden = true;
+elementsById.get("fila-save-schedule").disabled = true;
+
+const docListeners = {};
+const bodyEl = makeEl("body");
+bodyEl.appendChild(elementsById.get("btn-open-history"));
+global.document = {
+    hidden: false,
+    body: bodyEl,
+    getElementById(id) { return elementsById.get(id) || null; },
+    createElement(tag) {
+        const el = makeEl(tag);
+        Object.defineProperty(el, "id", {
+            get() { return el._id || ""; },
+            set(v) { el._id = v; if (v) elementsById.set(v, el); },
+        });
+        return el;
+    },
+    querySelector(sel) { return global.document.querySelectorAll(sel)[0] || null; },
+    querySelectorAll(sel) {
+        const modal = elementsById.get("fila-modal");
+        return modal ? modal.querySelectorAll(sel) : [];
+    },
+    addEventListener(type, fn) {
+        if (!docListeners[type]) docListeners[type] = [];
+        docListeners[type].push(fn);
+    },
+    dispatchEvent(ev) {
+        for (const fn of docListeners[ev.type] || []) fn(ev);
+    },
+};
+
+global.setTimeout = () => 1;
+global.clearTimeout = () => {};
+global.allVideos = [{ id: 10, filename: "clip10.mkv", status: "unprocessed" }];
+global.escapeHtml = s => String(s ?? "");
+global.formatApiError = e => String(e?.message || e);
+const feedbacks = [];
+global.showInlineFeedback = (id, msg, kind) => { feedbacks.push({ id, msg, kind }); };
+const announcements = [];
+global.announceStatus = msg => { announcements.push(msg); };
+let confirmResult = false;
+const confirmCalls = [];
+global.confirmDialog = async (opts) => {
+    confirmCalls.push(opts);
+    return confirmResult;
+};
+global.openDialogModal = (m) => { m.open = true; };
+global.closeDialog = (m) => { m.close(); };
+global.createLabeledField = ({ control }) => ({ wrapper: control });
+
+let serverSnap = {
+    items: [],
+    settings: { start_at: "", after: "none", power_confirmed: false, default_start_time: "23:00" },
+    pending_power: null,
+};
+const settingsPosts = [];
+
+global.apiJson = async (url, method = "GET", body = null) => {
+    if (url === "/api/queue/settings" && method === "POST") {
+        settingsPosts.push(body);
+        const nextSettings = { ...serverSnap.settings };
+        if (Object.prototype.hasOwnProperty.call(body, "start_time")) {
+            nextSettings.start_at = body.start_time ? `2026-12-17 ${body.start_time}` : "";
+        }
+        if (Object.prototype.hasOwnProperty.call(body, "after")) {
+            nextSettings.after = body.after;
+            if (body.after !== "none" && body.confirm_power) {
+                nextSettings.power_confirmed = true;
+            }
+        }
+        serverSnap = { ...serverSnap, settings: nextSettings };
+        return JSON.parse(JSON.stringify(serverSnap));
+    }
+    return JSON.parse(JSON.stringify(serverSnap));
+};
+"""
+        + "\n"
+        + fila_js
+        + r"""
+(async () => {
+    document.dispatchEvent({ type: "DOMContentLoaded" });
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+
+    // 1. Sem fila ativa: botão fica oculto mesmo após editar campos
+    elementsById.get("btn-open-fila").dispatchEvent({ type: "click" });
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    const afterSelect = elementsById.get("fila-after");
+    afterSelect.value = "sleep";
+    afterSelect.dispatchEvent({ type: "change" });
+    const inactiveState = {
+        saveHidden: elementsById.get("fila-save-schedule").hidden,
+        saveDisabled: elementsById.get("fila-save-schedule").disabled,
+        syncHidden: elementsById.get("fila-sync-indicator").hidden,
+    };
+    elementsById.get("fila-close").dispatchEvent({ type: "click" });
+
+    // 2. Com fila ativa: botão aparece desabilitado ao abrir
+    serverSnap = {
+        items: [{ id: 1, video_id: 9, filename: "clip9.mkv", status: "waiting" }],
+        settings: { start_at: "2026-12-16 23:00", after: "shutdown", power_confirmed: false, default_start_time: "23:00" },
+        pending_power: null,
+    };
+    elementsById.get("btn-open-fila").dispatchEvent({ type: "click" });
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    const activeInitial = {
+        saveHidden: elementsById.get("fila-save-schedule").hidden,
+        saveDisabled: elementsById.get("fila-save-schedule").disabled,
+        syncHidden: elementsById.get("fila-sync-indicator").hidden,
+        syncDirty: elementsById.get("fila-sync-indicator").classList.contains("is-dirty"),
+    };
+
+    // 3. Edita horário para 01:00 e ação para "none" sem marcar gravações
+    const timeEl = elementsById.get("fila-time");
+    timeEl.value = "01:00";
+    timeEl.dispatchEvent({ type: "input" });
+    afterSelect.value = "none";
+    afterSelect.dispatchEvent({ type: "change" });
+    const activeDirty = {
+        saveHidden: elementsById.get("fila-save-schedule").hidden,
+        saveDisabled: elementsById.get("fila-save-schedule").disabled,
+        syncHidden: elementsById.get("fila-sync-indicator").hidden,
+        syncDirty: elementsById.get("fila-sync-indicator").classList.contains("is-dirty"),
+        syncText: elementsById.get("fila-sync-text").textContent,
+    };
+
+    // 4. Clica em Salvar agendamento -> envia POST /api/queue/settings e atualiza resumo
+    elementsById.get("fila-save-schedule").dispatchEvent({ type: "click" });
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+    const afterSaveNone = {
+        saveDisabled: elementsById.get("fila-save-schedule").disabled,
+        syncDirty: elementsById.get("fila-sync-indicator").classList.contains("is-dirty"),
+        syncText: elementsById.get("fila-sync-text").textContent,
+        banner: elementsById.get("fila-start-info").textContent,
+    };
+
+    // 5. Tenta ativar shutdown pela primeira vez -> cancela confirmDialog (nada enviado)
+    afterSelect.value = "shutdown";
+    afterSelect.dispatchEvent({ type: "change" });
+    confirmResult = false;
+    elementsById.get("fila-save-schedule").dispatchEvent({ type: "click" });
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+    const postsAfterCancelConfirm = settingsPosts.length;
+
+    // 6. Confirma confirmDialog -> envia POST /api/queue/settings só com after + confirm_power: true
+    confirmResult = true;
+    elementsById.get("fila-save-schedule").dispatchEvent({ type: "click" });
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+    const afterSaveShutdown = {
+        saveDisabled: elementsById.get("fila-save-schedule").disabled,
+        banner: elementsById.get("fila-start-info").textContent,
+    };
+
+    console.log(JSON.stringify({
+        inactiveState,
+        activeInitial,
+        activeDirty,
+        afterSaveNone,
+        postsAfterCancelConfirm,
+        afterSaveShutdown,
+        settingsPosts,
+        feedbacks,
+        announcements,
+        confirmCallsCount: confirmCalls.length,
+    }));
+})();
+"""
+    )
+
+    proc = subprocess.run(
+        ["node"],
+        input=script,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=True,
+    )
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
+
+    assert out["inactiveState"]["saveHidden"] is True
+    assert out["inactiveState"]["saveDisabled"] is True
+    assert out["inactiveState"]["syncHidden"] is True
+
+    assert out["activeInitial"]["saveHidden"] is False
+    assert out["activeInitial"]["saveDisabled"] is True
+    assert out["activeInitial"]["syncHidden"] is False
+    assert out["activeInitial"]["syncDirty"] is False
+
+    assert out["activeDirty"]["saveHidden"] is False
+    assert out["activeDirty"]["saveDisabled"] is False
+    assert out["activeDirty"]["syncHidden"] is False
+    assert out["activeDirty"]["syncDirty"] is True
+    assert out["activeDirty"]["syncText"] == "Alterações no agendamento ainda não salvas"
+
+    assert out["afterSaveNone"]["saveDisabled"] is True
+    assert out["afterSaveNone"]["syncDirty"] is False
+    assert "sincronizado" in out["afterSaveNone"]["syncText"].lower()
+    assert out["afterSaveNone"]["banner"] == "Começa em 17/12/2026 às 01:00 (hora do PC)."
+
+    assert out["postsAfterCancelConfirm"] == 1
+    assert out["confirmCallsCount"] == 2
+    assert out["afterSaveShutdown"]["saveDisabled"] is True
+    assert out["afterSaveShutdown"]["banner"] == (
+        "Começa em 17/12/2026 às 01:00 (hora do PC). Quando terminar, o PC vai desligar."
+    )
+
+    assert out["settingsPosts"] == [
+        {"confirm_power": False, "start_time": "01:00", "after": "none"},
+        {"confirm_power": True, "after": "shutdown"},
+    ]
+    assert {"id": "fila-feedback", "msg": "Agendamento atualizado.", "kind": "ok"} in out["feedbacks"]
+    assert out["announcements"] == ["Agendamento atualizado.", "Agendamento atualizado."]

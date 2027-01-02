@@ -115,6 +115,7 @@ ROTAS_ESPERADAS = [
     ("POST", "/api/queue/cancel", "cancel_queue"),
     ("POST", "/api/queue/start-now", "start_queue_now"),
     ("POST", "/api/queue/cancel-power", "cancel_queue_power"),
+    ("POST", "/api/queue/settings", "update_queue_settings"),
     ("GET", "/api/obs/state", "obs_state"),
     ("POST", "/api/obs/preview", "obs_preview"),
     ("POST", "/api/obs/apply", "obs_apply"),

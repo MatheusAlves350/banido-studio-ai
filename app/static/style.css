@@ -2309,6 +2309,9 @@ button[hidden] { display: none !important; }
 .fila-sync-indicator { display: flex; align-items: center; gap: 8px; padding: 7px 10px; margin-bottom: 4px; border: 1px solid var(--line); border-radius: var(--r-ctrl); background: var(--panel-2); color: var(--muted); font-size: 0.78125rem; line-height: 1.3; }
 .fila-sync-indicator[hidden] { display: none; }
 .fila-sync-icon { color: var(--accent); flex-shrink: 0; }
+.fila-sync-indicator.is-dirty { border-color: var(--warn); color: var(--warn); }
+.fila-sync-indicator.is-dirty .fila-sync-icon { color: var(--warn); }
+.fila-modal-footer { gap: 8px; flex-wrap: wrap; }
 .fila-start-info { margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-ctrl); background: var(--panel-2); font-size: 0.8125rem; color: var(--text); }
 .fila-start-info[hidden] { display: none; }
 .fila-start-info.is-paused { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-ctrl); background: var(--panel-2); color: var(--accent); }
@@ -2842,7 +2845,8 @@ dialog.tour-card:is(:popover-open, .\:popover-open, [open]) { display: block; }
     .transcript-preview-match {
         border: 1px solid Highlight;
     }
-    .fila-start-info.is-paused {
+    .fila-start-info.is-paused,
+    .fila-sync-indicator.is-dirty {
         color: CanvasText;
         background: Canvas;
         border: 2px solid CanvasText;
