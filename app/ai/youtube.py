@@ -444,7 +444,162 @@ def normalize_ai_data(data: dict[str, Any], duration_sec: float | None = None) -
     return {k: normalized[k] for k in ALLOWED_AI_KEYS if k in normalized}
 
 
-def build_youtube_description(ai_data: dict[str, Any], max_chars: int = YT_MAX_DESC_CHARS) -> str:
+DESCRIPTION_PROFILES_SETTING_KEY = "youtube_description_profiles"
+DEFAULT_DESCRIPTION_PROFILE_ID = "padrao-banido-studio"
+DEFAULT_DESCRIPTION_PROFILE_NAME = "Padrão Banido Studio"
+MAX_DESCRIPTION_PROFILES = 20
+MAX_DESCRIPTION_TEMPLATE_CHARS = 4000
+
+DESCRIPTION_PLACEHOLDERS: tuple[str, ...] = (
+    "resumo",
+    "integrantes",
+    "jogos",
+    "capitulos",
+    "assuntos",
+    "melhores_momentos",
+    "ficha_tecnica",
+    "tags",
+)
+_DESCRIPTION_PLACEHOLDER_SET = frozenset(DESCRIPTION_PLACEHOLDERS)
+_PLACEHOLDER_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}")
+
+DESCRIPTION_PLACEHOLDER_META: tuple[dict[str, str], ...] = (
+    {"key": "resumo", "token": "{{resumo}}", "label": "Resumo", "description": "Resumo da sessão gerado pela IA"},
+    {
+        "key": "integrantes",
+        "token": "{{integrantes}}",
+        "label": "Integrantes",
+        "description": "Lista de participantes identificados",
+    },
+    {"key": "jogos", "token": "{{jogos}}", "label": "Jogos", "description": "Jogo principal e outros jogos da sessão"},
+    {"key": "capitulos", "token": "{{capitulos}}", "label": "Capítulos", "description": "Capítulos com horários"},
+    {"key": "assuntos", "token": "{{assuntos}}", "label": "Assuntos", "description": "Bloco de assuntos da call"},
+    {
+        "key": "melhores_momentos",
+        "token": "{{melhores_momentos}}",
+        "label": "Melhores momentos",
+        "description": "Destaques com horários e nota",
+    },
+    {
+        "key": "ficha_tecnica",
+        "token": "{{ficha_tecnica}}",
+        "label": "Ficha técnica",
+        "description": "PC, OBS Studio e pipeline de IA",
+    },
+    {"key": "tags", "token": "{{tags}}", "label": "Tags", "description": "Bloco de tags para o YouTube"},
+)
+
+DEFAULT_DESCRIPTION_TEMPLATE_BODY = """🎮 {{resumo}}
+
+👥 INTEGRANTES:
+{{integrantes}}
+
+🕹️ JOGOS DESTA SESSÃO:
+{{jogos}}
+
+⏱️ CAPÍTULOS E ASSUNTOS:
+{{capitulos}}
+
+{{assuntos}}
+
+🏆 MELHORES MOMENTOS (HIGHLIGHTS DA SESSÃO):
+{{melhores_momentos}}
+
+{{ficha_tecnica}}
+
+⚠️ AVISO: Todo o conteúdo deste vídeo consiste em brincadeiras, ironias e humor interno entre amigos no Discord, sem refletir opiniões reais ou literais dos participantes.
+
+{{tags}}"""
+
+
+def find_unknown_description_placeholders(template_body: str) -> list[str]:
+    """Retorna marcadores `{{...}}` desconhecidos encontrados no modelo, sem duplicatas."""
+    unknown: list[str] = []
+    seen: set[str] = set()
+    for match in _PLACEHOLDER_RE.finditer(str(template_body or "")):
+        key = match.group(1).strip().lower()
+        if key not in _DESCRIPTION_PLACEHOLDER_SET:
+            token = f"{{{{{match.group(1).strip()}}}}}"
+            if token not in seen:
+                seen.add(token)
+                unknown.append(token)
+    return unknown
+
+
+def render_description_template(template_body: str, blocks: dict[str, str]) -> str:
+    """Substitui marcadores conhecidos via regex controlada e limpa linhas em branco extras."""
+    raw = str(template_body or "").replace("\r\n", "\n").replace("\r", "\n")
+
+    def _replace(match: re.Match[str]) -> str:
+        key = match.group(1).strip().lower()
+        if key in _DESCRIPTION_PLACEHOLDER_SET:
+            return str(blocks.get(key) or "")
+        return ""
+
+    rendered = _PLACEHOLDER_RE.sub(_replace, raw)
+    lines = [line.rstrip() for line in rendered.split("\n")]
+    cleaned = "\n".join(lines)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    return cleaned
+
+
+def _build_technical_specs_block() -> str:
+    return f"""⚙️ FICHA TÉCNICA E CONFIGURAÇÕES DE GRAVAÇÃO / IA
+🖥️ Especificações do PC:
+• Processador (CPU): {PC_SPECS["cpu"]}
+• Placa de Vídeo (GPU): {PC_SPECS["gpu"]}
+• Memória RAM: {PC_SPECS["ram"]}
+• Sistema Operacional: {PC_SPECS["os"]}
+
+🎥 Configurações de Gravação (OBS Studio - Alta Fidelidade):
+• Resolução e Taxa de Quadros: {OBS_SPECS["resolution"]}
+• Encoder de Vídeo: {OBS_SPECS["encoder"]}
+• Controle de Taxa de Bits: {OBS_SPECS["rate_control"]}
+• Preset & Multipass: {OBS_SPECS["preset"]}
+• Espaço de Cor: {OBS_SPECS["color_format"]}
+• Áudio Multi-Track: {OBS_SPECS["audio"]}
+
+🤖 Pipeline Automatizado de Transcrição, Catalogação e Cortes (Banido Studio AI):
+• Transcrição de Áudio (Speech-to-Text): {AI_SPECS["whisper"]}
+• Separação de Vozes e Diarização: {AI_SPECS["diarization"]}
+• Edição e Cortes: {AI_SPECS["cutting"]}"""
+
+
+def build_sample_description_blocks() -> dict[str, str]:
+    """Retorna blocos de exemplo realistas para pré-visualização instantânea na interface."""
+    return {
+        "resumo": (
+            "Hoje fomos investigar o corredor mais amaldiçoado do mapa e quase deu tudo errado "
+            "logo nos primeiros minutos. Confira os melhores momentos da partida e o clutch inesperado no round final!"
+        ),
+        "integrantes": f"{HOST_SPEAKER_NAME}, Lucas, Rafael",
+        "jogos": "• Jogo Principal: Phasmophobia\n• Outros Jogos na Sessão: Lethal Company",
+        "capitulos": ("00:00:00 - Introdução\n00:03:45 - Primeiro susto no corredor\n00:08:12 - Clutch no round final"),
+        "assuntos": "💬 ASSUNTOS DA CALL:\n• 00:03:45 - Estratégia para escapar do fantasma",
+        "melhores_momentos": "• 00:08:12 a 00:09:05 - Clutch no round final (Hype: 96/100)",
+        "ficha_tecnica": _build_technical_specs_block(),
+        "tags": "🏷️ TAGS:\nPhasmophobia, Grupo Banido, Discord, Gameplay, Melhores Momentos",
+    }
+
+
+def _resolve_default_template_body() -> str:
+    """Lê o corpo do modelo padrão salvo em settings, com fallback seguro para o padrão embutido."""
+    try:
+        from app.description_templates import get_default_description_template_body
+
+        body = get_default_description_template_body()
+        if isinstance(body, str) and body.strip():
+            return body
+    except Exception:
+        pass
+    return DEFAULT_DESCRIPTION_TEMPLATE_BODY
+
+
+def build_youtube_description(
+    ai_data: dict[str, Any],
+    max_chars: int = YT_MAX_DESC_CHARS,
+    template_body: str | None = None,
+) -> str:
     summary = str(ai_data.get("session_summary") or "").strip()
     main_game = str(ai_data.get("main_game") or "Videogame").strip()
     raw_other_games = ai_data.get("other_games") or []
@@ -458,7 +613,9 @@ def build_youtube_description(ai_data: dict[str, Any], max_chars: int = YT_MAX_D
     else:
         participants_text = ", ".join(participants)
 
-    norm_chaps = normalize_youtube_chapters(ai_data.get("chapters") or [])
+    raw_chapters = ai_data.get("chapters")
+    has_raw_chapters = isinstance(raw_chapters, list) and len(raw_chapters) > 0
+    norm_chaps = normalize_youtube_chapters(raw_chapters or [])
     chapters_lines = [f"{c['timestamp']} - {c['title']}" for c in norm_chaps]
 
     topics_lines = []
@@ -479,57 +636,47 @@ def build_youtube_description(ai_data: dict[str, Any], max_chars: int = YT_MAX_D
     tags_csv = build_youtube_tags_csv(ai_data)
     ai_data["youtube_tags_csv"] = tags_csv
     other_games_line = f"\n• Outros Jogos na Sessão: {', '.join(other_games)}" if other_games else ""
+    games_block = f"• Jogo Principal: {main_game}{other_games_line}"
+    tech_specs_block = _build_technical_specs_block()
+
+    active_template = _resolve_default_template_body() if template_body is None else str(template_body)
+    is_builtin_default = active_template.strip() == DEFAULT_DESCRIPTION_TEMPLATE_BODY.strip()
 
     def _assemble(ch_list: list[str], tp_list: list[str], hl_list: list[str]) -> str:
-        chapters_text = "\n".join(ch_list) if ch_list else "00:00:00 - Início da Sessão"
-        topics_block = ("\n💬 ASSUNTOS DA CALL:\n" + "\n".join(tp_list) + "\n") if tp_list else ""
-        highlights_text = "\n".join(hl_list) if hl_list else "Confira os melhores momentos no vídeo!"
-        tags_block = f"\n🏷️ TAGS:\n{tags_csv}" if tags_csv else ""
+        if ch_list:
+            chapters_text = "\n".join(ch_list)
+        elif is_builtin_default or has_raw_chapters:
+            chapters_text = "00:00:00 - Início da Sessão"
+        else:
+            chapters_text = ""
+        topics_block = ("💬 ASSUNTOS DA CALL:\n" + "\n".join(tp_list)) if tp_list else ""
+        if hl_list:
+            highlights_text = "\n".join(hl_list)
+        elif is_builtin_default:
+            highlights_text = "Confira os melhores momentos no vídeo!"
+        else:
+            highlights_text = ""
+        tags_block = f"🏷️ TAGS:\n{tags_csv}" if tags_csv else ""
 
-        return f"""🎮 {summary}
+        blocks = {
+            "resumo": summary,
+            "integrantes": participants_text,
+            "jogos": games_block,
+            "capitulos": chapters_text,
+            "assuntos": topics_block,
+            "melhores_momentos": highlights_text,
+            "ficha_tecnica": tech_specs_block,
+            "tags": tags_block,
+        }
+        return render_description_template(active_template, blocks)
 
-👥 INTEGRANTES:
-{participants_text}
-
-🕹️ JOGOS DESTA SESSÃO:
-• Jogo Principal: {main_game}{other_games_line}
-
-⏱️ CAPÍTULOS E ASSUNTOS:
-{chapters_text}
-{topics_block}
-🏆 MELHORES MOMENTOS (HIGHLIGHTS DA SESSÃO):
-{highlights_text}
-
-⚙️ FICHA TÉCNICA E CONFIGURAÇÕES DE GRAVAÇÃO / IA
-🖥️ Especificações do PC:
-• Processador (CPU): {PC_SPECS["cpu"]}
-• Placa de Vídeo (GPU): {PC_SPECS["gpu"]}
-• Memória RAM: {PC_SPECS["ram"]}
-• Sistema Operacional: {PC_SPECS["os"]}
-
-🎥 Configurações de Gravação (OBS Studio - Alta Fidelidade):
-• Resolução e Taxa de Quadros: {OBS_SPECS["resolution"]}
-• Encoder de Vídeo: {OBS_SPECS["encoder"]}
-• Controle de Taxa de Bits: {OBS_SPECS["rate_control"]}
-• Preset & Multipass: {OBS_SPECS["preset"]}
-• Espaço de Cor: {OBS_SPECS["color_format"]}
-• Áudio Multi-Track: {OBS_SPECS["audio"]}
-
-🤖 Pipeline Automatizado de Transcrição, Catalogação e Cortes (Banido Studio AI):
-• Transcrição de Áudio (Speech-to-Text): {AI_SPECS["whisper"]}
-• Separação de Vozes e Diarização: {AI_SPECS["diarization"]}
-• Edição e Cortes: {AI_SPECS["cutting"]}
-
-⚠️ AVISO: Todo o conteúdo deste vídeo consiste em brincadeiras, ironias e humor interno entre amigos no Discord, sem refletir opiniões reais ou literais dos participantes.{tags_block}
-"""
-
-    ch_curr = list(chapters_lines)
+    ch_curr = list(chapters_lines) if (has_raw_chapters or is_builtin_default) else []
     tp_curr = list(topics_lines)
     hl_curr = list(highlights_lines)
 
     desc = _assemble(ch_curr, tp_curr, hl_curr)
 
-    # Garantir que respeita o limite de 5000 caracteres do YouTube sem cortar a ficha técnica/tags
+    # Garantir que respeita o limite de 5000 caracteres do YouTube sem cortar o rodapé/ficha técnica
     while len(desc) > max_chars and len(tp_curr) > 4:
         tp_curr.pop()
         desc = _assemble(ch_curr, tp_curr, hl_curr)
@@ -546,6 +693,21 @@ def build_youtube_description(ai_data: dict[str, Any], max_chars: int = YT_MAX_D
             ch_curr.pop(-2)
         else:
             ch_curr = reduced
+        desc = _assemble(ch_curr, tp_curr, hl_curr)
+
+    while len(desc) > max_chars and tp_curr:
+        tp_curr.pop()
+        desc = _assemble(ch_curr, tp_curr, hl_curr)
+
+    while len(desc) > max_chars and hl_curr:
+        hl_curr.pop()
+        desc = _assemble(ch_curr, tp_curr, hl_curr)
+
+    while len(desc) > max_chars and len(ch_curr) > 1:
+        if len(ch_curr) > 2:
+            ch_curr.pop(-2)
+        else:
+            ch_curr.pop()
         desc = _assemble(ch_curr, tp_curr, hl_curr)
 
     if len(desc) > max_chars:

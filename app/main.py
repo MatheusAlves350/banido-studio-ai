@@ -51,6 +51,7 @@ from app.routers import (
     notify,
     queue,
     obs,
+    description_templates,
 )
 from app import backup
 
@@ -312,6 +313,7 @@ for _modulo in (
     notify,
     queue,
     obs,
+    description_templates,
 ):
     app.include_router(_modulo.router)
 
