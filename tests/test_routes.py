@@ -17,6 +17,7 @@ ROTAS_ESPERADAS = [
     ("GET", "/", "get_index"),
     ("GET", "/api/status", "server_status"),
     ("GET", "/api/videos", "list_videos"),
+    ("GET", "/api/library/search", "search_library_speech"),
     ("GET", "/api/games", "list_games"),
     ("POST", "/api/games", "add_game_history"),
     ("DELETE", "/api/games/{game_name:path}", "remove_game_history"),

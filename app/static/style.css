@@ -2876,3 +2876,12 @@ dialog.tour-card:is(:popover-open, .\:popover-open, [open]) { display: block; }
         border-style: dashed;
     }
 }
+
+/* Busca nas falas de toda a biblioteca (E7) */
+.library-search-open { margin: 6px 0 2px; width: 100%; }
+.library-search-form { display: flex; gap: 8px; margin: 12px 0 6px; padding-inline: 20px; }
+#library-search-status { padding-inline: 20px; margin: 6px 0; }
+.library-search-form input { flex: 1 1 auto; min-width: 0; }
+.library-search-results { display: flex; flex-direction: column; gap: 6px; max-height: 55vh; overflow-y: auto; margin-top: 8px; padding: 0 20px 20px; }
+.library-search-item { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 8px 10px; border: 1px solid var(--line-control, currentColor); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; font: inherit; overflow-wrap: anywhere; }
+.library-search-item:hover, .library-search-item:focus-visible { background: rgba(127, 127, 127, 0.14); }

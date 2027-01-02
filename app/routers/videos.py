@@ -40,6 +40,7 @@ from app.ai.youtube import (
     normalize_youtube_chapters,
     parse_chapters_text,
 )
+from app.library_search import search_library
 from app.lossless_media import inspect_mkv_audio_norm
 from app.thumbnails import sanitize_thumbnails
 from app.transcription.edits import load_edits
@@ -109,6 +110,12 @@ def list_videos(sync: bool = True):
         sync_obs_videos(OBS_RECORDINGS_DIR)
     videos = get_all_videos()
     return {"videos": videos}
+
+
+@router.get("/api/library/search")
+def search_library_speech(q: str = "", limit: int = 100):
+    """Busca uma palavra ou frase nas falas de todas as gravações (E7)."""
+    return search_library(q, limit=limit)
 
 
 @router.get("/api/games")
