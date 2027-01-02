@@ -176,6 +176,153 @@ def test_sync_obs_videos_soft_delete_reassociate_and_active_skip(tmp_path, monke
     assert vids_after[0]["game_name"] == "CS2"
 
 
+def test_sync_obs_videos_sql_budget_zero_writes_and_edge_cases(tmp_path, monkeypatch):
+    import app.database as db
+
+    db_file = tmp_path / "sync_budget.db"
+    settings_file = tmp_path / "settings.json"
+    obs_dir = tmp_path / "obs"
+    obs_dir.mkdir()
+
+    monkeypatch.setattr(db, "DB_PATH", db_file)
+    monkeypatch.setattr(db, "SETTINGS_JSON_PATH", settings_file)
+    db.init_db()
+
+    base_ts = time.time() - 600
+    for i in range(110):
+        fpath = obs_dir / f"video_{i:03d}.mkv"
+        fpath.write_bytes(b"v" * (1024 + i))
+        ts = base_ts - i * 10
+        os.utime(fpath, (ts, ts))
+
+    # Carga inicial
+    db.sync_obs_videos(obs_dir, min_stable_age_sec=60.0)
+    initial_videos = {v["filename"]: v["id"] for v in db.get_all_videos()}
+    assert len(initial_videos) == 110
+
+    orig_get_connection = db.get_connection
+
+    def _run_traced_sync():
+        stmts: list[str] = []
+        changes: list[int] = []
+
+        def _wrapped_get_connection():
+            conn = orig_get_connection()
+            conn.set_trace_callback(stmts.append)
+            orig_close = conn.close
+
+            class _TrackedConn:
+                def __getattr__(self, item):
+                    return getattr(conn, item)
+
+                def close(self):
+                    changes.append(conn.total_changes)
+                    return orig_close()
+
+            return _TrackedConn()
+
+        monkeypatch.setattr(db, "get_connection", _wrapped_get_connection)
+        try:
+            db.sync_obs_videos(obs_dir, min_stable_age_sec=60.0)
+        finally:
+            monkeypatch.setattr(db, "get_connection", orig_get_connection)
+        return stmts, sum(changes)
+
+    # 1. Execução sem mudanças -> zero escritas no banco e poucas instruções SQL
+    noop_stmts, noop_changes = _run_traced_sync()
+    assert noop_changes == 0
+    assert len(noop_stmts) <= 5
+
+    # 2. 100 arquivos inalterados + 10 renomeados -> <= 25 instruções SQL e preservação de IDs
+    renamed_expected: dict[str, int] = {}
+    for i in range(10):
+        old_name = f"video_{i:03d}.mkv"
+        new_name = f"renomeado_{i:03d}.mkv"
+        src = obs_dir / old_name
+        dst = obs_dir / new_name
+        src.rename(dst)
+        ts = base_ts - i * 10
+        os.utime(dst, (ts, ts))
+        renamed_expected[new_name] = initial_videos[old_name]
+
+    rename_stmts, rename_changes = _run_traced_sync()
+    assert len(rename_stmts) <= 25, f"Esperado <= 25 instruções SQL, obtido {len(rename_stmts)}: {rename_stmts}"
+    assert rename_changes == 10
+
+    after_rename = {v["filename"]: v["id"] for v in db.get_all_videos()}
+    assert len(after_rename) == 110
+    for new_name, expected_id in renamed_expected.items():
+        assert after_rename[new_name] == expected_id
+
+    # 3. Casos de borda: desempate pelo menor id entre legado (file_size_bytes=0) e exato (>0),
+    # proteção de status='processing' e restauração de is_missing=0 ao retornar à pasta
+    edge_db = tmp_path / "sync_edges.db"
+    edge_obs = tmp_path / "obs_edges"
+    edge_obs.mkdir()
+    monkeypatch.setattr(db, "DB_PATH", edge_db)
+    db.init_db()
+
+    edge_ts = time.time() - 500
+    conn = db.get_connection()
+    c = conn.cursor()
+    # id=1: legado (file_size_bytes=0), id=2: exato (file_size_bytes=2048), id=3: processing, id=4: ausente que volta
+    c.execute(
+        """
+        INSERT INTO videos (filename, file_path, size_gb, file_size_bytes, duration_sec, mtime, status, srt_path, is_missing)
+        VALUES (?, ?, ?, ?, 0.0, ?, 'done', '', 1)
+        """,
+        ("legado.mkv", str(edge_obs / "legado.mkv"), 0.0, 0, edge_ts),
+    )
+    c.execute(
+        """
+        INSERT INTO videos (filename, file_path, size_gb, file_size_bytes, duration_sec, mtime, status, srt_path, is_missing)
+        VALUES (?, ?, ?, ?, 0.0, ?, 'done', '', 1)
+        """,
+        ("exato.mkv", str(edge_obs / "exato.mkv"), 0.0, 2048, edge_ts),
+    )
+    c.execute(
+        """
+        INSERT INTO videos (filename, file_path, size_gb, file_size_bytes, duration_sec, mtime, status, srt_path, is_missing)
+        VALUES (?, ?, ?, ?, 0.0, ?, 'processing', '', 0)
+        """,
+        ("processando.mkv", str(edge_obs / "processando.mkv"), 0.0, 4096, edge_ts),
+    )
+    c.execute(
+        """
+        INSERT INTO videos (filename, file_path, size_gb, file_size_bytes, duration_sec, mtime, status, srt_path, is_missing)
+        VALUES (?, ?, ?, ?, 0.0, ?, 'done', '', 1)
+        """,
+        ("voltou.mkv", str(edge_obs / "voltou.mkv"), 0.0, 512, edge_ts),
+    )
+    conn.commit()
+    conn.close()
+
+    # Novo arquivo que combina com id=1 (legado) e id=2 (exato) -> deve escolher menor id (1)
+    renamed_file = edge_obs / "novo_nome.mkv"
+    renamed_file.write_bytes(b"a" * 2048)
+    os.utime(renamed_file, (edge_ts, edge_ts))
+
+    # Arquivo ausente que voltou à pasta -> deve restaurar is_missing = 0
+    returned_file = edge_obs / "voltou.mkv"
+    returned_file.write_bytes(b"b" * 512)
+    os.utime(returned_file, (edge_ts, edge_ts))
+
+    db.sync_obs_videos(edge_obs, min_stable_age_sec=60.0)
+
+    conn = db.get_connection()
+    rows = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM videos ORDER BY id ASC").fetchall()}
+    conn.close()
+
+    assert rows[1]["filename"] == "novo_nome.mkv"
+    assert rows[1]["is_missing"] == 0
+    assert rows[2]["filename"] == "exato.mkv"
+    assert rows[2]["is_missing"] == 1
+    assert rows[3]["status"] == "processing"
+    assert rows[3]["is_missing"] == 0
+    assert rows[4]["filename"] == "voltou.mkv"
+    assert rows[4]["is_missing"] == 0
+
+
 def test_fastapi_csrf_and_masked_settings(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     import app.database as db
