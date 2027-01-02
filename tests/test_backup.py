@@ -686,3 +686,118 @@ def test_backup_rejeita_indice_adulterado_com_nome_da_allowlist(ambiente, tmp_pa
         bk.verify_backup(mal_zip)
     with pytest.raises(bk.BackupError, match="índice inesperado"):
         bk.restore_backup(mal_zip)
+
+
+def test_import_backup_nao_bloqueia_event_loop(ambiente, monkeypatch):
+    import asyncio
+    import time
+
+    import httpx
+
+    import app.main as m
+
+    z = bk.create_backup()
+    payload = z.read_bytes()
+    real_verify = bk.verify_backup
+
+    def verify_lento(path):
+        time.sleep(0.25)
+        return real_verify(path)
+
+    monkeypatch.setattr(bk, "verify_backup", verify_lento)
+
+    async def _run():
+        transport = httpx.ASGITransport(app=m.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8765") as client:
+            home = await client.get("/")
+            token = re.search(r'<meta name="banido-token" content="([^"]+)">', home.text).group(1)
+            headers = {"X-Banido-Token": token}
+
+            done = asyncio.Event()
+            max_gap = 0.0
+            ticks = 0
+
+            async def _watchdog():
+                nonlocal max_gap, ticks
+                last = time.perf_counter()
+                while not done.is_set():
+                    await asyncio.sleep(0.01)
+                    now = time.perf_counter()
+                    gap = now - last
+                    if gap > max_gap:
+                        max_gap = gap
+                    last = now
+                    ticks += 1
+
+            watcher = asyncio.create_task(_watchdog())
+            try:
+                resp = await client.post("/api/backup/import", content=payload, headers=headers)
+            finally:
+                done.set()
+                await watcher
+            return resp, max_gap, ticks
+
+    resp, max_gap, ticks = asyncio.run(_run())
+    assert resp.status_code == 200
+    assert resp.json()["name"].startswith(bk.IMPORT_PREFIX)
+    assert ticks >= 5
+    assert max_gap < 0.15, f"Event loop bloqueou por {max_gap * 1000:.1f} ms durante /api/backup/import"
+    assert not list(bk.get_backup_dir().glob("*.parcial"))
+
+
+def test_import_backup_casos_de_fronteira_e_limpeza(ambiente, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import app.main as m
+    import app.routers.backup as rb
+
+    z = bk.create_backup()
+    payload = z.read_bytes()
+    client = TestClient(m.app)
+    token = re.search(r'<meta name="banido-token" content="([^"]+)">', client.get("/").text).group(1)
+    h = {"X-Banido-Token": token}
+
+    # Importação válida
+    ok = client.post("/api/backup/import", content=payload, headers=h)
+    assert ok.status_code == 200
+    nome = ok.json()["name"]
+    assert nome.startswith(bk.IMPORT_PREFIX)
+    assert (bk.get_backup_dir() / nome).is_file()
+    assert not list(bk.get_backup_dir().glob("*.parcial"))
+
+    # Corpo vazio -> HTTP 400
+    vazio = client.post("/api/backup/import", content=b"", headers=h)
+    assert vazio.status_code == 400
+    assert "Nenhum arquivo recebido" in vazio.json()["detail"]
+    assert not list(bk.get_backup_dir().glob("*.parcial"))
+
+    # Backup inválido -> HTTP 400
+    invalido = client.post("/api/backup/import", content=b"conteudo-invalido", headers=h)
+    assert invalido.status_code == 400
+    assert not list(bk.get_backup_dir().glob("*.parcial"))
+
+    # Arquivo acima de MAX_IMPORT_BYTES -> HTTP 413
+    monkeypatch.setattr(rb, "MAX_IMPORT_BYTES", 100)
+    grande = client.post("/api/backup/import", content=b"x" * 101, headers=h)
+    assert grande.status_code == 413
+    assert "limite de 2 GB" in grande.json()["detail"]
+    assert not list(bk.get_backup_dir().glob("*.parcial"))
+
+
+def test_import_backup_cancelamento_fecha_arquivo_e_remove_parcial(ambiente):
+    import asyncio
+
+    import app.routers.backup as rb
+
+    class _FakeCancelledRequest:
+        async def stream(self):
+            yield b""
+            yield b"PK\x03\x04parcial"
+            raise asyncio.CancelledError()
+
+    async def _run():
+        with pytest.raises(asyncio.CancelledError):
+            await rb.backup_import(_FakeCancelledRequest())
+
+    asyncio.run(_run())
+    assert not list(bk.get_backup_dir().glob("*.parcial"))

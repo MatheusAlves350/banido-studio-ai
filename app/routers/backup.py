@@ -1,5 +1,6 @@
 """F4: rotas de backup e restauração do banco de vozes e do banco de dados."""
 
+import asyncio
 import os
 from datetime import datetime
 
@@ -78,26 +79,31 @@ def backup_preview(req: BackupName):
 @router.post("/api/backup/import")
 async def backup_import(request: Request):
     """Recebe o .zip como corpo da requisição (sem multipart), confere e guarda na pasta de backups."""
-    folder = backup.get_backup_dir()
+    folder = await asyncio.to_thread(backup.get_backup_dir)
     final = folder / f"{backup.IMPORT_PREFIX}{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
     tmp = final.with_suffix(".zip.parcial")
     total = 0
     try:
-        with open(tmp, "wb") as fh:
+        fh = await asyncio.to_thread(open, tmp, "wb")
+        try:
             async for chunk in request.stream():
+                if not chunk:
+                    continue
                 total += len(chunk)
                 if total > MAX_IMPORT_BYTES:
                     raise HTTPException(status_code=413, detail="Arquivo grande demais para importar (limite de 2 GB).")
-                fh.write(chunk)
+                await asyncio.to_thread(fh.write, chunk)
+        finally:
+            await asyncio.to_thread(fh.close)
         if total == 0:
             raise HTTPException(status_code=400, detail="Nenhum arquivo recebido.")
         try:
-            info = backup.verify_backup(tmp)
+            info = await asyncio.to_thread(backup.verify_backup, tmp)
         except backup.BackupError as e:
             raise HTTPException(status_code=400, detail=str(e))
-        safe_replace_windows(tmp, final)
+        await asyncio.to_thread(safe_replace_windows, tmp, final)
     finally:
-        tmp.unlink(missing_ok=True)
+        await asyncio.to_thread(tmp.unlink, missing_ok=True)
     info["name"] = final.name
     return info
 
