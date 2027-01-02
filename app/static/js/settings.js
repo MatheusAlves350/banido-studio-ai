@@ -12,6 +12,7 @@ let _settingsSaveInProgress = false;
 const _SETTINGS_TAB_META = [
     { id: "general", label: "Geral e IA" },
     { id: "notify", label: "Avisos e Glossário" },
+    { id: "templates", label: "Modelos de descrição" },
     { id: "env", label: "Pastas e Transcrição" },
     { id: "backup", label: "Backup" },
 ];
@@ -37,6 +38,7 @@ function getSettingsDirtyReport() {
     const counts = {
         general: _getGeneralDirtyCount(),
         notify: (window.BanidoNotifySettings?.getDirtyCount?.() || 0) + (window.BanidoGlossarySettings?.getDirtyCount?.() || 0),
+        templates: window.BanidoDescriptionTemplatesSettings?.getDirtyCount?.() || 0,
         env: window.BanidoEnvSettings?.getDirtyCount?.() || 0,
         backup: window.BanidoBackupSettings?.getDirtyCount?.() || 0,
     };
@@ -156,6 +158,7 @@ async function openSettingsModal(initialTab = "general") {
         loadSettings(false),
         window.BanidoNotifySettings?.load?.(),
         window.BanidoGlossarySettings?.load?.(),
+        window.BanidoDescriptionTemplatesSettings?.load?.(),
         window.BanidoEnvSettings?.load?.(),
         window.BanidoBackupSettings?.load?.(),
     ]);
@@ -178,6 +181,7 @@ function discardSettingsChanges() {
     }
     window.BanidoNotifySettings?.reset?.();
     window.BanidoGlossarySettings?.reset?.();
+    window.BanidoDescriptionTemplatesSettings?.reset?.();
     window.BanidoEnvSettings?.reset?.();
     window.BanidoBackupSettings?.reset?.();
     showInlineFeedback("settings-global-feedback", "Alterações descartadas.", "info");
@@ -454,6 +458,11 @@ async function saveSettings() {
         if (window.BanidoGlossarySettings?.hasChanges?.()) {
             const r = await window.BanidoGlossarySettings.save();
             if (!r.ok) errors.push({ tab: "notify", label: "Avisos e Glossário", message: r.message });
+        }
+
+        if (window.BanidoDescriptionTemplatesSettings?.hasChanges?.()) {
+            const r = await window.BanidoDescriptionTemplatesSettings.save();
+            if (!r.ok) errors.push({ tab: "templates", label: "Modelos de descrição", message: r.message });
         }
 
         if (window.BanidoBackupSettings?.hasChanges?.()) {

@@ -533,7 +533,13 @@
                                     </div>
                                     <span class="tag-badge" id="pack-desc-count">0 / 5.000</span>
                                 </div>
-                                <p class="section-desc">Já inclui o resumo, a ficha técnica e os capítulos com horário.</p>
+                                <div class="pack-template-bar">
+                                    <label class="pack-template-label" for="pack-desc-template-select">Modelo</label>
+                                    <select id="pack-desc-template-select" class="pack-template-select" aria-label="Modelo de descrição"></select>
+                                    <button type="button" id="btn-pack-apply-template" class="btn-secondary btn-sm">Aplicar modelo</button>
+                                    <button type="button" id="btn-pack-manage-templates" class="btn-link">Gerenciar modelos</button>
+                                </div>
+                                <p class="section-desc">Escolha um modelo salvo ou edite livremente antes de copiar para o YouTube Studio.</p>
                                 <textarea id="pack-desc" rows="8" aria-label="Descrição"></textarea>
                                 <div class="yt-actions pack-actions"><button type="button" class="btn-secondary" data-pack-copy="desc">Copiar descrição</button></div>
                             </section>
@@ -795,6 +801,10 @@
                     <span class="settings-nav-label">Avisos e Glossário</span>
                     <span class="settings-nav-dirty" data-dirty-for="notify" hidden>• não salvo</span>
                 </button>
+                <button type="button" role="tab" class="settings-nav-item" id="settings-tab-btn-templates" data-settings-tab="templates" aria-controls="settings-panel-templates" aria-selected="false" tabindex="-1">
+                    <span class="settings-nav-label">Modelos de descrição</span>
+                    <span class="settings-nav-dirty" data-dirty-for="templates" hidden>• não salvo</span>
+                </button>
                 <button type="button" role="tab" class="settings-nav-item" id="settings-tab-btn-env" data-settings-tab="env" aria-controls="settings-panel-env" aria-selected="false" tabindex="-1">
                     <span class="settings-nav-label">Pastas e Transcrição</span>
                     <span class="settings-nav-dirty" data-dirty-for="env" hidden>• não salvo</span>
@@ -877,6 +887,56 @@
                     </div>
                 </div>
 
+                <!-- ABA 3: MODELOS DE DESCRIÇÃO -->
+                <div class="settings-tab-panel" role="tabpanel" id="settings-panel-templates" aria-labelledby="settings-tab-btn-templates" hidden>
+                    <div class="desc-tpl-header">
+                        <div>
+                            <h4 class="desc-tpl-title">Modelos de descrição</h4>
+                            <small id="desc-tpl-count-hint" class="desc-tpl-count-hint">Carregando modelos...</small>
+                        </div>
+                        <button type="button" id="btn-desc-tpl-new" class="btn-secondary btn-sm">+ Novo modelo</button>
+                    </div>
+                    <div id="desc-tpl-list" class="desc-tpl-list" role="listbox" aria-label="Perfis de descrição salvos"></div>
+
+                    <div class="desc-tpl-editor">
+                        <div class="form-group">
+                            <label for="desc-tpl-name">Nome do modelo</label>
+                            <input type="text" id="desc-tpl-name" maxlength="80" placeholder="Ex.: Corte curto (sem ficha)" autocomplete="off">
+                        </div>
+
+                        <div class="form-group">
+                            <span class="form-label">Inserir marcador na posição do cursor:</span>
+                            <div id="desc-tpl-chips" class="desc-tpl-chips" role="group" aria-label="Marcadores disponíveis"></div>
+                        </div>
+
+                        <div class="form-group">
+                            <div class="form-label-row">
+                                <label for="desc-tpl-body">Estrutura do modelo</label>
+                                <span id="desc-tpl-body-count" class="tag-badge">0 / 4.000</span>
+                            </div>
+                            <textarea id="desc-tpl-body" class="desc-tpl-textarea" rows="9" maxlength="4000" spellcheck="false" placeholder="Escreva o texto fixo e clique nos marcadores acima para inserir resumo, capítulos, ficha técnica..."></textarea>
+                            <p id="desc-tpl-warning" class="desc-tpl-warning" role="status" hidden></p>
+                        </div>
+
+                        <div class="desc-tpl-actions">
+                            <div class="desc-tpl-actions-left">
+                                <button type="button" id="btn-desc-tpl-set-default" class="btn-secondary btn-sm">Definir como padrão</button>
+                                <button type="button" id="btn-desc-tpl-delete" class="btn-ghost btn-sm">Excluir modelo</button>
+                            </div>
+                            <button type="button" id="btn-desc-tpl-save" class="btn-primary btn-sm">Salvar modelo</button>
+                        </div>
+                        <p id="desc-tpl-feedback" class="inline-feedback" role="status" hidden></p>
+
+                        <div class="desc-tpl-preview-box">
+                            <div class="form-label-row">
+                                <span class="form-label">Pré-visualização com dados de exemplo</span>
+                                <span id="desc-tpl-preview-count" class="tag-badge">0 / 5.000</span>
+                            </div>
+                            <pre id="desc-tpl-preview" class="desc-tpl-preview"></pre>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- ABA 3: PASTAS E TRANSCRIÇÃO (.env) -->
                 <div class="settings-tab-panel" role="tabpanel" id="settings-panel-env" aria-labelledby="settings-tab-btn-env" hidden>
                     <p class="setup-intro">Aqui você muda pastas, identidade, modelo de transcrição e opções avançadas do programa. Alterações nesta aba exigem reiniciar o programa para entrar em vigor.</p>
@@ -952,6 +1012,7 @@
     <script src="/static/js/titles.js?v=2026123104"></script>
     <script src="/static/js/mosaics.js?v=2026123104"></script>
     <script src="/static/js/thumbnails.js?v=2026123104"></script>
+    <script src="/static/js/description_templates.js?v=2026123104"></script>
     <script src="/static/guide.js?v=2026123104"></script>
     <script src="/static/updater.js?v=2026123104"></script>
     <script src="/static/setup.js?v=2026123104"></script>
