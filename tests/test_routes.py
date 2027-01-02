@@ -119,6 +119,11 @@ ROTAS_ESPERADAS = [
     ("POST", "/api/obs/preview", "obs_preview"),
     ("POST", "/api/obs/apply", "obs_apply"),
     ("POST", "/api/obs/undo", "obs_undo"),
+    ("GET", "/api/description-templates", "list_description_templates"),
+    ("POST", "/api/description-templates", "create_description_template"),
+    ("PUT", "/api/description-templates/{template_id}", "edit_description_template"),
+    ("DELETE", "/api/description-templates/{template_id}", "remove_description_template"),
+    ("POST", "/api/video/{video_id}/apply-description-template", "apply_description_template_to_video"),
 ]
 
 

@@ -9,6 +9,9 @@
     let hasLoadedData = false;
     let isSaving = false;
     let justSaved = false;
+    let availableTemplates = [];
+    let defaultTemplateId = "";
+    let isApplyingTemplate = false;
 
     function $(id) { return document.getElementById(id); }
     function fmt(n) { return Number(n).toLocaleString("pt-BR"); }
@@ -132,6 +135,14 @@
         if (saveBtn) saveBtn.disabled = !hasLoadedData || isSaving || !dirty;
         const resetBtn = $("btn-pack-reset");
         if (resetBtn) resetBtn.disabled = !hasLoadedData || isSaving || (!dirty && !custom);
+        const applyTplBtn = $("btn-pack-apply-template");
+        const tplSelect = $("pack-desc-template-select");
+        if (applyTplBtn) {
+            applyTplBtn.disabled = !hasLoadedData || isSaving || isApplyingTemplate || !availableTemplates.length;
+        }
+        if (tplSelect) {
+            tplSelect.disabled = !availableTemplates.length || isApplyingTemplate;
+        }
     }
 
     function refreshCountersAndState() {
@@ -369,10 +380,99 @@
         return values();
     };
 
+    function populateTemplateSelect(profiles, defaultId) {
+        availableTemplates = Array.isArray(profiles) ? profiles : [];
+        defaultTemplateId = String(defaultId || (availableTemplates[0]?.id || ""));
+        const select = $("pack-desc-template-select");
+        if (!select) return;
+        const previousVal = select.value;
+        select.textContent = "";
+        availableTemplates.forEach(prof => {
+            const opt = document.createElement("option");
+            opt.value = prof.id;
+            opt.textContent = prof.id === defaultTemplateId ? `${prof.name} (Padrão)` : prof.name;
+            select.appendChild(opt);
+        });
+        if (previousVal && availableTemplates.some(p => p.id === previousVal)) {
+            select.value = previousVal;
+        } else if (defaultTemplateId) {
+            select.value = defaultTemplateId;
+        }
+        updateEditState();
+    }
+
+    async function loadAvailableTemplates() {
+        if (typeof apiJson !== "function") return;
+        try {
+            const data = await apiJson("/api/description-templates");
+            populateTemplateSelect(data.profiles || [], data.default_template_id || "");
+        } catch (err) {
+            console.error("Erro ao carregar modelos de descrição:", err);
+        }
+    }
+
+    async function applySelectedDescriptionTemplate() {
+        const videoId = typeof activeVideoId !== "undefined" ? activeVideoId : null;
+        const select = $("pack-desc-template-select");
+        const templateId = select ? select.value : "";
+        if (!videoId || !templateId || isSaving || isApplyingTemplate || typeof apiJson !== "function") return;
+
+        if (overridesActive.youtube_description || isFieldDirty("desc")) {
+            if (typeof confirmDialog === "function") {
+                const confirmed = await confirmDialog({
+                    title: "Substituir descrição editada?",
+                    message: "A descrição deste vídeo possui edições manuais. Deseja substituir o texto atual pelo modelo selecionado?",
+                    confirmLabel: "Aplicar modelo",
+                    cancelLabel: "Cancelar",
+                    danger: true,
+                });
+                if (!confirmed) return;
+            }
+        }
+
+        isApplyingTemplate = true;
+        updateEditState();
+        try {
+            const res = await apiJson(`/api/video/${videoId}/apply-description-template`, {
+                method: "POST",
+                body: { template_id: templateId },
+            });
+            savedPack.desc = typeof res.youtube_description === "string" ? res.youtube_description : savedPack.desc;
+            if (res.youtube_overrides_active) {
+                overridesActive = {
+                    youtube_description: Boolean(res.youtube_overrides_active.youtube_description),
+                    youtube_tags_csv: Boolean(res.youtube_overrides_active.youtube_tags_csv),
+                    chapters: Boolean(res.youtube_overrides_active.chapters),
+                };
+            }
+            justSaved = true;
+            syncFieldsFromSaved();
+            if (typeof refreshMetadataValidation === "function") {
+                refreshMetadataValidation(videoId);
+            }
+            if (typeof showToast === "function") {
+                const tplName = res.template_name ? ` "${res.template_name}"` : "";
+                showToast(`Modelo${tplName} aplicado à descrição.`, { kind: "ok" });
+            }
+        } catch (err) {
+            const msg = typeof formatApiError === "function" ? formatApiError(err) : String(err);
+            if (typeof showToast === "function") {
+                showToast("Não foi possível aplicar o modelo: " + msg, { kind: "error" });
+            }
+        } finally {
+            isApplyingTemplate = false;
+            updateEditState();
+        }
+    }
+
     document.addEventListener("DOMContentLoaded", () => {
         $("pack-copy-all")?.addEventListener("click", e => copyText(allText(), e.currentTarget, "Tudo copiado!"));
         $("btn-pack-save")?.addEventListener("click", savePublishOverrides);
         $("btn-pack-reset")?.addEventListener("click", resetPublishOverrides);
+        $("btn-pack-apply-template")?.addEventListener("click", applySelectedDescriptionTemplate);
+        $("btn-pack-manage-templates")?.addEventListener("click", () => {
+            window.BanidoSettings?.open?.("templates");
+        });
         document.querySelectorAll("[data-pack-copy]").forEach(btn => {
             if (btn.id === "btn-copy-chapters") return;
             btn.addEventListener("click", () => copyText(values()[btn.dataset.packCopy], btn));
@@ -381,9 +481,16 @@
         $("pack-desc")?.addEventListener("input", onEditableInput);
         $("pack-tags")?.addEventListener("input", onEditableInput);
         $("pack-chapters")?.addEventListener("input", onEditableInput);
+        document.addEventListener("banido:description-templates-changed", (e) => {
+            populateTemplateSelect(e.detail?.profiles || [], e.detail?.default_template_id || "");
+        });
         // O título pode ter sido trocado na outra aba: atualiza ao abrir esta.
         document.addEventListener("guide:tabchange", (e) => {
-            if (e.detail?.panelId === "tab-publicar") refreshCountersAndState();
+            if (e.detail?.panelId === "tab-publicar") {
+                refreshCountersAndState();
+                if (!availableTemplates.length) loadAvailableTemplates();
+            }
         });
+        loadAvailableTemplates();
     });
 })();

@@ -2395,6 +2395,183 @@ button[hidden] { display: none !important; }
 .pack-row { display: flex; gap: 8px; }
 .pack-row input { flex: 1; min-width: 0; }
 
+.pack-template-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin: 8px 0 6px;
+}
+.pack-template-label {
+    font-size: 0.8125rem;
+    color: var(--muted);
+    font-weight: 500;
+}
+.pack-template-select {
+    min-width: 190px;
+    max-width: 300px;
+    padding: 5px 10px;
+    font-size: 0.8125rem;
+}
+
+/* ---------- Modelos de descrição (Configurações) ---------- */
+.desc-tpl-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+.desc-tpl-header button {
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+.desc-tpl-title {
+    margin: 0;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--text);
+}
+.desc-tpl-count-hint {
+    display: block;
+    margin-top: 2px;
+    font-size: 0.78125rem;
+    color: var(--muted);
+}
+.desc-tpl-list {
+    border: 1px solid var(--line-control);
+    border-radius: var(--r-ctrl);
+    overflow: hidden;
+    margin-bottom: 14px;
+    max-height: 170px;
+    overflow-y: auto;
+    background: var(--bg);
+}
+.desc-tpl-row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 12px;
+    border: none;
+    border-left: 3px solid transparent;
+    border-bottom: 1px solid var(--line-soft);
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.8125rem;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+.desc-tpl-row:last-child { border-bottom: none; }
+.desc-tpl-row:hover {
+    background: var(--panel-2);
+    color: var(--text);
+}
+.desc-tpl-row.is-selected {
+    background: var(--panel-2);
+    border-left-color: var(--accent);
+    color: var(--text);
+    font-weight: 600;
+}
+.desc-tpl-row-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.desc-tpl-row-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+.desc-tpl-badge {
+    font-size: 0.6875rem;
+    font-weight: 500;
+    padding: 2px 7px;
+    border-radius: var(--r-ctrl);
+    border: 1px solid var(--line-control);
+    color: var(--muted);
+    background: var(--panel);
+}
+.desc-tpl-badge.is-default {
+    color: var(--text);
+    border-color: var(--accent);
+}
+.desc-tpl-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 4px;
+}
+.desc-tpl-chip {
+    padding: 4px 8px;
+    border-radius: var(--r-ctrl);
+    border: 1px solid var(--line-control);
+    background: var(--panel-2);
+    color: var(--text);
+    font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+    font-size: 0.75rem;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.desc-tpl-chip:hover {
+    border-color: var(--accent);
+    background: var(--panel);
+}
+.desc-tpl-textarea {
+    font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    resize: vertical;
+}
+.desc-tpl-warning {
+    margin: 6px 0 0;
+    padding: 7px 10px;
+    border-radius: var(--r-ctrl);
+    border: 1px solid var(--warn);
+    font-size: 0.78125rem;
+    color: var(--warn);
+}
+.desc-tpl-warning[hidden] { display: none; }
+.desc-tpl-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 10px;
+    margin-bottom: 8px;
+}
+.desc-tpl-actions-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.desc-tpl-preview-box {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line-soft);
+}
+.desc-tpl-preview {
+    margin: 6px 0 0;
+    padding: 10px 12px;
+    border: 1px solid var(--line-control);
+    border-radius: var(--r-ctrl);
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 220px;
+    overflow-y: auto;
+}
+
 /* ---------- Conferir o OBS (E5) ---------- */
 .obs-card { max-width: 760px; }
 .obs-card .modal-body { max-height: 72vh; overflow-y: auto; }
