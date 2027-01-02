@@ -56,7 +56,7 @@ def test_timecode_drop_frame_29_97_e_59_94():
 
 
 def test_fcpxml_e_xmeml_escapam_xml_e_removem_controles(tmp_path):
-    mkv = tmp_path / "2026-12-10 - Overwatch & Co <Test>.mkv"
+    mkv = tmp_path / "2026-12-10 - Overwatch & Co (Test).mkv"
     mkv.write_bytes(b"fake")
     chapters = [
         {"timestamp": "00:00:00", "title": 'Início <A & B>\x00\x0b "Ao vivo"'},
