@@ -44,7 +44,7 @@ function sanitizePreviewSegment(raw, maxLen, fallback) {
 
 function getActiveSourceStemForPreview() {
     if (typeof allVideos !== "undefined" && Array.isArray(allVideos) && typeof activeVideoId !== "undefined" && activeVideoId) {
-        const video = allVideos.find(v => v.id === activeVideoId);
+        const video = allVideos.find(v => String(v.id) === String(activeVideoId));
         if (video?.filename) {
             return String(video.filename).replace(/\.[^.]+$/, "");
         }
@@ -89,6 +89,11 @@ function updateCutFilenamePreview(sampleTitle, sampleStartSec) {
         relPath = `${folderName}/${fileName}`;
     }
     previewEl.textContent = `Prévia do arquivo: ${relPath}`;
+}
+
+function resetCutFilenamePreview() {
+    activePreviewSample = { title: "", startSec: 0 };
+    updateCutFilenamePreview();
 }
 
 function getCutExportOptions() {
@@ -747,6 +752,7 @@ function renderHighlights(videoId, highlights, totalDurationSec = 0, videoFps = 
 
 async function exportManualCut() {
     if (!activeVideoId) return;
+    const targetVideoId = activeVideoId;
     showInlineFeedback("manual-cut-feedback", "");
     const startRaw = (document.getElementById("manual-cut-start")?.value || "").trim();
     const endRaw = (document.getElementById("manual-cut-end")?.value || "").trim();
@@ -771,7 +777,7 @@ async function exportManualCut() {
         const data = await apiJson("/api/cut", {
             method: "POST",
             body: {
-                video_id: activeVideoId,
+                video_id: targetVideoId,
                 start_sec: startSec,
                 end_sec: endSec,
                 title: title,
@@ -796,11 +802,15 @@ async function exportManualCut() {
         const verif = describeCutVerification(data.verification).replace(/\n+/g, " ").trim();
         const details = [silenceInfo, verif].filter(Boolean).join(" — ");
         const fullMsg = `Corte exportado: ${savedTarget}${details ? " — " + details : ""}`;
-        showInlineFeedback("manual-cut-feedback", fullMsg, "ok");
+        if (String(activeVideoId ?? "") === String(targetVideoId ?? "")) {
+            showInlineFeedback("manual-cut-feedback", fullMsg, "ok");
+        }
         showToast(fullMsg, { kind: "ok", persistent: true });
     } catch (e) {
         const errMsg = "Erro ao gerar corte manual: " + formatApiError(e);
-        showInlineFeedback("manual-cut-feedback", errMsg, "error");
+        if (String(activeVideoId ?? "") === String(targetVideoId ?? "")) {
+            showInlineFeedback("manual-cut-feedback", errMsg, "error");
+        }
         showToast(errMsg, { kind: "error" });
     } finally {
         if (btn) {

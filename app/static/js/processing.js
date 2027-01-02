@@ -273,7 +273,7 @@ async function resetProcessing(skipConfirm = false) {
 
 async function applyRename() {
     if (!activeVideoId) return;
-    const videoId = activeVideoId;
+    const targetVideoId = activeVideoId;
     showInlineFeedback("rename-feedback", "");
     const titleEl = document.getElementById("custom-title-input");
     const title = titleEl.value.trim();
@@ -283,27 +283,31 @@ async function applyRename() {
         return;
     }
 
-    const currentVideo = allVideos.find(v => v.id === videoId);
+    const currentVideo = allVideos.find(v => String(v.id) === String(targetVideoId));
     const gameName = document.getElementById("custom-game-input").value.trim() || (currentVideo ? currentVideo.game_name : "") || "";
 
     await withButtonBusy("#btn-apply-rename", async () => {
         try {
-            const d = await apiJson(`/api/rename/${videoId}`, {
+            const d = await apiJson(`/api/rename/${targetVideoId}`, {
                 method: "POST",
                 body: { title: title, game_name: gameName }
             });
             const obsDir = studioConfig.obs_dir || "pasta OBS configurada";
             const msg = `Arquivo renomeado em ${obsDir} para: ${d.new_name}`;
-            showInlineFeedback("rename-feedback", msg, "ok");
+            if (String(activeVideoId ?? "") === String(targetVideoId ?? "")) {
+                showInlineFeedback("rename-feedback", msg, "ok");
+            }
             showToast(msg, { kind: "ok", persistent: true });
             const refreshTasks = [loadGameHistory(), loadVideos(true)];
-            if (videoId === activeVideoId) {
-                refreshTasks.push(selectVideo(videoId));
+            if (String(activeVideoId ?? "") === String(targetVideoId ?? "")) {
+                refreshTasks.push(selectVideo(targetVideoId));
             }
             await Promise.allSettled(refreshTasks);
         } catch (e) {
             const err = "Erro ao renomear: " + formatApiError(e);
-            showInlineFeedback("rename-feedback", err, "error");
+            if (String(activeVideoId ?? "") === String(targetVideoId ?? "")) {
+                showInlineFeedback("rename-feedback", err, "error");
+            }
             showToast(err, { kind: "error" });
         }
     }, { label: "Renomeando..." });
@@ -322,6 +326,7 @@ async function copyClaudePrompt() {
 
 async function importClaudeResponse() {
     if (!activeVideoId) return;
+    const targetVideoId = activeVideoId;
     showInlineFeedback("claude-import-feedback", "");
     const inputEl = document.getElementById("claude-response-input");
     const respText = inputEl.value.trim();
@@ -333,15 +338,20 @@ async function importClaudeResponse() {
 
     await withButtonBusy("#btn-import-claude-response", async () => {
         try {
-            await apiJson(`/api/claude-import/${activeVideoId}`, {
+            await apiJson(`/api/claude-import/${targetVideoId}`, {
                 method: "POST",
                 body: { claude_response: respText }
             });
-            showInlineFeedback("claude-import-feedback", "Resposta do Claude aplicada com sucesso!", "ok");
             showToast("Resposta do Claude aplicada com sucesso no vídeo!", { kind: "ok" });
-            fetchVideoDetails(activeVideoId);
+            if (String(activeVideoId ?? "") === String(targetVideoId ?? "")) {
+                inputEl.value = "";
+                showInlineFeedback("claude-import-feedback", "Resposta do Claude aplicada com sucesso!", "ok");
+                fetchVideoDetails(targetVideoId);
+            }
         } catch (e) {
-            showInlineFeedback("claude-import-feedback", "Erro ao aplicar resposta do Claude: " + formatApiError(e), "error");
+            if (String(activeVideoId ?? "") === String(targetVideoId ?? "")) {
+                showInlineFeedback("claude-import-feedback", "Erro ao aplicar resposta do Claude: " + formatApiError(e), "error");
+            }
         }
     }, { label: "Aplicando..." });
 }

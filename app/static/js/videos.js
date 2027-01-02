@@ -1132,6 +1132,45 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
     });
 }
 
+function resetVideoScopedForms() {
+    const inputIds = [
+        "claude-response-input",
+        "manual-cut-start",
+        "manual-cut-end",
+        "manual-cut-title",
+    ];
+    for (const id of inputIds) {
+        const el = document.getElementById(id);
+        if (el) el.value = "";
+    }
+
+    const feedbackIds = [
+        "claude-import-feedback",
+        "manual-cut-feedback",
+        "rename-feedback",
+    ];
+    for (const id of feedbackIds) {
+        if (typeof showInlineFeedback === "function") {
+            showInlineFeedback(id, "");
+        } else {
+            const el = document.getElementById(id);
+            if (el) {
+                el.hidden = true;
+                el.textContent = "";
+            }
+        }
+    }
+
+    const titleRegenStatus = document.getElementById("title-regen-status");
+    if (titleRegenStatus) titleRegenStatus.textContent = "";
+
+    if (typeof resetCutFilenamePreview === "function") {
+        resetCutFilenamePreview();
+    } else if (typeof updateCutFilenamePreview === "function") {
+        updateCutFilenamePreview("", 0);
+    }
+}
+
 async function selectVideo(videoId) {
     const prevVideoId = activeVideoId;
     const isVideoChange = String(prevVideoId ?? "") !== String(videoId ?? "");
@@ -1143,6 +1182,7 @@ async function selectVideo(videoId) {
     logsLoadedForVideoId = null;
     if (isVideoChange) {
         shouldAutoSelectResultTab = true;
+        resetVideoScopedForms();
     }
     revokeAllPreviewUrls();
     syncActiveVideoListSelection(prevVideoId, videoId);
