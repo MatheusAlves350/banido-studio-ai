@@ -112,11 +112,76 @@ function selectedBatchCards() {
     return batchCards.filter(c => c.checkbox.checked);
 }
 
+function isBatchMergeEnabled() {
+    return Boolean(document.getElementById("chk-batch-merge")?.checked);
+}
+
+function _sanitizeMergeSegment(raw, maxLen, fallback) {
+    const clean = String(raw || "")
+        .replace(/[\\/*?:"<>|]/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, maxLen)
+        .replace(/[ .-]+$/, "");
+    return clean || fallback;
+}
+
+function _activeSourceStemForMergePreview() {
+    const list = typeof allVideos !== "undefined" && Array.isArray(allVideos) ? allVideos : [];
+    const matched = typeof activeVideoId !== "undefined" && activeVideoId
+        ? list.find(v => String(v.id) === String(activeVideoId))
+        : null;
+    if (matched?.filename) {
+        return String(matched.filename).replace(/\.[^.]+$/, "");
+    }
+    return "2026-04-12 20-15-00 - Gravacao";
+}
+
+function updateBatchMergePreview(selectedCount) {
+    const previewEl = document.getElementById("batch-merge-preview");
+    if (!previewEl) return;
+    const merge = isBatchMergeEnabled();
+    if (!merge) {
+        previewEl.hidden = true;
+        previewEl.textContent = "";
+        return;
+    }
+    const opts = typeof getCutExportOptions === "function"
+        ? getCutExportOptions()
+        : { container: "mkv", name_pattern: "padrao", group_by_source: false };
+    const ext = opts.container === "mp4" ? ".mp4" : ".mkv";
+    const sourceStem = _activeSourceStemForMergePreview();
+    const dateMatch = sourceStem.match(/^(\d{4}-\d{2}-\d{2}\s+\d{2}-\d{2}-\d{2})/);
+    const sourcePrefix = dateMatch ? dateMatch[1] : _sanitizeMergeSegment(sourceStem, 45, "Gravacao");
+    const countLabel = selectedCount > 0 ? `${selectedCount} ${selectedCount === 1 ? "corte" : "cortes"}` : "cortes";
+    const compTitle = `Compilacao (${countLabel})`;
+    let fileStem = `${sourcePrefix} - Corte - ${compTitle}`;
+    if (opts.name_pattern === "titulo_primeiro") {
+        fileStem = `${compTitle} - ${sourcePrefix}`;
+    } else if (opts.name_pattern === "titulo_tempo") {
+        fileStem = `${compTitle} (00-00-00)`;
+    }
+    let relPath = `${fileStem}${ext}`;
+    if (opts.group_by_source) {
+        const folderName = _sanitizeMergeSegment(sourceStem, 60, "Gravacao");
+        relPath = `${folderName}/${relPath}`;
+    }
+    previewEl.textContent = `Compilação cronológica: ${relPath}`;
+    previewEl.hidden = false;
+}
+
 function updateBatchButton() {
     const btn = document.getElementById("btn-batch-export");
-    if (!btn) return;
     const n = selectedBatchCards().length;
-    btn.textContent = `Exportar selecionados (${n})`;
+    const merge = isBatchMergeEnabled();
+    updateBatchMergePreview(n);
+    if (!btn) return;
+    btn.textContent = merge ? `Exportar compilação (${n})` : `Exportar selecionados (${n})`;
+    if (btn.classList) {
+        const highlight = merge && n > 0;
+        btn.classList.toggle("btn-primary", highlight);
+        btn.classList.toggle("btn-secondary", !highlight);
+    }
     btn.disabled = n === 0 || batchPollActive || batchActiveOtherVideoId !== null;
 }
 
@@ -129,6 +194,7 @@ function setupBatchCutBar() {
         });
         updateBatchButton();
     });
+    document.getElementById("chk-batch-merge")?.addEventListener("change", updateBatchButton);
     document.getElementById("btn-batch-export")?.addEventListener("click", startBatchCut);
     document.getElementById("btn-batch-cancel")?.addEventListener("click", cancelBatchCut);
     document.getElementById("btn-batch-goto-video")?.addEventListener("click", async () => {
@@ -202,6 +268,7 @@ async function startBatchCut() {
                 name_pattern: document.getElementById("select-name-pattern")?.value || "padrao",
                 group_by_source: Boolean(document.getElementById("chk-group-subfolder")?.checked),
             };
+        const merge = isBatchMergeEnabled();
         const data = await apiJson("/api/cut/batch", {
             method: "POST",
             body: {
@@ -215,7 +282,8 @@ async function startBatchCut() {
                 vertical_layout: cutOpts.vertical_layout,
                 cam_corner: cutOpts.cam_corner,
                 name_pattern: cutOpts.name_pattern || "padrao",
-                group_by_source: Boolean(cutOpts.group_by_source)
+                group_by_source: Boolean(cutOpts.group_by_source),
+                merge
             }
         });
         if (reqVideoId !== activeVideoId) return;
@@ -303,13 +371,34 @@ function renderBatchStatus(data) {
     if (!box || !list) return;
     const running = data.state === "running";
     if (cancel) cancel.hidden = !running;
-    const end = { running: "", done: " Fila concluída.", cancelled: " Fila cancelada." }[data.state] || "";
-    box.textContent = `${data.finished} de ${data.total} cortes processados (${data.ok} com sucesso, ${data.failed} com erro).${end}`;
+
+    if (data.merge) {
+        if (running) {
+            box.textContent = data.merge_status === "merging"
+                ? `Todos os ${data.total} trechos prontos. Unindo em um vídeo só...`
+                : `Preparando trecho ${data.finished} de ${data.total} para a compilação...`;
+        } else if (data.state === "cancelled") {
+            box.textContent = "Compilação cancelada. Arquivos temporários removidos.";
+        } else if (data.merged_result?.filename) {
+            const verif = typeof describeCutVerification === "function"
+                ? describeCutVerification(data.merged_result.verification).replace(/\n+/g, " ")
+                : "";
+            box.textContent = `Compilação pronta: ${data.merged_result.filename}${verif}`;
+        } else if (data.error) {
+            box.textContent = `Não foi possível gerar a compilação: ${data.error}`;
+        } else {
+            box.textContent = `${data.finished} de ${data.total} trechos processados.`;
+        }
+    } else {
+        const end = { running: "", done: " Fila concluída.", cancelled: " Fila cancelada." }[data.state] || "";
+        box.textContent = `${data.finished} de ${data.total} cortes processados (${data.ok} com sucesso, ${data.failed} com erro).${end}`;
+    }
+
     list.replaceChildren();
     data.items.forEach(it => {
         const li = document.createElement("li");
         let text = `${_formatBatchRangeTime(it.start_sec)} até ${_formatBatchRangeTime(it.end_sec)} - ${it.title}: ${BATCH_STATUS_LABEL[it.status] || it.status}`;
-        if (it.status === "done" && it.result) {
+        if (!data.merge && it.status === "done" && it.result) {
             text += ` (${it.result.filename})${describeCutVerification(it.result.verification).replace(/\n+/g, " ")}`;
         }
         if (it.error) text += ` - ${it.error}`;

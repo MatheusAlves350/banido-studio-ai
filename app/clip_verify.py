@@ -117,10 +117,12 @@ def evaluate_clip(
     readable: bool = True,
     measured_duration: float | None = None,
     expected_dimensions: tuple[int, int] | None = None,
+    segment_count: int = 1,
 ) -> dict[str, Any]:
     """Decide verde/amarelo/vermelho. Função pura (não chama ffprobe), por isso fácil de testar."""
     problems: list[str] = []
     notices: list[str] = []
+    segments = max(1, int(segment_count))
 
     if not readable:
         problems.append("O arquivo do corte não pôde ser lido até o fim.")
@@ -145,11 +147,15 @@ def evaluate_clip(
         duration = measured_duration  # o cabeçalho promete mais do que o arquivo realmente tem
     diff = duration - float(expected_duration)
     too_short = expected_duration > 0 and duration < expected_duration * 0.5
-    if too_short or abs(diff) > DURATION_BAD_SEC:
+    max_excess_bad = DURATION_BAD_SEC * segments
+    max_excess_warn = DURATION_WARN_SEC * segments
+    too_long = diff > max_excess_bad
+    too_much_missing = diff < -DURATION_BAD_SEC
+    if too_short or too_long or too_much_missing:
         problems.append(
             f"A duração do corte ({duration:.1f} s) é muito diferente do pedido ({expected_duration:.1f} s)."
         )
-    elif abs(diff) > DURATION_WARN_SEC:
+    elif (diff > max_excess_warn) or (diff < -DURATION_WARN_SEC):
         notices.append(
             f"O corte tem {abs(diff):.1f} segundos {'a mais' if diff > 0 else 'a menos'} que o pedido. "
             "Pode ser normal; confira antes de publicar."
@@ -193,6 +199,7 @@ def verify_clip(
     expected_duration: float,
     expected_audio_tracks: int,
     expected_dimensions: tuple[int, int] | None = None,
+    segment_count: int = 1,
 ) -> dict[str, Any]:
     """Confere um corte já salvo. Nunca levanta exceção: falha de leitura vira resultado vermelho."""
     clip_path = Path(clip_path)
@@ -212,4 +219,5 @@ def verify_clip(
         readable=scan["readable"],
         measured_duration=scan["measured_duration"],
         expected_dimensions=expected_dimensions,
+        segment_count=segment_count,
     )

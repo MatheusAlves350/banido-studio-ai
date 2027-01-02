@@ -142,3 +142,18 @@ def test_exportacao_real_devolve_verificacao(tmp_path, monkeypatch):
     assert res["success"], res
     assert res["verification"]["status"] in ("ok", "warn")
     assert res["verification"]["audio_streams"] == 2
+
+
+def test_compilacao_multi_segmento_tolera_excesso_acumulado_sem_falso_positivo():
+    # 6 segmentos lossless com 14 s de excesso por recuo de quadro-chave não podem virar 'bad'
+    r_excess = evaluate_clip({**PROBE_OK, "duration": 134.0}, 120.0, 1, segment_count=6)
+    assert r_excess["status"] != "bad"
+    assert r_excess["status"] == "warn"
+
+    # Arquivo truncado abaixo da metade da duração esperada continua 'bad'
+    r_trunc = evaluate_clip({**PROBE_OK, "duration": 50.0}, 120.0, 1, segment_count=6)
+    assert r_trunc["status"] == "bad"
+
+    # Excesso muito acima da tolerância escalada (6 * 10s = 60s) continua 'bad'
+    r_huge = evaluate_clip({**PROBE_OK, "duration": 190.0}, 120.0, 1, segment_count=6)
+    assert r_huge["status"] == "bad"

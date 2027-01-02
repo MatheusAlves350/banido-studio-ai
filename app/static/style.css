@@ -2024,6 +2024,27 @@ dialog.modal-card[open] {
 .transcript-edit-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 
 /* ---------- C3: lote de cortes ---------- */
+.batch-cut-bar {
+    align-items: center;
+    gap: 10px;
+}
+.batch-merge-control {
+    margin: 0;
+}
+.batch-cut-bar input[type="checkbox"] {
+    width: auto;
+}
+.batch-export-btn {
+    margin-left: auto;
+}
+.batch-merge-preview {
+    margin: 4px 0 8px;
+    font-family: var(--font-data);
+    font-size: 0.75rem;
+    color: var(--muted);
+    word-break: break-word;
+}
+.batch-merge-preview[hidden] { display: none; }
 .batch-active-notice {
     display: flex;
     align-items: center;
