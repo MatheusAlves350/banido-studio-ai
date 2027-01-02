@@ -344,6 +344,61 @@ def has_future_start_at(start_at: str, now: datetime | None = None) -> bool:
         return False
 
 
+def update_schedule(
+    start_time: str | None = None,
+    after: str | None = None,
+    confirm_power: bool = False,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Atualiza horário de início e/ou ação final de uma fila ativa sem adicionar vídeos."""
+    ensure_table()
+    parsed_start_at: str | None = None
+    if start_time is not None:
+        cleaned_start = start_time.strip()
+        if cleaned_start:
+            parsed_start_at = next_start_datetime(cleaned_start, now).strftime("%Y-%m-%d %H:%M")
+        else:
+            parsed_start_at = ""
+
+    if after is not None and after not in POWER_ACTIONS:
+        raise HTTPException(status_code=400, detail="Escolha nada, suspender ou desligar.")
+
+    with _lock:
+        conn = get_connection()
+        try:
+            has_active = (
+                conn.execute(
+                    "SELECT 1 FROM process_queue WHERE status IN (?, ?) LIMIT 1",
+                    (WAITING, RUNNING),
+                ).fetchone()
+                is not None
+            )
+        finally:
+            conn.close()
+
+        if not has_active:
+            raise HTTPException(status_code=400, detail="Não há fila ativa para editar o agendamento.")
+
+        if after is not None and after != "none" and not confirm_power and get_setting(K_POWER_OK, "") != "1":
+            raise HTTPException(
+                status_code=400,
+                detail="Para suspender ou desligar o PC no fim da fila, confirme que entendeu o aviso.",
+            )
+
+        if parsed_start_at is not None:
+            save_setting(K_START_AT, parsed_start_at)
+
+        if after is not None:
+            if after == "none":
+                cancel_power()
+            else:
+                save_setting(K_AFTER, after)
+                save_setting(K_POWER_ERROR, "")
+                save_setting(K_POWER_OK, "1")
+
+    return settings_snapshot()
+
+
 def remove_item(item_id: int) -> bool:
     ensure_table()
     with _lock, managed_connection() as conn:
