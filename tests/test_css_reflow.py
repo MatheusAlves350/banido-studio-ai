@@ -92,3 +92,81 @@ def test_tabela_de_backup_usa_conteiner_rolavel_acessivel():
         '<div class="ui-table-wrap" tabindex="0" role="region" aria-label="Lista de backups">'
     )
     assert "</table></div>" in backup_js or "</table>\n" in backup_js
+
+
+def _bloco_media(conteudo: str, condicao: str) -> str:
+    inicio = conteudo.find(condicao)
+    assert inicio != -1, f"Media query não encontrada no CSS: {condicao}"
+    abre = conteudo.find("{", inicio)
+    assert abre != -1, f"Bloco de media query malformado: {condicao}"
+    nivel = 0
+    for idx in range(abre, len(conteudo)):
+        ch = conteudo[idx]
+        if ch == "{":
+            nivel += 1
+        elif ch == "}":
+            nivel -= 1
+            if nivel == 0:
+                return conteudo[abre + 1 : idx]
+    raise AssertionError(f"Bloco de media query sem fechamento: {condicao}")
+
+
+def test_modal_wide_ativa_rolagem_unificada_em_viewports_compactos():
+    style = (ESTATICOS / "style.css").read_text(encoding="utf-8")
+
+    # Mantém o layout desktop em telas amplas
+    desktop = _regra_css(style, ".modal-wide")
+    assert "height: 82dvh" in desktop
+    assert "overflow: hidden" in desktop
+
+    media = _bloco_media(style, "@media (max-width: 820px), (max-height: 520px)")
+
+    modal_wide = _regra_css(media, ".modal-wide")
+    assert "height: auto" in modal_wide
+    assert "max-height: calc(100dvh - 16px)" in modal_wide
+    assert "overflow-y: auto" in modal_wide
+    assert "overflow-x: hidden" in modal_wide
+
+    for seletor in (
+        ".modal-wide .modal-body",
+        ".modal-wide .history-modal-body",
+        ".modal-wide .history-log-pane",
+        ".modal-wide .cleanup-lists-grid",
+        ".modal-wide .cleanup-col",
+    ):
+        bloco = _regra_css(media, seletor)
+        assert "overflow: visible" in bloco, f"{seletor} deve liberar overflow: visible na media query"
+
+    history_body = _regra_css(media, ".modal-wide .history-modal-body")
+    assert "grid-template-columns: 1fr" in history_body
+    assert "grid-template-rows: auto auto" in history_body
+
+    cleanup_grid = _regra_css(media, ".modal-wide .cleanup-lists-grid")
+    assert "grid-template-columns: 1fr" in cleanup_grid
+    assert "grid-template-rows: auto auto" in cleanup_grid
+
+    for seletor in (
+        ".modal-wide #diag-report-text",
+        ".modal-wide .cleanup-file-list",
+        ".modal-wide .history-console",
+    ):
+        bloco = _regra_css(media, seletor)
+        assert "min-height:" in bloco, f"{seletor} deve preservar altura mínima legível na media query"
+
+
+def test_cabecalho_cleanup_e_rodape_diagnostico_quebram_sem_estouro():
+    style = (ESTATICOS / "style.css").read_text(encoding="utf-8")
+
+    cleanup_col = _regra_css(style, ".cleanup-col")
+    assert "min-width: 0" in cleanup_col
+
+    col_head = _regra_css(style, ".cleanup-col-head")
+    assert "flex-wrap: wrap" in col_head
+
+    col_head_title = _regra_css(style, ".cleanup-col-head > span")
+    assert "min-width: 0" in col_head_title
+    assert "overflow-wrap: anywhere" in col_head_title
+
+    diag_zip = _regra_css(style, ".diag-zip-info")
+    assert "flex: 1 1 min(260px, 100%)" in diag_zip
+    assert "min-width: 0" in diag_zip
