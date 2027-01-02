@@ -879,3 +879,268 @@ vm.runInNewContext(CLIP_PREVIEW_SRC, sandbox);
     )
     assert res.returncode == 0, f"Node waveform test failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
     assert '"ok":true' in res.stdout
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node ausente")
+def test_clip_preview_js_captura_quadro_atalho_c_e_selo_manual():
+    repo_root = Path(__file__).resolve().parent.parent
+    clip_preview_js = (repo_root / "app" / "static" / "js" / "clip_preview.js").read_text(encoding="utf-8")
+    thumbnails_js = (repo_root / "app" / "static" / "js" / "thumbnails.js").read_text(encoding="utf-8")
+
+    harness = """
+const vm = require("vm");
+const assert = require("assert");
+
+class FakeClassList {
+    constructor(el) { this.el = el; this.set = new Set(); }
+    add(...cls) { cls.forEach(c => this.set.add(c)); }
+    remove(...cls) { cls.forEach(c => this.set.delete(c)); }
+    contains(c) { return this.set.has(c); }
+}
+
+class FakeElement {
+    constructor(tag) {
+        this.tagName = tag.toUpperCase();
+        this.className = "";
+        this.classList = new FakeClassList(this);
+        this.textContent = "";
+        this.title = "";
+        this.style = {};
+        this.attrs = {};
+        this.children = [];
+        this.textParts = [];
+        this.listeners = {};
+        this.hidden = false;
+        this.disabled = false;
+        this.open = false;
+        this.paused = true;
+        this.currentTime = 0;
+        this.duration = 20;
+        this.playbackRate = 1;
+        this.src = "";
+    }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    getAttribute(k) { return this.attrs[k] ?? null; }
+    removeAttribute(k) { delete this.attrs[k]; if (k === "src") this.src = ""; }
+    append(...nodes) {
+        for (const n of nodes) {
+            if (typeof n === "string") this.textParts.push(n);
+            else this.children.push(n);
+        }
+    }
+    appendChild(n) { this.children.push(n); return n; }
+    prepend(n) { this.children.unshift(n); return n; }
+    replaceChildren(...nodes) { this.children = [...nodes]; this.textParts = []; }
+    contains(node) {
+        if (node === this) return true;
+        return this.children.some(c => typeof c.contains === "function" && c.contains(node));
+    }
+    remove() { this.removed = true; }
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+    dispatch(type, evt = {}) {
+        const event = {
+            preventDefault() { this.defaultPrevented = true; },
+            stopPropagation() { this.stopped = true; },
+            target: this,
+            ...evt,
+        };
+        for (const fn of (this.listeners[type] || [])) fn(event);
+        return event;
+    }
+    getBoundingClientRect() { return { left: 0, width: 200, top: 0, height: 40 }; }
+    play() { this.paused = false; return Promise.resolve(); }
+    pause() { this.paused = true; }
+    load() {}
+}
+
+function findAll(node, pred, out = []) {
+    if (pred(node)) out.push(node);
+    for (const c of (node.children || [])) findAll(c, pred, out);
+    return out;
+}
+
+const body = new FakeElement("body");
+const thumbGrid = new FakeElement("div");
+const thumbTexts = new FakeElement("div");
+const apiCalls = [];
+const toasts = [];
+const renderCalls = [];
+let pendingPreview = [];
+let pendingApi = [];
+
+const sandbox = {
+    console,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    Promise,
+    Date,
+    AbortController,
+    encodeURIComponent,
+    URLSearchParams,
+    setInterval,
+    clearInterval,
+    BANIDO_API_TOKEN: "tok-secret",
+    activeVideoId: 42,
+    activeSegments: [],
+    formatSecondsToHHMMSS(s) {
+        const total = Math.max(0, Math.round(s));
+        const h = String(Math.floor(total / 3600)).padStart(2, "0");
+        const m = String(Math.floor((total % 3600) / 60)).padStart(2, "0");
+        const sec = String(total % 60).padStart(2, "0");
+        return `${h}:${m}:${sec}`;
+    },
+    formatApiError(e, fallback) { return (e && e.message) || fallback; },
+    showToast(msg, opts) { toasts.push({ msg, opts }); },
+    apiJson(url, opts) {
+        // A forma de onda (#333) também usa apiJson; não conta como captura.
+        if (url.includes("/waveform/")) return Promise.resolve({});
+        apiCalls.push({ url, opts });
+        return new Promise((resolve, reject) => {
+            pendingApi.push({ resolve, reject });
+        });
+    },
+    openDialogModal(d) { d.open = true; },
+    closeDialog(d) { d.open = false; d.dispatch("close"); },
+    document: {
+        body,
+        createElement: (tag) => new FakeElement(tag),
+        getElementById: (id) => (id === "thumbnail-grid" ? thumbGrid : id === "thumbnail-texts" ? thumbTexts : null),
+        addEventListener() {},
+    },
+    window: { addEventListener() {}, removeEventListener() {} },
+    fetch() {
+        return new Promise((resolve, reject) => {
+            pendingPreview.push({ resolve, reject });
+        });
+    },
+};
+
+vm.runInNewContext(THUMBNAILS_SRC, sandbox);
+const realRenderThumbnails = sandbox.renderThumbnails;
+sandbox.renderThumbnails = (payload) => {
+    renderCalls.push(payload);
+    return realRenderThumbnails(payload);
+};
+vm.runInNewContext(CLIP_PREVIEW_SRC, sandbox);
+
+(async () => {
+    sandbox.openClipPreview({
+        videoId: 42,
+        title: "Clutch no último segundo",
+        startSec: 10,
+        endSec: 20,
+        totalDurationSec: 120,
+        fps: 60,
+    });
+
+    const dialog = body.children[0];
+    const video = findAll(dialog, el => el.tagName === "VIDEO")[0];
+    const status = findAll(dialog, el => el.className.includes("clip-preview-status"))[0];
+    const shortcutsBar = findAll(dialog, el => el.className.includes("clip-preview-shortcuts"))[0];
+    const kbds = findAll(shortcutsBar, el => el.tagName === "KBD").map(el => el.textContent);
+    const captureBtn = findAll(dialog, el => el.className.includes("clip-preview-capture-btn"))[0];
+
+    assert.ok(kbds.includes("C"), "legenda deve incluir tecla C");
+    assert.ok(captureBtn, "botão Capturar quadro deve existir no rodapé");
+    assert.strictEqual(captureBtn.disabled, true, "botão começa desabilitado antes de carregar prévia");
+
+    // Apertar C antes da prévia carregar não dispara requisição nem erro
+    dialog.dispatch("keydown", { key: "c", target: video });
+    assert.strictEqual(apiCalls.length, 0);
+
+    // Conclui carregamento da prévia (windowStart = 5)
+    pendingPreview.shift().resolve({
+        ok: true,
+        status: 206,
+        headers: { get: () => "60" },
+        body: { cancel: () => Promise.resolve() },
+    });
+    await new Promise(r => setImmediate(r));
+    assert.strictEqual(captureBtn.disabled, false);
+
+    // Apertar C dentro de input deve ser ignorado
+    const fakeInput = new FakeElement("input");
+    dialog.dispatch("keydown", { key: "c", target: fakeInput });
+    assert.strictEqual(apiCalls.length, 0);
+
+    // Apertar C no player dispara captura em windowStart (5) + currentTime (7.4) = 12.4
+    video.currentTime = 7.4;
+    dialog.dispatch("keydown", { key: "c", target: video });
+    assert.strictEqual(apiCalls.length, 1);
+    assert.strictEqual(apiCalls[0].url, "/api/thumbnails/42/capture");
+    assert.strictEqual(apiCalls[0].opts.method, "POST");
+    assert.ok(Math.abs(apiCalls[0].opts.body.time_sec - 12.4) < 1e-6);
+    assert.strictEqual(captureBtn.disabled, true, "botão fica desabilitado durante a captura");
+
+    // Clique/tecla duplicada enquanto em voo é ignorada
+    captureBtn.dispatch("click");
+    dialog.dispatch("keydown", { key: "c", target: video });
+    assert.strictEqual(apiCalls.length, 1);
+
+    // Resolve captura e verifica status verde, toast e selo Manual na Etapa 4
+    pendingApi.shift().resolve({
+        frame: {
+            name: "42_thumb_manual_1.jpg",
+            url: "/mosaics/42_thumb_manual_1.jpg",
+            time: 12.4,
+            time_label: "00:00:12",
+            source: "manual",
+        },
+        thumbnails: {
+            frames: [
+                { name: "42_thumb_1.jpg", url: "/mosaics/42_thumb_1.jpg", time: 3.0, time_label: "00:00:03" },
+                { name: "42_thumb_manual_1.jpg", url: "/mosaics/42_thumb_manual_1.jpg", time: 12.4, time_label: "00:00:12", source: "manual" },
+            ],
+            texts: ["CLUTCH INSANO"],
+        },
+    });
+    await new Promise(r => setImmediate(r));
+
+    assert.strictEqual(captureBtn.disabled, false);
+    assert.ok(status.textContent.includes("00:00:12"));
+    assert.ok(status.classList.contains("is-success"));
+    assert.strictEqual(toasts.length, 1);
+    assert.strictEqual(toasts[0].opts.kind, "ok");
+    assert.strictEqual(renderCalls.length, 1);
+    assert.strictEqual(thumbGrid.children.length, 2);
+    const manualFig = thumbGrid.children[1];
+    assert.ok(manualFig.className.includes("thumbnail-item-manual"));
+    const badges = findAll(manualFig, el => el.className === "thumbnail-source-badge");
+    assert.strictEqual(badges.length, 1);
+    assert.strictEqual(badges[0].textContent, "Manual");
+
+    // Se activeVideoId for outro vídeo, não sobrescreve a grade da Etapa 4
+    sandbox.activeVideoId = 999;
+    captureBtn.dispatch("click");
+    assert.strictEqual(apiCalls.length, 2);
+    pendingApi.shift().resolve({
+        frame: { name: "42_thumb_manual_2.jpg", url: "/mosaics/42_thumb_manual_2.jpg", time: 12.4, time_label: "00:00:12", source: "manual" },
+        thumbnails: { frames: [], texts: [] },
+    });
+    await new Promise(r => setImmediate(r));
+    assert.strictEqual(renderCalls.length, 1);
+
+    console.log(JSON.stringify({ ok: true }));
+})().catch(err => {
+    console.error(err);
+    process.exit(1);
+});
+"""
+    script = (
+        f"const CLIP_PREVIEW_SRC = {json.dumps(clip_preview_js)};\n"
+        f"const THUMBNAILS_SRC = {json.dumps(thumbnails_js)};\n"
+        f"{harness}"
+    )
+    res = subprocess.run(
+        ["node"],
+        input=script,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert res.returncode == 0, f"Node test failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
+    assert '"ok":true' in res.stdout

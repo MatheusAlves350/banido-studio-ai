@@ -94,6 +94,8 @@ function _createClipState(opts) {
         // Arraste na linha do tempo: "start" | "end" | "seek" | null
         dragMode: null,
         dragPointerId: null,
+        capturingFrame: false,
+        captureBtn: null,
         loadBtns: [],
     };
 }
@@ -272,6 +274,7 @@ function _buildClipShortcutsBar() {
         ["O", "Fim"],
         ["J / K / L", "Velocidade"],
         ["← / →", "1 quadro (Shift: 1s)"],
+        ["C", "Capturar quadro"],
     ].forEach(([keys, desc]) => {
         const item = _clipEl("span", "clip-preview-shortcut-item");
         item.append(_clipEl("kbd", "", keys), _clipEl("span", "", desc));
@@ -718,12 +721,69 @@ function _stepClipByArrow(ctx, e, key) {
     _updateClipPlayhead(ctx);
 }
 
+function _setClipStatus(ctx, text, kind = "") {
+    if (!ctx.status) return;
+    ctx.status.textContent = text;
+    if (ctx.status.classList) {
+        ctx.status.classList.remove("is-success", "is-error");
+        if (kind === "success") ctx.status.classList.add("is-success");
+        else if (kind === "error") ctx.status.classList.add("is-error");
+    }
+}
+
+async function _captureClipFrame(ctx) {
+    if (ctx.closed || ctx.capturingFrame || !ctx.video.src) return;
+    const rawAbs = ctx.windowStart + _clipCurrentTime(ctx);
+    const capVal = ctx.cap();
+    const timeSec = Number.isFinite(capVal) ? Math.min(capVal, Math.max(0, rawAbs)) : Math.max(0, rawAbs);
+    ctx.capturingFrame = true;
+    if (ctx.captureBtn) ctx.captureBtn.disabled = true;
+    _setClipStatus(ctx, "Capturando quadro em 1280x720...");
+    try {
+        const res = await apiJson(`/api/thumbnails/${ctx.opts.videoId}/capture`, {
+            method: "POST",
+            body: { time_sec: timeSec },
+        });
+        if (ctx.closed) return;
+        const timeLabel = (res && res.frame && typeof res.frame.time_label === "string" && res.frame.time_label)
+            ? res.frame.time_label
+            : formatSecondsToHHMMSS(timeSec);
+        _setClipStatus(ctx, `Quadro ${timeLabel} salvo em 1280x720 nas miniaturas da Etapa 4.`, "success");
+        if (typeof showToast === "function") {
+            showToast(`Quadro ${timeLabel} salvo em 1280x720 nas miniaturas da Etapa 4.`, { kind: "ok" });
+        }
+        if (
+            res &&
+            res.thumbnails &&
+            typeof renderThumbnails === "function" &&
+            (typeof activeVideoId === "undefined" || activeVideoId === ctx.opts.videoId)
+        ) {
+            renderThumbnails(res.thumbnails);
+        }
+    } catch (e) {
+        if (ctx.closed) return;
+        const msg = typeof formatApiError === "function"
+            ? formatApiError(e, "Não foi possível capturar este quadro.")
+            : String((e && e.message) || e || "Erro ao capturar quadro.");
+        _setClipStatus(ctx, `Não foi possível capturar o quadro: ${msg}`, "error");
+        if (typeof showToast === "function") {
+            showToast(`Não foi possível capturar o quadro: ${msg}`, { kind: "error" });
+        }
+    } finally {
+        ctx.capturingFrame = false;
+        if (!ctx.closed && ctx.captureBtn) {
+            ctx.captureBtn.disabled = !ctx.video.src;
+        }
+    }
+}
+
 const CLIP_PREVIEW_KEY_ACTIONS = {
     i: (ctx) => _markClipStart(ctx),
     o: (ctx) => _markClipEnd(ctx),
     k: (ctx) => { _stopClipShuttle(ctx, true); ctx.video.pause(); },
     l: (ctx) => _shuttleClipForward(ctx),
     j: (ctx) => _shuttleClipBackward(ctx),
+    c: (ctx) => { _captureClipFrame(ctx); },
 };
 
 function _handleClipKey(ctx, e) {
@@ -794,8 +854,9 @@ function _showClipStream(ctx, streamUrl, a, b) {
     ctx.video.preload = "auto";
     ctx.video.playbackRate = 1;
     ctx.video.src = streamUrl;
+    if (ctx.captureBtn && !ctx.capturingFrame) ctx.captureBtn.disabled = false;
     _refreshClip(ctx);
-    ctx.status.textContent = `Prévia de ${_formatClipPrecise(a)} a ${_formatClipPrecise(b)}.`;
+    _setClipStatus(ctx, `Prévia de ${_formatClipPrecise(a)} a ${_formatClipPrecise(b)}.`);
     ctx.video.play().catch(() => { /* autoplay bloqueado pelo navegador */ });
 }
 
@@ -804,9 +865,9 @@ function _limitClipRange(ctx, rawStart, rawEnd) {
     let b = Math.min(ctx.cap(), Math.max(a + 2, rawEnd));
     if (b - a > CLIP_PREVIEW_MAX_SEC) {
         b = a + CLIP_PREVIEW_MAX_SEC;
-        ctx.status.textContent = "O trecho é longo: a prévia mostra os primeiros 2 minutos.";
+        _setClipStatus(ctx, "O trecho é longo: a prévia mostra os primeiros 2 minutos.");
     } else {
-        ctx.status.textContent = "Gerando a prévia, isso leva alguns segundos...";
+        _setClipStatus(ctx, "Gerando a prévia, isso leva alguns segundos...");
     }
     return [a, b];
 }
@@ -842,10 +903,15 @@ async function _loadClipPreview(ctx, [rawStart, rawEnd]) {
 
 function _buildClipFooter(ctx) {
     const { onApply, suggestion } = ctx.opts;
-    ctx.footer.appendChild(_clipButton("Usar estes tempos", () => {
-        if (typeof onApply === "function") onApply(ctx.startSec, ctx.endSec);
-        closeDialog(ctx.dialog);
-    }, "btn-primary"));
+    ctx.captureBtn = _clipButton("Capturar quadro (C)", () => _captureClipFrame(ctx), "btn-secondary clip-preview-capture-btn");
+    ctx.captureBtn.disabled = true;
+    ctx.footer.append(
+        ctx.captureBtn,
+        _clipButton("Usar estes tempos", () => {
+            if (typeof onApply === "function") onApply(ctx.startSec, ctx.endSec);
+            closeDialog(ctx.dialog);
+        }, "btn-primary")
+    );
     if (suggestion && Number.isFinite(suggestion.start) && Number.isFinite(suggestion.end)) {
         ctx.footer.prepend(_clipButton("Usar a sugestão", () => {
             ctx.startSec = suggestion.start;
