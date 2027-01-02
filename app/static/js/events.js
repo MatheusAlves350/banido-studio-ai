@@ -158,6 +158,9 @@ function _setupCutAndTranscriptListeners() {
         setupCutOptions();
     }
     setupBatchCutBar();
+    if (typeof setupNleExportBars === "function") {
+        setupNleExportBars();
+    }
     document.getElementById("btn-manual-cut-preview")?.addEventListener("click", previewManualCut);
 
     const btnToggleTranscript = document.getElementById("btn-toggle-transcript");

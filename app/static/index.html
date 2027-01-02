@@ -472,6 +472,28 @@
                                     <button type="button" id="btn-batch-export" class="btn-secondary btn-sm" disabled>Exportar selecionados (0)</button>
                                     <button type="button" id="btn-batch-cancel" class="btn-secondary btn-sm" hidden>Cancelar fila</button>
                                 </div>
+                                <div class="manual-cut-bar nle-export-bar" id="nle-export-bar">
+                                    <span class="manual-cut-label">Editor (NLE)</span>
+                                    <label class="sr-only" for="nle-format-select">Formato do editor</label>
+                                    <select id="nle-format-select">
+                                        <option value="fcpxml" selected>DaVinci Resolve (.fcpxml)</option>
+                                        <option value="edl">CMX 3600 (.edl)</option>
+                                        <option value="xmeml">Premiere XML (.xml)</option>
+                                        <option value="csv">Marcadores Resolve (.csv)</option>
+                                    </select>
+                                    <label class="sr-only" for="nle-scope-select">Escopo da exportação</label>
+                                    <select id="nle-scope-select">
+                                        <option value="selected" id="nle-scope-selected-opt" selected>Selecionados (0)</option>
+                                        <option value="highlights" id="nle-scope-highlights-opt">Todos os momentos (0)</option>
+                                        <option value="chapters">Só capítulos</option>
+                                        <option value="both">Capítulos e momentos</option>
+                                    </select>
+                                    <div class="nle-export-actions">
+                                        <button type="button" id="btn-nle-export-sidecar" class="btn-primary btn-sm">Exportar para editor</button>
+                                        <button type="button" id="btn-nle-export-download" class="btn-secondary btn-sm">Baixar arquivo</button>
+                                    </div>
+                                </div>
+                                <p id="nle-export-feedback" class="inline-feedback nle-export-feedback" role="status" hidden></p>
                                 <div class="batch-active-notice" id="batch-active-notice" role="status" hidden>
                                     <span class="batch-active-notice-text" id="batch-active-notice-text"></span>
                                     <button type="button" id="btn-batch-goto-video" class="btn-secondary btn-sm">Ver gravação</button>
@@ -648,6 +670,29 @@
                                     </select>
                                     <button type="button" id="btn-embed-chapters" class="btn-secondary">Gravar no arquivo</button>
                                 </div>
+                            </section>
+
+                            <section class="card" id="adv-nle-export-card">
+                                <h3>Exportar linha do tempo e marcadores (NLE)</h3>
+                                <p class="section-desc">Gera um arquivo de linha do tempo ou marcadores para abrir direto no DaVinci Resolve ou Adobe Premiere Pro, apontando para o .mkv original sem duplicar o vídeo.</p>
+                                <div class="inline-form">
+                                    <label class="sr-only" for="select-adv-nle-format">Formato do editor</label>
+                                    <select id="select-adv-nle-format">
+                                        <option value="fcpxml" selected>DaVinci Resolve (.fcpxml)</option>
+                                        <option value="edl">CMX 3600 (.edl)</option>
+                                        <option value="xmeml">Premiere XML (.xml)</option>
+                                        <option value="csv">Marcadores Resolve (.csv)</option>
+                                    </select>
+                                    <label class="sr-only" for="select-adv-nle-scope">O que exportar</label>
+                                    <select id="select-adv-nle-scope">
+                                        <option value="both" selected>Capítulos e melhores momentos</option>
+                                        <option value="chapters">Só capítulos</option>
+                                        <option value="highlights">Só melhores momentos</option>
+                                    </select>
+                                    <button type="button" id="btn-adv-nle-sidecar" class="btn-primary">Exportar para editor</button>
+                                    <button type="button" id="btn-adv-nle-download" class="btn-secondary">Baixar arquivo</button>
+                                </div>
+                                <p id="adv-nle-feedback" class="inline-feedback" role="status" hidden></p>
                             </section>
 
                             <section class="card claude-box">

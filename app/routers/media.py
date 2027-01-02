@@ -1,11 +1,13 @@
 """Rotas de mídia: renomear, prévia de áudio, cortes e capítulos."""
 
 import math
+import re
 from typing import Literal
+from urllib.parse import quote
 from fastapi import APIRouter
 from pathlib import Path
 from fastapi import HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from app import config, cut_batch, security
 
@@ -13,7 +15,13 @@ from app.config import TEMP_DIR
 from app.database import get_video_by_id, get_video_data_fields, update_video_paths_after_rename
 from app.ai.validator import probe_video_format
 from app.ai.youtube import build_chapters_text
-from app.lossless_media import rename_mkv_and_srt, export_lossless_highlight, embed_chapters_into_mkv
+from app.lossless_media import (
+    embed_chapters_into_mkv,
+    export_lossless_highlight,
+    probe_media_for_nle,
+    rename_mkv_and_srt,
+)
+from app.nle_export import generate_nle_export, normalize_chapters, normalize_highlights
 from app.clip_preview import build_preview_proxy, clamp_window
 from app.voice_bank import extract_highlight_preview_wav
 from app.worker_control import (
@@ -378,3 +386,155 @@ def export_chapters_txt(video_id: int):
     except OSError as e:
         raise HTTPException(status_code=500, detail=f"Não foi possível salvar o arquivo de capítulos: {e}")
     return {"success": True, "path": str(out_path), "filename": out_path.name, "count": count, "warning": warning}
+
+
+class NleExportItem(BaseModel):
+    start_sec: float = Field(allow_inf_nan=False)
+    end_sec: float = Field(allow_inf_nan=False)
+    title: str = "Melhor momento"
+    note: str = ""
+
+
+class NleExportRequest(BaseModel):
+    format: Literal["edl", "fcpxml", "xmeml", "csv"] = "fcpxml"
+    scope: Literal["selected", "highlights", "chapters", "both"] = "selected"
+    items: list[NleExportItem] | None = None
+    delivery: Literal["sidecar", "download"] = "sidecar"
+
+
+def _ascii_header_filename(filename: str, fallback: str) -> str:
+    cleaned = re.sub(r"[^\x20-\x7e]", "_", filename)
+    cleaned = cleaned.replace('"', "").replace("\\", "").strip()
+    return cleaned or fallback
+
+
+@router.post("/api/nle/export/{video_id}")
+def export_nle_timeline(video_id: int, req: NleExportRequest):
+    """Exporta capítulos e melhores momentos para EDL, FCPXML, Premiere XMEML ou CSV do Resolve."""
+    video = get_video_data_fields(video_id, ("chapters", "highlights", "youtube_overrides"))
+    if not video:
+        raise HTTPException(status_code=404, detail="Vídeo não encontrado.")
+
+    raw_data = video.get("data")
+    data: dict = raw_data if isinstance(raw_data, dict) else {}
+    chapters_raw, _ = _resolve_chapters_for_media(data)
+    ai_highlights_raw = list(data.get("highlights") or [])
+
+    custom_items: list[dict] | None = None
+    if req.items is not None:
+        custom_items = []
+        for item in req.items:
+            if item.start_sec < 0 or item.end_sec <= item.start_sec:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Todos os trechos selecionados precisam ter o fim maior que o início.",
+                )
+            custom_items.append(item.model_dump())
+
+    if not video.get("has_data") and not custom_items:
+        raise HTTPException(
+            status_code=404,
+            detail="Esta gravação ainda não tem capítulos nem melhores momentos. Analise o vídeo com a IA primeiro.",
+        )
+
+    if req.scope == "selected":
+        if custom_items is not None:
+            if not custom_items:
+                if not ai_highlights_raw and not chapters_raw:
+                    raise HTTPException(
+                        status_code=404,
+                        detail="Esta gravação ainda não tem capítulos nem melhores momentos. Analise o vídeo com a IA primeiro.",
+                    )
+                raise HTTPException(
+                    status_code=400,
+                    detail="Selecione pelo menos um melhor momento antes de exportar para o editor.",
+                )
+            highlights_src = custom_items
+        else:
+            highlights_src = ai_highlights_raw
+        chapters_src: list[dict] = []
+    elif req.scope == "highlights":
+        highlights_src = custom_items if custom_items else ai_highlights_raw
+        chapters_src = []
+    elif req.scope == "chapters":
+        highlights_src = []
+        chapters_src = chapters_raw
+    else:
+        highlights_src = custom_items if custom_items else ai_highlights_raw
+        chapters_src = chapters_raw
+
+    norm_chapters = normalize_chapters(chapters_src)
+    norm_highlights = normalize_highlights(highlights_src)
+
+    if req.scope == "chapters" and not norm_chapters:
+        raise HTTPException(
+            status_code=404,
+            detail="Esta gravação ainda não tem capítulos. Analise o vídeo com a IA primeiro.",
+        )
+    if req.scope in ("selected", "highlights") and not norm_highlights:
+        raise HTTPException(
+            status_code=404,
+            detail="Esta gravação ainda não tem melhores momentos. Analise o vídeo com a IA primeiro.",
+        )
+    if req.scope == "both" and not norm_chapters and not norm_highlights:
+        raise HTTPException(
+            status_code=404,
+            detail="Esta gravação ainda não tem capítulos nem melhores momentos. Analise o vídeo com a IA primeiro.",
+        )
+
+    mkv_path = Path(video["file_path"])
+    probe_info = probe_media_for_nle(mkv_path, fallback_duration=float(video.get("duration_sec") or 0.0))
+    exported = generate_nle_export(
+        fmt=req.format,
+        scope=req.scope,
+        media_path=mkv_path,
+        probe_info=probe_info,
+        chapters=chapters_src,
+        highlights=highlights_src,
+        title=mkv_path.stem,
+    )
+
+    ext = exported["extension"]
+    out_filename = f"{mkv_path.stem} - timeline.{ext}"
+
+    if req.delivery == "download":
+        ascii_name = _ascii_header_filename(out_filename, f"timeline.{ext}")
+        quoted_name = quote(out_filename)
+        return Response(
+            content=exported["content"].encode("utf-8"),
+            media_type=exported["mime_type"],
+            headers={
+                "Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quoted_name}",
+                "X-NLE-Count": str(exported["count"]),
+                "X-NLE-Fps": f"{exported['fps']:g}",
+            },
+        )
+
+    contained_mkv = security.resolve_contained_path(video.get("file_path"), config.OBS_RECORDINGS_DIR)
+    if contained_mkv is None:
+        raise HTTPException(status_code=400, detail="Caminho do vídeo fora da pasta de gravações permitida.")
+    out_path = security.resolve_contained_path(
+        contained_mkv.with_name(out_filename),
+        config.OBS_RECORDINGS_DIR,
+    )
+    if out_path is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Caminho do arquivo de linha do tempo fora da pasta de gravações permitida.",
+        )
+    if out_path == contained_mkv:
+        raise HTTPException(status_code=400, detail="O arquivo exportado não pode sobrescrever a gravação original.")
+    try:
+        out_path.write_text(exported["content"], encoding="utf-8")
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"Não foi possível salvar o arquivo de linha do tempo: {e}")
+
+    return {
+        "success": True,
+        "path": str(out_path),
+        "filename": out_path.name,
+        "format": req.format,
+        "scope": req.scope,
+        "count": exported["count"],
+        "fps": exported["fps"],
+    }

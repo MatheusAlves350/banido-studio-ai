@@ -84,6 +84,7 @@ function resetBatchCutState() {
     if (box) box.textContent = "";
     if (list) list.replaceChildren();
     if (cancel) cancel.hidden = true;
+    clearNleExportFeedback();
     updateBatchButton();
 }
 
@@ -114,10 +115,12 @@ function selectedBatchCards() {
 
 function updateBatchButton() {
     const btn = document.getElementById("btn-batch-export");
-    if (!btn) return;
     const n = selectedBatchCards().length;
-    btn.textContent = `Exportar selecionados (${n})`;
-    btn.disabled = n === 0 || batchPollActive || batchActiveOtherVideoId !== null;
+    if (btn) {
+        btn.textContent = `Exportar selecionados (${n})`;
+        btn.disabled = n === 0 || batchPollActive || batchActiveOtherVideoId !== null;
+    }
+    updateNleScopeOptions();
 }
 
 function setupBatchCutBar() {
@@ -316,4 +319,220 @@ function renderBatchStatus(data) {
         li.textContent = text;
         list.appendChild(li);
     });
+}
+
+function getBatchHighlightItems(onlySelected = true) {
+    const cards = onlySelected ? selectedBatchCards() : batchCards;
+    return cards.map(c => {
+        const r = c.getRange();
+        const title = (typeof c.getTitle === "function" ? c.getTitle() : c.title) || "Melhor momento";
+        return { start_sec: r.startSec, end_sec: r.endSec, title };
+    });
+}
+
+function updateNleScopeOptions() {
+    const selectedOpt = document.getElementById("nle-scope-selected-opt");
+    const highlightsOpt = document.getElementById("nle-scope-highlights-opt");
+    const selectedCount = selectedBatchCards().length;
+    const totalCount = batchCards.length;
+    if (selectedOpt) {
+        selectedOpt.textContent = `Selecionados (${selectedCount})`;
+    }
+    if (highlightsOpt) {
+        highlightsOpt.textContent = `Todos os momentos (${totalCount})`;
+    }
+}
+
+function clearNleExportFeedback() {
+    for (const id of ["nle-export-feedback", "adv-nle-feedback"]) {
+        if (typeof showInlineFeedback === "function") {
+            showInlineFeedback(id, "");
+        } else {
+            const el = document.getElementById(id);
+            if (el) {
+                el.textContent = "";
+                el.hidden = true;
+            }
+        }
+    }
+}
+
+function _parseNleDownloadFilename(disposition, fallbackName) {
+    const raw = String(disposition || "");
+    const utf8Match = raw.match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
+    if (utf8Match && utf8Match[1]) {
+        try {
+            return decodeURIComponent(utf8Match[1].trim().replace(/^["']|["']$/g, ""));
+        } catch (_) { /* mantém fallback */ }
+    }
+    const plainMatch = raw.match(/filename\s*=\s*"([^"]+)"|filename\s*=\s*([^;]+)/i);
+    const matched = (plainMatch && (plainMatch[1] || plainMatch[2])) || "";
+    return matched.trim() || fallbackName;
+}
+
+function _formatNleCountLabel(count, scope) {
+    const n = Number(count) || 0;
+    const isCut = scope === "selected" || scope === "highlights";
+    if (isCut) {
+        return n === 1 ? "1 corte" : `${n} cortes`;
+    }
+    return n === 1 ? "1 marcador" : `${n} marcadores`;
+}
+
+function _setNleFeedback(feedbackId, message, kind) {
+    if (typeof showInlineFeedback === "function") {
+        showInlineFeedback(feedbackId, message, kind);
+        return;
+    }
+    const el = document.getElementById(feedbackId);
+    if (!el) return;
+    el.textContent = message || "";
+    el.hidden = !message;
+    el.className = `inline-feedback${feedbackId === "nle-export-feedback" ? " nle-export-feedback" : ""}${kind ? ` is-${kind}` : ""}`;
+}
+
+async function runNleExport({ format, scope, delivery, items, triggerBtn, feedbackId }) {
+    const reqVideoId = typeof activeVideoId !== "undefined" ? activeVideoId : null;
+    if (!reqVideoId) return;
+
+    if (scope === "selected" && Array.isArray(items) && items.length === 0 && batchCards.length > 0) {
+        const msg = "Marque pelo menos um melhor momento no lote ou mude o escopo para exportar.";
+        _setNleFeedback(feedbackId, msg, "warn");
+        if (typeof showToast === "function") showToast(msg, { kind: "warn" });
+        return;
+    }
+
+    const payload = { format, scope, delivery };
+    if (Array.isArray(items)) {
+        payload.items = items;
+    }
+
+    const execute = async () => {
+        if (delivery === "download") {
+            const res = await fetch(`/api/nle/export/${reqVideoId}`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+            });
+            if (!res.ok) {
+                throw await apiErrorFromResponse(res);
+            }
+            const blob = await res.blob();
+            const extMap = { edl: "edl", fcpxml: "fcpxml", xmeml: "xml", csv: "csv" };
+            const fallbackName = `timeline.${extMap[format] || "xml"}`;
+            const filename = _parseNleDownloadFilename(
+                res.headers && typeof res.headers.get === "function" ? res.headers.get("Content-Disposition") : "",
+                fallbackName
+            );
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = filename;
+            link.style.display = "none";
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => {
+                try { URL.revokeObjectURL(url); } catch (_) { /* falha ignorada */ }
+            }, 1000);
+
+            const count = res.headers && typeof res.headers.get === "function" ? res.headers.get("X-NLE-Count") : "";
+            const fps = res.headers && typeof res.headers.get === "function" ? res.headers.get("X-NLE-Fps") : "";
+            const metaParts = [];
+            if (count) metaParts.push(_formatNleCountLabel(count, scope));
+            if (fps) metaParts.push(`${fps} fps`);
+            const suffix = metaParts.length ? ` (${metaParts.join(", ")})` : "";
+            const okMsg = `Arquivo baixado: ${filename}${suffix}`;
+            _setNleFeedback(feedbackId, okMsg, "ok");
+            if (typeof showToast === "function") showToast(okMsg, { kind: "ok" });
+            return;
+        }
+
+        const data = await apiJson(`/api/nle/export/${reqVideoId}`, {
+            method: "POST",
+            body: payload,
+        });
+        const countLabel = _formatNleCountLabel(data.count, scope);
+        const fpsLabel = data.fps ? `, ${data.fps} fps` : "";
+        const inlineMsg = `Salvo ao lado do MKV: ${data.filename} (${countLabel}${fpsLabel})`;
+        _setNleFeedback(feedbackId, inlineMsg, "ok");
+        if (typeof showToast === "function") {
+            showToast(`Linha do tempo salva em: ${data.path}`, { kind: "ok", persistent: true });
+        }
+    };
+
+    try {
+        if (triggerBtn && typeof withButtonBusy === "function") {
+            await withButtonBusy(triggerBtn, execute, {
+                busyLabel: delivery === "download" ? "Baixando..." : "Exportando...",
+            });
+        } else {
+            await execute();
+        }
+    } catch (err) {
+        const msg = typeof formatApiError === "function" ? formatApiError(err) : String(err?.message || err);
+        const kind = err?.status === 404 ? "warn" : "error";
+        _setNleFeedback(feedbackId, msg, kind);
+        if (typeof showToast === "function") {
+            showToast("Não foi possível exportar para o editor: " + msg, { kind });
+        }
+    }
+}
+
+function exportNleFromMoments(delivery = "sidecar", triggerBtn = null) {
+    const format = document.getElementById("nle-format-select")?.value || "fcpxml";
+    const scope = document.getElementById("nle-scope-select")?.value || "selected";
+    let items;
+    if (scope === "selected") {
+        items = getBatchHighlightItems(true);
+    } else if (scope === "highlights" || scope === "both") {
+        const allCards = getBatchHighlightItems(false);
+        if (allCards.length > 0) {
+            items = allCards;
+        }
+    }
+    return runNleExport({
+        format,
+        scope,
+        delivery,
+        items,
+        triggerBtn,
+        feedbackId: "nle-export-feedback",
+    });
+}
+
+function exportNleFromAdvanced(delivery = "sidecar", triggerBtn = null) {
+    const format = document.getElementById("select-adv-nle-format")?.value || "fcpxml";
+    const scope = document.getElementById("select-adv-nle-scope")?.value || "both";
+    let items;
+    if (scope === "highlights" || scope === "both") {
+        const allCards = getBatchHighlightItems(false);
+        if (allCards.length > 0) {
+            items = allCards;
+        }
+    }
+    return runNleExport({
+        format,
+        scope,
+        delivery,
+        items,
+        triggerBtn,
+        feedbackId: "adv-nle-feedback",
+    });
+}
+
+function setupNleExportBars() {
+    document.getElementById("btn-nle-export-sidecar")?.addEventListener("click", (e) => {
+        exportNleFromMoments("sidecar", e.currentTarget);
+    });
+    document.getElementById("btn-nle-export-download")?.addEventListener("click", (e) => {
+        exportNleFromMoments("download", e.currentTarget);
+    });
+    document.getElementById("btn-adv-nle-sidecar")?.addEventListener("click", (e) => {
+        exportNleFromAdvanced("sidecar", e.currentTarget);
+    });
+    document.getElementById("btn-adv-nle-download")?.addEventListener("click", (e) => {
+        exportNleFromAdvanced("download", e.currentTarget);
+    });
+    updateNleScopeOptions();
 }

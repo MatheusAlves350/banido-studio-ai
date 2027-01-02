@@ -46,6 +46,7 @@ ROTAS_ESPERADAS = [
     ("POST", "/api/embed-chapters/{video_id}", "embed_chapters"),
     ("GET", "/api/chapters/text/{video_id}", "get_chapters_text"),
     ("POST", "/api/chapters/export/{video_id}", "export_chapters_txt"),
+    ("POST", "/api/nle/export/{video_id}", "export_nle_timeline"),
     ("GET", "/api/speakers/preview/{video_id}/{speaker_tag:path}", "preview_speaker_audio"),
     ("POST", "/api/speakers/confirm", "confirm_speaker"),
     ("POST", "/api/speakers/confirm-batch", "confirm_speakers_batch"),
